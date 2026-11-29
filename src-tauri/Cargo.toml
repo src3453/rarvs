@@ -18,6 +18,9 @@ vhs-core = { path = "../crates/vhs-core" }
 musers = { path = "../crates/musers" }
 # MUSE の GPU 版 (Slang シェーダー)
 musers-slang = { path = "../crates/musers-slang" }
+# W-VHS (家庭用ハイビジョン VTR)
+wvhs = { path = "../crates/wvhs" }
+rayon.workspace = true
 tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
 serde.workspace = true

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/jtes", "crates/musers", "crates/musers-slang", "crates/vhs-core", "crates/vhs-ffi", "crates/vhs-slang", "src-tauri"]
+members = ["crates/jtes", "crates/musers", "crates/musers-slang", "crates/vhs-core", "crates/vhs-ffi", "crates/vhs-slang", "crates/wvhs", "src-tauri"]
 
 [workspace.package]
 version = "0.1.0"
@@ -14,6 +14,8 @@ serde_json = "1"
 
 # 開発ビルド (`tauri dev`) でも信号処理は最適化しておく
 [profile.dev.package.musers]
+opt-level = 3
+[profile.dev.package.wvhs]
 opt-level = 3
 [profile.dev.package.vhs-core]
 opt-level = 3

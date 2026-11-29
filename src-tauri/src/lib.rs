@@ -10,6 +10,7 @@ mod syncview;
 #[cfg(windows)]
 mod wgc;
 mod winlist;
+mod wvhs;
 
 use engine::{Engine, SourceSpec, Stats};
 use ffmpeg::{ScalingMethod, StreamSpec};

@@ -1,0 +1,13 @@
+[package]
+name = "wvhs"
+description = "W-VHS (JVC consumer Hi-Vision VCR) HD-mode TCI two-track recording simulator"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rayon.workspace = true
+vhs-core = { path = "../vhs-core" }
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }

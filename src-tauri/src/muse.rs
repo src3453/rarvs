@@ -16,7 +16,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
-use vhs_core::params::{MuseDecoderMode, MuseParams};
+use vhs_core::params::{MuseDecoderMode, MuseParams, WvhsParams};
+use crate::wvhs::{WvhsChain, picture_from_rgb8};
 use vhs_core::{LinearFrame, RgbFrame};
 use musers_slang::{GpuContext, GpuMuseChain, MuseInput, Transmission};
 
@@ -191,6 +192,8 @@ fn decoder_config(p: &MuseParams) -> DecoderConfig {
 pub struct MuseTimings {
     pub encode_ms: f32,
     pub decode_ms: f32,
+    /// W-VHS の記録・再生 (MUSE の後に通すときはその分)
+    pub tape_ms: f32,
 }
 
 enum Backend {
@@ -360,7 +363,83 @@ pub struct MuseOutput {
     pub gpu: bool,
 }
 
-type Job = (MuseOwnedIn, MuseParams, u64);
+/// ハイビジョンの経路: MUSE (送出 → 伝送路 → 受信) と W-VHS (記録 → テープ → 再生) の、有効なものを順に通す。
+/// 両方なら MUSE の受信画を W-VHS で録る
+pub struct HdChain {
+    muse: Option<MuseChain>,
+    wvhs: Option<WvhsChain>,
+    seed: u64,
+    rgba: Vec<u8>,
+    pub timings: MuseTimings,
+}
+
+impl HdChain {
+    pub fn new(seed: u64) -> Self {
+        Self { muse: None, wvhs: None, seed, rgba: Vec::new(), timings: MuseTimings::default() }
+    }
+
+    /// MUSE を GPU で処理している
+    pub fn on_gpu(&self) -> bool {
+        self.muse.as_ref().is_some_and(MuseChain::on_gpu)
+    }
+
+    /// MUSE のエンコーダの先読みで出力が 1 フレーム遅れる
+    pub fn delayed(&self) -> bool {
+        self.muse.is_some()
+    }
+
+    /// 1 フレームを通す。true なら [`Self::read_rgba`] で 1122 × 1032 の RGBA を読める
+    pub fn process(&mut self, input: MuseIn<'_>, muse: &MuseParams, wvhs: &WvhsParams) -> bool {
+        if !muse.enabled {
+            self.muse = None;
+        } else if self.muse.is_none() {
+            self.muse = Some(MuseChain::new(muse, self.seed));
+        }
+        if !wvhs.enabled {
+            self.wvhs = None;
+        } else if self.wvhs.is_none() {
+            self.wvhs = Some(WvhsChain::new(wvhs, self.seed));
+        }
+        self.timings = MuseTimings::default();
+        let from_muse = match &mut self.muse {
+            Some(m) => {
+                if !m.process(input, muse) {
+                    return false;
+                }
+                m.read_rgba(&mut self.rgba);
+                self.timings = m.timings;
+                true
+            }
+            None => false,
+        };
+        let Some(w) = &mut self.wvhs else {
+            return from_muse;
+        };
+        let t = Instant::now();
+        let (w0, h0) = FORMAT.size;
+        let pic = if from_muse {
+            picture_from_rgb8(&self.rgba, w0, h0, 4)
+        } else {
+            match input {
+                MuseIn::Rgb(f) => picture_from_rgb8(&f.data, f.width, f.height, 3),
+                MuseIn::Linear(f) => {
+                    let p = picture_from_linear(f);
+                    wvhs::Picture { width: p.width, height: p.height, data: p.data }
+                }
+            }
+        };
+        w.process(&pic, wvhs, &mut self.rgba);
+        self.timings.tape_ms = t.elapsed().as_secs_f32() * 1e3;
+        true
+    }
+
+    /// 最後に通したフレーム (RGBA8, 1122 × 1032)
+    pub fn read_rgba(&self, out: &mut Vec<u8>) {
+        out.clone_from(&self.rgba);
+    }
+}
+
+type Job = (MuseOwnedIn, MuseParams, WvhsParams, u64);
 
 /// プレビュー用: MUSE の処理を別スレッドで回す。処理中に来たフレームは捨てる
 pub struct MuseWorker {
@@ -394,9 +473,9 @@ impl MuseWorker {
     }
 
     /// 処理を頼む。前のフレームを処理中なら捨てて false
-    pub fn submit(&self, input: MuseOwnedIn, p: &MuseParams, seed: u64) -> bool {
+    pub fn submit(&self, input: MuseOwnedIn, p: &MuseParams, w: &WvhsParams, seed: u64) -> bool {
         self.busy.store(true, Ordering::Release);
-        match self.tx.as_ref().map(|tx| tx.try_send((input, p.clone(), seed))) {
+        match self.tx.as_ref().map(|tx| tx.try_send((input, p.clone(), w.clone(), seed))) {
             Some(Ok(())) => true,
             Some(Err(TrySendError::Full(_))) => true,
             Some(Err(TrySendError::Disconnected(_))) | None => false,
@@ -414,10 +493,10 @@ impl Drop for MuseWorker {
 }
 
 fn worker(rx: Receiver<Job>, out: Arc<Mutex<Option<MuseOutput>>>, busy: Arc<AtomicBool>) {
-    let mut chain: Option<MuseChain> = None;
-    while let Ok((input, p, seed)) = rx.recv() {
-        let c = chain.get_or_insert_with(|| MuseChain::new(&p, seed));
-        if c.process(input.as_in(), &p) {
+    let mut chain: Option<HdChain> = None;
+    while let Ok((input, p, w, seed)) = rx.recv() {
+        let c = chain.get_or_insert_with(|| HdChain::new(seed));
+        if c.process(input.as_in(), &p, &w) {
             let mut rgba = Vec::new();
             c.read_rgba(&mut rgba);
             *out.lock().unwrap() = Some(MuseOutput {

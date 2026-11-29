@@ -320,9 +320,12 @@
     const input = await open({ filters: [{ name: "動画", extensions: VIDEO_EXTS }] });
     if (typeof input !== "string") return;
     const muse = !!params?.muse.enabled;
+    const wvhs = !!params?.wvhs.enabled;
     const output = await save({
-      defaultPath: input.replace(/\.[^.\\/]+$/, "") + (muse ? "_muse.mp4" : "_vhs.mp4"),
-      filters: muse
+      defaultPath: input.replace(/\.[^.\\/]+$/, "") + (muse ? "_muse.mp4" : wvhs ? "_wvhs.mp4" : "_vhs.mp4"),
+      filters: wvhs && !muse
+        ? [{ name: "MP4", extensions: ["mp4"] }]
+        : muse
         ? [
             { name: "MP4", extensions: ["mp4"] },
             // MUSE 信号 (museld の muse-16 形式: u16 LE、1 フレーム 1125 ライン × 480 サンプル)
@@ -715,8 +718,11 @@
       <span>{stats?.source ?? "…"}</span>
       {#if stats}
         {#if stats.muse}
-          <span title="入力のフレーム数と、MUSE で復号できたフレーム数 (処理が追いつかないと入力より少ない)">
-            MUSE ({stats.muse_gpu ? "GPU" : "CPU"}) {stats.muse_fps.toFixed(1)} / {stats.fields_per_sec.toFixed(1)} frames/s
+          <span title="入力のフレーム数と、ハイビジョンの経路で処理できたフレーム数 (処理が追いつかないと入力より少ない)">
+            {[params?.muse.enabled ? `MUSE (${stats.muse_gpu ? "GPU" : "CPU"})` : "", params?.wvhs.enabled ? "W-VHS" : ""]
+              .filter(Boolean)
+              .join(" → ")}
+            {stats.muse_fps.toFixed(1)} / {stats.fields_per_sec.toFixed(1)} frames/s
           </span>
         {:else}
           <span>{stats.fields_per_sec.toFixed(1)} fields/s</span>

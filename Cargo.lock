@@ -5531,6 +5531,7 @@ dependencies = [
  "musers",
  "musers-slang",
  "pollster",
+ "rayon",
  "serde",
  "serde_json",
  "tauri",
@@ -5541,6 +5542,7 @@ dependencies = [
  "wgpu",
  "windows",
  "windows-core",
+ "wvhs",
 ]
 
 [[package]]
@@ -6311,6 +6313,15 @@ dependencies = [
  "windows-core",
  "windows-version",
  "x11-dl",
+]
+
+[[package]]
+name = "wvhs"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "rayon",
+ "vhs-core",
 ]
 
 [[package]]

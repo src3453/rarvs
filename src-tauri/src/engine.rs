@@ -5,7 +5,7 @@ use crate::ffmpeg::{
     AUDIO_RATE, AudioTrack, FrameStream, Recorder, StreamSpec, VideoFormat, probe_duration,
     process_audio,
 };
-use crate::muse::{MuseChain, MuseIn, MuseOwnedIn, MuseTimings, MuseWorker};
+use crate::muse::{HdChain, MuseChain, MuseIn, MuseOwnedIn, MuseTimings, MuseWorker};
 use crate::scope::{ScopeField, ScopeRing};
 use crate::still::{Raster, Still, StillFrame};
 use serde::Serialize;
@@ -441,7 +441,8 @@ fn export(
     cancel: &AtomicBool,
 ) -> Result<(), String> {
     let tv = params.tv();
-    let muse = params.muse.enabled;
+    // ハイビジョン (MUSE / W-VHS) の経路
+    let muse = params.hd();
     let fmt = video_format(tv, muse);
     let total = probe_duration(input).map(|d| (d * fmt.rate.0 as f64 / fmt.rate.1 as f64) as u64);
 
@@ -450,11 +451,11 @@ fn export(
         .and_then(|e| e.to_str())
         .map(str::to_ascii_lowercase);
     // MUSE で拡張子が .u16 なら MUSE 信号を museld の muse-16 形式で書き出す
-    if muse && ext.as_deref() == Some("u16") {
+    if params.muse.enabled && ext.as_deref() == Some("u16") {
         return export_muse_signal(app, input, output, params, total, cancel);
     }
     if muse && ext.as_deref().and_then(SampleFormat::from_name).is_some() {
-        return Err("MUSE ではコンポジット信号の raw 書き出しはできません (.u16 で MUSE 信号を書き出せます)".into());
+        return Err("MUSE / W-VHS ではコンポジット信号の raw 書き出しはできません (MUSE なら .u16 で MUSE 信号を書き出せます)".into());
     }
     // 拡張子が .s8 / .u8 / .s16 ならコンポジット信号を DAC 用の raw サンプル列で書き出す
     if let Some(format) = output
@@ -641,7 +642,7 @@ fn emit_progress(app: &AppHandle, done: u64, total: Option<u64>) {
     );
 }
 
-/// MUSE の経路で全フレームを処理して動画に書き出す (CRT シェーダーは掛けない)
+/// ハイビジョン (MUSE / W-VHS) の経路で全フレームを処理して動画に書き出す (CRT シェーダーは掛けない)
 fn export_muse(
     app: &AppHandle,
     stream: FrameStream,
@@ -652,10 +653,10 @@ fn export_muse(
     cancel: &AtomicBool,
 ) -> Result<(), String> {
     let rec = Recorder::start(output, audio, crate::muse::FORMAT, None)?;
-    let mut chain = MuseChain::new(&params.muse, params.seed);
+    let mut chain = HdChain::new(params.seed);
     let mut rgba = Vec::new();
-    let mut push = |chain: &mut MuseChain, frame: &RgbFrame| -> Result<(), String> {
-        if chain.process(MuseIn::Rgb(frame), &params.muse) {
+    let mut push = |chain: &mut HdChain, frame: &RgbFrame| -> Result<(), String> {
+        if chain.process(MuseIn::Rgb(frame), &params.muse, &params.wvhs) {
             chain.read_rgba(&mut rgba);
             if !rec.push(&rgba) {
                 return Err("エンコーダへの書き込みに失敗しました".into());
@@ -680,8 +681,8 @@ fn export_muse(
         }
     }
     drop(stream);
-    // エンコーダの先読みで 1 フレーム遅れるので、最後のフレームをもう一度入れて押し出す
-    if let Some(frame) = last {
+    // MUSE のエンコーダの先読みで 1 フレーム遅れるので、最後のフレームをもう一度入れて押し出す
+    if let Some(frame) = last.filter(|_| chain.delayed()) {
         push(&mut chain, &frame)?;
     }
     drop(push);
@@ -773,7 +774,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
     let mut seen_menu = 0;
     let mut tv = pipeline.standard();
     // MUSE の経路を通すか (入力の大きさ・周波数が変わるので、変わったら入力を開き直す)
-    let mut muse_on = pipeline.params().muse.enabled;
+    let mut muse_on = pipeline.params().hd();
     let mut muse_worker: Option<MuseWorker> = None;
     // 最後に復号した MUSE のフレーム (RGBA)。復号が入力より遅いので、届くまでこれを出し続ける
     let mut muse_rgba: Vec<u8> = Vec::new();
@@ -852,7 +853,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             seen_version = v;
             let p = shared.params.lock().unwrap().clone();
             crt_params = p.crt.clone();
-            let new_muse = p.muse.enabled;
+            let new_muse = p.hd();
             pipeline.set_params(p);
             if !new_muse {
                 // MUSE の処理スレッドと最後のフレームを捨てる
@@ -954,7 +955,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                 };
                 if let Some(owned) = owned {
                     let p = pipeline.params();
-                    worker.submit(owned, &p.muse, p.seed);
+                    worker.submit(owned, &p.muse, &p.wvhs, p.seed);
                 }
             }
             let fresh = worker.latest.lock().unwrap().take();
@@ -995,7 +996,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                 st.muse_gpu = muse_gpu;
                 st.camera_ms = 0.0;
                 st.encode_ms = muse_timings.encode_ms;
-                st.tape_ms = 0.0;
+                st.tape_ms = muse_timings.tape_ms;
                 st.rf_ms = 0.0;
                 st.decode_ms = muse_timings.decode_ms;
                 st.capture_ms = 0.0;
@@ -1280,6 +1281,32 @@ mod tests {
             assert!(mean > 60, "mean {mean}");
         }
         p.muse.enabled = false;
+        engine.set_params(p);
+        assert_eq!(wait_size(&engine, (754, 480)), (754, 480));
+    }
+
+    /// W-VHS の経路を有効にしても 1122×1032 (16:9) のフレームが出て、カラーバーが通る
+    #[test]
+    fn switching_wvhs_changes_output_size() {
+        let engine = Engine::start();
+        assert_eq!(wait_size(&engine, (754, 480)), (754, 480));
+        let mut p = Params::default();
+        p.wvhs.enabled = true;
+        engine.set_params(p.clone());
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while wait_size(&engine, (1122, 1032)) != (1122, 1032) && Instant::now() < deadline {}
+        assert_eq!(wait_size(&engine, (1122, 1032)), (1122, 1032));
+        {
+            let st = engine.shared.stats.lock().unwrap();
+            assert_eq!(st.error, None);
+        }
+        {
+            let slot = engine.shared.frame.lock().unwrap();
+            let px = &slot.bytes[16..];
+            let mean = px.iter().map(|&b| b as u64).sum::<u64>() / px.len() as u64;
+            assert!(mean > 60, "mean {mean}");
+        }
+        p.wvhs.enabled = false;
         engine.set_params(p);
         assert_eq!(wait_size(&engine, (754, 480)), (754, 480));
     }

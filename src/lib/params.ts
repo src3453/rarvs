@@ -343,6 +343,30 @@ export type Params = {
     noise: number;
     gain_error_pct: number;
   };
+  /** W-VHS (家庭用ハイビジョン VTR) の HD モード。有効にすると VHS / NTSC の経路の代わりに通す */
+  wvhs: {
+    enabled: boolean;
+    rec_temporal: boolean;
+    play_temporal: boolean;
+    noise: number;
+    channel_mhz: number;
+    gain_mismatch_pct: number;
+    offset_mismatch: number;
+    sub_rf: number;
+    main_rf: number;
+    wow_ns: number;
+    jitter_ns: number;
+    head_jitter_ns: number;
+    skew_ns: number;
+    dropouts_per_field: number;
+    dropout_us: number;
+    clog_rate: number;
+    clog_fields: number;
+    tbc: boolean;
+    tbc_range_us: number;
+    cal: boolean;
+    doc: boolean;
+  };
   seed: number;
 };
 
@@ -397,6 +421,33 @@ export const groups: Group[] = [
       r("muse.motion_threshold_high", "動き検出しきい値 (上限)", 0, 64, 0.5, "符号値"),
       r("muse.noise", "伝送路の雑音", 0, 20, 0.1, "符号値 rms"),
       r("muse.gain_error_pct", "伝送路の利得誤差", -30, 30, 0.5, "%"),
+    ],
+  },
+  {
+    title: "W-VHS (ハイビジョン VTR)",
+    note: "有効にすると VHS / NTSC の経路の代わりに、W-VHS の HD モード (ハイビジョンを 2 トラックの TCI 信号で FM 記録) の記録 → テープ → 再生を通す。MUSE も有効なら、MUSE の受信画を W-VHS で録って再生する。CPU で 1 フレーム数十 ms。",
+    controls: [
+      b("wvhs.enabled", "W-VHS の経路を通す"),
+      b("wvhs.rec_temporal", "記録: テンポラル・エンファシス"),
+      b("wvhs.play_temporal", "再生: テンポラル・ディエンファシス"),
+      r("wvhs.noise", "RF ノイズ", 0, 0.5, 0.005),
+      r("wvhs.channel_mhz", "再生伝送路の帯域", 8, 15.5, 0.1, "MHz"),
+      r("wvhs.sub_rf", "Sub トラックの RF レベル", 0, 1.5, 0.01),
+      r("wvhs.main_rf", "Main トラックの RF レベル", 0, 1.5, 0.01),
+      r("wvhs.gain_mismatch_pct", "トラック間の利得差", -20, 20, 0.5, "%"),
+      r("wvhs.offset_mismatch", "トラック間のオフセット差", -10, 10, 0.1, "%"),
+      r("wvhs.wow_ns", "ワウ", 0, 3000, 10, "ns"),
+      r("wvhs.jitter_ns", "ジッタ (共通)", 0, 30, 0.5, "ns"),
+      r("wvhs.head_jitter_ns", "ジッタ (ヘッドごと)", 0, 100, 1, "ns"),
+      r("wvhs.skew_ns", "トラック間のスキュー", -500, 500, 5, "ns"),
+      r("wvhs.dropouts_per_field", "ドロップアウト", 0, 50, 0.1, "個/フィールド"),
+      r("wvhs.dropout_us", "ドロップアウトの長さ", 0.5, 100, 0.5, "µs"),
+      r("wvhs.clog_rate", "ヘッド目詰まりの起きやすさ", 0, 0.2, 0.001, "/フィールド"),
+      r("wvhs.clog_fields", "目詰まりの長さ", 1, 300, 1, "フィールド"),
+      b("wvhs.tbc", "TBC (トラックごと)"),
+      r("wvhs.tbc_range_us", "TBC の補正範囲", 0, 3, 0.05, "µs"),
+      b("wvhs.cal", "CAL でトラック間のレベルを合わせる"),
+      b("wvhs.doc", "ドロップアウト補償"),
     ],
   },
   {
@@ -1052,6 +1103,29 @@ export const help: Record<string, string> = {
   "muse.motion_threshold_high": "フレーム差がこれ以上の画素は動き部として扱う。下限との間は混ぜる。",
   "muse.noise": "伝送路 (衛星 FM の復調後など) の白色雑音。同期・制御信号にも乗るので、大きくすると制御信号の誤りや動き検出の誤動作も起きる。",
   "muse.gain_error_pct": "伝送路の利得の誤差。受信側はクランプラインと制御信号のレベルから利得を推定して戻す。",
+  // W-VHS
+  "wvhs.enabled":
+    "日本ビクターの W-VHS (1994) の HD モード (crates/wvhs)。ハイビジョンの Y, Pb, Pr をフィールド内の奇数・偶数ラインで Sub / Main の 2 チャンネルに分け、それぞれ NTSC と同じライン周波数の TCI 信号 (色差 256 → 輝度 768 の時間軸圧縮多重) にして 2 トラックへ同時に FM 記録する。色差は線順次 (Sub が Pb、Main が Pr)。",
+  "wvhs.rec_temporal": "記録時に 1 フレーム前との差 (逆残像) を足す。再生側のフレーム巡回型 NR と組で、静止部の雑音を約 5 dB 下げる。再生側と合わないと動く部分に逆残像や残像が出る。",
+  "wvhs.play_temporal": "再生時のフレーム巡回型 NR。記録側のテンポラル・エンファシスを打ち消しながら雑音を下げる。",
+  "wvhs.noise": "再生 RF のノイズ (搬送波振幅 1 に対する rms)。FM 復調後は高域ほど大きい雑音になる。",
+  "wvhs.channel_mhz": "ヘッド・テープの再生伝送路の帯域。狭いと細かい模様や輪郭が鈍る。",
+  "wvhs.sub_rf": "Sub トラック (フィールドの奇数ライン + Pb) の再生 RF レベル。0 にすると、ドロップアウト補償があれば Main だけで画を作る (縦の解像度が半分になり、Pb が消える)。",
+  "wvhs.main_rf": "Main トラック (フィールドの偶数ライン + Pr) の再生 RF レベル。",
+  "wvhs.gain_mismatch_pct": "Main トラックの復調器の利得の誤差。CAL を切ると 1 行おきの明るさむらになる。",
+  "wvhs.offset_mismatch": "Main トラックの復調器のオフセットの誤差。",
+  "wvhs.wow_ns": "両トラック共通のゆっくりした時間軸の変動。TBC の補正範囲に収まれば消える。",
+  "wvhs.jitter_ns": "両トラック共通のラインごとのジッタ (ランダムウォーク)。",
+  "wvhs.head_jitter_ns": "ヘッドごとに独立なジッタ。TBC がないとトラックごとにずれて、縦の線が 1 行おきにギザギザになる。",
+  "wvhs.skew_ns": "Main トラックの Sub に対する一定の遅れ (ヘッドの取り付け位置の差)。",
+  "wvhs.dropouts_per_field": "トラックあたり 1 フィールドのドロップアウトの平均個数。",
+  "wvhs.dropout_us": "ドロップアウトの平均の長さ。長いものは次のラインへ続く。",
+  "wvhs.clog_rate": "1 フィールドあたり、片方のヘッドが目詰まりし始める確率。目詰まりの間はそのトラックが読めない。",
+  "wvhs.clog_fields": "目詰まりが続く平均のフィールド数。",
+  "wvhs.tbc": "トラックごとの TBC。ラインごとに水平同期の後縁を測ってずれを戻す。2 トラックの画を合わせるのに要る。",
+  "wvhs.tbc_range_us": "TBC のラインメモリの余裕。これを超えたずれは残る。",
+  "wvhs.cal": "垂直ブランキングの CAL 信号でトラックごとの利得・オフセットを測って合わせる。",
+  "wvhs.doc": "エンベロープ検出で RF が落ちた区間を補う。輝度は上下の行 (相手のトラック)、色差は 2 行上から。トラックがまるごと読めないときは相手のトラックだけで画を作る。",
   // 画像入力
   "image.fit": "画像を画面 (4:3) に合わせる方法。「オリジナルサイズ」は画像の画素数を保ち、画面より大きい部分は位置・パンで見る。「ドットクロック同期」は 1 画素を 4fsc の整数サンプル × 整数ラインに補間せず置き (640 幅 → 1 サンプル、320 幅 → 2 サンプル)、横位置を副搬送波の周期に揃える。CGA・Apple II の画面のアーティファクトカラー用。",
   ntsc_228:
@@ -1550,6 +1624,10 @@ const comb3d = (p: Params) => ycSeparated(p) && p.decoder.yc_separation === "com
 const activeWhen: Record<string, (p: Params) => boolean> = {
   // MUSE
   "muse.": (p) => p.muse.enabled,
+  // W-VHS
+  "wvhs.": (p) => p.wvhs.enabled,
+  "wvhs.play_temporal": (p) => p.wvhs.enabled,
+  "wvhs.tbc_range_us": (p) => p.wvhs.tbc,
 
   // 入力の画質調整
   "input.": (p) => p.input.enabled,
@@ -1722,6 +1800,7 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
 /** グループ全体の条件 ("camera." など) を掛けない path (グループのオン・オフ自体のスイッチなど) */
 const ignoreGroup = new Set([
   "muse.enabled",
+  "wvhs.enabled",
   "input.enabled",
   "camera.enabled",
   "osd.enabled",
@@ -1732,12 +1811,13 @@ const ignoreGroup = new Set([
   "audio.enabled",
 ]);
 
-/** MUSE の経路を通しているときにも効くパラメータ */
-const museRelevant = (path: string) => path.startsWith("muse.") || path.startsWith("image.") || path.startsWith("audio.");
+/** ハイビジョン (MUSE / W-VHS) の経路を通しているときにも効くパラメータ */
+const museRelevant = (path: string) =>
+  path.startsWith("muse.") || path.startsWith("wvhs.") || path.startsWith("image.") || path.startsWith("audio.");
 
 /** 今の設定でそのコントロールが効くか */
 export function isActive(p: Params, path: string): boolean {
-  if (p.muse?.enabled && !museRelevant(path)) return false;
+  if ((p.muse?.enabled || p.wvhs?.enabled) && !museRelevant(path)) return false;
   const dot = path.indexOf(".");
   if (dot > 0 && !ignoreGroup.has(path)) {
     const group = activeWhen[path.slice(0, dot + 1)];

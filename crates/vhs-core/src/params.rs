@@ -44,6 +44,9 @@ pub struct Params {
     /// MUSE (アナログハイビジョン) の送出・受信。vhs-core 自体は使わず、GUI 側で `musers` を呼ぶ。
     /// 有効にすると VHS / NTSC の経路の代わりに MUSE の経路を通す
     pub muse: MuseParams,
+    /// W-VHS (家庭用ハイビジョン VTR) の記録・再生。vhs-core 自体は使わず、GUI 側で `wvhs` を呼ぶ。
+    /// 有効にすると VHS / NTSC の経路の代わりに W-VHS の経路を通す (MUSE も有効なら MUSE の受信画を W-VHS で録る)
+    pub wvhs: WvhsParams,
     /// 乱数シード (同じシードなら同じ劣化パターン)
     pub seed: u64,
 }
@@ -52,6 +55,11 @@ impl Params {
     /// 使うテレビ方式のタイミング (`standard` と `ntsc_228` から決まる)
     pub fn tv(&self) -> &'static crate::timing::Standard {
         self.standard.spec_with(self.ntsc_228)
+    }
+
+    /// ハイビジョン (MUSE / W-VHS) の経路を通す
+    pub fn hd(&self) -> bool {
+        self.muse.enabled || self.wvhs.enabled
     }
 }
 
@@ -1235,6 +1243,74 @@ impl Default for MuseParams {
             motion_threshold_high: 6.0,
             noise: 0.0,
             gain_error_pct: 0.0,
+        }
+    }
+}
+
+/// W-VHS HD モード (ハイビジョンを 2 トラックの TCI 信号で FM 記録する)。1125/60 のフレーム単位で処理する
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct WvhsParams {
+    pub enabled: bool,
+    /// 記録時のテンポラル・エンファシス (逆残像を足す)
+    pub rec_temporal: bool,
+    /// 再生時のテンポラル・ディエンファシス (フレーム巡回型 NR)。記録と合わないと逆残像・残像が出る
+    pub play_temporal: bool,
+    /// RF ノイズ (搬送波振幅 1 に対する rms)
+    pub noise: f32,
+    /// 再生伝送路の帯域 [MHz]
+    pub channel_mhz: f32,
+    /// Main トラックの復調利得の Sub に対する誤差 [%]
+    pub gain_mismatch_pct: f32,
+    /// Main トラックの復調オフセットの Sub に対する誤差 [%]
+    pub offset_mismatch: f32,
+    /// 再生 RF レベル (0..1)
+    pub sub_rf: f32,
+    pub main_rf: f32,
+    /// ワウ [ns]、ジッタ (ランダムウォークの 1 歩) [ns]、ヘッドごとのジッタ [ns]、トラック間のスキュー [ns]
+    pub wow_ns: f32,
+    pub jitter_ns: f32,
+    pub head_jitter_ns: f32,
+    pub skew_ns: f32,
+    /// トラックあたり 1 フィールドのドロップアウトの平均個数と平均の長さ [µs]
+    pub dropouts_per_field: f32,
+    pub dropout_us: f32,
+    /// 1 フィールドあたりヘッドが目詰まりし始める確率と、平均の長さ [フィールド]
+    pub clog_rate: f32,
+    pub clog_fields: f32,
+    /// トラックごとの TBC と補正範囲 [µs]
+    pub tbc: bool,
+    pub tbc_range_us: f32,
+    /// CAL によるトラック間のレベル補正
+    pub cal: bool,
+    /// ドロップアウト補償 (読めないトラックの補間を含む)
+    pub doc: bool,
+}
+
+impl Default for WvhsParams {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            rec_temporal: true,
+            play_temporal: true,
+            noise: 0.03,
+            channel_mhz: 15.0,
+            gain_mismatch_pct: 0.0,
+            offset_mismatch: 0.0,
+            sub_rf: 1.0,
+            main_rf: 1.0,
+            wow_ns: 300.0,
+            jitter_ns: 2.0,
+            head_jitter_ns: 5.0,
+            skew_ns: 50.0,
+            dropouts_per_field: 0.5,
+            dropout_us: 8.0,
+            clog_rate: 0.0,
+            clog_fields: 20.0,
+            tbc: true,
+            tbc_range_us: 1.4,
+            cal: true,
+            doc: true,
         }
     }
 }
