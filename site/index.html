@@ -20,6 +20,7 @@
     <nav aria-label="ページ内メニュー">
       <a href="#samples">サンプル</a>
       <a href="#formats">方式</a>
+      <a href="#pipeline">処理の流れ</a>
       <a href="#limits">実装状況</a>
       <a href="#integrations">連携</a>
     </nav>
@@ -103,6 +104,22 @@
       </div>
     </section>
 
+    <section class="pipeline-section container" id="pipeline" aria-labelledby="pipeline-title">
+      <div class="section-head">
+        <h2 id="pipeline-title">映像が通る処理パイプライン</h2>
+        <p>入力映像を信号に変換し、テープへの記録・再生を経て、受像機で復号します。</p>
+      </div>
+      <figure class="pipeline-figure" aria-labelledby="pipeline-caption">
+        <pre class="mermaid">flowchart LR
+          input["映像入力&lt;br/&gt;画像・動画・カメラ"] --&gt; encode["エンコード&lt;br/&gt;映像を信号化"]
+          encode --&gt; tape["テープ&lt;br/&gt;FM変調・記録・再生"]
+          tape --&gt; decode["デコード&lt;br/&gt;受像機で映像に復元"]
+          decode --&gt; output["出力&lt;br/&gt;プレビュー・書き出し"]</pre>
+        <figcaption id="pipeline-caption">VHS / NTSC・PAL の基本経路。RF伝送は録画前・再生後のいずれか、または両方に追加できます。キャプチャ圧縮とCRTシェーダーは必要に応じて出力側で使います。</figcaption>
+      </figure>
+      <p class="pipeline-note"><strong>方式による違い：</strong>MUSEは伝送・受信、DVはデジタル記録・再生、W‑VHSはHD信号のテープ記録・再生を通るため、VHSの基本経路とは一部の処理段が異なります。</p>
+    </section>
+
     <section class="model-section container" id="limits" aria-labelledby="model-title">
       <div class="section-head">
         <h2 id="model-title">劣化を生む要因を調整する</h2>
@@ -179,6 +196,22 @@
     };
     reduceMotion.addEventListener("change", syncHeroMotion);
     syncHeroMotion();
+  </script>
+  <script type="module">
+    import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+    mermaid.initialize({
+      startOnLoad: true,
+      theme: "base",
+      themeVariables: {
+        background: "transparent",
+        primaryColor: "#172238",
+        primaryTextColor: "#f2f5ff",
+        primaryBorderColor: "#73c9ed",
+        lineColor: "#9aaac8",
+        fontFamily: "Mona Sans, system-ui, sans-serif",
+      },
+      flowchart: { htmlLabels: true, curve: "linear" },
+    });
   </script>
 </body>
 

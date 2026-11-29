@@ -196,6 +196,7 @@ h3 {
 .formats-section,
 .model-section,
 .integrations-section,
+.pipeline-section,
 .samples-section {
   padding-block: var(--section-gap-s);
 }
@@ -218,6 +219,40 @@ h3 {
 .section-head>p {
   max-width: 42ch;
   color: var(--color-muted);
+}
+
+.pipeline-figure {
+  margin: 0;
+  padding: clamp(16px, 3vw, 32px);
+  overflow-x: auto;
+  border-block: 1px solid var(--color-rule);
+  background: color-mix(in oklab, var(--color-paper-2) 62%, transparent);
+}
+
+.pipeline-figure .mermaid {
+  min-width: 720px;
+  margin: 0 auto;
+  text-align: center;
+}
+
+.pipeline-figure figcaption {
+  max-width: 78ch;
+  margin: var(--space-md) auto 0;
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+  text-align: center;
+}
+
+.pipeline-note {
+  max-width: 86ch;
+  margin-top: var(--space-lg);
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+}
+
+.pipeline-note strong {
+  color: var(--color-ink-2);
+  font-weight: 500;
 }
 
 .sample-grid {
