@@ -687,7 +687,7 @@
     </div>
 
     <div class="screen">
-      <canvas bind:this={canvas} width="754" height="480" style:aspect-ratio={screenAspect}></canvas>
+      <canvas bind:this={canvas} width="754" height="480" style:--ar={screenAspect}></canvas>
       <ScopeOverlay target={canvasEl} hidden={immersive} />
     </div>
 
@@ -1100,13 +1100,18 @@
     background: #000;
     min-height: 0;
     padding: 8px;
+    /* 画面の枠の大きさから canvas の大きさを決める (100cqw / 100cqh) */
+    container-type: size;
   }
   canvas {
-    /* 754x480 の非正方画素を 4:3 で表示 (MUSE の 1122x1032 は 16:9。style で上書き) */
-    aspect-ratio: 4 / 3;
-    max-width: 100%;
-    max-height: 100%;
-    height: 100%;
+    /* 754x480 の非正方画素を 4:3 で表示 (MUSE の 1122x1032 は 16:9。--ar を style で上書き)。
+       幅を「枠の幅」と「枠の高さ × 縦横比」の小さい方にし、高さは縦横比から決める
+       (高さを 100% に固定すると、横長の 16:9 では幅だけ max-width で削られて横に縮む) */
+    --ar: 4 / 3;
+    aspect-ratio: var(--ar);
+    width: min(100cqw, 100cqh * (var(--ar)));
+    height: auto;
+    flex: none;
     image-rendering: auto;
   }
   .panel {
