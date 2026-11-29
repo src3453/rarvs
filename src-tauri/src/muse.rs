@@ -256,7 +256,7 @@ impl MuseChain {
         }
         let gain = 1.0 + p.gain_error_pct / 100.0;
         let noise = p.noise.max(0.0);
-        let channel_mhz = p.channel_mhz.clamp(0.0, 8.1);
+        let channel_mhz = if p.channel_filter { p.channel_mhz.clamp(0.5, 8.1) } else { 0.0 };
         match &mut self.backend {
             Backend::Gpu { gpu, chain } => {
                 let t = Instant::now();

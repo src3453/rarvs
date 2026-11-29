@@ -1228,7 +1228,9 @@ pub struct MuseParams {
     pub noise: f32,
     /// 伝送路の利得の誤差 [%] (受信側はクランプラインからレベルを推定して戻す)
     pub gain_error_pct: f32,
-    /// 伝送路の帯域 [MHz]。0 は帯域制限なし
+    /// 伝送路の帯域制限を有効にする
+    pub channel_filter: bool,
+    /// 伝送路の帯域 [MHz]
     pub channel_mhz: f32,
 }
 
@@ -1245,7 +1247,8 @@ impl Default for MuseParams {
             motion_threshold_high: 6.0,
             noise: 0.0,
             gain_error_pct: 0.0,
-            channel_mhz: 0.0,
+            channel_filter: false,
+            channel_mhz: 8.1,
         }
     }
 }
