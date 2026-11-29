@@ -1820,7 +1820,7 @@ const ignoreGroup = new Set([
 
 /** ハイビジョン (MUSE / W-VHS) の経路を通しているときにも効くパラメータ */
 const museRelevant = (path: string) =>
-  path.startsWith("muse.") || path.startsWith("wvhs.") || path.startsWith("image.") || path.startsWith("audio.");
+  path.startsWith("muse.") || path.startsWith("wvhs.") || path.startsWith("input.") || path.startsWith("image.") || path.startsWith("audio.");
 
 /** 今の設定でそのコントロールが効くか */
 export function isActive(p: Params, path: string): boolean {

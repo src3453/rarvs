@@ -109,7 +109,7 @@ pub enum MuseOwnedIn {
 }
 
 impl MuseOwnedIn {
-    fn as_in(&self) -> MuseIn<'_> {
+    pub(crate) fn as_in(&self) -> MuseIn<'_> {
         match self {
             Self::Rgb(f) => MuseIn::Rgb(f),
             Self::Linear(f) => MuseIn::Linear(f),

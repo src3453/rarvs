@@ -16,8 +16,24 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 use vhs_core::audio::AudioProcessor;
+use vhs_core::adjust::InputAdjust;
+use vhs_core::params::InputParams;
 use vhs_core::rawout::{RawChannel, RawOptions, RawWriter, SampleFormat, describe};
 use vhs_core::{Params, Pipeline, RgbFrame, Standard};
+
+/// VHS パイプラインの先頭と同じ入力画質調整を HD 経路にも適用する。
+fn adjust_hd_input(adjust: &mut InputAdjust, input: MuseIn<'_>, params: &InputParams) -> MuseOwnedIn {
+    if InputAdjust::is_identity(params) {
+        return match input {
+            MuseIn::Rgb(frame) => MuseOwnedIn::Rgb(frame.clone()),
+            MuseIn::Linear(frame) => MuseOwnedIn::Linear(frame.clone()),
+        };
+    }
+    match input {
+        MuseIn::Rgb(frame) => MuseOwnedIn::Rgb(adjust.process_rgb(frame, params).clone()),
+        MuseIn::Linear(frame) => MuseOwnedIn::Linear(adjust.process_linear(frame, params).clone()),
+    }
+}
 
 #[cfg(windows)]
 use crate::procaudio::{LiveAudio, WavSink};
@@ -654,9 +670,11 @@ fn export_muse(
 ) -> Result<(), String> {
     let rec = Recorder::start(output, audio, crate::muse::FORMAT, None)?;
     let mut chain = HdChain::new(params.seed);
+    let mut adjust = InputAdjust::default();
     let mut rgba = Vec::new();
     let mut push = |chain: &mut HdChain, frame: &RgbFrame| -> Result<(), String> {
-        if chain.process(MuseIn::Rgb(frame), &params.muse, &params.wvhs) {
+        let input = adjust_hd_input(&mut adjust, MuseIn::Rgb(frame), &params.input);
+        if chain.process(input.as_in(), &params.muse, &params.wvhs) {
             chain.read_rgba(&mut rgba);
             if !rec.push(&rgba) {
                 return Err("エンコーダへの書き込みに失敗しました".into());
@@ -712,9 +730,11 @@ fn export_muse_signal(
     let mut w = std::io::BufWriter::with_capacity(1 << 22, file);
     let fmt = musers::signal::U16Format::default();
     let mut chain = MuseChain::new(&params.muse, params.seed);
+    let mut adjust = InputAdjust::default();
     // 1 フレーム通し、エンコードしたフレームができていれば信号を書く
-    let step = |chain: &mut MuseChain, frame: &RgbFrame, w: &mut std::io::BufWriter<std::fs::File>| {
-        if !chain.process(MuseIn::Rgb(frame), &params.muse) {
+    let step = |chain: &mut MuseChain, adjust: &mut InputAdjust, frame: &RgbFrame, w: &mut std::io::BufWriter<std::fs::File>| {
+        let input = adjust_hd_input(adjust, MuseIn::Rgb(frame), &params.input);
+        if !chain.process(input.as_in(), &params.muse) {
             return Ok(());
         }
         match chain.last_signal() {
@@ -732,7 +752,7 @@ fn export_muse_signal(
             let _ = std::fs::remove_file(output);
             return Err("キャンセルしました".into());
         }
-        step(&mut chain, &frame, &mut w)?;
+        step(&mut chain, &mut adjust, &frame, &mut w)?;
         last = Some(frame);
         done += 1;
         if done % 10 == 0 {
@@ -741,7 +761,7 @@ fn export_muse_signal(
     }
     drop(stream);
     if let Some(frame) = last {
-        step(&mut chain, &frame, &mut w)?;
+        step(&mut chain, &mut adjust, &frame, &mut w)?;
     }
     w.flush().map_err(|e| e.to_string())
 }
@@ -767,6 +787,7 @@ fn stop_audio(audio: &mut Option<LiveAudio>, recorder: &mut Option<Recording>, s
 
 fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
     let mut pipeline = Pipeline::new(shared.params.lock().unwrap().clone());
+    let mut hd_adjust = InputAdjust::default();
     let mut crt_params = shared.params.lock().unwrap().crt.clone();
     let mut crt = Crt::new(true);
     let mut crt_seen = 0;
@@ -949,8 +970,8 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             // 処理スレッドが空いているときだけ入力を渡す (処理格子への変換は処理スレッド側で行う)
             if worker.idle() {
                 let owned = match input {
-                    EngineInput::Rgb(f) => Some(MuseOwnedIn::Rgb(f.clone())),
-                    EngineInput::Linear(f) => Some(MuseOwnedIn::Linear(f.clone())),
+                    EngineInput::Rgb(f) => Some(adjust_hd_input(&mut hd_adjust, MuseIn::Rgb(f), &pipeline.params().input)),
+                    EngineInput::Linear(f) => Some(adjust_hd_input(&mut hd_adjust, MuseIn::Linear(f), &pipeline.params().input)),
                     EngineInput::Yiq(_) => None,
                 };
                 if let Some(owned) = owned {
