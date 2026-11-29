@@ -1,0 +1,11 @@
+[package]
+name = "musers"
+description = "MUSE (Multiple Sub-Nyquist Sampling Encoding) analog HDTV codec simulator (ITU-R BO.786)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }

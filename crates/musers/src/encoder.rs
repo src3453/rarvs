@@ -1,0 +1,307 @@
+//! MUSE エンコーダ（Phase 1: 静止画、動き補償なし）。
+//!
+//! 入力は MUSE 処理格子（48.6 MHz 相当 1122 × 1032、[`frame_row`] の行配置）のガンマ補正済み R'G'B'。
+//! スタジオ解像度（1920 × 1035）からの変換は前段（[`Picture::resize`] など）で行う。
+//!
+//! YM: 逆ガンマ → マトリクス → 48.6 MHz 格子からフィールドオフセット位相の列を取り（24.3 MHz）→
+//! 32.4 MHz に周波数変換 → フレームオフセット位相で 16.2 MHz に間引き → YM 伝送ガンマ。
+//! 32.4 MHz の標本は直接、伝送標本位置（[`lattice::ym_position`]）で評価する。
+//!
+//! C: 線形の R−YM, (B−YM)×4/5 を YM と同じ符号値の尺度で +3 dB → 帯域制限 → 伝送標本位置で評価 → C 伝送ガンマ → 16/239 クリップ。
+//!
+//! 規格に記述がないプリフィルタは最小限にしている（YM は無し、C は水平 8.1 MHz・垂直 1/4 の低域）。
+
+use crate::colorimetry::{c_transmission_gamma, inverse_gamma, matrix, ym_transmission_gamma};
+use crate::control::{self, ControlWord};
+use crate::emphasis::{emphasize_section, nonlinear_emphasis_code};
+use crate::format::{
+    level, Chroma, Field, ACTIVE_LINES_PER_FIELD, CLOCKS_PER_LINE, C_SAMPLES_PER_LINE, DECODED_HEIGHT, DECODED_WIDTH,
+    FRAME_PULSE_START_CLOCK, LINES_PER_FRAME, VITS_CLOCKS, VITS_IMPULSE_CLOCK, YM_SAMPLES_PER_LINE,
+};
+use crate::interp::{eval_uniform, filter_1d, lowpass_taps};
+use crate::lattice::{self, Convention, PhaseSequence, Phases};
+use crate::signal::{frame_row, MuseFrame, Picture};
+
+/// 色差信号に加える利得（+3 dB）。
+pub const C_GAIN: f32 = std::f32::consts::SQRT_2;
+/// C 伝送ガンマの入出力 ±1 に当たる符号値の振れ幅（128 ± 112、フルスケールの半分）。
+pub const C_CODE_SCALE: f32 = 112.0;
+/// 線形の色差（YM の黒 0・白 1 と同じ尺度）を、C 伝送ガンマの入力（±1 = ±112 符号値）に直す係数。
+///
+/// 色差は YM と同じ符号値の尺度（白 − 黒 = 223）で測り、+3 dB してから ±112 で正規化する。
+/// 原色に近い高彩度の色（|R−YM| > 0.36 程度）は ±1 を超えてクリップする。実信号を復号できている
+/// museld の色差の扱い（逆 C ガンマ後の符号値差 × 0.707 を YM の符号値に足す）と一致する読み方。
+pub const C_NORM: f32 = (level::YM_WHITE - level::YM_BLACK) / C_CODE_SCALE;
+
+/// エンコーダの設定。
+#[derive(Debug, Clone, Copy)]
+pub struct EncoderConfig {
+    /// 位相ビットの初期値。
+    pub phases: PhaseSequence,
+    /// 位相ビットと標本位置の対応の規約。
+    pub convention: Convention,
+    /// 線形・非線形エンファシスをかける。
+    pub emphasis: bool,
+    /// 位相ビット以外の制御ビット（動き情報など）。
+    pub control: ControlWord,
+}
+
+impl Default for EncoderConfig {
+    fn default() -> Self {
+        Self {
+            phases: PhaseSequence::default(),
+            convention: Convention::default(),
+            emphasis: true,
+            control: ControlWord::default(),
+        }
+    }
+}
+
+/// MUSE エンコーダ。1 回の [`Encoder::encode`] で 1 フレームを出す。
+pub struct Encoder {
+    cfg: EncoderConfig,
+    frame_index: u64,
+    prev_last_sample: f32,
+}
+
+/// 線形光の YM と、+3 dB 済みで帯域制限した色差の平面（処理格子上）。
+struct Planes {
+    ym: Vec<f32>,
+    cr: Vec<f32>,
+    cb: Vec<f32>,
+}
+
+fn planes(pic: &Picture) -> Planes {
+    assert_eq!((pic.width, pic.height), (DECODED_WIDTH, DECODED_HEIGHT), "picture must be on the MUSE grid");
+    let (w, h) = (pic.width, pic.height);
+    let n = w * h;
+    let (mut ym, mut cr, mut cb) = (vec![0.0; n], vec![0.0; n], vec![0.0; n]);
+    for (i, p) in pic.data.iter().enumerate() {
+        let c = matrix(inverse_gamma(p[0]), inverse_gamma(p[1]), inverse_gamma(p[2]));
+        ym[i] = c.ym;
+        cr[i] = C_GAIN * C_NORM * c.r_ym;
+        cb[i] = C_GAIN * C_NORM * c.b_ym;
+    }
+    // 色差の帯域制限: 水平は 16.2 MHz 格子のナイキスト（8.1 MHz = 48.6 MHz の 1/6）、垂直は同色ラインの間隔に合わせて 1/4
+    let htaps = lowpass_taps(1.0 / 6.0, 12);
+    let vtaps = lowpass_taps(0.25, 6);
+    for plane in [&mut cr, &mut cb] {
+        let mut row_out = vec![0.0; w];
+        for y in 0..h {
+            filter_1d(&plane[y * w..(y + 1) * w], &htaps, &mut row_out);
+            plane[y * w..(y + 1) * w].copy_from_slice(&row_out);
+        }
+        let mut col = vec![0.0; h];
+        let mut col_out = vec![0.0; h];
+        for x in 0..w {
+            for y in 0..h {
+                col[y] = plane[y * w + x];
+            }
+            filter_1d(&col, &vtaps, &mut col_out);
+            for y in 0..h {
+                plane[y * w + x] = col_out[y];
+            }
+        }
+    }
+    Planes { ym, cr, cb }
+}
+
+/// ヘッダ（HD）の極性。ライン 1 は立ち上がり、ライン 2・3 は立ち下がり、以後は交互（偶数ラインが立ち上がり）。
+pub fn hd_rising(line: u16) -> bool {
+    match line {
+        1 => true,
+        2 => false,
+        l => l % 2 == 0,
+    }
+}
+
+/// ヘッダのクロック 2〜10 の値（Fig.10）。クロック 1・11 は前後の平均なので含めない。
+pub fn hd_value(line: u16, clock: u16) -> f32 {
+    let (lo, hi) = if hd_rising(line) { (level::HD_LOW, level::HD_HIGH) } else { (level::HD_HIGH, level::HD_LOW) };
+    match clock {
+        2..=5 => lo,
+        6 => level::GRAY,
+        7..=10 => hi,
+        _ => unreachable!("HD clock {clock}"),
+    }
+}
+
+impl Encoder {
+    /// エンコーダを作る。
+    pub fn new(cfg: EncoderConfig) -> Self {
+        Self { cfg, frame_index: 0, prev_last_sample: level::GRAY }
+    }
+
+    /// 次に出すフレームの通し番号。
+    pub fn frame_index(&self) -> u64 {
+        self.frame_index
+    }
+
+    /// フィールド通し番号の位相ビット。
+    pub fn phases(&self, field_index: u64) -> Phases {
+        self.cfg.phases.phases(field_index)
+    }
+
+    /// フィールド `field_index` に対する制御語。
+    pub fn control_word(&self, field_index: u64) -> ControlWord {
+        let p = self.phases(field_index);
+        ControlWord { ym_field_phase: p.b1, ym_frame_phase: p.b9, c_frame_phase: p.b10, ..self.cfg.control }
+    }
+
+    /// 1 フレームをエンコードする。
+    pub fn encode(&mut self, pic: &Picture) -> MuseFrame {
+        let pl = planes(pic);
+        let conv = self.cfg.convention;
+        let w = DECODED_WIDTH;
+        let mut frame = MuseFrame::default();
+        // 映像区間の目標値（エンファシス前の符号値）
+        let mut ym_target = vec![[0.0f32; YM_SAMPLES_PER_LINE]; 2 * ACTIVE_LINES_PER_FIELD as usize];
+        let mut c_target = vec![[0.0f32; C_SAMPLES_PER_LINE]; 2 * ACTIVE_LINES_PER_FIELD as usize];
+
+        for (fp, field) in [Field::First, Field::Second].into_iter().enumerate() {
+            let fi = 2 * self.frame_index + fp as u64;
+            let ph = self.phases(fi);
+            let mut s24 = vec![0.0f32; w / 2];
+            for r in 0..ACTIVE_LINES_PER_FIELD {
+                let fr = frame_row(field, r as usize);
+                let row = &pl.ym[fr * w..(fr + 1) * w];
+                // 48.6 MHz 格子の列 c は位置 2 + 2c。フィールドオフセット位相の列が 24.3 MHz 標本になる
+                for (j, s) in s24.iter_mut().enumerate() {
+                    *s = row[2 * j + ph.b1 as usize];
+                }
+                let first = 2.0 + 2.0 * ph.b1 as u8 as f64;
+                let line = field.ym_line(r);
+                let tgt = &mut ym_target[fp * ACTIVE_LINES_PER_FIELD as usize + r as usize];
+                for (i, t) in tgt.iter_mut().enumerate() {
+                    let pos = lattice::ym_position(line, i, ph.b9, conv) as f64;
+                    let v = eval_uniform(&s24, first, 4.0, pos).clamp(0.0, 1.0);
+                    *t = level::ym_to_code(ym_transmission_gamma(v));
+                }
+
+                let cline = field.c_line(r);
+                let plane = match Chroma::of_line(cline) {
+                    Chroma::RMinusY => &pl.cr,
+                    Chroma::BMinusY => &pl.cb,
+                };
+                let crow = &plane[fr * w..(fr + 1) * w];
+                let tgt = &mut c_target[fp * ACTIVE_LINES_PER_FIELD as usize + r as usize];
+                for (i, t) in tgt.iter_mut().enumerate() {
+                    let pos = lattice::c_position(cline, i, ph.b10, conv) as f32;
+                    // 48.6 MHz 格子（位置 2 + 2c）上で線形補間（帯域制限済み）
+                    let fc = ((pos - 2.0) / 2.0).clamp(0.0, (w - 1) as f32);
+                    let c0 = fc.floor() as usize;
+                    let c1 = (c0 + 1).min(w - 1);
+                    let v = crow[c0] + (crow[c1] - crow[c0]) * (fc - c0 as f32);
+                    *t = (level::GRAY + C_CODE_SCALE * c_transmission_gamma(v.clamp(-1.0, 1.0))).clamp(level::LOW, level::HIGH);
+                }
+            }
+        }
+
+        self.write_fixed_lines(&mut frame);
+        self.write_control(&mut frame);
+
+        // 映像区間・HD をライン順に書く（クロック 1 は前ラインのクロック 480 を使うため）
+        let mut prev_last = self.prev_last_sample;
+        for line in 1..=LINES_PER_FRAME {
+            for clock in 2..=10 {
+                frame.set(line, clock, hd_value(line, clock));
+            }
+            let field = Field::of_line(line);
+            let fp = match field {
+                Field::First => 0,
+                Field::Second => 1,
+            };
+            if field.c_lines().contains(&line) {
+                let tgt = &c_target[fp * ACTIVE_LINES_PER_FIELD as usize + (line - field.first_c_line()) as usize];
+                self.write_c_section(&mut frame, line, tgt);
+            }
+            if field.ym_lines().contains(&line) {
+                let tgt = &ym_target[fp * ACTIVE_LINES_PER_FIELD as usize + (line - field.first_ym_line()) as usize];
+                self.write_ym_section(&mut frame, line, tgt);
+            }
+            frame.set(line, 11, 0.5 * (frame.at(line, 10) + frame.at(line, 12)));
+            frame.set(line, 1, 0.5 * (frame.at(line, 2) + prev_last));
+            prev_last = frame.at(line, CLOCKS_PER_LINE);
+        }
+        self.prev_last_sample = prev_last;
+        self.frame_index += 1;
+        frame
+    }
+
+    fn write_c_section(&self, frame: &mut MuseFrame, line: u16, target: &[f32; C_SAMPLES_PER_LINE]) {
+        let out = &mut frame.line_mut(line)[11..11 + C_SAMPLES_PER_LINE];
+        if !self.cfg.emphasis {
+            out.copy_from_slice(target);
+            return;
+        }
+        // 左側はヘッダのクロック 11, 10, 9（受信側はこれを含めてディエンファシスする）。
+        // クロック 11 は「クロック 10 と 12 の平均」なので、1 回解いてから決め直してもう一度解く。
+        let c10 = hd_value(line, 10);
+        let c9 = hd_value(line, 9);
+        let mut emph = [0.0f32; C_SAMPLES_PER_LINE];
+        let mut c11 = 0.5 * (c10 + target[0]);
+        for _ in 0..3 {
+            emphasize_section(target, [c11, c10, c9], [level::GRAY; 3], &mut emph);
+            c11 = 0.5 * (c10 + nonlinear_emphasis_code(emph[0]));
+        }
+        for (o, &e) in out.iter_mut().zip(&emph) {
+            *o = nonlinear_emphasis_code(e);
+        }
+    }
+
+    fn write_ym_section(&self, frame: &mut MuseFrame, line: u16, target: &[f32; YM_SAMPLES_PER_LINE]) {
+        let out = &mut frame.line_mut(line)[106..];
+        if !self.cfg.emphasis {
+            out.copy_from_slice(target);
+            return;
+        }
+        let mut emph = [0.0f32; YM_SAMPLES_PER_LINE];
+        emphasize_section(target, [level::GRAY; 3], [level::GRAY; 3], &mut emph);
+        for (o, &e) in out.iter_mut().zip(&emph) {
+            *o = nonlinear_emphasis_code(e);
+        }
+    }
+
+    /// ライン 1・2（基準レベル、VITS、フレームパルス）。
+    fn write_fixed_lines(&self, frame: &mut MuseFrame) {
+        for (line, base, impulse) in [(1u16, level::HIGH, level::LOW), (2, level::LOW, level::HIGH)] {
+            for clock in 12..*VITS_CLOCKS.start() {
+                frame.set(line, clock, base);
+            }
+            // TODO(spec): VITS は 32.4 MHz で 1 クロック幅のインパルス。ここでは 16.2 MHz の 1 標本で近似する
+            frame.set(line, VITS_IMPULSE_CLOCK, impulse);
+            // フレームパルス: 幅 4 クロックを 17.5 対（35 区間）、続けて 16 クロックと 8 クロック。
+            // ライン 1 を低レベルから始め、ライン 2 はその反転とする（TODO(spec): 開始レベルは要確認）
+            let (first, second) = if line == 1 { (level::LOW, level::HIGH) } else { (level::HIGH, level::LOW) };
+            for k in 0..35u16 {
+                let v = if k % 2 == 0 { first } else { second };
+                for c in 0..4 {
+                    frame.set(line, FRAME_PULSE_START_CLOCK + 4 * k + c, v);
+                }
+            }
+            let tail = FRAME_PULSE_START_CLOCK + 140;
+            for c in 0..16 {
+                frame.set(line, tail + c, second);
+            }
+            for c in 16..24 {
+                frame.set(line, tail + c, first);
+            }
+        }
+    }
+
+    /// 伝送制御信号。各フィールドの制御信号は **次のフィールド** に対して有効。
+    fn write_control(&self, frame: &mut MuseFrame) {
+        for (fp, field) in [Field::First, Field::Second].into_iter().enumerate() {
+            let target = 2 * self.frame_index + fp as u64 + 1;
+            let slots = control::encode_slots(&self.control_word(target));
+            let first_line = *field.control_lines().start();
+            for (s, &cw) in slots.iter().enumerate() {
+                let (dl, clock) = control::slot_position(s);
+                let levels = control::codeword_to_levels(cw);
+                for (k, &v) in levels.iter().enumerate() {
+                    frame.set(first_line + dl, clock + k as u16, v);
+                }
+            }
+        }
+    }
+}
