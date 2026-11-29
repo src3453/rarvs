@@ -38,6 +38,20 @@ pub struct TciField {
 }
 
 impl TciField {
+    /// [`Self::blank`] と同じ状態に戻す (バッファは使い回す)。信号は 0 で埋める
+    pub fn reset(&mut self, parity: u8) {
+        self.parity = parity;
+        let n = CHANNEL_LINES * TCI_LINE_SAMPLES;
+        for t in self.tracks.iter_mut() {
+            t.clear();
+            t.resize(n, 0.0);
+        }
+        for d in self.dropouts.iter_mut() {
+            d.resize(CHANNEL_LINES, Vec::new());
+            d.iter_mut().for_each(Vec::clear);
+        }
+    }
+
     pub fn blank(parity: u8) -> Self {
         let n = CHANNEL_LINES * TCI_LINE_SAMPLES;
         Self {
@@ -132,29 +146,41 @@ impl Resampler {
     }
 }
 
-/// 平面 (w × h) を (dw × dh) に縦横分離で再標本化する
+/// 平面 (w × h) を (dw × dh) に縦横分離で再標本化する。大きさが同じ向きは素通しにする
 pub fn resample_plane(src: &[f32], w: usize, h: usize, dw: usize, dh: usize) -> Vec<f32> {
-    use rayon::prelude::*;
-    let rx = Resampler::new(w, dw);
-    let mut tmp = vec![0f32; dw * h];
-    tmp.par_chunks_mut(dw).zip(src.par_chunks(w)).for_each(|(d, s)| rx.apply(s, 1, d));
-    let ry = Resampler::new(h, dh);
-    let mut out = vec![0f32; dw * dh];
-    // 縦は列ごと
-    let cols: Vec<Vec<f32>> = (0..dw)
-        .into_par_iter()
-        .map(|x| {
-            let mut col = vec![0f32; dh];
-            ry.apply(&tmp[x..], dw, &mut col);
-            col
-        })
-        .collect();
-    for (x, col) in cols.iter().enumerate() {
-        for (y, v) in col.iter().enumerate() {
-            out[y * dw + x] = *v;
-        }
-    }
+    let (mut tmp, mut out) = (Vec::new(), Vec::new());
+    resample_plane_into(src, w, h, dw, dh, &mut tmp, &mut out);
     out
+}
+
+/// [`resample_plane`] と同じ。中間 `tmp` と出力 `out` のバッファを使い回す
+pub fn resample_plane_into(src: &[f32], w: usize, h: usize, dw: usize, dh: usize, tmp: &mut Vec<f32>, out: &mut Vec<f32>) {
+    use rayon::prelude::*;
+    // 縦を素通しにするときは横の結果を直接 out に書く
+    let horiz = if h == dh { &mut *out } else { &mut *tmp };
+    horiz.resize(dw * h, 0.0);
+    if w == dw {
+        horiz.copy_from_slice(&src[..w * h]);
+    } else {
+        let rx = Resampler::new(w, dw);
+        horiz.par_chunks_mut(dw).zip(src.par_chunks(w)).for_each(|(d, s)| rx.apply(s, 1, d));
+    }
+    if h == dh {
+        return;
+    }
+    // 縦は出力の行ごとに、入力の行を重み付きで足し込む (列を跨いで読まないのでキャッシュに優しい)
+    let ry = Resampler::new(h, dh);
+    out.resize(dw * dh, 0.0);
+    let tmp = &*tmp;
+    out.par_chunks_mut(dw).zip(ry.taps.par_iter()).for_each(|(o, (lo, ws))| {
+        o.fill(0.0);
+        for (k, wk) in ws.iter().enumerate() {
+            let s = &tmp[(lo + k) * dw..(lo + k + 1) * dw];
+            for (o, v) in o.iter_mut().zip(s) {
+                *o += wk * v;
+            }
+        }
+    });
 }
 
 // --- 水平エンファシス: H(s) = (1 + sT) / (1 + sT/X)。高域を X 倍に持ち上げる (形は仮定、T と X は論文) ---

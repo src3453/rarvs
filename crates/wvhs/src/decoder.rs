@@ -52,6 +52,10 @@ pub struct Decoder {
     last_tbc: [f32; 2],
     /// 直近のフィールドで読めなかったトラック
     last_dead: [bool; 2],
+    /// フィールドごとに使い回す作業領域: 2 トラックの信号と、フィールドの輝度・色差
+    tracks: [Vec<f32>; 2],
+    fy: Vec<f32>,
+    fc: Vec<f32>,
 }
 
 impl Decoder {
@@ -66,6 +70,9 @@ impl Decoder {
             last_cal: [(1.0, 0.0); 2],
             last_tbc: [0.0; 2],
             last_dead: [false; 2],
+            tracks: [Vec::new(), Vec::new()],
+            fy: vec![0.0; ACTIVE_LINES_PER_FIELD * Y_SAMPLES],
+            fc: vec![0.0; ACTIVE_LINES_PER_FIELD * C_SAMPLES],
         }
     }
 
@@ -93,15 +100,25 @@ impl Decoder {
     }
 
     pub fn decode_frame(&mut self, fields: &[TciField; 2]) -> Picture {
+        let mut out = Picture { width: 0, height: 0, data: Vec::new() };
+        self.decode_frame_into(fields, &mut out);
+        out
+    }
+
+    /// [`Self::decode_frame`] と同じ。`out` のバッファを使い回す
+    pub fn decode_frame_into(&mut self, fields: &[TciField; 2], out: &mut Picture) {
         for f in fields {
             self.decode_field(f);
         }
-        self.picture()
+        self.picture_into(out);
     }
 
     /// 1 フィールドを復号してフレームの該当行を書き換える
     pub fn decode_field(&mut self, field: &TciField) {
-        let mut tracks = field.tracks.clone();
+        let mut tracks = std::mem::take(&mut self.tracks);
+        for (d, s) in tracks.iter_mut().zip(&field.tracks) {
+            d.clone_from(s);
+        }
 
         // 1. 水平ディエンファシス
         let de = FirstOrder::de_emphasis(TCI_CLOCK_HZ);
@@ -112,9 +129,9 @@ impl Decoder {
         // 2. TBC
         if self.cfg.tbc {
             let range = self.cfg.tbc_range.max(0.0);
-            for (t, buf) in tracks.iter_mut().enumerate() {
-                self.last_tbc[t] = tbc(buf, range);
-            }
+            let [a, b] = &mut tracks;
+            let (ta, tb) = rayon::join(|| tbc(a, range), || tbc(b, range));
+            self.last_tbc = [ta, tb];
         }
 
         // 3. CAL
@@ -143,7 +160,14 @@ impl Decoder {
             }
         }
         if te.enabled {
-            self.history[field.parity as usize] = Some(tracks.clone());
+            match &mut self.history[field.parity as usize] {
+                Some(h) => {
+                    for (h, t) in h.iter_mut().zip(&tracks) {
+                        h.clone_from(t);
+                    }
+                }
+                h @ None => *h = Some(tracks.clone()),
+            }
         }
 
         // 5. TCI 分離とライン組み直し、ドロップアウト補償。6. 線順次の色差の垂直補間
@@ -151,60 +175,73 @@ impl Decoder {
         let doc = self.cfg.doc;
         let dead = [0, 1].map(|t| doc && track_dead(&field.dropouts[t]));
         self.last_dead = dead;
-        let mut fy = vec![0f32; rows * Y_SAMPLES];
-        let mut fc = vec![0f32; rows * C_SAMPLES];
-        for r in 0..rows {
+        let (fy, fc) = (&mut self.fy, &mut self.fc);
+        fy.par_chunks_mut(Y_SAMPLES).zip(fc.par_chunks_mut(C_SAMPLES)).enumerate().for_each(|(r, (fy, fc))| {
             let track = Track::of_row(r);
             let line = VBLANK_LINES + r / 2;
             let l = &tracks[track as usize][line * TCI_LINE_SAMPLES..(line + 1) * TCI_LINE_SAMPLES];
-            for (o, v) in fy[r * Y_SAMPLES..(r + 1) * Y_SAMPLES].iter_mut().zip(&l[Y_START..Y_START + Y_SAMPLES]) {
+            for (o, v) in fy.iter_mut().zip(&l[Y_START..Y_START + Y_SAMPLES]) {
                 *o = (v - level::BLACK) / (level::WHITE - level::BLACK);
             }
-            for (o, v) in fc[r * C_SAMPLES..(r + 1) * C_SAMPLES].iter_mut().zip(&l[C_START..C_START + C_SAMPLES]) {
+            for (o, v) in fc.iter_mut().zip(&l[C_START..C_START + C_SAMPLES]) {
                 *o = (v - level::C_ZERO) / level::C_GAIN;
             }
-        }
+        });
         if doc {
-            conceal(&mut fy, &mut fc, field, dead);
+            conceal(fy, fc, field, dead);
         }
+        self.tracks = tracks;
+        // フレームの該当行 (偶奇のどちらか) へ書く。フレームは 2 行ずつ組にして、このフィールドの行だけ書き換える
         let parity = field.parity as usize;
-        for r in 0..rows {
-            let fr = 2 * r + parity;
-            self.y[fr * Y_SAMPLES..(fr + 1) * Y_SAMPLES].copy_from_slice(&fy[r * Y_SAMPLES..(r + 1) * Y_SAMPLES]);
-            let own = &fc[r * C_SAMPLES..(r + 1) * C_SAMPLES];
-            // もう一方の色差: 上下の行 (相手のトラック) の平均。端は片側だけ
-            let other: Vec<f32> = {
+        let (fy, fc) = (&self.fy, &self.fc);
+        self.y.par_chunks_mut(2 * Y_SAMPLES).zip(fy.par_chunks(Y_SAMPLES)).for_each(|(d, s)| {
+            d[parity * Y_SAMPLES..(parity + 1) * Y_SAMPLES].copy_from_slice(s);
+        });
+        self.pb.par_chunks_mut(2 * C_SAMPLES).zip(self.pr.par_chunks_mut(2 * C_SAMPLES)).enumerate().for_each(
+            |(r, (pb, pr))| {
+                let own = &fc[r * C_SAMPLES..(r + 1) * C_SAMPLES];
+                // もう一方の色差: 上下の行 (相手のトラック) の平均。端は片側だけ
+                let mut other = [0f32; C_SAMPLES];
                 let up = r.checked_sub(1);
                 let dn = (r + 1 < rows).then_some(r + 1);
-                (0..C_SAMPLES)
-                    .map(|x| match (up, dn) {
+                for (x, o) in other.iter_mut().enumerate() {
+                    *o = match (up, dn) {
                         (Some(u), Some(d)) => 0.5 * (fc[u * C_SAMPLES + x] + fc[d * C_SAMPLES + x]),
                         (Some(u), None) => fc[u * C_SAMPLES + x],
                         (None, Some(d)) => fc[d * C_SAMPLES + x],
                         (None, None) => 0.0,
-                    })
-                    .collect()
-            };
-            let (pb, pr) = if track_is_sub(r) { (own, &other[..]) } else { (&other[..], own) };
-            self.pb[fr * C_SAMPLES..(fr + 1) * C_SAMPLES].copy_from_slice(pb);
-            self.pr[fr * C_SAMPLES..(fr + 1) * C_SAMPLES].copy_from_slice(pr);
-        }
+                    };
+                }
+                let (b, r_) = if track_is_sub(r) { (own, &other[..]) } else { (&other[..], own) };
+                let dst = parity * C_SAMPLES..(parity + 1) * C_SAMPLES;
+                pb[dst.clone()].copy_from_slice(b);
+                pr[dst].copy_from_slice(r_);
+            },
+        );
     }
 
     /// 現在のフレームを R'G'B' の画像 (768 × 1032) にする
     pub fn picture(&self) -> Picture {
+        let mut out = Picture { width: 0, height: 0, data: Vec::new() };
+        self.picture_into(&mut out);
+        out
+    }
+
+    /// [`Self::picture`] と同じ。`out` のバッファを使い回す
+    pub fn picture_into(&self, out: &mut Picture) {
         let h = ACTIVE_LINES_PER_FRAME;
         let rx = Resampler::new(C_SAMPLES, Y_SAMPLES);
-        let mut data = vec![[0f32; 3]; Y_SAMPLES * h];
-        data.par_chunks_mut(Y_SAMPLES).enumerate().for_each(|(r, row)| {
-            let (mut pb, mut pr) = (vec![0f32; Y_SAMPLES], vec![0f32; Y_SAMPLES]);
+        out.width = Y_SAMPLES;
+        out.height = h;
+        out.data.resize(Y_SAMPLES * h, [0.0; 3]);
+        out.data.par_chunks_mut(Y_SAMPLES).enumerate().for_each(|(r, row)| {
+            let (mut pb, mut pr) = ([0f32; Y_SAMPLES], [0f32; Y_SAMPLES]);
             rx.apply(&self.pb[r * C_SAMPLES..(r + 1) * C_SAMPLES], 1, &mut pb);
             rx.apply(&self.pr[r * C_SAMPLES..(r + 1) * C_SAMPLES], 1, &mut pr);
             for (x, o) in row.iter_mut().enumerate() {
                 *o = ypbpr_to_rgb([self.y[r * Y_SAMPLES + x], pb[x], pr[x]]).map(|v| v.clamp(0.0, 1.0));
             }
         });
-        Picture { width: Y_SAMPLES, height: h, data }
     }
 }
 
@@ -276,14 +313,14 @@ fn tbc(buf: &mut [f32], range: f32) -> f32 {
     let hi = ((SYNC_EDGE + range + 2.0).ceil() as usize).min(C_START + 8);
     let mut prev = 0f32;
     let mut sum = 0f32;
-    let mut tmp = [0f32; TCI_LINE_SAMPLES];
+    let mut errs = [0f32; CHANNEL_LINES];
     // FM のクリック (瞬間的なひげ) で誤らないよう、前後 SUSTAIN サンプルの平均がシンクチップ側・ブランキング側に
     // はっきり分かれている交差だけを候補にし、前のラインの位置に一番近いものを採る
     const SUSTAIN: usize = 6;
     let margin = 0.25 * (level::BLANK - level::SYNC);
     let hi = hi.min(TCI_LINE_SAMPLES - SUSTAIN);
     let lo = lo.max(SUSTAIN + 1);
-    for l in buf.chunks_mut(TCI_LINE_SAMPLES) {
+    for (l, e) in buf.chunks(TCI_LINE_SAMPLES).zip(errs.iter_mut()) {
         let mean = |r: std::ops::Range<usize>| r.clone().map(|i| l[i]).sum::<f32>() / r.len() as f32;
         let found = (lo..hi)
             .filter(|&i| l[i - 1] < mid && l[i] >= mid)
@@ -294,9 +331,12 @@ fn tbc(buf: &mut [f32], range: f32) -> f32 {
         let err = err.clamp(-range, range);
         prev = err;
         sum += err * err;
-        tmp.copy_from_slice(l);
-        vhs_core::filter::fractional_shift(&tmp, l, -err, level::BLANK);
+        *e = err;
     }
+    buf.par_chunks_mut(TCI_LINE_SAMPLES).zip(errs.par_iter()).for_each(|(l, &err)| {
+        let tmp: [f32; TCI_LINE_SAMPLES] = l.try_into().unwrap_or_else(|_| unreachable!());
+        vhs_core::filter::fractional_shift(&tmp, l, -err, level::BLANK);
+    });
     (sum / CHANNEL_LINES as f32).sqrt()
 }
 

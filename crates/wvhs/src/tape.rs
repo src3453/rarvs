@@ -18,6 +18,7 @@ use rayon::prelude::*;
 use vhs_core::filter::fractional_shift;
 use vhs_core::params::MagneticModel;
 use vhs_core::rng::Rng;
+use vhs_core::simd::LANES;
 use vhs_core::tape::Dropout;
 use vhs_core::tape::fm::{FmChannel, FmConfig};
 use vhs_core::tape::magnetic::MagneticTransfer;
@@ -130,6 +131,26 @@ impl Tape {
 
     /// 1 フィールドを記録・再生する。`index` は通算フィールド番号 (雑音の種と時間)
     pub fn process(&mut self, field: &TciField, seed: u64, index: u64) -> TciField {
+        let plan = self.plan(seed, index);
+        let mut out = TciField::blank(field.parity);
+        self.render(&plan, field, seed, index, &mut out);
+        out
+    }
+
+    /// 1 フレーム (2 フィールド、通算フィールド番号 `index`, `index + 1`) を記録・再生する。
+    /// [`Self::process`] を 2 回呼ぶのと同じ結果で、2 フィールドを並列に処理し `out` のバッファを使い回す
+    pub fn process_frame_into(&mut self, fields: &[TciField; 2], seed: u64, index: u64, out: &mut [TciField; 2]) {
+        // 走行系の状態 (ジッタのランダムウォーク・目詰まり) はフィールド順に進める
+        let plans = [self.plan(seed, index), self.plan(seed, index + 1)];
+        let [o0, o1] = out;
+        rayon::join(
+            || self.render(&plans[0], &fields[0], seed, index, o0),
+            || self.render(&plans[1], &fields[1], seed, index + 1, o1),
+        );
+    }
+
+    /// フィールドの走行系・媒体の乱れを決める (逐次。状態を進める)
+    fn plan(&mut self, seed: u64, index: u64) -> FieldPlan {
         let c = self.cfg;
         let ns = TCI_CLOCK_HZ * 1e-9;
 
@@ -172,33 +193,85 @@ impl Tape {
             }
         }
 
-        let mut out = field.clone();
-        for (t, (src, dst)) in field.tracks.iter().zip(out.tracks.iter_mut()).enumerate() {
-            let (gain, offset) = (c.gain[t], c.offset[t]);
-            let amp = if clogged[t] { 0.0 } else { c.rf_level[t].max(0.0) };
-            let skew = if t == Track::Main as usize { c.skew_ns * ns } else { 0.0 };
-            let (common, drops) = (&common, &drops[t]);
-            let fm = &self.fm;
-            let env: Vec<Vec<(usize, usize)>> = dst
-                .par_chunks_mut(TCI_LINE_SAMPLES)
-                .zip(src.par_chunks(TCI_LINE_SAMPLES))
-                .enumerate()
-                .map(|(line, (d, s))| {
-                    let mut rng = Rng::derive(seed, index, line as u64, t as u64);
-                    let shift = common[line] + skew + c.head_jitter_ns * ns * rng.normal();
-                    let mut tmp = [0f32; TCI_LINE_SAMPLES];
-                    fm.process_line(s, &[], &[], amp, 0.0, &drops[line], &mut rng, &mut tmp);
-                    fractional_shift(&tmp, d, shift, level::BLANK);
-                    for v in d.iter_mut() {
-                        *v = gain * *v + offset;
-                    }
-                    envelope(amp, &drops[line], shift)
-                })
-                .collect();
+        FieldPlan { common, drops, clogged }
+    }
+
+    /// 決めた乱れで 1 フィールドを記録・再生して `out` に書く (並列)
+    fn render(&self, plan: &FieldPlan, field: &TciField, seed: u64, index: u64, out: &mut TciField) {
+        let c = self.cfg;
+        let ns = TCI_CLOCK_HZ * 1e-9;
+        let FieldPlan { common, drops, clogged } = plan;
+        out.parity = field.parity;
+        for t in out.tracks.iter_mut() {
+            t.resize(CHANNEL_LINES * TCI_LINE_SAMPLES, 0.0);
+        }
+        // 2 トラックを同時に並列で回す (ライン群の数を増やして CPU の割り当ての偏りを減らす)
+        let fm = &self.fm;
+        let envs: Vec<Vec<Vec<(usize, usize)>>> = field
+            .tracks
+            .par_iter()
+            .zip(out.tracks.par_iter_mut())
+            .enumerate()
+            .map(|(t, (src, dst))| {
+                let (gain, offset) = (c.gain[t], c.offset[t]);
+                let amp = if clogged[t] { 0.0 } else { c.rf_level[t].max(0.0) };
+                let skew = if t == Track::Main as usize { c.skew_ns * ns } else { 0.0 };
+                let drops = &drops[t];
+                // 8 ラインずつ SIMD (FmChannel::process_lines_x8) で記録・再生する。端数は 1 ラインずつ
+                const G: usize = LANES;
+                dst.par_chunks_mut(G * TCI_LINE_SAMPLES)
+                    .zip(src.par_chunks(G * TCI_LINE_SAMPLES))
+                    .enumerate()
+                    .flat_map_iter(|(g, (d, s))| {
+                        let nl = s.len() / TCI_LINE_SAMPLES;
+                        let l0 = g * G;
+                        let mut rngs: Vec<Rng> =
+                            (0..nl).map(|k| Rng::derive(seed, index, (l0 + k) as u64, t as u64)).collect();
+                        let shifts: Vec<f32> = rngs
+                            .iter_mut()
+                            .enumerate()
+                            .map(|(k, rng)| common[l0 + k] + skew + c.head_jitter_ns * ns * rng.normal())
+                            .collect();
+                        let mut tmp = vec![0f32; nl * TCI_LINE_SAMPLES];
+                        if nl == G {
+                            let mut r8: [Rng; G] = rngs.try_into().unwrap_or_else(|_| unreachable!());
+                            let dr: [&[Dropout]; G] = std::array::from_fn(|k| drops[l0 + k].as_slice());
+                            let (amp8, sp8) = ([amp; G], [0.0; G]);
+                            fm.process_lines_x8(TCI_LINE_SAMPLES, s, &[], &[], &amp8, &sp8, &dr, &mut r8, &mut tmp);
+                        } else {
+                            for (k, rng) in rngs.iter_mut().enumerate() {
+                                let r = k * TCI_LINE_SAMPLES..(k + 1) * TCI_LINE_SAMPLES;
+                                fm.process_line(&s[r.clone()], &[], &[], amp, 0.0, &drops[l0 + k], rng, &mut tmp[r]);
+                            }
+                        }
+                        let mut env = Vec::with_capacity(nl);
+                        for (k, (dl, tl)) in
+                            d.chunks_mut(TCI_LINE_SAMPLES).zip(tmp.chunks(TCI_LINE_SAMPLES)).enumerate()
+                        {
+                            fractional_shift(tl, dl, shifts[k], level::BLANK);
+                            for v in dl.iter_mut() {
+                                *v = gain * *v + offset;
+                            }
+                            env.push(envelope(amp, &drops[l0 + k], shifts[k]));
+                        }
+                        env
+                    })
+                    .collect()
+            })
+            .collect();
+        for (t, env) in envs.into_iter().enumerate() {
             out.dropouts[t] = env;
         }
-        out
     }
+}
+
+/// 1 フィールドぶんの走行系・媒体の乱れ
+struct FieldPlan {
+    /// 両トラック共通の時間軸誤差 [サンプル] (ラインごと)
+    common: Vec<f32>,
+    /// トラックごと・ラインごとのドロップアウト
+    drops: [Vec<Vec<Dropout>>; 2],
+    clogged: [bool; 2],
 }
 
 /// エンベロープ検出: RF が [`ENVELOPE_THRESHOLD`] より弱い区間 (時間軸のずれも反映する)

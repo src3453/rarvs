@@ -17,7 +17,7 @@ use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 use vhs_core::params::{MuseDecoderMode, MuseParams, WvhsParams};
-use crate::wvhs::{WvhsChain, picture_from_rgb8};
+use crate::wvhs::{WvhsChain, picture_from_rgb8_into};
 use vhs_core::{LinearFrame, RgbFrame};
 use musers_slang::{GpuContext, GpuMuseChain, MuseInput, Transmission};
 
@@ -370,12 +370,21 @@ pub struct HdChain {
     wvhs: Option<WvhsChain>,
     seed: u64,
     rgba: Vec<u8>,
+    /// W-VHS の入力 (フレーム間で使い回す)
+    pic: wvhs::Picture,
     pub timings: MuseTimings,
 }
 
 impl HdChain {
     pub fn new(seed: u64) -> Self {
-        Self { muse: None, wvhs: None, seed, rgba: Vec::new(), timings: MuseTimings::default() }
+        Self {
+            muse: None,
+            wvhs: None,
+            seed,
+            rgba: Vec::new(),
+            pic: wvhs::Picture { width: 0, height: 0, data: Vec::new() },
+            timings: MuseTimings::default(),
+        }
     }
 
     /// MUSE を GPU で処理している
@@ -417,18 +426,18 @@ impl HdChain {
         };
         let t = Instant::now();
         let (w0, h0) = FORMAT.size;
-        let pic = if from_muse {
-            picture_from_rgb8(&self.rgba, w0, h0, 4)
+        if from_muse {
+            picture_from_rgb8_into(&self.rgba, w0, h0, 4, &mut self.pic);
         } else {
             match input {
-                MuseIn::Rgb(f) => picture_from_rgb8(&f.data, f.width, f.height, 3),
+                MuseIn::Rgb(f) => picture_from_rgb8_into(&f.data, f.width, f.height, 3, &mut self.pic),
                 MuseIn::Linear(f) => {
                     let p = picture_from_linear(f);
-                    wvhs::Picture { width: p.width, height: p.height, data: p.data }
+                    self.pic = wvhs::Picture { width: p.width, height: p.height, data: p.data };
                 }
             }
-        };
-        w.process(&pic, wvhs, &mut self.rgba);
+        }
+        w.process(&self.pic, wvhs, &mut self.rgba);
         self.timings.tape_ms = t.elapsed().as_secs_f32() * 1e3;
         true
     }

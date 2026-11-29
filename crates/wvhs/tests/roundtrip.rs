@@ -157,3 +157,25 @@ fn lost_sub_track_halves_resolution_and_drops_pb() {
     let mean_pb: f32 = out.data.iter().map(|&p| wvhs::signal::rgb_to_ypbpr(p)[1].abs()).sum::<f32>() / out.data.len() as f32;
     assert!(mean_pb < 0.02, "Pb should be gone: {mean_pb}");
 }
+
+/// バッファを使い回す経路 (`*_into`、2 フィールド並列のテープ) は、毎回作り直す経路とビット単位で同じ結果になる
+#[test]
+fn buffer_reuse_matches_fresh_path() {
+    let pic = test_picture();
+    let cfg = TapeConfig { jitter_ns: 3.0, head_jitter_ns: 2.0, dropouts_per_field: 20.0, clog_rate: 0.2, ..Default::default() };
+    let (mut enc_a, mut enc_b) = (Encoder::new(EncoderConfig::default()), Encoder::new(EncoderConfig::default()));
+    let (mut tape_a, mut tape_b) = (Tape::new(cfg), Tape::new(cfg));
+    let (mut dec_a, mut dec_b) = (Decoder::new(DecoderConfig::default()), Decoder::new(DecoderConfig::default()));
+    let mut rec = [TciField::blank(0), TciField::blank(1)];
+    let mut play = [TciField::blank(0), TciField::blank(1)];
+    let mut out = Picture { width: 0, height: 0, data: Vec::new() };
+    for f in 0..4u64 {
+        let a = enc_a.encode_frame(&pic);
+        let a = [0, 1].map(|i| tape_a.process(&a[i], 5, 2 * f + i as u64));
+        let a = dec_a.decode_frame(&a);
+        enc_b.encode_frame_into(&pic, &mut rec);
+        tape_b.process_frame_into(&rec, 5, 2 * f, &mut play);
+        dec_b.decode_frame_into(&play, &mut out);
+        assert!(a.data == out.data, "frame {f} differs");
+    }
+}

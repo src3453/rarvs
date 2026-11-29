@@ -8,7 +8,7 @@ use crate::muse::FORMAT;
 use vhs_core::params::WvhsParams;
 use wvhs::format::{DECODED_HEIGHT, DECODED_WIDTH, TCI_CLOCK_HZ};
 use wvhs::signal::{Picture, Resampler};
-use wvhs::{Decoder, DecoderConfig, Encoder, EncoderConfig, Tape, TapeConfig, TemporalEmphasis};
+use wvhs::{Decoder, DecoderConfig, Encoder, EncoderConfig, Tape, TapeConfig, TciField, TemporalEmphasis};
 
 /// 記録側・再生側を作り直す必要がある設定
 #[derive(Clone, Copy, PartialEq)]
@@ -57,6 +57,10 @@ pub struct WvhsChain {
     field: u64,
     /// 768 → 1122 の水平補間
     widen: Resampler,
+    /// フレーム間で使い回すバッファ (記録した信号・再生した信号・復号した画)
+    rec: [TciField; 2],
+    play: [TciField; 2],
+    decoded: Picture,
 }
 
 impl WvhsChain {
@@ -72,6 +76,9 @@ impl WvhsChain {
             seed,
             field: 0,
             widen: Resampler::new(DECODED_WIDTH, FORMAT.size.0),
+            rec: [TciField::blank(0), TciField::blank(1)],
+            play: [TciField::blank(0), TciField::blank(1)],
+            decoded: Picture { width: 0, height: 0, data: Vec::new() },
         }
     }
 
@@ -83,11 +90,11 @@ impl WvhsChain {
         }
         self.tape.set_config(tape_config(p));
         self.dec.set_config(decoder_config(p));
-        let fields = self.enc.encode_frame(pic);
-        let fields = [0, 1].map(|i| self.tape.process(&fields[i], self.seed, self.field + i as u64));
+        self.enc.encode_frame_into(pic, &mut self.rec);
+        self.tape.process_frame_into(&self.rec, self.seed, self.field, &mut self.play);
         self.field += 2;
-        let dec = self.dec.decode_frame(&fields);
-        self.to_rgba(&dec, out);
+        self.dec.decode_frame_into(&self.play, &mut self.decoded);
+        self.to_rgba(&self.decoded, out);
     }
 
     fn to_rgba(&self, p: &Picture, out: &mut Vec<u8>) {
@@ -96,29 +103,33 @@ impl WvhsChain {
         debug_assert_eq!((p.width, p.height), (DECODED_WIDTH, DECODED_HEIGHT));
         out.clear();
         out.resize(w * p.height * 4, 255);
-        out.par_chunks_mut(w * 4).enumerate().for_each(|(y, row)| {
-            let src = &p.data[y * p.width..(y + 1) * p.width];
-            let mut ch = vec![0f32; p.width];
-            let mut wide = vec![0f32; w];
-            for c in 0..3 {
-                for (d, s) in ch.iter_mut().zip(src) {
-                    *d = s[c];
+        out.par_chunks_mut(w * 4).enumerate().for_each_init(
+            || (vec![0f32; p.width], vec![0f32; w]),
+            |(ch, wide), (y, row)| {
+                let src = &p.data[y * p.width..(y + 1) * p.width];
+                for c in 0..3 {
+                    for (d, s) in ch.iter_mut().zip(src) {
+                        *d = s[c];
+                    }
+                    self.widen.apply(ch, 1, wide);
+                    for (x, v) in wide.iter().enumerate() {
+                        row[x * 4 + c] = (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+                    }
                 }
-                self.widen.apply(&ch, 1, &mut wide);
-                for (x, v) in wide.iter().enumerate() {
-                    row[x * 4 + c] = (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-                }
-            }
-        });
+            },
+        );
     }
 }
 
-/// RGBA8 / R'G'B' 8 bit の画像を W-VHS の入力にする
-pub fn picture_from_rgb8(data: &[u8], width: usize, height: usize, stride: usize) -> Picture {
-    let data = data
-        .chunks_exact(stride)
-        .take(width * height)
-        .map(|p| [p[0], p[1], p[2]].map(|v| v as f32 / 255.0))
-        .collect();
-    Picture { width, height, data }
+/// RGBA8 / R'G'B' 8 bit の画像を W-VHS の入力にする。`out` のバッファを使い回す
+pub fn picture_from_rgb8_into(data: &[u8], width: usize, height: usize, stride: usize, out: &mut Picture) {
+    use rayon::prelude::*;
+    out.width = width;
+    out.height = height;
+    out.data.resize(width * height, [0.0; 3]);
+    out.data.par_chunks_mut(width).zip(data.par_chunks(width * stride)).for_each(|(o, s)| {
+        for (o, p) in o.iter_mut().zip(s.chunks_exact(stride)) {
+            *o = [p[0], p[1], p[2]].map(|v| v as f32 / 255.0);
+        }
+    });
 }
