@@ -133,23 +133,7 @@ pub fn filter_1d(input: &[f32], taps: &[f32], out: &mut [f32]) {
 /// この核は既知の点の上で 0 になるので、既知の値は変わらない。
 pub fn fill_quincunx(data: &mut [f32], width: usize, height: usize, known: impl Fn(usize, usize) -> bool + Sync) {
     use rayon::prelude::*;
-    const R: isize = 12;
-    let mut kernel = Vec::new();
-    for m in -R..=R {
-        for n in -R..=R {
-            if (m + n).rem_euclid(2) == 1 {
-                let u = (m + n) as f64 / 2.0;
-                let v = (m - n) as f64 / 2.0;
-                // 回転座標で |u|, |v| < L の範囲に窓をかける
-                let l = R as f64 / 2.0 + 0.5;
-                if u.abs() >= l || v.abs() >= l {
-                    continue;
-                }
-                let win = sinc(u / l) * sinc(v / l);
-                kernel.push((m, n, (sinc(u) * sinc(v) * win) as f32));
-            }
-        }
-    }
+    let kernel = quincunx_kernel();
     // 核の届く範囲（範囲外の点を飛ばす判定が要らない内側の判定用）
     let reach_m = kernel.iter().map(|k| k.0.unsigned_abs()).max().unwrap_or(0);
     let reach_n = kernel.iter().map(|k| k.1.unsigned_abs()).max().unwrap_or(0);
@@ -185,6 +169,28 @@ pub fn fill_quincunx(data: &mut [f32], width: usize, height: usize, known: impl 
             *out = if w.abs() > 1e-6 { s / w } else { 0.0 };
         }
     });
+}
+
+/// [`fill_quincunx`] の補間核 (行のずれ m, 列のずれ n, 係数)。この順に足す（GPU 版もこの値と順を使う）。
+pub fn quincunx_kernel() -> Vec<(isize, isize, f32)> {
+    const R: isize = 12;
+    let mut kernel = Vec::new();
+    for m in -R..=R {
+        for n in -R..=R {
+            if (m + n).rem_euclid(2) == 1 {
+                let u = (m + n) as f64 / 2.0;
+                let v = (m - n) as f64 / 2.0;
+                // 回転座標で |u|, |v| < L の範囲に窓をかける
+                let l = R as f64 / 2.0 + 0.5;
+                if u.abs() >= l || v.abs() >= l {
+                    continue;
+                }
+                let win = sinc(u / l) * sinc(v / l);
+                kernel.push((m, n, (sinc(u) * sinc(v) * win) as f32));
+            }
+        }
+    }
+    kernel
 }
 
 #[cfg(test)]

@@ -5,7 +5,7 @@ use crate::ffmpeg::{
     AUDIO_RATE, AudioTrack, FrameStream, Recorder, StreamSpec, VideoFormat, probe_duration,
     process_audio,
 };
-use crate::muse::{MuseChain, MuseTimings, MuseWorker};
+use crate::muse::{MuseChain, MuseIn, MuseOwnedIn, MuseTimings, MuseWorker};
 use crate::scope::{ScopeField, ScopeRing};
 use crate::still::{Raster, Still, StillFrame};
 use serde::Serialize;
@@ -173,6 +173,8 @@ pub struct Stats {
     pub muse: bool,
     /// MUSE の復号フレーム数 [フレーム/s] (処理が重いので入力より少ない)
     pub muse_fps: f32,
+    /// MUSE を GPU で処理している
+    pub muse_gpu: bool,
     /// キャプチャ圧縮の量子化スケールと直前フレームの符号量 [kbit]
     pub codec_q: Option<f32>,
     pub codec_kbit: Option<f32>,
@@ -652,9 +654,9 @@ fn export_muse(
     let rec = Recorder::start(output, audio, crate::muse::FORMAT, None)?;
     let mut chain = MuseChain::new(&params.muse, params.seed);
     let mut rgba = Vec::new();
-    let mut push = |pic: Option<musers::signal::Picture>| -> Result<(), String> {
-        if let Some(pic) = pic {
-            crate::muse::picture_to_rgba(&pic, &mut rgba);
+    let mut push = |chain: &mut MuseChain, frame: &RgbFrame| -> Result<(), String> {
+        if chain.process(MuseIn::Rgb(frame), &params.muse) {
+            chain.read_rgba(&mut rgba);
             if !rec.push(&rgba) {
                 return Err("エンコーダへの書き込みに失敗しました".into());
             }
@@ -670,9 +672,8 @@ fn export_muse(
             let _ = std::fs::remove_file(output);
             return Err("キャンセルしました".into());
         }
-        let pic = crate::muse::picture_from_rgb(&frame);
-        push(chain.process(&pic, &params.muse))?;
-        last = Some(pic);
+        push(&mut chain, &frame)?;
+        last = Some(frame);
         done += 1;
         if done % 10 == 0 {
             emit_progress(app, done, total);
@@ -680,8 +681,8 @@ fn export_muse(
     }
     drop(stream);
     // エンコーダの先読みで 1 フレーム遅れるので、最後のフレームをもう一度入れて押し出す
-    if let Some(pic) = last {
-        push(chain.process(&pic, &params.muse))?;
+    if let Some(frame) = last {
+        push(&mut chain, &frame)?;
     }
     drop(push);
     rec.finish()
@@ -710,14 +711,17 @@ fn export_muse_signal(
     let mut w = std::io::BufWriter::with_capacity(1 << 22, file);
     let fmt = musers::signal::U16Format::default();
     let mut chain = MuseChain::new(&params.muse, params.seed);
-    let write = |chain: &mut MuseChain, w: &mut std::io::BufWriter<std::fs::File>| match chain
-        .last_signal
-        .take()
-    {
-        Some(f) => fmt
-            .write_frame(&f, w)
-            .map_err(|e| format!("書き込みに失敗しました: {e}")),
-        None => Ok(()),
+    // 1 フレーム通し、エンコードしたフレームができていれば信号を書く
+    let step = |chain: &mut MuseChain, frame: &RgbFrame, w: &mut std::io::BufWriter<std::fs::File>| {
+        if !chain.process(MuseIn::Rgb(frame), &params.muse) {
+            return Ok(());
+        }
+        match chain.last_signal() {
+            Some(f) => fmt
+                .write_frame(&f, w)
+                .map_err(|e| format!("書き込みに失敗しました: {e}")),
+            None => Ok(()),
+        }
     };
     let mut done = 0u64;
     let mut last = None;
@@ -727,19 +731,16 @@ fn export_muse_signal(
             let _ = std::fs::remove_file(output);
             return Err("キャンセルしました".into());
         }
-        let pic = crate::muse::picture_from_rgb(&frame);
-        chain.process(&pic, &params.muse);
-        write(&mut chain, &mut w)?;
-        last = Some(pic);
+        step(&mut chain, &frame, &mut w)?;
+        last = Some(frame);
         done += 1;
         if done % 10 == 0 {
             emit_progress(app, done, total);
         }
     }
     drop(stream);
-    if let Some(pic) = last {
-        chain.process(&pic, &params.muse);
-        write(&mut chain, &mut w)?;
+    if let Some(frame) = last {
+        step(&mut chain, &frame, &mut w)?;
     }
     w.flush().map_err(|e| e.to_string())
 }
@@ -777,6 +778,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
     // 最後に復号した MUSE のフレーム (RGBA)。復号が入力より遅いので、届くまでこれを出し続ける
     let mut muse_rgba: Vec<u8> = Vec::new();
     let mut muse_timings = MuseTimings::default();
+    let mut muse_gpu = false;
     let mut muse_count = 0u32;
     // 方式が変わったときに開き直すため、今の入力の指定を覚えておく
     let mut spec = SourceSpec::Pattern;
@@ -940,25 +942,26 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
 
         // ---- MUSE ----
         // VHS / NTSC の経路の代わりに MUSE のエンコード → 伝送路 → デコードを通す。
-        // 1 フレームに 1 秒近くかかるので別スレッドで回し、処理中に来た入力は捨てる
+        // 別スレッドで回し、処理中に来た入力は捨てる (GPU なら間に合い、CPU ではコマ落ちする)
         if muse_on {
             let worker = muse_worker.get_or_insert_with(MuseWorker::start);
-            // 処理スレッドが空いているときだけ入力を MUSE の画像にして渡す (変換も軽くはない)
+            // 処理スレッドが空いているときだけ入力を渡す (処理格子への変換は処理スレッド側で行う)
             if worker.idle() {
-                let pic = match input {
-                    EngineInput::Rgb(f) => Some(crate::muse::picture_from_rgb(f)),
-                    EngineInput::Linear(f) => Some(crate::muse::picture_from_linear(f)),
+                let owned = match input {
+                    EngineInput::Rgb(f) => Some(MuseOwnedIn::Rgb(f.clone())),
+                    EngineInput::Linear(f) => Some(MuseOwnedIn::Linear(f.clone())),
                     EngineInput::Yiq(_) => None,
                 };
-                if let Some(pic) = pic {
+                if let Some(owned) = owned {
                     let p = pipeline.params();
-                    worker.submit(pic, &p.muse, p.seed);
+                    worker.submit(owned, &p.muse, p.seed);
                 }
             }
             let fresh = worker.latest.lock().unwrap().take();
             if let Some(o) = fresh {
                 muse_rgba = o.rgba;
                 muse_timings = o.timings;
+                muse_gpu = o.gpu;
                 muse_count += 1;
                 frame_id += 1;
                 let (w, h) = crate::muse::FORMAT.size;
@@ -989,6 +992,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                 st.muse = true;
                 st.fields_per_sec = window_count as f32 / el.as_secs_f32();
                 st.muse_fps = muse_count as f32 / el.as_secs_f32();
+                st.muse_gpu = muse_gpu;
                 st.camera_ms = 0.0;
                 st.encode_ms = muse_timings.encode_ms;
                 st.tape_ms = 0.0;

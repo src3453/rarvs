@@ -28,6 +28,8 @@
     muse: boolean;
     /** MUSE の復号フレーム数 [フレーム/s] */
     muse_fps: number;
+    /** MUSE を GPU で処理している */
+    muse_gpu: boolean;
     codec_q: number | null;
     codec_kbit: number | null;
     recording: string | null;
@@ -713,8 +715,8 @@
       <span>{stats?.source ?? "…"}</span>
       {#if stats}
         {#if stats.muse}
-          <span title="入力のフレーム数と、MUSE で復号できたフレーム数 (処理が重いので入力より少ない)">
-            MUSE {stats.muse_fps.toFixed(1)} / {stats.fields_per_sec.toFixed(1)} frames/s
+          <span title="入力のフレーム数と、MUSE で復号できたフレーム数 (処理が追いつかないと入力より少ない)">
+            MUSE ({stats.muse_gpu ? "GPU" : "CPU"}) {stats.muse_fps.toFixed(1)} / {stats.fields_per_sec.toFixed(1)} frames/s
           </span>
         {:else}
           <span>{stats.fields_per_sec.toFixed(1)} fields/s</span>

@@ -1204,6 +1204,8 @@ pub enum MuseDecoderMode {
 #[serde(default)]
 pub struct MuseParams {
     pub enabled: bool,
+    /// GPU (musers-slang) で処理する。使える GPU が無ければ CPU (musers) に戻る
+    pub gpu: bool,
     /// 線形・非線形エンファシス (送出側で掛け、受信側で戻す)
     pub emphasis: bool,
     /// 全体動きベクトルを推定して送る (偽ならゼロ)
@@ -1224,6 +1226,7 @@ impl Default for MuseParams {
     fn default() -> Self {
         Self {
             enabled: false,
+            gpu: true,
             emphasis: true,
             motion_vectors: true,
             auto_motion_info: true,

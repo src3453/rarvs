@@ -333,6 +333,7 @@ export type Params = {
   /** MUSE (アナログハイビジョン)。有効にすると VHS / NTSC の経路の代わりに通す */
   muse: {
     enabled: boolean;
+    gpu: boolean;
     emphasis: boolean;
     motion_vectors: boolean;
     auto_motion_info: boolean;
@@ -377,9 +378,10 @@ export const groups: Group[] = [
   },
   {
     title: "MUSE (ハイビジョン)",
-    note: "有効にすると VHS / NTSC の経路 (カメラ・テープ・受像機・CRT など) の代わりに、MUSE (1125/60, 16:9) のエンコード → 伝送路 → デコードを通す。1 フレームに 1 秒前後かかるので、プレビューはコマ落ちする (動画の書き出しは全フレームを処理する)。書き出し先を .u16 にすると MUSE 信号を museld の muse-16 形式で書き出す。",
+    note: "有効にすると VHS / NTSC の経路 (カメラ・テープ・受像機・CRT など) の代わりに、MUSE (1125/60, 16:9) のエンコード → 伝送路 → デコードを通す。GPU なら 30 フレーム/s で回る。CPU では 1 フレームに 0.1 秒前後かかるので、プレビューはコマ落ちする (動画の書き出しは全フレームを処理する)。書き出し先を .u16 にすると MUSE 信号を museld の muse-16 形式で書き出す。",
     controls: [
       b("muse.enabled", "MUSE の経路を通す"),
+      b("muse.gpu", "GPU で処理する"),
       b("muse.emphasis", "エンファシス (線形・非線形)"),
       b("muse.motion_vectors", "全体動きベクトルを推定して送る"),
       b("muse.auto_motion_info", "動き情報を自動で決める"),
@@ -1038,6 +1040,9 @@ export const help: Record<string, string> = {
   "muse.enabled":
     "ITU-R BO.786 の MUSE 方式でエンコードし、伝送路を通してデコードする (crates/musers)。入力は処理格子 1122×1032 に合わせ、30 フレーム/s で処理する。" +
     "有効な間は VHS / NTSC の経路のパラメータは効かない (静止画の配置と書き出し時の音声は効く)。",
+  "muse.gpu":
+    "エンコード → 伝送路 → デコードを GPU (crates/musers-slang の Slang シェーダー) で行う。結果は CPU 版とほぼ同じ (丸めの差だけ、8 ビットで 0.01 LSB 程度)。" +
+    "伝送路の雑音は乱数の作り方が違うので、CPU 版とは統計的にしか一致しない。使える GPU が無ければ CPU で処理する。",
   "muse.emphasis": "送出側で線形・非線形エンファシスを掛け、受信側で戻す。切ると伝送路の雑音がそのまま画に出る。",
   "muse.motion_vectors": "前フレームとの全探索で画面全体の動き (パン) を推定し、制御信号で送る。デコーダは静止部の補間でこれを使って動き補償する。切るとゼロを送る (ハイビジョン LD の実信号と同じ)。",
   "muse.auto_motion_info": "制御信号の動き情報 (b16–b18) を前フレームとの差から決める。切ると常に「完全静止」を送る。",

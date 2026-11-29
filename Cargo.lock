@@ -2951,6 +2951,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "musers-slang"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "musers",
+ "pollster",
+ "wgpu",
+]
+
+[[package]]
 name = "naga"
 version = "30.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5519,6 +5529,7 @@ dependencies = [
  "image",
  "librashader",
  "musers",
+ "musers-slang",
  "pollster",
  "serde",
  "serde_json",

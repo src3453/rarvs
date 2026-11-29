@@ -1,7 +1,8 @@
-//! MUSE (アナログハイビジョン) の経路。`musers` でエンコード → 伝送路 → デコードする。
+//! MUSE (アナログハイビジョン) の経路。エンコード → 伝送路 → デコードを通す。
 //!
-//! MUSE は 1 フレーム (2 フィールド) 単位で処理する。`musers` は rayon で並列化しており、
-//! 1 フレームにおよそ 60〜70 ms かかる (16 スレッド、リリースビルド)。
+//! MUSE は 1 フレーム (2 フィールド) 単位で処理する。既定では GPU 版 (`musers-slang` の Slang シェーダー) で、
+//! 1 フレームが数 ms (読み戻し込み) で終わる。GPU が使えないか `MuseParams::gpu` が偽なら CPU 版
+//! (`musers`、rayon で並列化、1 フレーム 60〜90 ms) に戻る。
 //! プレビューでは [`MuseWorker`] で別スレッドに回し、処理が追いつかないフレームは捨てる。
 //! 書き出しでは [`MuseChain`] を同期的に呼んで全フレームを処理する。
 
@@ -11,12 +12,13 @@ use musers::decoder::{Decoder, DecoderConfig, DecoderMode};
 use musers::encoder::{Encoder, EncoderConfig, VectorMode};
 use musers::format::{DECODED_HEIGHT, DECODED_WIDTH};
 use musers::signal::{MuseFrame, Picture};
-use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 use vhs_core::params::{MuseDecoderMode, MuseParams};
 use vhs_core::{LinearFrame, RgbFrame};
+use musers_slang::{GpuContext, GpuMuseChain, MuseInput, Transmission};
 
 /// MUSE のフレーム (処理格子 1122×1032、30 Hz、16:9)
 pub const FORMAT: VideoFormat = VideoFormat {
@@ -36,8 +38,8 @@ pub fn raster() -> Raster {
     }
 }
 
-/// 8 bit の R'G'B' を MUSE の処理格子の画像にする (大きさが違えば双一次補間)
-pub fn picture_from_rgb(f: &RgbFrame) -> Picture {
+/// 8 bit の R'G'B' を MUSE の処理格子の画像にする (大きさが違えば双一次補間)。CPU 版用
+fn picture_from_rgb(f: &RgbFrame) -> Picture {
     let data = f
         .data
         .chunks_exact(3)
@@ -50,8 +52,8 @@ pub fn picture_from_rgb(f: &RgbFrame) -> Picture {
     })
 }
 
-/// シーンリニアの画像 (OpenEXR) を R'G'B' にする。白を超える分はクリップ
-pub fn picture_from_linear(f: &LinearFrame) -> Picture {
+/// シーンリニアの画像 (OpenEXR) を R'G'B' にする。白を超える分はクリップ。CPU 版用
+fn picture_from_linear(f: &LinearFrame) -> Picture {
     let data = f
         .data
         .chunks_exact(3)
@@ -81,7 +83,7 @@ fn fit(p: Picture) -> Picture {
 }
 
 /// 復号した画像を RGBA にする
-pub fn picture_to_rgba(p: &Picture, out: &mut Vec<u8>) {
+fn picture_to_rgba(p: &Picture, out: &mut Vec<u8>) {
     out.clear();
     out.reserve(p.data.len() * 4);
     for px in &p.data {
@@ -92,9 +94,48 @@ pub fn picture_to_rgba(p: &Picture, out: &mut Vec<u8>) {
     }
 }
 
+/// MUSE の経路への入力 (変換・縮小は MUSE の経路の中で行う)
+#[derive(Clone, Copy)]
+pub enum MuseIn<'a> {
+    Rgb(&'a RgbFrame),
+    Linear(&'a LinearFrame),
+}
+
+/// [`MuseWorker`] に渡す入力 (所有権つき)
+pub enum MuseOwnedIn {
+    Rgb(RgbFrame),
+    Linear(LinearFrame),
+}
+
+impl MuseOwnedIn {
+    fn as_in(&self) -> MuseIn<'_> {
+        match self {
+            Self::Rgb(f) => MuseIn::Rgb(f),
+            Self::Linear(f) => MuseIn::Linear(f),
+        }
+    }
+}
+
+/// GPU (プロセスで 1 つ)。使えなければ None (理由は一度だけ標準エラーに出す)
+fn gpu_context() -> Option<&'static GpuContext> {
+    static GPU: OnceLock<Option<GpuContext>> = OnceLock::new();
+    GPU.get_or_init(|| match GpuContext::new() {
+        Ok(g) => {
+            eprintln!("MUSE: GPU {}", g.adapter_name);
+            Some(g)
+        }
+        Err(e) => {
+            eprintln!("MUSE: GPU を使えないので CPU で処理する ({e})");
+            None
+        }
+    })
+    .as_ref()
+}
+
 /// エンコーダ・デコーダを作り直す必要がある設定
 #[derive(Clone, Copy, PartialEq)]
 struct Key {
+    gpu: bool,
     emphasis: bool,
     motion_vectors: bool,
     auto_motion_info: bool,
@@ -103,10 +144,30 @@ struct Key {
 impl Key {
     fn of(p: &MuseParams) -> Self {
         Self {
+            gpu: p.gpu,
             emphasis: p.emphasis,
             motion_vectors: p.motion_vectors,
             auto_motion_info: p.auto_motion_info,
         }
+    }
+}
+
+fn encoder_config(p: &MuseParams) -> EncoderConfig {
+    let control = musers::control::ControlWord {
+        // 自動で決めないときは「完全静止」
+        motion_info: if p.auto_motion_info { 0 } else { 1 },
+        ..Default::default()
+    };
+    EncoderConfig {
+        emphasis: p.emphasis,
+        control,
+        vectors: if p.motion_vectors {
+            VectorMode::Estimate
+        } else {
+            VectorMode::Off
+        },
+        auto_motion_info: p.auto_motion_info,
+        ..Default::default()
     }
 }
 
@@ -124,111 +185,186 @@ fn decoder_config(p: &MuseParams) -> DecoderConfig {
     }
 }
 
-/// 1 フレームの処理時間 [ms]
+/// 1 フレームの処理時間 [ms]。GPU 版ではエンコードがコマンドの記録と入力の転送、
+/// デコードが GPU の処理の終わりを待って出力を読み戻すまで (GPU の処理時間はこちらに入る)
 #[derive(Clone, Copy, Debug, Default)]
 pub struct MuseTimings {
     pub encode_ms: f32,
     pub decode_ms: f32,
 }
 
+enum Backend {
+    Gpu {
+        gpu: &'static GpuContext,
+        chain: Box<GpuMuseChain>,
+    },
+    Cpu {
+        enc: Box<Encoder>,
+        dec: Box<Decoder>,
+        /// 最後に復号した画像
+        out: Option<Picture>,
+        /// 最後に送った信号 (伝送路の後)
+        signal: Option<MuseFrame>,
+    },
+}
+
 /// エンコーダ → 伝送路 → デコーダ
 pub struct MuseChain {
     key: Key,
-    enc: Encoder,
-    dec: Decoder,
+    backend: Backend,
     rng: u64,
-    /// 最後に送った信号 (`.u16` 書き出し用)
-    pub last_signal: Option<MuseFrame>,
+    seed: u64,
     pub timings: MuseTimings,
 }
 
 impl MuseChain {
     pub fn new(p: &MuseParams, seed: u64) -> Self {
-        let key = Key::of(p);
-        let control = musers::control::ControlWord {
-            // 自動で決めないときは「完全静止」
-            motion_info: if p.auto_motion_info { 0 } else { 1 },
-            ..Default::default()
+        let backend = match gpu_context().filter(|_| p.gpu) {
+            Some(gpu) => Backend::Gpu {
+                gpu,
+                chain: Box::new(GpuMuseChain::new(gpu, encoder_config(p), decoder_config(p))),
+            },
+            None => Backend::Cpu {
+                enc: Box::new(Encoder::new(encoder_config(p))),
+                dec: Box::new(Decoder::new(decoder_config(p))),
+                out: None,
+                signal: None,
+            },
         };
         Self {
-            key,
-            enc: Encoder::new(EncoderConfig {
-                emphasis: p.emphasis,
-                control,
-                vectors: if p.motion_vectors {
-                    VectorMode::Estimate
-                } else {
-                    VectorMode::Off
-                },
-                auto_motion_info: p.auto_motion_info,
-                ..Default::default()
-            }),
-            dec: Decoder::new(decoder_config(p)),
+            key: Key::of(p),
+            backend,
             rng: seed | 1,
-            last_signal: None,
+            seed,
             timings: MuseTimings::default(),
         }
     }
 
-    /// 1 フレームを通す。エンコーダは 1 フレーム先読みするので、出力は 1 フレーム遅れる (最初は None)
-    pub fn process(&mut self, pic: &Picture, p: &MuseParams) -> Option<Picture> {
-        if Key::of(p) != self.key {
-            *self = Self::new(p, self.rng);
-        }
-        let t = Instant::now();
-        let frame = self.enc.push(pic);
-        self.timings.encode_ms = t.elapsed().as_secs_f32() * 1e3;
-        let mut frame = frame?;
-        self.transmit(&mut frame, p);
-        // デコーダの動き検出の設定は作り直さずに変えられる (前フレームを保つ)
-        self.dec.set_config(decoder_config(p));
-        let t = Instant::now();
-        let out = self.dec.decode(&frame);
-        self.timings.decode_ms = t.elapsed().as_secs_f32() * 1e3;
-        self.last_signal = Some(frame);
-        out
+    /// GPU で処理している
+    pub fn on_gpu(&self) -> bool {
+        matches!(self.backend, Backend::Gpu { .. })
     }
 
-    /// 伝送路: 利得の誤差と白色雑音
-    fn transmit(&mut self, frame: &mut MuseFrame, p: &MuseParams) {
+    /// 1 フレームを通す。エンコーダは 1 フレーム先読みするので、出力は 1 フレーム遅れる
+    /// (最初は false)。true なら [`Self::read_rgba`] で復号したフレームを読める
+    pub fn process(&mut self, input: MuseIn<'_>, p: &MuseParams) -> bool {
+        if Key::of(p) != self.key {
+            *self = Self::new(p, self.seed);
+        }
         let gain = 1.0 + p.gain_error_pct / 100.0;
         let noise = p.noise.max(0.0);
-        if gain == 1.0 && noise == 0.0 {
-            return;
-        }
-        let gray = musers::format::level::GRAY;
-        for v in frame.data.iter_mut() {
-            *v = gray + (*v - gray) * gain;
-            if noise > 0.0 {
-                *v += noise * self.gaussian();
+        match &mut self.backend {
+            Backend::Gpu { gpu, chain } => {
+                let t = Instant::now();
+                // デコーダの動き検出の設定は作り直さずに変えられる (前フレームを保つ)
+                chain.dec.set_config(decoder_config(p));
+                let input = match input {
+                    MuseIn::Rgb(f) => MuseInput::Rgb8 {
+                        data: &f.data,
+                        width: f.width as u32,
+                        height: f.height as u32,
+                    },
+                    MuseIn::Linear(f) => MuseInput::LinearRgb {
+                        data: &f.data,
+                        width: f.width as u32,
+                        height: f.height as u32,
+                    },
+                };
+                let seed = (self.seed ^ (self.seed >> 32)) as u32;
+                let produced = chain.push(gpu, input, Transmission { gain, noise, seed });
+                self.timings.encode_ms = t.elapsed().as_secs_f32() * 1e3;
+                produced
+            }
+            Backend::Cpu {
+                enc,
+                dec,
+                out,
+                signal,
+            } => {
+                let pic = match input {
+                    MuseIn::Rgb(f) => picture_from_rgb(f),
+                    MuseIn::Linear(f) => picture_from_linear(f),
+                };
+                let t = Instant::now();
+                let frame = enc.push(&pic);
+                self.timings.encode_ms = t.elapsed().as_secs_f32() * 1e3;
+                let Some(mut frame) = frame else {
+                    return false;
+                };
+                transmit(&mut self.rng, &mut frame, gain, noise);
+                dec.set_config(decoder_config(p));
+                let t = Instant::now();
+                *out = dec.decode(&frame);
+                self.timings.decode_ms = t.elapsed().as_secs_f32() * 1e3;
+                *signal = Some(frame);
+                out.is_some()
             }
         }
     }
 
-    fn next_u32(&mut self) -> u32 {
-        // xorshift64*
-        self.rng ^= self.rng >> 12;
-        self.rng ^= self.rng << 25;
-        self.rng ^= self.rng >> 27;
-        (self.rng.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 32) as u32
+    /// 最後に復号したフレームを RGBA8 (1122 × 1032 × 4) で `out` に書く
+    pub fn read_rgba(&mut self, out: &mut Vec<u8>) {
+        match &mut self.backend {
+            Backend::Gpu { gpu, chain } => {
+                let t = Instant::now();
+                *out = chain.dec.read_rgba8(gpu);
+                self.timings.decode_ms = t.elapsed().as_secs_f32() * 1e3;
+            }
+            Backend::Cpu { out: Some(pic), .. } => picture_to_rgba(pic, out),
+            Backend::Cpu { out: None, .. } => out.clear(),
+        }
     }
 
-    fn gaussian(&mut self) -> f32 {
-        let u1 = (self.next_u32() as f32 + 1.0) / 4_294_967_296.0;
-        let u2 = self.next_u32() as f32 / 4_294_967_296.0;
-        (-2.0 * u1.ln()).sqrt() * (std::f32::consts::TAU * u2).cos()
+    /// 最後に送った信号 (伝送路の後、`.u16` 書き出し用)
+    pub fn last_signal(&mut self) -> Option<MuseFrame> {
+        match &mut self.backend {
+            Backend::Gpu { gpu, chain } => Some(chain.dec.read_signal(gpu)),
+            Backend::Cpu { signal, .. } => signal.take(),
+        }
     }
+}
+
+/// 伝送路: 利得の誤差と白色雑音 (CPU 版)
+fn transmit(rng: &mut u64, frame: &mut MuseFrame, gain: f32, noise: f32) {
+    if gain == 1.0 && noise == 0.0 {
+        return;
+    }
+    let gray = musers::format::level::GRAY;
+    for v in frame.data.iter_mut() {
+        *v = gray + (*v - gray) * gain;
+        if noise > 0.0 {
+            *v += noise * gaussian(rng);
+        }
+    }
+}
+
+fn next_u32(rng: &mut u64) -> u32 {
+    // xorshift64*
+    *rng ^= *rng >> 12;
+    *rng ^= *rng << 25;
+    *rng ^= *rng >> 27;
+    (rng.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 32) as u32
+}
+
+fn gaussian(rng: &mut u64) -> f32 {
+    let u1 = (next_u32(rng) as f32 + 1.0) / 4_294_967_296.0;
+    let u2 = next_u32(rng) as f32 / 4_294_967_296.0;
+    (-2.0 * u1.ln()).sqrt() * (std::f32::consts::TAU * u2).cos()
 }
 
 /// 復号した 1 フレーム
 pub struct MuseOutput {
     pub rgba: Vec<u8>,
     pub timings: MuseTimings,
+    /// GPU で処理した
+    pub gpu: bool,
 }
+
+type Job = (MuseOwnedIn, MuseParams, u64);
 
 /// プレビュー用: MUSE の処理を別スレッドで回す。処理中に来たフレームは捨てる
 pub struct MuseWorker {
-    tx: Option<SyncSender<(Picture, MuseParams, u64)>>,
+    tx: Option<SyncSender<Job>>,
     pub latest: Arc<Mutex<Option<MuseOutput>>>,
     busy: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
@@ -258,9 +394,9 @@ impl MuseWorker {
     }
 
     /// 処理を頼む。前のフレームを処理中なら捨てて false
-    pub fn submit(&self, pic: Picture, p: &MuseParams, seed: u64) -> bool {
+    pub fn submit(&self, input: MuseOwnedIn, p: &MuseParams, seed: u64) -> bool {
         self.busy.store(true, Ordering::Release);
-        match self.tx.as_ref().map(|tx| tx.try_send((pic, p.clone(), seed))) {
+        match self.tx.as_ref().map(|tx| tx.try_send((input, p.clone(), seed))) {
             Some(Ok(())) => true,
             Some(Err(TrySendError::Full(_))) => true,
             Some(Err(TrySendError::Disconnected(_))) | None => false,
@@ -277,20 +413,17 @@ impl Drop for MuseWorker {
     }
 }
 
-fn worker(
-    rx: Receiver<(Picture, MuseParams, u64)>,
-    out: Arc<Mutex<Option<MuseOutput>>>,
-    busy: Arc<AtomicBool>,
-) {
+fn worker(rx: Receiver<Job>, out: Arc<Mutex<Option<MuseOutput>>>, busy: Arc<AtomicBool>) {
     let mut chain: Option<MuseChain> = None;
-    while let Ok((pic, p, seed)) = rx.recv() {
+    while let Ok((input, p, seed)) = rx.recv() {
         let c = chain.get_or_insert_with(|| MuseChain::new(&p, seed));
-        if let Some(dec) = c.process(&pic, &p) {
+        if c.process(input.as_in(), &p) {
             let mut rgba = Vec::new();
-            picture_to_rgba(&dec, &mut rgba);
+            c.read_rgba(&mut rgba);
             *out.lock().unwrap() = Some(MuseOutput {
                 rgba,
                 timings: c.timings,
+                gpu: c.on_gpu(),
             });
         }
         busy.store(false, Ordering::Release);
@@ -301,34 +434,44 @@ fn worker(
 mod tests {
     use super::*;
 
-    /// 色の付いた画像が MUSE を通ってもおおむね同じ色で戻る (雑音・利得誤差あり)
+    /// 色の付いた画像が MUSE を通ってもおおむね同じ色で戻る (雑音・利得誤差あり)。
+    /// CPU 版と、GPU が使えれば GPU 版の両方
     #[test]
     fn chain_roundtrip_keeps_colors() {
-        let p = MuseParams {
-            enabled: true,
-            noise: 0.5,
-            gain_error_pct: 5.0,
-            ..Default::default()
-        };
-        let mut f = RgbFrame::new(754, 480);
-        for (i, px) in f.data.chunks_exact_mut(3).enumerate() {
-            let x = i % 754;
-            px.copy_from_slice(if x < 377 { &[200, 60, 40] } else { &[40, 90, 200] });
-        }
-        let pic = picture_from_rgb(&f);
-        assert_eq!((pic.width, pic.height), FORMAT.size);
-        let mut chain = MuseChain::new(&p, 1);
-        assert!(chain.process(&pic, &p).is_none());
-        let out = chain.process(&pic, &p).expect("2 フレーム目から出る");
-        let at = |x: usize| out.at(x, DECODED_HEIGHT / 2).map(|v| (v * 255.0) as i32);
-        let (l, r) = (at(200), at(900));
-        for (got, want) in [(l, [200, 60, 40]), (r, [40, 90, 200])] {
-            for c in 0..3 {
-                assert!((got[c] - want[c]).abs() < 25, "{got:?} vs {want:?}");
+        for gpu in [false, true] {
+            let p = MuseParams {
+                enabled: true,
+                gpu,
+                noise: 0.5,
+                gain_error_pct: 5.0,
+                ..Default::default()
+            };
+            let mut f = RgbFrame::new(754, 480);
+            for (i, px) in f.data.chunks_exact_mut(3).enumerate() {
+                let x = i % 754;
+                px.copy_from_slice(if x < 377 { &[200, 60, 40] } else { &[40, 90, 200] });
             }
+            let mut chain = MuseChain::new(&p, 1);
+            if gpu && !chain.on_gpu() {
+                eprintln!("skipped GPU: no adapter");
+                continue;
+            }
+            assert!(!chain.process(MuseIn::Rgb(&f), &p));
+            assert!(chain.process(MuseIn::Rgb(&f), &p), "2 フレーム目から出る");
+            let mut rgba = Vec::new();
+            chain.read_rgba(&mut rgba);
+            assert_eq!(rgba.len(), FORMAT.size.0 * FORMAT.size.1 * 4);
+            let at = |x: usize| {
+                let i = (DECODED_HEIGHT / 2 * DECODED_WIDTH + x) * 4;
+                [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32]
+            };
+            let (l, r) = (at(200), at(900));
+            for (got, want) in [(l, [200, 60, 40]), (r, [40, 90, 200])] {
+                for c in 0..3 {
+                    assert!((got[c] - want[c]).abs() < 25, "gpu={gpu}: {got:?} vs {want:?}");
+                }
+            }
+            assert!(chain.last_signal().is_some());
         }
-        let mut rgba = Vec::new();
-        picture_to_rgba(&out, &mut rgba);
-        assert_eq!(rgba.len(), FORMAT.size.0 * FORMAT.size.1 * 4);
     }
 }
