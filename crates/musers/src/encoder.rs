@@ -18,10 +18,11 @@ use crate::format::{
     level, Chroma, Field, ACTIVE_LINES_PER_FIELD, CLOCKS_PER_LINE, C_SAMPLES_PER_LINE, DECODED_HEIGHT, DECODED_WIDTH,
     FRAME_PULSE_START_CLOCK, LINES_PER_FRAME, VITS_CLOCKS, VITS_IMPULSE_CLOCK, YM_SAMPLES_PER_LINE,
 };
-use crate::interp::{eval_uniform, filter_1d, lowpass_taps};
+use crate::interp::{filter_1d, lowpass_taps, UniformResampler};
 use crate::lattice::{self, Convention, PhaseSequence, Phases};
 use crate::motion::{self, classify_motion, estimate_global_vector, Vector};
 use crate::signal::{frame_row, MuseFrame, Picture};
+use rayon::prelude::*;
 
 /// 色差信号に加える利得（+3 dB）。
 pub const C_GAIN: f32 = std::f32::consts::SQRT_2;
@@ -86,6 +87,9 @@ pub struct Encoder {
     motion: (Vector, u8),
     /// [`Encoder::push`] で受け取り、次の画像を待っているフレーム。
     pending: Option<Planes>,
+    /// 先読みで求めた「このフレーム → 次のフレーム」の (動きベクトル, 動き情報)。次の
+    /// [`Encoder::encode_planes`] で `prev_ym` と現フレームの間の値としてそのまま使う（同じ計算を 2 回しない）。
+    lookahead_motion: Option<(Vector, u8)>,
 }
 
 /// 線形光の YM と、+3 dB 済みで帯域制限した色差の平面（処理格子上）。
@@ -100,32 +104,35 @@ fn planes(pic: &Picture) -> Planes {
     let (w, h) = (pic.width, pic.height);
     let n = w * h;
     let (mut ym, mut cr, mut cb) = (vec![0.0; n], vec![0.0; n], vec![0.0; n]);
-    for (i, p) in pic.data.iter().enumerate() {
-        let c = matrix(inverse_gamma(p[0]), inverse_gamma(p[1]), inverse_gamma(p[2]));
-        ym[i] = c.ym;
-        cr[i] = C_GAIN * C_NORM * c.r_ym;
-        cb[i] = C_GAIN * C_NORM * c.b_ym;
-    }
+    ym.par_iter_mut().zip(cr.par_iter_mut()).zip(cb.par_iter_mut()).zip(pic.data.par_iter()).for_each(
+        |(((ym, cr), cb), p)| {
+            let c = matrix(inverse_gamma(p[0]), inverse_gamma(p[1]), inverse_gamma(p[2]));
+            *ym = c.ym;
+            *cr = C_GAIN * C_NORM * c.r_ym;
+            *cb = C_GAIN * C_NORM * c.b_ym;
+        },
+    );
     // 色差の帯域制限: 水平は 16.2 MHz 格子のナイキスト（8.1 MHz = 48.6 MHz の 1/6）、垂直は同色ラインの間隔に合わせて 1/4
     let htaps = lowpass_taps(1.0 / 6.0, 12);
     let vtaps = lowpass_taps(0.25, 6);
+    let vhalf = (vtaps.len() / 2) as isize;
     for plane in [&mut cr, &mut cb] {
-        let mut row_out = vec![0.0; w];
-        for y in 0..h {
-            filter_1d(&plane[y * w..(y + 1) * w], &htaps, &mut row_out);
-            plane[y * w..(y + 1) * w].copy_from_slice(&row_out);
-        }
-        let mut col = vec![0.0; h];
-        let mut col_out = vec![0.0; h];
-        for x in 0..w {
-            for y in 0..h {
-                col[y] = plane[y * w + x];
+        plane.par_chunks_mut(w).for_each(|row| {
+            let mut row_out = vec![0.0; w];
+            filter_1d(row, &htaps, &mut row_out);
+            row.copy_from_slice(&row_out);
+        });
+        // 垂直: filter_1d と同じ順に足す（列を取り出さず行単位で処理する）
+        let src = plane.clone();
+        plane.par_chunks_mut(w).enumerate().for_each(|(y, out)| {
+            out.fill(0.0);
+            for (k, &t) in vtaps.iter().enumerate() {
+                let j = (y as isize + k as isize - vhalf).clamp(0, h as isize - 1) as usize;
+                for (o, &v) in out.iter_mut().zip(&src[j * w..(j + 1) * w]) {
+                    *o += t * v;
+                }
             }
-            filter_1d(&col, &vtaps, &mut col_out);
-            for y in 0..h {
-                plane[y * w + x] = col_out[y];
-            }
-        }
+        });
     }
     Planes { ym, cr, cb }
 }
@@ -153,7 +160,7 @@ pub fn hd_value(line: u16, clock: u16) -> f32 {
 impl Encoder {
     /// エンコーダを作る。
     pub fn new(cfg: EncoderConfig) -> Self {
-        Self { cfg, frame_index: 0, prev_last_sample: level::GRAY, prev_ym: None, motion: (Vector::default(), 0), pending: None }
+        Self { cfg, frame_index: 0, prev_last_sample: level::GRAY, prev_ym: None, motion: (Vector::default(), 0), pending: None, lookahead_motion: None }
     }
 
     /// 次に出すフレームの通し番号。
@@ -204,6 +211,8 @@ impl Encoder {
     /// このフレームの値で代用する（一定速度のパンでは同じ値だが、シーンチェンジ直後の第 1 フィールドは
     /// 「静止」のまま送られる）。正確に送るには [`Encoder::push`] を使う。
     pub fn encode(&mut self, pic: &Picture) -> MuseFrame {
+        // 先読みの結果は push で次に渡す画像に対するものなので使わない
+        self.lookahead_motion = None;
         self.encode_planes(planes(pic), None)
     }
 
@@ -223,35 +232,52 @@ impl Encoder {
 
     fn encode_planes(&mut self, pl: Planes, next_ym: Option<&[f32]>) -> MuseFrame {
         let conv = self.cfg.convention;
-        self.motion = self.motion_between(self.prev_ym.as_deref(), &pl.ym);
+        self.motion = match self.lookahead_motion.take() {
+            Some(m) => m,
+            None => self.motion_between(self.prev_ym.as_deref(), &pl.ym),
+        };
         // 次のフレームの第 1 フィールド用（このフレームの第 2 フィールドで送る）
         let next_motion = match next_ym {
-            Some(n) => self.motion_between(Some(&pl.ym), n),
+            Some(n) => {
+                let m = self.motion_between(Some(&pl.ym), n);
+                self.lookahead_motion = Some(m);
+                m
+            }
             None => self.motion,
         };
         let w = DECODED_WIDTH;
         let mut frame = MuseFrame::default();
         // 映像区間の目標値（エンファシス前の符号値）
-        let mut ym_target = vec![[0.0f32; YM_SAMPLES_PER_LINE]; 2 * ACTIVE_LINES_PER_FIELD as usize];
-        let mut c_target = vec![[0.0f32; C_SAMPLES_PER_LINE]; 2 * ACTIVE_LINES_PER_FIELD as usize];
+        let rows = ACTIVE_LINES_PER_FIELD as usize;
+        let mut ym_target = vec![[0.0f32; YM_SAMPLES_PER_LINE]; 2 * rows];
+        let mut c_target = vec![[0.0f32; C_SAMPLES_PER_LINE]; 2 * rows];
+        // 24.3 MHz 標本（位置 first + 4j、first = 2 + 2·b1）から伝送標本位置（先頭 k0 + 6i）へ。[b1][先頭が右か]
+        let ym_rs = [false, true].map(|b1| {
+            [lattice::YM_LEFT, lattice::YM_RIGHT].map(|k0| {
+                let first = 2.0 + 2.0 * b1 as u8 as f64;
+                let pos = (0..YM_SAMPLES_PER_LINE).map(move |i| (k0 + lattice::YM_PERIOD * i as u32) as f64);
+                UniformResampler::new(w / 2, first, 4.0, pos)
+            })
+        });
+        let phases = [0, 1].map(|fp| self.phases(2 * self.frame_index + fp as u64));
 
-        for (fp, field) in [Field::First, Field::Second].into_iter().enumerate() {
-            let fi = 2 * self.frame_index + fp as u64;
-            let ph = self.phases(fi);
-            let mut s24 = vec![0.0f32; w / 2];
-            for r in 0..ACTIVE_LINES_PER_FIELD {
+        ym_target.par_iter_mut().zip(c_target.par_iter_mut()).enumerate().for_each(|(idx, (ym_tgt, c_tgt))| {
+            let (fp, r) = (idx / rows, (idx % rows) as u16);
+            let field = [Field::First, Field::Second][fp];
+            let ph = phases[fp];
+            {
                 let fr = frame_row(field, r as usize);
                 let row = &pl.ym[fr * w..(fr + 1) * w];
                 // 48.6 MHz 格子の列 c は位置 2 + 2c。フィールドオフセット位相の列が 24.3 MHz 標本になる
+                let mut s24 = [0.0f32; DECODED_WIDTH / 2];
                 for (j, s) in s24.iter_mut().enumerate() {
                     *s = row[2 * j + ph.b1 as usize];
                 }
-                let first = 2.0 + 2.0 * ph.b1 as u8 as f64;
                 let line = field.ym_line(r);
-                let tgt = &mut ym_target[fp * ACTIVE_LINES_PER_FIELD as usize + r as usize];
-                for (i, t) in tgt.iter_mut().enumerate() {
-                    let pos = lattice::ym_position(line, i, ph.b9, conv) as f64;
-                    let v = eval_uniform(&s24, first, 4.0, pos).clamp(0.0, 1.0);
+                let right = lattice::ym_first_position(line, ph.b9, conv) == lattice::YM_RIGHT;
+                let rs = &ym_rs[ph.b1 as usize][right as usize];
+                for (i, t) in ym_tgt.iter_mut().enumerate() {
+                    let v = rs.eval(&s24, i).clamp(0.0, 1.0);
                     *t = level::ym_to_code(ym_transmission_gamma(v));
                 }
 
@@ -261,8 +287,7 @@ impl Encoder {
                     Chroma::BMinusY => &pl.cb,
                 };
                 let crow = &plane[fr * w..(fr + 1) * w];
-                let tgt = &mut c_target[fp * ACTIVE_LINES_PER_FIELD as usize + r as usize];
-                for (i, t) in tgt.iter_mut().enumerate() {
+                for (i, t) in c_tgt.iter_mut().enumerate() {
                     let pos = lattice::c_position(cline, i, ph.b10, conv) as f32;
                     // 48.6 MHz 格子（位置 2 + 2c）上で線形補間（帯域制限済み）
                     let fc = ((pos - 2.0) / 2.0).clamp(0.0, (w - 1) as f32);
@@ -272,16 +297,17 @@ impl Encoder {
                     *t = (level::GRAY + C_CODE_SCALE * c_transmission_gamma(v.clamp(-1.0, 1.0))).clamp(level::LOW, level::HIGH);
                 }
             }
-        }
+        });
 
         self.write_fixed_lines(&mut frame);
         self.write_control(&mut frame, [self.motion, next_motion]);
 
         // 映像区間・HD をライン順に書く（クロック 1 は前ラインのクロック 480 を使うため）
-        let mut prev_last = self.prev_last_sample;
-        for line in 1..=LINES_PER_FRAME {
+        // ライン内で閉じる部分（HD のクロック 2〜10、C 区間、YM 区間）はラインごとに並列に書く
+        frame.data.par_chunks_mut(CLOCKS_PER_LINE as usize).enumerate().for_each(|(idx, out)| {
+            let line = idx as u16 + 1;
             for clock in 2..=10 {
-                frame.set(line, clock, hd_value(line, clock));
+                out[clock as usize - 1] = hd_value(line, clock);
             }
             let field = Field::of_line(line);
             let fp = match field {
@@ -289,13 +315,16 @@ impl Encoder {
                 Field::Second => 1,
             };
             if field.c_lines().contains(&line) {
-                let tgt = &c_target[fp * ACTIVE_LINES_PER_FIELD as usize + (line - field.first_c_line()) as usize];
-                self.write_c_section(&mut frame, line, tgt);
+                let tgt = &c_target[fp * rows + (line - field.first_c_line()) as usize];
+                self.write_c_section(out, line, tgt);
             }
             if field.ym_lines().contains(&line) {
-                let tgt = &ym_target[fp * ACTIVE_LINES_PER_FIELD as usize + (line - field.first_ym_line()) as usize];
-                self.write_ym_section(&mut frame, line, tgt);
+                let tgt = &ym_target[fp * rows + (line - field.first_ym_line()) as usize];
+                self.write_ym_section(out, tgt);
             }
+        });
+        let mut prev_last = self.prev_last_sample;
+        for line in 1..=LINES_PER_FRAME {
             frame.set(line, 11, 0.5 * (frame.at(line, 10) + frame.at(line, 12)));
             frame.set(line, 1, 0.5 * (frame.at(line, 2) + prev_last));
             prev_last = frame.at(line, CLOCKS_PER_LINE);
@@ -306,8 +335,9 @@ impl Encoder {
         frame
     }
 
-    fn write_c_section(&self, frame: &mut MuseFrame, line: u16, target: &[f32; C_SAMPLES_PER_LINE]) {
-        let out = &mut frame.line_mut(line)[11..11 + C_SAMPLES_PER_LINE];
+    /// `line_data` はライン `line` の 480 標本。
+    fn write_c_section(&self, line_data: &mut [f32], line: u16, target: &[f32; C_SAMPLES_PER_LINE]) {
+        let out = &mut line_data[11..11 + C_SAMPLES_PER_LINE];
         if !self.cfg.emphasis {
             out.copy_from_slice(target);
             return;
@@ -327,8 +357,9 @@ impl Encoder {
         }
     }
 
-    fn write_ym_section(&self, frame: &mut MuseFrame, line: u16, target: &[f32; YM_SAMPLES_PER_LINE]) {
-        let out = &mut frame.line_mut(line)[106..];
+    /// `line_data` は 1 ラインの 480 標本。
+    fn write_ym_section(&self, line_data: &mut [f32], target: &[f32; YM_SAMPLES_PER_LINE]) {
+        let out = &mut line_data[106..];
         if !self.cfg.emphasis {
             out.copy_from_slice(target);
             return;

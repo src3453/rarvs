@@ -23,10 +23,11 @@ use crate::format::{
     level, Chroma, Field, ACTIVE_LINES_PER_FIELD, CLOCKS_PER_LINE, C_SAMPLES_PER_LINE, DECODED_HEIGHT, DECODED_WIDTH,
     LINES_PER_FRAME, YM_SAMPLES_PER_LINE,
 };
-use crate::interp::{eval_uniform, fill_quincunx};
+use crate::interp::{fill_quincunx, UniformResampler};
 use crate::lattice::{self, Convention, Phases};
 use crate::motion::{info, Vector};
 use crate::signal::{frame_row, MuseFrame, Picture};
+use rayon::prelude::*;
 
 const ROWS: usize = ACTIVE_LINES_PER_FIELD as usize;
 /// 16.2 MHz 格子の列数（YM 1 ライン分）。
@@ -276,7 +277,7 @@ impl Decoder {
                 let (m, detected) = self.detect_motion(&cur);
                 let frac = m.iter().sum::<f32>() / m.len() as f32;
                 let mix = |s: Vec<f32>, mv: Vec<f32>| -> Vec<f32> {
-                    s.iter().zip(&mv).zip(&m).map(|((&s, &v), &k)| s + (v - s) * k).collect()
+                    s.par_iter().zip(&mv).zip(&m).map(|((&s, &v), &k)| s + (v - s) * k).collect()
                 };
                 let p = Planes { ym: mix(still.ym, moving.ym), cr: mix(still.cr, moving.cr), cb: mix(still.cb, moving.cb) };
                 self.prev_motion = if detected { Some(m) } else { None };
@@ -301,13 +302,16 @@ impl Decoder {
     fn demodulate(&self, frame: &MuseFrame, ctl: [ControlWord; 2]) -> FrameSamples {
         let mut ym = vec![0.0; 2 * ROWS * YM_SAMPLES_PER_LINE];
         let mut c = vec![0.0; 2 * ROWS * C_SAMPLES_PER_LINE];
-        let mut nl = [0.0f32; CLOCKS_PER_LINE as usize];
-        for (fp, field) in FIELDS.into_iter().enumerate() {
-            for r in 0..ROWS {
+        let emphasis = self.cfg.emphasis;
+        // 行 = フィールド fp の r 行目（fp * ROWS + r）
+        ym.par_chunks_mut(YM_SAMPLES_PER_LINE).zip(c.par_chunks_mut(C_SAMPLES_PER_LINE)).enumerate().for_each(
+            |(idx, (out, c_out))| {
+                let (fp, r) = (idx / ROWS, idx % ROWS);
+                let field = FIELDS[fp];
+                let mut nl = [0.0f32; CLOCKS_PER_LINE as usize];
                 let line = field.ym_line(r as u16);
                 let src = frame.line(line);
-                let out = &mut ym[(fp * ROWS + r) * YM_SAMPLES_PER_LINE..][..YM_SAMPLES_PER_LINE];
-                if self.cfg.emphasis {
+                if emphasis {
                     for (n, &v) in nl[106..].iter_mut().zip(&src[106..]) {
                         *n = nonlinear_deemphasis_code(v);
                     }
@@ -321,8 +325,8 @@ impl Decoder {
 
                 let cline = field.c_line(r as u16);
                 let src = frame.line(cline);
-                let out = &mut c[(fp * ROWS + r) * C_SAMPLES_PER_LINE..][..C_SAMPLES_PER_LINE];
-                if self.cfg.emphasis {
+                let out = c_out;
+                if emphasis {
                     for (n, &v) in nl[11..105].iter_mut().zip(&src[11..105]) {
                         *n = nonlinear_deemphasis_code(v);
                     }
@@ -334,8 +338,8 @@ impl Decoder {
                     let y = ((*v - level::GRAY) / C_CODE_SCALE).clamp(-1.0, 1.0);
                     *v = c_inverse_transmission_gamma(y) / (C_GAIN * C_NORM);
                 }
-            }
-        }
+            },
+        );
         let y32 = [0, 1].map(|fp| self.field_y32(&ym, fp, phases_of(&ctl[fp]).b9));
         FrameSamples { ym, c, y32, ctl }
     }
@@ -363,52 +367,64 @@ impl Decoder {
     fn intra_picture(&self, cur: &FrameSamples) -> Planes {
         let conv = self.cfg.convention;
         let (w, h) = (DECODED_WIDTH, DECODED_HEIGHT);
+        // YM: 32.4 MHz 格子（位置 2 + 3k）から処理格子の列 x（位置 2 + 2x）へ
+        let left = lattice::YM_LEFT as f64;
+        let ym_rs = UniformResampler::new(GRID32, left, 3.0, (0..w).map(|x| left + 2.0 * x as f64));
         let mut ym = vec![0.0f32; w * h];
-        let mut cplanes = [vec![0.0f32; w * h], vec![0.0f32; w * h]];
-        for (fp, field) in FIELDS.into_iter().enumerate() {
-            for r in 0..ROWS {
-                let fr = frame_row(field, r);
-                let row = &cur.y32[fp][r * GRID32..(r + 1) * GRID32];
-                for x in 0..w {
-                    ym[fr * w + x] = eval_uniform(row, lattice::YM_LEFT as f64, 3.0, lattice::YM_LEFT as f64 + 2.0 * x as f64);
-                }
-            }
-            // C: 同じ色のライン（1 つおき）を、8.1 MHz 格子（位置 6·fp + 12n）の五の目格子に置いて埋める
-            let b10 = phases_of(&cur.ctl[fp]).b10;
-            for (ci, plane) in cplanes.iter_mut().enumerate() {
-                let want = if ci == 0 { Chroma::RMinusY } else { Chroma::BMinusY };
-                let r0 = if Chroma::of_line(field.c_line(0)) == want { 0 } else { 1 };
-                let q_rows = (ROWS - r0).div_ceil(2);
-                let mut grid = vec![0.0f32; q_rows * GRID8];
-                let mut known = vec![false; q_rows * GRID8];
-                for q in 0..q_rows {
-                    let r = r0 + 2 * q;
-                    let cline = field.c_line(r as u16);
-                    let src = &cur.c[(fp * ROWS + r) * C_SAMPLES_PER_LINE..][..C_SAMPLES_PER_LINE];
-                    for (i, &v) in src.iter().enumerate() {
-                        let n = ((lattice::c_position(cline, i, b10, conv) - 6 * fp as u32) / 12) as usize;
-                        if n < GRID8 {
-                            grid[q * GRID8 + n] = v;
-                            known[q * GRID8 + n] = true;
+        ym.par_chunks_mut(w).enumerate().for_each(|(fr, out)| {
+            let (fp, r) = field_of_frame_row(fr);
+            ym_rs.apply(&cur.y32[fp][r * GRID32..(r + 1) * GRID32], out);
+        });
+
+        // C: 同じ色のライン（1 つおき）を、8.1 MHz 格子（位置 6·fp + 12n）の五の目格子に置いて埋める。
+        // grids[fp][ci] = (先頭行 r0, 行数, 埋めた格子)
+        let grids: Vec<Vec<(usize, usize, Vec<f32>)>> = FIELDS
+            .into_iter()
+            .enumerate()
+            .map(|(fp, field)| {
+                let b10 = phases_of(&cur.ctl[fp]).b10;
+                (0..2)
+                    .map(|ci| {
+                        let want = if ci == 0 { Chroma::RMinusY } else { Chroma::BMinusY };
+                        let r0 = if Chroma::of_line(field.c_line(0)) == want { 0 } else { 1 };
+                        let q_rows = (ROWS - r0).div_ceil(2);
+                        let mut grid = vec![0.0f32; q_rows * GRID8];
+                        let mut known = vec![false; q_rows * GRID8];
+                        for q in 0..q_rows {
+                            let r = r0 + 2 * q;
+                            let cline = field.c_line(r as u16);
+                            let src = &cur.c[(fp * ROWS + r) * C_SAMPLES_PER_LINE..][..C_SAMPLES_PER_LINE];
+                            for (i, &v) in src.iter().enumerate() {
+                                let n = ((lattice::c_position(cline, i, b10, conv) - 6 * fp as u32) / 12) as usize;
+                                if n < GRID8 {
+                                    grid[q * GRID8 + n] = v;
+                                    known[q * GRID8 + n] = true;
+                                }
+                            }
                         }
-                    }
+                        fill_quincunx(&mut grid, GRID8, q_rows, |q, n| known[q * GRID8 + n]);
+                        (r0, q_rows, grid)
+                    })
+                    .collect()
+            })
+            .collect();
+        let c_rs = [0, 1].map(|fp| UniformResampler::new(GRID8, 6.0 * fp as f64, 12.0, (0..w).map(|x| 2.0 + 2.0 * x as f64)));
+        let mut cplanes = [vec![0.0f32; w * h], vec![0.0f32; w * h]];
+        for (ci, plane) in cplanes.iter_mut().enumerate() {
+            plane.par_chunks_mut(w).enumerate().for_each(|(fr, out)| {
+                let (fp, r) = field_of_frame_row(fr);
+                let (r0, q_rows, grid) = &grids[fp][ci];
+                let (r0, q_rows) = (*r0, *q_rows);
+                let qf = ((r as f32 - r0 as f32) / 2.0).clamp(0.0, (q_rows - 1) as f32);
+                let q0 = qf.floor() as usize;
+                let q1 = (q0 + 1).min(q_rows - 1);
+                let t = qf - q0 as f32;
+                let mut row = [0.0f32; GRID8];
+                for (n, v) in row.iter_mut().enumerate() {
+                    *v = grid[q0 * GRID8 + n] * (1.0 - t) + grid[q1 * GRID8 + n] * t;
                 }
-                fill_quincunx(&mut grid, GRID8, q_rows, |q, n| known[q * GRID8 + n]);
-                let mut row = vec![0.0f32; GRID8];
-                for r in 0..ROWS {
-                    let qf = ((r as f32 - r0 as f32) / 2.0).clamp(0.0, (q_rows - 1) as f32);
-                    let q0 = qf.floor() as usize;
-                    let q1 = (q0 + 1).min(q_rows - 1);
-                    let t = qf - q0 as f32;
-                    for (n, v) in row.iter_mut().enumerate() {
-                        *v = grid[q0 * GRID8 + n] * (1.0 - t) + grid[q1 * GRID8 + n] * t;
-                    }
-                    let fr = frame_row(field, r);
-                    for x in 0..w {
-                        plane[fr * w + x] = eval_uniform(&row, 6.0 * fp as f64, 12.0, 2.0 + 2.0 * x as f64);
-                    }
-                }
-            }
+                c_rs[fp].apply(&row, out);
+            });
         }
         let [cr, cb] = cplanes;
         Planes { ym, cr, cb }
@@ -420,34 +436,37 @@ impl Decoder {
         let (w, h) = (DECODED_WIDTH, DECODED_HEIGHT);
         let mut ym = vec![0.0f32; w * h];
         let mut b1_of_row = [false; 2]; // [偶数行, 奇数行]
-        let mut s32 = vec![0.0f32; GRID32];
-
         for (fp, field) in FIELDS.into_iter().enumerate() {
+            b1_of_row[frame_row(field, 0) % 2] = phases_of(&cur.ctl[fp]).b1;
+        }
+        // 32.4 MHz 格子（位置 2 + 3k）から、フィールドオフセット位相の列 2j + b1（位置 2 + 2·列）へ
+        let left = lattice::YM_LEFT as f64;
+        let rs = [false, true]
+            .map(|b1| UniformResampler::new(GRID32, left, 3.0, (0..w / 2).map(|j| left + 2.0 * (2 * j + b1 as usize) as f64)));
+        ym.par_chunks_mut(w).enumerate().for_each(|(fr, out)| {
+            let (fp, r) = field_of_frame_row(fr);
+            let field = FIELDS[fp];
             let ph = phases_of(&cur.ctl[fp]);
             let mv = vector_of(&cur.ctl[fp]);
-            b1_of_row[frame_row(field, 0) % 2] = ph.b1;
-            for r in 0..ROWS {
-                let fr = frame_row(field, r);
-                // 前フレームの、動きの分だけ戻した位置（現フレームの位置 p ← 前フレームの p − d）
-                let src_row = (fr as isize - mv.v as isize).clamp(0, h as isize - 1) as usize;
-                let (sfp, sr) = field_of_frame_row(src_row);
-                let prow = &prev.y32[sfp][sr * GRID32..(sr + 1) * GRID32];
-                for (k, s) in s32.iter_mut().enumerate() {
-                    *s = prow[(k as isize - mv.h as isize).clamp(0, GRID32 as isize - 1) as usize];
-                }
-                let line = field.ym_line(r as u16);
-                let src = &cur.ym[(fp * ROWS + r) * YM_SAMPLES_PER_LINE..][..YM_SAMPLES_PER_LINE];
-                for (i, &v) in src.iter().enumerate() {
-                    let k = ((lattice::ym_position(line, i, ph.b9, conv) - lattice::YM_LEFT) / 3) as usize;
-                    s32[k] = v;
-                }
-                for j in 0..w / 2 {
-                    let col = 2 * j + ph.b1 as usize;
-                    let pos = lattice::YM_LEFT as f64 + 2.0 * col as f64;
-                    ym[fr * w + col] = eval_uniform(&s32, lattice::YM_LEFT as f64, 3.0, pos);
-                }
+            let mut s32 = [0.0f32; GRID32];
+            // 前フレームの、動きの分だけ戻した位置（現フレームの位置 p ← 前フレームの p − d）
+            let src_row = (fr as isize - mv.v as isize).clamp(0, h as isize - 1) as usize;
+            let (sfp, sr) = field_of_frame_row(src_row);
+            let prow = &prev.y32[sfp][sr * GRID32..(sr + 1) * GRID32];
+            for (k, s) in s32.iter_mut().enumerate() {
+                *s = prow[(k as isize - mv.h as isize).clamp(0, GRID32 as isize - 1) as usize];
             }
-        }
+            let line = field.ym_line(r as u16);
+            let src = &cur.ym[(fp * ROWS + r) * YM_SAMPLES_PER_LINE..][..YM_SAMPLES_PER_LINE];
+            for (i, &v) in src.iter().enumerate() {
+                let k = ((lattice::ym_position(line, i, ph.b9, conv) - lattice::YM_LEFT) / 3) as usize;
+                s32[k] = v;
+            }
+            let rs = &rs[ph.b1 as usize];
+            for j in 0..w / 2 {
+                out[2 * j + ph.b1 as usize] = rs.eval(&s32, j);
+            }
+        });
         fill_quincunx(&mut ym, w, h, |y, x| (x % 2 == 1) == b1_of_row[y % 2]);
 
         // 色差: 16.2 MHz 格子（位置 6n）に 4 フィールド分を置く。前フレームは動きの分ずらして置く
@@ -480,22 +499,23 @@ impl Decoder {
                 }
             }
         }
-        for ci in 0..2 {
-            fill_sparse_rows(&mut planes[ci], &known[ci], GRID16, h);
-        }
+        planes.par_iter_mut().zip(known.par_iter()).for_each(|(p, k)| fill_sparse_rows(p, k, GRID16, h));
+        // 48.6 MHz の列 x は位置 2 + 2x、16.2 MHz の列 n は位置 6n
+        let lerp: Vec<(usize, usize, f32)> = (0..w)
+            .map(|x| {
+                let fx = ((2.0 + 2.0 * x as f32) / 6.0).min((GRID16 - 1) as f32);
+                let n0 = fx.floor() as usize;
+                (n0, (n0 + 1).min(GRID16 - 1), fx - n0 as f32)
+            })
+            .collect();
         let mut cplanes = [vec![0.0f32; w * h], vec![0.0f32; w * h]];
-        for ci in 0..2 {
-            for y in 0..h {
-                for x in 0..w {
-                    // 48.6 MHz の列 x は位置 2 + 2x、16.2 MHz の列 n は位置 6n
-                    let fx = ((2.0 + 2.0 * x as f32) / 6.0).min((GRID16 - 1) as f32);
-                    let n0 = fx.floor() as usize;
-                    let n1 = (n0 + 1).min(GRID16 - 1);
-                    let t = fx - n0 as f32;
-                    let p = &planes[ci];
-                    cplanes[ci][y * w + x] = p[y * GRID16 + n0] * (1.0 - t) + p[y * GRID16 + n1] * t;
+        for (out, p) in cplanes.iter_mut().zip(&planes) {
+            out.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+                let src = &p[y * GRID16..(y + 1) * GRID16];
+                for (o, &(n0, n1, t)) in row.iter_mut().zip(&lerp) {
+                    *o = src[n0] * (1.0 - t) + src[n1] * t;
                 }
-            }
+            });
         }
         let [cr, cb] = cplanes;
         Planes { ym, cr, cb }
@@ -630,6 +650,7 @@ impl Decoder {
 fn to_picture(p: &Planes) -> Picture {
     let (w, h) = (DECODED_WIDTH, DECODED_HEIGHT);
     let data = (0..w * h)
+        .into_par_iter()
         .map(|i| inverse_matrix(Ymc { ym: p.ym[i], r_ym: p.cr[i], b_ym: p.cb[i] }).map(|v| gamma(v.clamp(0.0, 1.0))))
         .collect();
     Picture { width: w, height: h, data }

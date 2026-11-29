@@ -10,6 +10,7 @@
 //! 垂直の単位はフレームの 1 ライン（処理格子の 1 行）とした（TODO(spec): 「1 ライン」がフレームかフィールドか）。
 
 use crate::format::level;
+use rayon::prelude::*;
 
 /// 水平ベクトルの範囲（4 ビット 2 の補数）。
 pub const H_RANGE: std::ops::RangeInclusive<i8> = -8..=7;
@@ -64,18 +65,14 @@ pub fn estimate_global_vector(prev: &[f32], cur: &[f32], w: usize, h: usize) -> 
         }
         s
     };
-    let zero = sad(Vector::default());
+    // 候補ごとの SAD は並列に求め、選ぶのは逐次版と同じ順で行う（同点のときの結果を変えない）
+    let candidates: Vec<Vector> = V_RANGE.flat_map(|v| H_RANGE.map(move |h| Vector { h, v })).collect();
+    let sads: Vec<f32> = candidates.par_iter().map(|&d| sad(d)).collect();
+    let zero = sads[candidates.iter().position(|&d| d == Vector::default()).expect("zero vector in range")];
     let mut best = (zero, Vector::default());
-    for v in V_RANGE {
-        for hh in H_RANGE {
-            let d = Vector { h: hh, v };
-            if d == Vector::default() {
-                continue;
-            }
-            let s = sad(d);
-            if s < best.0 {
-                best = (s, d);
-            }
+    for (&d, &s) in candidates.iter().zip(&sads) {
+        if d != Vector::default() && s < best.0 {
+            best = (s, d);
         }
     }
     if best.0 < 0.98 * zero { best.1 } else { Vector::default() }
