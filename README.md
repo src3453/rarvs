@@ -11,10 +11,14 @@ NTSC-CRT などの既存プロジェクトは主に NTSC のエンコード/デ�
 ```
 crates/vhs-core   信号処理ライブラリ (GUI 非依存)
 crates/musers     MUSE (アナログハイビジョン, ITU-R BO.786) のエンコーダ/デコーダ
+crates/musers-slang  MUSE 経路の GPU シェーダー (Slang → wgpu)
 crates/wvhs       W-VHS (家庭用ハイビジョン VTR) HD モードの記録・再生 (docs/wvhs-implementation-plan.md)
+crates/vhs-slang  コンポジット経路と撮像管カメラの GPU 試作
+crates/vhs-ffi    レンダーホスト向け C ABI
 src-tauri         Tauri バックエンド (入力・処理スレッド・録画)
 src               Svelte フロントエンド (プレビュー・パラメータ UI)
-rarvs.py       旧実装 (参照用)
+integrations      Blender アドオン、Unity URP/HDRP パッケージ
+rarvs.py          旧実装 (参照用)
 ```
 
 ### 信号の流れ
@@ -31,7 +35,7 @@ RGB 画像 ─ encoder ─▶ コンポジット信号 (4fsc, 910 サンプル/�
 音声 (書き出し時) ─ audio ─▶ テープ音声トラック → 再生機・キャプチャ機器 ─▶ AAC
 ```
 
-- 1 入力フレーム = 1 フィールド (59.94 Hz)。出力は 754×480 (4:3 で表示)
+- VHS/NTSC の経路は 1 入力フレームを 1 フィールド (59.94 Hz) として処理し、754×480 で出力する (4:3 で表示)。MUSE/W-VHS は 1122×1032 の 16:9、DV はフレーム単位の処理となる
 - 信号はすべて 1 次元のコンポジット信号として扱う。ドットクロールやクロスカラーは
   画素単位のエフェクトではなく、デコーダの Y/C 分離の結果として現れる
 - 時間軸誤差は同期信号とバーストを含むライン全体をずらす。補正は受像機側の AFC と
@@ -59,6 +63,18 @@ NTSC の忠実さだけでなく「実際に再生して取り込んだらどう
 
 受像機の同期分離は実機同様に積分してからスライスするので、スノーが多少あっても水平同期は保たれる。
 
+### DV (MiniDV / Digital8)
+
+テープ形式を DV / Digital8 にすると、アナログテープ経路の代わりに `crates/vhs-core/src/dv.rs` の簡易 DV 記録・再生モデルを使う。
+25 Mbps を想定した YCbCr 標本化、DCT・量子化、セグメント単位の固定符号量、データ誤り・ECC・エラー修整を扱う。
+DV ビットストリームを生成する実装ではなく、規格の量子化表や符号化は傾向に合わせた近似。
+コンポジット経路を無効にすればデジタル出力、オンにすればデッキのアナログ出力経路を通せる。
+
+### 撮像管カメラ、字幕、文字放送
+
+入力カメラには撮像管の残像・焼き付き・フレアなどのモデルを適用できる。VBI には EIA-608 クローズドキャプション、PAL WST / NTSC NABTS の文字多重と、日本の JTES 送出・受信モデルがある。
+字幕・文字放送はアナログ経路の帯域やノイズの影響を受けるため、テープ通過後に読み取れない場合がある。
+
 垂直同期のエミュレーションは未完成。現在の `Field` は有効映像ラインだけを保持し、垂直帰線区間や
 垂直同期パルス列 (等化パルス・セレーションを含む) を信号として表現していない。「信号劣化」の
 垂直同期ジッタは画像の上下移動として、レベル減衰と雑音は簡易なロック外れ判定として近似する。
@@ -75,9 +91,9 @@ QTGMC は **簡易版・未完成**。現状はブロック単位の動き補償
 ### MUSE (ハイビジョン)
 
 GUI の「MUSE (ハイビジョン)」で有効にすると、VHS / NTSC の経路の代わりに `crates/musers` の
-MUSE エンコード → 伝送路 (帯域制限・白色雑音・利得誤差) → デコードを通す。帯域制限は GUI のチェックボックスで有効にし、0.5〜8.1 MHz に設定できる。入力は処理格子 1122×1032 (16:9) に
-合わせ、30 フレーム/s で扱う。1 フレームに 1 秒前後かかる (CPU 1 スレッド) ので、プレビューは別スレッドで
-処理して間のフレームを捨てる。動画の書き出しは全フレームを処理し、書き出し先を `.u16` にすると
+MUSE エンコード → 伝送路 (帯域制限・白色雑音・利得誤差) → デコードを通す。Slang による GPU 経路を選べ、利用できない場合は CPU 経路に切り替わる。入力は処理格子 1122×1032 (16:9) に
+合わせ、30 フレーム/s で扱う。CPU 経路では処理が重いため、プレビューは別スレッドで
+処理して間のフレームを捨てる。GPU 経路の速度は GPU と設定による。動画の書き出しは全フレームを処理し、書き出し先を `.u16` にすると
 MUSE 信号を museld の `muse-16` 形式で書き出す。MUSE のあいだは CRT シェーダー・スコープは使わない。
 
 ### W-VHS (ハイビジョン VTR)
@@ -130,18 +146,12 @@ $env:VHS_MENU = '<pos=40,40><bg=black>ﾒﾆｭｰ MENU</bg>'; cargo run -p vhs-
 ffmpeg -i in.mp4 -vn -ac 2 -ar 48000 -f f32le - | cargo run -p vhs-core --release --example audio -- [params.json] | ffmpeg -f f32le -ar 48000 -ac 2 -i - out.wav
 ```
 
-### レンダーパス連携
+### GPU 経路とレンダーホスト連携
 
-Blenderなどのホストから使うためのC ABI (`vhs-ffi`) と、Render Resultを処理する
-Blenderアドオン、Unity URP/HDRP向けパッケージを追加。シーンリニアな `float32 RGBA` を受け取り、フレーム間の
-テープ状態を保持したまま処理する。Unity版は非同期GPU読み戻しを使い、数フレーム遅れて出力する。
-導入手順は [docs/render-hosts.md](docs/render-hosts.md) と [integrations/unity/README.md](integrations/unity/README.md) を参照。
+`crates/vhs-slang` はクリーンなコンポジット符号化→受像機復号と撮像管カメラを GPU に移植した試作で、Unity の GPU Composite 経路では同一フレームに処理する。この経路はテープ、RF、TBC、3D comb、再生 NR、デインターレース、キャプチャ、OSD を処理しない。
+
+`vhs-ffi` はシーンリニアな `float32 RGBA` を受け取り、フレーム間のテープ状態を保持する。Blender アドオンは Render Result の処理と連番 EXR 出力に対応する。Unity パッケージには URP / HDRP 向けの非同期読み戻し経路があり、処理完了後のフレームを表示する。導入方法と制約は [docs/render-hosts.md](docs/render-hosts.md) と [integrations/unity/README.md](integrations/unity/README.md) を参照。
 
 ## 今後
 
-- 輝度 FM の実変調/復調 (オーバーサンプリングして、FM の側帯波とモアレを再現する)
-- 減磁、プリントスルー
-- アジマス記録とクロストーク、VHS 色位相回転とくし形フィルタによる打ち消し
-- 垂直帰線区間と垂直同期パルス列の明示的なモデル化、垂直ロック動作の詳細化
-- 磁性体モデル: [J. Chowdhury, Real-Time Physical Modelling for Analog Tape Machines (DAFx-19)](https://dafx.de/paper-archive/2019/DAFx2019_paper_3.pdf)
-- その他の参考資料: [AV Artifact Atlas](https://www.avartifactatlas.com/)
+垂直同期波形の明示的なモデル化、標準 QTGMC 相当のデインターレース、DV ビットストリーム互換、GPU 経路へのテープ/RF等の追加は未実装または簡易モデルの範囲外。実装上の制約は各節と [docs](docs/) を参照。
