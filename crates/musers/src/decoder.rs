@@ -213,6 +213,11 @@ impl Decoder {
         Self { cfg, prev1: None, prev2: None, pending: None, prev_motion: None, last_info: None }
     }
 
+    /// 設定を変える（前フレームなどの状態は保つ）。
+    pub fn set_config(&mut self, cfg: DecoderConfig) {
+        self.cfg = cfg;
+    }
+
     /// 直前に復号したフレームの情報。
     pub fn last_info(&self) -> Option<&FrameInfo> {
         self.last_info.as_ref()

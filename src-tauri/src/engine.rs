@@ -2,10 +2,12 @@
 
 use crate::crt::{Crt, CrtInfo};
 use crate::ffmpeg::{
-    AUDIO_RATE, AudioTrack, FrameStream, Recorder, StreamSpec, probe_duration, process_audio,
+    AUDIO_RATE, AudioTrack, FrameStream, Recorder, StreamSpec, VideoFormat, probe_duration,
+    process_audio,
 };
+use crate::muse::{MuseChain, MuseTimings, MuseWorker};
 use crate::scope::{ScopeField, ScopeRing};
-use crate::still::{Still, StillFrame};
+use crate::still::{Raster, Still, StillFrame};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -51,7 +53,7 @@ fn temp_path(tag: &str, ext: &str) -> PathBuf {
 impl Recording {
     fn start(
         path: PathBuf,
-        tv: &Standard,
+        fmt: VideoFormat,
         square: Option<(u32, u32)>,
         audio: Option<&LiveAudio>,
         params: &Params,
@@ -65,7 +67,7 @@ impl Recording {
                 .to_string();
             let video = temp_path("rec", &ext);
             let wav = WavSink::create(temp_path("rec_audio", "wav"))?;
-            let rec = Recorder::start(&video, None, tv, square)?;
+            let rec = Recorder::start(&video, None, fmt, square)?;
             *a.sink.lock().unwrap() = Some(wav);
             return Ok(Self {
                 rec,
@@ -80,7 +82,7 @@ impl Recording {
         }
         let _ = (audio, params);
         Ok(Self {
-            rec: Recorder::start(&path, None, tv, square)?,
+            rec: Recorder::start(&path, None, fmt, square)?,
             #[cfg(windows)]
             mux: None,
         })
@@ -129,10 +131,22 @@ impl Recording {
     }
 }
 
-/// 1 フィールドの時間 (NTSC なら 1001/60000 s)
-fn field_period(tv: &Standard) -> Duration {
-    let (n, d) = tv.field_rate_ratio;
-    Duration::from_nanos(1_000_000_000 * d as u64 / n as u64)
+/// 入出力の形式。MUSE ならそのフレーム、そうでなければテレビ方式のフィールド
+fn video_format(tv: &Standard, muse: bool) -> VideoFormat {
+    if muse {
+        crate::muse::FORMAT
+    } else {
+        VideoFormat::of(tv)
+    }
+}
+
+/// 静止画を置く画面
+fn raster(tv: &Standard, muse: bool) -> Raster {
+    if muse {
+        crate::muse::raster()
+    } else {
+        Raster::of(tv)
+    }
 }
 
 /// フロントエンドへ渡すフレーム。先頭 16 バイトがヘッダ (id: u64, w: u32, h: u32)、以降 RGBA。
@@ -155,6 +169,10 @@ pub struct Stats {
     pub crt_ms: f32,
     /// CRT シェーダーの状態 (`get_crt_info`) が変わるたびに増える
     pub crt_version: u64,
+    /// MUSE の経路を通している (encode_ms / decode_ms は MUSE の 1 フレームぶん)
+    pub muse: bool,
+    /// MUSE の復号フレーム数 [フレーム/s] (処理が重いので入力より少ない)
+    pub muse_fps: f32,
     /// キャプチャ圧縮の量子化スケールと直前フレームの符号量 [kbit]
     pub codec_q: Option<f32>,
     pub codec_kbit: Option<f32>,
@@ -280,10 +298,14 @@ fn open_audio(_: &SourceSpec, _: &Arc<Shared>) -> Option<LiveAudio> {
     None
 }
 
-/// 入力を開く。画像サイズ・フィールド周波数はテレビ方式 `tv` に合わせる
-fn open_source(spec: &SourceSpec, tv: &'static Standard) -> Result<Source, String> {
+/// 入力を開く。画像サイズ・フィールド周波数はテレビ方式 `tv` (MUSE ならそのフレーム) に合わせる
+fn open_source(spec: &SourceSpec, tv: &'static Standard, muse: bool) -> Result<Source, String> {
     Ok(match spec {
         SourceSpec::Pattern => Source::Still(vhs_core::pattern::color_bars(tv)),
+        // コンポジット信号で作るカラーバーは MUSE では使えないので RGB のカラーバーにする
+        SourceSpec::SmpteBars | SourceSpec::EbuBars if muse => {
+            Source::Still(vhs_core::pattern::color_bars(tv))
+        }
         SourceSpec::SmpteBars => Source::YiqPattern(vhs_core::pattern::color_bar_signal(
             tv,
             vhs_core::pattern::ColorBarStandard::Smpte,
@@ -293,7 +315,9 @@ fn open_source(spec: &SourceSpec, tv: &'static Standard) -> Result<Source, Strin
             vhs_core::pattern::ColorBarStandard::Ebu,
         )),
         SourceSpec::Image(p) => Source::Image(Box::new(Still::load(p)?)),
-        SourceSpec::Stream(s) => Source::Stream(FrameStream::open(s, true, tv)?),
+        SourceSpec::Stream(s) => {
+            Source::Stream(FrameStream::open(s, true, video_format(tv, muse))?)
+        }
     })
 }
 
@@ -415,9 +439,21 @@ fn export(
     cancel: &AtomicBool,
 ) -> Result<(), String> {
     let tv = params.tv();
-    let total = probe_duration(input)
-        .map(|d| (d * tv.field_rate_ratio.0 as f64 / tv.field_rate_ratio.1 as f64) as u64);
+    let muse = params.muse.enabled;
+    let fmt = video_format(tv, muse);
+    let total = probe_duration(input).map(|d| (d * fmt.rate.0 as f64 / fmt.rate.1 as f64) as u64);
 
+    let ext = output
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase);
+    // MUSE で拡張子が .u16 なら MUSE 信号を museld の muse-16 形式で書き出す
+    if muse && ext.as_deref() == Some("u16") {
+        return export_muse_signal(app, input, output, params, total, cancel);
+    }
+    if muse && ext.as_deref().and_then(SampleFormat::from_name).is_some() {
+        return Err("MUSE ではコンポジット信号の raw 書き出しはできません (.u16 で MUSE 信号を書き出せます)".into());
+    }
     // 拡張子が .s8 / .u8 / .s16 ならコンポジット信号を DAC 用の raw サンプル列で書き出す
     if let Some(format) = output
         .extension()
@@ -465,15 +501,18 @@ fn export(
             realtime: false,
         },
         false,
-        tv,
+        fmt,
     )?;
+    if muse {
+        return export_muse(app, stream, output, audio, params, total, cancel);
+    }
     let mut crt = Crt::new(false);
     let square = if crt.prepare(&params.crt)? {
         Some(Crt::output_size(params.crt.height))
     } else {
         None
     };
-    let rec = Recorder::start(output, audio, tv, square)?;
+    let rec = Recorder::start(output, audio, fmt, square)?;
     let crt_params = params.crt.clone();
     let mut pipeline = Pipeline::new(params);
     let mut done = 0u64;
@@ -557,7 +596,7 @@ fn export_raw(
             realtime: false,
         },
         false,
-        tv,
+        VideoFormat::of(tv),
     )?;
     let mut pipeline = Pipeline::new(params);
     let mut done = 0u64;
@@ -588,6 +627,123 @@ fn export_raw(
     writer.into_inner().flush().map_err(|e| e.to_string())
 }
 
+fn emit_progress(app: &AppHandle, done: u64, total: Option<u64>) {
+    let _ = app.emit(
+        "export-progress",
+        ExportProgress {
+            done,
+            total,
+            finished: false,
+            error: None,
+        },
+    );
+}
+
+/// MUSE の経路で全フレームを処理して動画に書き出す (CRT シェーダーは掛けない)
+fn export_muse(
+    app: &AppHandle,
+    stream: FrameStream,
+    output: &Path,
+    audio: Option<AudioTrack<'_>>,
+    params: Params,
+    total: Option<u64>,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    let rec = Recorder::start(output, audio, crate::muse::FORMAT, None)?;
+    let mut chain = MuseChain::new(&params.muse, params.seed);
+    let mut rgba = Vec::new();
+    let mut push = |pic: Option<musers::signal::Picture>| -> Result<(), String> {
+        if let Some(pic) = pic {
+            crate::muse::picture_to_rgba(&pic, &mut rgba);
+            if !rec.push(&rgba) {
+                return Err("エンコーダへの書き込みに失敗しました".into());
+            }
+        }
+        Ok(())
+    };
+    let mut done = 0u64;
+    let mut last = None;
+    for frame in stream.rx.iter() {
+        if cancel.load(Ordering::Relaxed) {
+            drop(push);
+            drop(rec);
+            let _ = std::fs::remove_file(output);
+            return Err("キャンセルしました".into());
+        }
+        let pic = crate::muse::picture_from_rgb(&frame);
+        push(chain.process(&pic, &params.muse))?;
+        last = Some(pic);
+        done += 1;
+        if done % 10 == 0 {
+            emit_progress(app, done, total);
+        }
+    }
+    drop(stream);
+    // エンコーダの先読みで 1 フレーム遅れるので、最後のフレームをもう一度入れて押し出す
+    if let Some(pic) = last {
+        push(chain.process(&pic, &params.muse))?;
+    }
+    drop(push);
+    rec.finish()
+}
+
+/// MUSE 信号を museld の `muse-16` 形式 (u16 LE、1 フレーム 1125 ライン × 480 サンプル) で書き出す
+fn export_muse_signal(
+    app: &AppHandle,
+    input: &Path,
+    output: &Path,
+    params: Params,
+    total: Option<u64>,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    use std::io::Write;
+    let stream = FrameStream::open(
+        &StreamSpec::File {
+            path: input.to_path_buf(),
+            looped: false,
+            realtime: false,
+        },
+        false,
+        crate::muse::FORMAT,
+    )?;
+    let file = std::fs::File::create(output).map_err(|e| format!("{}: {e}", output.display()))?;
+    let mut w = std::io::BufWriter::with_capacity(1 << 22, file);
+    let fmt = musers::signal::U16Format::default();
+    let mut chain = MuseChain::new(&params.muse, params.seed);
+    let write = |chain: &mut MuseChain, w: &mut std::io::BufWriter<std::fs::File>| match chain
+        .last_signal
+        .take()
+    {
+        Some(f) => fmt
+            .write_frame(&f, w)
+            .map_err(|e| format!("書き込みに失敗しました: {e}")),
+        None => Ok(()),
+    };
+    let mut done = 0u64;
+    let mut last = None;
+    for frame in stream.rx.iter() {
+        if cancel.load(Ordering::Relaxed) {
+            drop(w);
+            let _ = std::fs::remove_file(output);
+            return Err("キャンセルしました".into());
+        }
+        let pic = crate::muse::picture_from_rgb(&frame);
+        chain.process(&pic, &params.muse);
+        write(&mut chain, &mut w)?;
+        last = Some(pic);
+        done += 1;
+        if done % 10 == 0 {
+            emit_progress(app, done, total);
+        }
+    }
+    drop(stream);
+    if let Some(pic) = last {
+        chain.process(&pic, &params.muse);
+        write(&mut chain, &mut w)?;
+    }
+    w.flush().map_err(|e| e.to_string())
+}
+
 /// 音声の取り込みを止める。音声付きで録画中なら録画も終える
 fn stop_audio(audio: &mut Option<LiveAudio>, recorder: &mut Option<Recording>, shared: &Shared) {
     if audio.is_none() {
@@ -615,6 +771,13 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
     let mut seen_version = 0;
     let mut seen_menu = 0;
     let mut tv = pipeline.standard();
+    // MUSE の経路を通すか (入力の大きさ・周波数が変わるので、変わったら入力を開き直す)
+    let mut muse_on = pipeline.params().muse.enabled;
+    let mut muse_worker: Option<MuseWorker> = None;
+    // 最後に復号した MUSE のフレーム (RGBA)。復号が入力より遅いので、届くまでこれを出し続ける
+    let mut muse_rgba: Vec<u8> = Vec::new();
+    let mut muse_timings = MuseTimings::default();
+    let mut muse_count = 0u32;
     // 方式が変わったときに開き直すため、今の入力の指定を覚えておく
     let mut spec = SourceSpec::Pattern;
     let mut source = Source::Still(vhs_core::pattern::color_bars(tv));
@@ -640,7 +803,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                     spec = SourceSpec::Pattern;
                     // 録画中に音声の取り込みを差し替えられないので、音声付きの録画は止める
                     stop_audio(&mut audio, &mut recorder, &shared);
-                    let r = open_source(&new_spec, tv).map(|s| {
+                    let r = open_source(&new_spec, tv, muse_on).map(|s| {
                         source = s;
                         audio = open_audio(&new_spec, &shared);
                         let mut st = shared.stats.lock().unwrap();
@@ -655,10 +818,11 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                         let _ = r.finish();
                     }
                     // CRT シェーダーが効いていればその出力 (正方画素) を録画する
-                    let square = crt
-                        .active(&crt_params)
+                    // (MUSE では CRT シェーダーを掛けない)
+                    let square = (!muse_on && crt.active(&crt_params))
                         .then(|| Crt::output_size(crt_params.height));
-                    let r = Recording::start(path, tv, square, audio.as_ref(), pipeline.params())
+                    let fmt = video_format(tv, muse_on);
+                    let r = Recording::start(path, fmt, square, audio.as_ref(), pipeline.params())
                         .map(|r| {
                             shared.stats.lock().unwrap().recording = Some(r.display_path());
                             recorder = Some(r);
@@ -686,12 +850,20 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             seen_version = v;
             let p = shared.params.lock().unwrap().clone();
             crt_params = p.crt.clone();
+            let new_muse = p.muse.enabled;
             pipeline.set_params(p);
-            if !std::ptr::eq(pipeline.standard(), tv) {
-                // テレビ方式が変わった: 画像サイズ・フィールド周波数が変わるので入力を開き直す。
-                // 録画中のファイルは途中でサイズを変えられないので止める
+            if !new_muse {
+                // MUSE の処理スレッドと最後のフレームを捨てる
+                muse_worker = None;
+                muse_rgba = Vec::new();
+            }
+            if !std::ptr::eq(pipeline.standard(), tv) || new_muse != muse_on {
+                // テレビ方式 (または MUSE の有無) が変わった: 画像サイズ・フィールド周波数が変わるので
+                // 入力を開き直す。録画中のファイルは途中でサイズを変えられないので止める
                 tv = pipeline.standard();
+                muse_on = new_muse;
                 let mut st = shared.stats.lock().unwrap();
+                st.muse = muse_on;
                 if let Some(r) = recorder.take() {
                     let _ = r.finish();
                     st.recording = None;
@@ -702,7 +874,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                 if !matches!(source, Source::Image(_)) {
                     source = Source::Still(vhs_core::pattern::color_bars(tv));
                     audio = None;
-                    match open_source(&spec, tv) {
+                    match open_source(&spec, tv, muse_on) {
                         Ok(s) => {
                             source = s;
                             audio = open_audio(&spec, &shared);
@@ -721,12 +893,12 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
         // ---- 入力 ----
         let streamed;
         let mut pace = || {
-            // 静止画はフィールド周波数 (NTSC なら 59.94 Hz) で流す
+            // 静止画はフィールド周波数 (NTSC なら 59.94 Hz、MUSE なら 30 Hz のフレーム) で流す
             let now = Instant::now();
             if next_deadline > now {
                 std::thread::sleep(next_deadline - now);
             }
-            let period = field_period(tv);
+            let period = video_format(tv, muse_on).period();
             next_deadline = (next_deadline + period).max(Instant::now() - period);
             period
         };
@@ -742,7 +914,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             }
             Source::Image(s) => {
                 let period = pace();
-                match s.render(&image_params, tv, period.as_secs_f32()) {
+                match s.render_on(&image_params, &raster(tv, muse_on), period.as_secs_f32()) {
                     StillFrame::Rgb(f) => EngineInput::Rgb(f),
                     StillFrame::Linear(f) => EngineInput::Linear(f),
                 }
@@ -765,6 +937,73 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                 }
             },
         };
+
+        // ---- MUSE ----
+        // VHS / NTSC の経路の代わりに MUSE のエンコード → 伝送路 → デコードを通す。
+        // 1 フレームに 1 秒近くかかるので別スレッドで回し、処理中に来た入力は捨てる
+        if muse_on {
+            let worker = muse_worker.get_or_insert_with(MuseWorker::start);
+            // 処理スレッドが空いているときだけ入力を MUSE の画像にして渡す (変換も軽くはない)
+            if worker.idle() {
+                let pic = match input {
+                    EngineInput::Rgb(f) => Some(crate::muse::picture_from_rgb(f)),
+                    EngineInput::Linear(f) => Some(crate::muse::picture_from_linear(f)),
+                    EngineInput::Yiq(_) => None,
+                };
+                if let Some(pic) = pic {
+                    let p = pipeline.params();
+                    worker.submit(pic, &p.muse, p.seed);
+                }
+            }
+            let fresh = worker.latest.lock().unwrap().take();
+            if let Some(o) = fresh {
+                muse_rgba = o.rgba;
+                muse_timings = o.timings;
+                muse_count += 1;
+                frame_id += 1;
+                let (w, h) = crate::muse::FORMAT.size;
+                let mut slot = shared.frame.lock().unwrap();
+                slot.id = frame_id;
+                slot.bytes.clear();
+                slot.bytes.extend_from_slice(&frame_id.to_le_bytes());
+                slot.bytes.extend_from_slice(&(w as u32).to_le_bytes());
+                slot.bytes.extend_from_slice(&(h as u32).to_le_bytes());
+                slot.bytes.extend_from_slice(&muse_rgba);
+            }
+            // 録画は入力の周波数で、最後に復号したフレームを繰り返して書く
+            if let Some(r) = &recorder
+                && !muse_rgba.is_empty()
+                && !r.rec.push(&muse_rgba)
+            {
+                if let Some(r) = recorder.take() {
+                    let _ = r.finish();
+                }
+                let mut st = shared.stats.lock().unwrap();
+                st.recording = None;
+                st.error = Some("録画が中断されました".into());
+            }
+            window_count += 1;
+            let el = window_start.elapsed();
+            if el >= Duration::from_millis(500) {
+                let mut st = shared.stats.lock().unwrap();
+                st.muse = true;
+                st.fields_per_sec = window_count as f32 / el.as_secs_f32();
+                st.muse_fps = muse_count as f32 / el.as_secs_f32();
+                st.camera_ms = 0.0;
+                st.encode_ms = muse_timings.encode_ms;
+                st.tape_ms = 0.0;
+                st.rf_ms = 0.0;
+                st.decode_ms = muse_timings.decode_ms;
+                st.capture_ms = 0.0;
+                st.crt_ms = 0.0;
+                st.codec_q = None;
+                st.codec_kbit = None;
+                window_start = Instant::now();
+                window_count = 0;
+                muse_count = 0;
+            }
+            continue;
+        }
 
         // ---- 処理 ----
         let out = match input {
@@ -842,6 +1081,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
         if el >= Duration::from_millis(500) {
             let t = pipeline.timings;
             let mut st = shared.stats.lock().unwrap();
+            st.muse = false;
             st.fields_per_sec = window_count as f32 / el.as_secs_f32();
             // 入力の画質調整もカメラと同じ前段として数える
             st.camera_ms = (t.input + t.camera).as_secs_f32() * 1e3;
@@ -1011,6 +1251,33 @@ mod tests {
             text.contains("codec_type=video") && text.contains("codec_type=audio"),
             "{text}"
         );
+    }
+
+    /// MUSE の経路を有効にすると 1122×1032 の復号フレームが出て、切ると方式の大きさに戻る
+    #[test]
+    fn switching_muse_changes_output_size() {
+        let engine = Engine::start();
+        assert_eq!(wait_size(&engine, (754, 480)), (754, 480));
+        let mut p = Params::default();
+        p.muse.enabled = true;
+        engine.set_params(p.clone());
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while wait_size(&engine, (1122, 1032)) != (1122, 1032) && Instant::now() < deadline {}
+        assert_eq!(wait_size(&engine, (1122, 1032)), (1122, 1032));
+        {
+            let st = engine.shared.stats.lock().unwrap();
+            assert_eq!(st.error, None);
+        }
+        // 真っ黒ではない (カラーバーが通っている)
+        {
+            let slot = engine.shared.frame.lock().unwrap();
+            let px = &slot.bytes[16..];
+            let mean = px.iter().map(|&b| b as u64).sum::<u64>() / px.len() as u64;
+            assert!(mean > 60, "mean {mean}");
+        }
+        p.muse.enabled = false;
+        engine.set_params(p);
+        assert_eq!(wait_size(&engine, (754, 480)), (754, 480));
     }
 
     /// GUI から送られる JSON (snake_case) で PAL を受け取れる

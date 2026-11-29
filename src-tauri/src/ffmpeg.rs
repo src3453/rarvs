@@ -1,6 +1,6 @@
 //! ffmpeg サブプロセスによる入出力。
 //!
-//! 入力 (カメラ / 動画) は ffmpeg に 59.94 fps・パイプライン入力解像度・RGB24 まで変換させ、
+//! 入力 (カメラ / 動画) は ffmpeg にフィールド周波数 (MUSE ならフレーム周波数)・入力解像度・RGB24 まで変換させ、
 //! 標準出力から生フレームを読む。出力 (録画) は RGBA の生フレームを標準入力へ流し込む。
 
 use std::io::{Read, Write};
@@ -10,10 +10,39 @@ use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::thread::JoinHandle;
 use vhs_core::{RgbFrame, Standard};
 
-/// ffmpeg に渡すフィールド周波数 (例: NTSC は "60000/1001")
-fn field_rate_arg(tv: &Standard) -> String {
-    let (n, d) = tv.field_rate_ratio;
-    format!("{n}/{d}")
+/// 入出力する映像の形式 (画像サイズ・周波数・表示の縦横比)。
+/// テレビ方式 ([`Standard`]) のフィールドのほか、MUSE (ハイビジョン) のフレームにも使う
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VideoFormat {
+    /// 画像の (幅, 高さ) [画素] (画素は正方とは限らない)
+    pub size: (usize, usize),
+    /// 周波数 (分子, 分母) [Hz]
+    pub rate: (u32, u32),
+    /// 表示の縦横比 (横, 縦)
+    pub aspect: (u32, u32),
+}
+
+impl VideoFormat {
+    /// テレビ方式の 1 フィールド (4:3)
+    pub fn of(tv: &Standard) -> Self {
+        Self {
+            size: tv.image_size(),
+            rate: tv.field_rate_ratio,
+            aspect: (4, 3),
+        }
+    }
+
+    /// ffmpeg に渡す周波数 (例: NTSC は "60000/1001")
+    fn rate_arg(&self) -> String {
+        let (n, d) = self.rate;
+        format!("{n}/{d}")
+    }
+
+    /// 1 フレームの時間
+    pub fn period(&self) -> std::time::Duration {
+        let (n, d) = self.rate;
+        std::time::Duration::from_nanos(1_000_000_000 * d as u64 / n as u64)
+    }
 }
 
 pub fn ffmpeg_path() -> PathBuf {
@@ -175,7 +204,7 @@ impl FrameStream {
         }
     }
 
-    pub fn open(spec: &StreamSpec, lossy: bool, tv: &'static Standard) -> Result<Self, String> {
+    pub fn open(spec: &StreamSpec, lossy: bool, fmt: VideoFormat) -> Result<Self, String> {
         #[cfg(windows)]
         if let StreamSpec::Window {
             title,
@@ -194,10 +223,10 @@ impl FrameStream {
                 (*crop_x, *crop_y, *crop_width, *crop_height),
                 *scaling,
                 lossy,
-                tv,
+                fmt,
             );
         }
-        let (iw, ih) = tv.image_size();
+        let (iw, ih) = fmt.size;
         let mut cmd = command(&ffmpeg_path());
         cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin"]);
         match spec {
@@ -250,7 +279,7 @@ impl FrameStream {
         };
         let vf = format!(
             "fps={},scale={iw}:{ih}:flags={}",
-            field_rate_arg(tv),
+            fmt.rate_arg(),
             scaling.ffmpeg_flags()
         );
         cmd.args([
@@ -501,22 +530,16 @@ pub struct Recorder {
 
 impl Recorder {
     /// `audio` を指定するとその音声トラックを多重化する。
-    /// 入力はテレビ方式 `tv` のフィールド周波数の RGBA。
-    /// `square` が None なら方式の画像サイズ (非正方画素) で、4:3 に引き伸ばして書き出す。
+    /// 入力は `fmt` の周波数の RGBA。
+    /// `square` が None なら `fmt` の画像サイズ (非正方画素) で、表示の縦横比に引き伸ばして書き出す。
     /// Some((幅, 高さ)) なら正方画素の画像 (CRT シェーダーの出力) としてそのまま書き出す
     pub fn start(
         path: &Path,
         audio: Option<AudioTrack<'_>>,
-        tv: &Standard,
+        fmt: VideoFormat,
         square: Option<(u32, u32)>,
     ) -> Result<Self, String> {
-        let (ow, oh) = square.map_or_else(
-            || {
-                let (w, h) = tv.image_size();
-                (w as u32, h as u32)
-            },
-            |s| s,
-        );
+        let (ow, oh) = square.unwrap_or((fmt.size.0 as u32, fmt.size.1 as u32));
         let mut cmd = command(&ffmpeg_path());
         cmd.args(["-hide_banner", "-loglevel", "error", "-y"]);
         cmd.args([
@@ -527,7 +550,7 @@ impl Recorder {
             "-s",
             &format!("{ow}x{oh}"),
         ]);
-        cmd.args(["-framerate", &field_rate_arg(tv), "-i", "-"]);
+        cmd.args(["-framerate", &fmt.rate_arg(), "-i", "-"]);
         if let Some(a) = audio {
             cmd.arg("-i").arg(a.path);
             let kbps = format!("{}k", a.kbps.clamp(8, 512));
@@ -547,8 +570,9 @@ impl Recorder {
             }
         }
         if square.is_none() {
-            // 4:3 の正方画素 (NTSC なら 640x480) にして書き出す
-            let dw = (oh * 4 / 3 + 1) & !1;
+            // 正方画素 (NTSC なら 640x480、MUSE なら 1834x1032) にして書き出す
+            let (ax, ay) = fmt.aspect;
+            let dw = (oh * ax / ay + 1) & !1;
             cmd.args(["-vf", &format!("scale={dw}:{oh}:flags=bicubic,setsar=1")]);
         }
         cmd.args([
@@ -649,7 +673,7 @@ mod tests {
                 kbps: 64,
                 mono: true,
             }),
-            tv,
+            VideoFormat::of(tv),
             None,
         )
         .unwrap();

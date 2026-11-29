@@ -82,6 +82,27 @@ fn pixel_factors((w, h): (usize, usize), (fw, fh): (usize, usize)) -> (usize, us
     ((fw / w.max(1)).max(1), (fh / h.max(1)).max(1))
 }
 
+/// 静止画を置く画面 (テレビ方式のフィールド、または MUSE のフレーム)
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Raster {
+    /// 画像の (幅, 高さ) [画素]
+    pub size: (usize, usize),
+    /// 画素の横の詰まり具合 (正方画素 1 個ぶんの幅に入る画素数)
+    pub sample_aspect: f32,
+    /// 画面の x = 0 の副搬送波位相 [サンプル] (ドットクロック同期の配置用)
+    pub active_start: usize,
+}
+
+impl Raster {
+    pub fn of(tv: &Standard) -> Self {
+        Self {
+            size: tv.image_size(),
+            sample_aspect: tv.sample_aspect(),
+            active_start: tv.active_start,
+        }
+    }
+}
+
 /// 拡大後の画像のキャッシュを作り直す条件
 #[derive(Clone, Copy, PartialEq)]
 struct ScaleKey {
@@ -127,14 +148,14 @@ impl Still {
     }
 
     /// 画面上での画像の大きさ [画素] (画面の画素は正方でない)
-    fn scaled_size(&self, p: &ImageParams, tv: &Standard) -> (usize, usize) {
-        let (fw, fh) = tv.image_size();
+    fn scaled_size(&self, p: &ImageParams, tv: &Raster) -> (usize, usize) {
+        let (fw, fh) = tv.size;
         let (w, h) = self.original.size();
         if p.fit == ImageFit::Pixel {
             let (kx, ky) = pixel_factors((w, h), (fw, fh));
             return (w * kx, h * ky);
         }
-        let sa = tv.sample_aspect();
+        let sa = tv.sample_aspect;
         let zoom = p.zoom.clamp(1.0, MAX_ZOOM);
         // 正方画素での画面の幅
         let fw_sq = fw as f32 / sa;
@@ -156,8 +177,14 @@ impl Still {
     }
 
     /// 1 フィールドぶんの入力を作る。`dt` はフィールドの時間 [s] (パンを進める)
+    #[cfg(test)]
     pub fn render(&mut self, p: &ImageParams, tv: &Standard, dt: f32) -> StillFrame<'_> {
-        let frame = tv.image_size();
+        self.render_on(p, &Raster::of(tv), dt)
+    }
+
+    /// 任意の画面 `tv` に置いた 1 フィールド (フレーム) ぶんの入力を作る
+    pub fn render_on(&mut self, p: &ImageParams, tv: &Raster, dt: f32) -> StillFrame<'_> {
+        let frame = tv.size;
         let key = ScaleKey {
             fit: p.fit,
             zoom: p.zoom.clamp(1.0, MAX_ZOOM),

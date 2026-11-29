@@ -1,6 +1,7 @@
 mod crt;
 mod engine;
 mod ffmpeg;
+mod muse;
 #[cfg(windows)]
 mod procaudio;
 mod scope;

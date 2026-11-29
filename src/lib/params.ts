@@ -330,6 +330,18 @@ export type Params = {
     /** ドットクロック同期の配置で右へずらすサンプル数 (0..3) */
     pixel_phase: number;
   };
+  /** MUSE (アナログハイビジョン)。有効にすると VHS / NTSC の経路の代わりに通す */
+  muse: {
+    enabled: boolean;
+    emphasis: boolean;
+    motion_vectors: boolean;
+    auto_motion_info: boolean;
+    decoder_mode: "full" | "intra_field" | "inter_frame";
+    motion_threshold_low: number;
+    motion_threshold_high: number;
+    noise: number;
+    gain_error_pct: number;
+  };
   seed: number;
 };
 
@@ -361,6 +373,28 @@ export const groups: Group[] = [
         ],
       },
       b("ntsc_228", "228 周期ライン (コンピュータ出力)"),
+    ],
+  },
+  {
+    title: "MUSE (ハイビジョン)",
+    note: "有効にすると VHS / NTSC の経路 (カメラ・テープ・受像機・CRT など) の代わりに、MUSE (1125/60, 16:9) のエンコード → 伝送路 → デコードを通す。1 フレームに 1 秒前後かかるので、プレビューはコマ落ちする (動画の書き出しは全フレームを処理する)。書き出し先を .u16 にすると MUSE 信号を museld の muse-16 形式で書き出す。",
+    controls: [
+      b("muse.enabled", "MUSE の経路を通す"),
+      b("muse.emphasis", "エンファシス (線形・非線形)"),
+      b("muse.motion_vectors", "全体動きベクトルを推定して送る"),
+      b("muse.auto_motion_info", "動き情報を自動で決める"),
+      {
+        kind: "select", path: "muse.decoder_mode", label: "デコーダ",
+        options: [
+          { value: "full", label: "フルスペック (静止部・動き部の適応混合)" },
+          { value: "intra_field", label: "簡易型 (すべてフィールド内補間)" },
+          { value: "inter_frame", label: "すべて静止部 (フレーム間補間)" },
+        ],
+      },
+      r("muse.motion_threshold_low", "動き検出しきい値 (下限)", 0, 32, 0.5, "符号値"),
+      r("muse.motion_threshold_high", "動き検出しきい値 (上限)", 0, 64, 0.5, "符号値"),
+      r("muse.noise", "伝送路の雑音", 0, 20, 0.1, "符号値 rms"),
+      r("muse.gain_error_pct", "伝送路の利得誤差", -30, 30, 0.5, "%"),
     ],
   },
   {
@@ -1000,6 +1034,19 @@ export const groups: Group[] = [
 
 // ツールチップ用の説明 (path → 説明文)。
 export const help: Record<string, string> = {
+  // MUSE
+  "muse.enabled":
+    "ITU-R BO.786 の MUSE 方式でエンコードし、伝送路を通してデコードする (crates/musers)。入力は処理格子 1122×1032 に合わせ、30 フレーム/s で処理する。" +
+    "有効な間は VHS / NTSC の経路のパラメータは効かない (静止画の配置と書き出し時の音声は効く)。",
+  "muse.emphasis": "送出側で線形・非線形エンファシスを掛け、受信側で戻す。切ると伝送路の雑音がそのまま画に出る。",
+  "muse.motion_vectors": "前フレームとの全探索で画面全体の動き (パン) を推定し、制御信号で送る。デコーダは静止部の補間でこれを使って動き補償する。切るとゼロを送る (ハイビジョン LD の実信号と同じ)。",
+  "muse.auto_motion_info": "制御信号の動き情報 (b16–b18) を前フレームとの差から決める。切ると常に「完全静止」を送る。",
+  "muse.decoder_mode":
+    "フルスペックは静止部 (フレーム間・フィールド間補間) と動き部 (フィールド内補間) を動き検出で混ぜる。簡易型は常に動き部で、静止画でも解像度が落ちる。すべて静止部は動くところに櫛状の乱れが出る。",
+  "muse.motion_threshold_low": "フレーム差 (低域通過後) がこれ以下の画素は静止部として扱う。制御信号で低感度が指定されたフィールドでは 2 倍になる。",
+  "muse.motion_threshold_high": "フレーム差がこれ以上の画素は動き部として扱う。下限との間は混ぜる。",
+  "muse.noise": "伝送路 (衛星 FM の復調後など) の白色雑音。同期・制御信号にも乗るので、大きくすると制御信号の誤りや動き検出の誤動作も起きる。",
+  "muse.gain_error_pct": "伝送路の利得の誤差。受信側はクランプラインと制御信号のレベルから利得を推定して戻す。",
   // 画像入力
   "image.fit": "画像を画面 (4:3) に合わせる方法。「オリジナルサイズ」は画像の画素数を保ち、画面より大きい部分は位置・パンで見る。「ドットクロック同期」は 1 画素を 4fsc の整数サンプル × 整数ラインに補間せず置き (640 幅 → 1 サンプル、320 幅 → 2 サンプル)、横位置を副搬送波の周期に揃える。CGA・Apple II の画面のアーティファクトカラー用。",
   ntsc_228:
@@ -1496,6 +1543,9 @@ const comb3d = (p: Params) => ycSeparated(p) && p.decoder.yc_separation === "com
 /** path → 効く条件。ここにない path は常に有効。
  *  `"camera."` のように末尾が "." のキーはそのグループ全体 (個別のキーがあればそちらも満たす必要がある) */
 const activeWhen: Record<string, (p: Params) => boolean> = {
+  // MUSE
+  "muse.": (p) => p.muse.enabled,
+
   // 入力の画質調整
   "input.": (p) => p.input.enabled,
   "input.sharpness_radius_px": (p) => p.input.sharpness !== 0,
@@ -1666,6 +1716,7 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
 
 /** グループ全体の条件 ("camera." など) を掛けない path (グループのオン・オフ自体のスイッチなど) */
 const ignoreGroup = new Set([
+  "muse.enabled",
   "input.enabled",
   "camera.enabled",
   "osd.enabled",
@@ -1676,8 +1727,12 @@ const ignoreGroup = new Set([
   "audio.enabled",
 ]);
 
+/** MUSE の経路を通しているときにも効くパラメータ */
+const museRelevant = (path: string) => path.startsWith("muse.") || path.startsWith("image.") || path.startsWith("audio.");
+
 /** 今の設定でそのコントロールが効くか */
 export function isActive(p: Params, path: string): boolean {
+  if (p.muse?.enabled && !museRelevant(path)) return false;
   const dot = path.indexOf(".");
   if (dot > 0 && !ignoreGroup.has(path)) {
     const group = activeWhen[path.slice(0, dot + 1)];

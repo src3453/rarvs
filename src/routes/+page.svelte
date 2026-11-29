@@ -24,6 +24,10 @@
     capture_ms: number;
     crt_ms: number;
     crt_version: number;
+    /** MUSE の経路を通している (encode_ms / decode_ms は MUSE の 1 フレームぶん) */
+    muse: boolean;
+    /** MUSE の復号フレーム数 [フレーム/s] */
+    muse_fps: number;
     codec_q: number | null;
     codec_kbit: number | null;
     recording: string | null;
@@ -69,6 +73,8 @@
   let message = $state("");
   let exporting = $state<ExportProgress | null>(null);
   let canvas: HTMLCanvasElement;
+  /** プレビューの表示の縦横比 (MUSE のフレーム 1122×1032 は 16:9、それ以外は 4:3) */
+  let screenAspect = $state("4 / 3");
   /** オシロスコープのオーバーレイが重ねる先 (マウント後に入る) */
   let canvasEl = $state<HTMLCanvasElement>();
   let scopes: Scopes | undefined = $state();
@@ -197,7 +203,8 @@
   });
   const CRT_HEIGHTS = [720, 960, 1080, 1440, 2160];
   const FIELD_RATES: Record<Params["standard"], number> = { ntsc: 60000 / 1001, pal: 50 };
-  let fieldBudgetMs = $derived(1000 / FIELD_RATES[params?.standard ?? "ntsc"]);
+  // MUSE は 30 フレーム/s のフレーム単位で処理する
+  let fieldBudgetMs = $derived(stats?.muse ? 1000 / 30 : 1000 / FIELD_RATES[params?.standard ?? "ntsc"]);
   let performanceSegments = $derived.by((): PerformanceSegment[] => {
     if (!stats) return [];
     return [
@@ -310,15 +317,22 @@
   async function startExport() {
     const input = await open({ filters: [{ name: "動画", extensions: VIDEO_EXTS }] });
     if (typeof input !== "string") return;
+    const muse = !!params?.muse.enabled;
     const output = await save({
-      defaultPath: input.replace(/\.[^.\\/]+$/, "") + "_vhs.mp4",
-      filters: [
-        { name: "MP4", extensions: ["mp4"] },
-        // コンポジット信号の raw サンプル列 (FL2000 + osmo-fl2k などで実機のテレビへ)
-        { name: "コンポジット raw (fl2k_file 用 符号付き 8 bit)", extensions: ["s8"] },
-        { name: "コンポジット raw (符号なし 8 bit)", extensions: ["u8"] },
-        { name: "コンポジット raw (16 bit, 4fsc)", extensions: ["s16"] },
-      ],
+      defaultPath: input.replace(/\.[^.\\/]+$/, "") + (muse ? "_muse.mp4" : "_vhs.mp4"),
+      filters: muse
+        ? [
+            { name: "MP4", extensions: ["mp4"] },
+            // MUSE 信号 (museld の muse-16 形式: u16 LE、1 フレーム 1125 ライン × 480 サンプル)
+            { name: "MUSE 信号 (museld muse-16)", extensions: ["u16"] },
+          ]
+        : [
+            { name: "MP4", extensions: ["mp4"] },
+            // コンポジット信号の raw サンプル列 (FL2000 + osmo-fl2k などで実機のテレビへ)
+            { name: "コンポジット raw (fl2k_file 用 符号付き 8 bit)", extensions: ["s8"] },
+            { name: "コンポジット raw (符号なし 8 bit)", extensions: ["u8"] },
+            { name: "コンポジット raw (16 bit, 4fsc)", extensions: ["s16"] },
+          ],
     });
     if (!output) return;
     exporting = { done: 0, total: null, finished: false, error: null };
@@ -486,6 +500,7 @@
             if (canvas.width !== w || canvas.height !== h) {
               canvas.width = w;
               canvas.height = h;
+              screenAspect = w === 1122 && h === 1032 ? "16 / 9" : "4 / 3";
             }
             const px = new Uint8ClampedArray(buf, 16, w * h * 4);
             ctx.putImageData(new ImageData(px, w, h), 0, 0);
@@ -670,7 +685,7 @@
     </div>
 
     <div class="screen">
-      <canvas bind:this={canvas} width="754" height="480"></canvas>
+      <canvas bind:this={canvas} width="754" height="480" style:aspect-ratio={screenAspect}></canvas>
       <ScopeOverlay target={canvasEl} hidden={immersive} />
     </div>
 
@@ -697,7 +712,13 @@
     <div class="status">
       <span>{stats?.source ?? "…"}</span>
       {#if stats}
-        <span>{stats.fields_per_sec.toFixed(1)} fields/s</span>
+        {#if stats.muse}
+          <span title="入力のフレーム数と、MUSE で復号できたフレーム数 (処理が重いので入力より少ない)">
+            MUSE {stats.muse_fps.toFixed(1)} / {stats.fields_per_sec.toFixed(1)} frames/s
+          </span>
+        {:else}
+          <span>{stats.fields_per_sec.toFixed(1)} fields/s</span>
+        {/if}
         <div class="perf-display">
           <span class="perf-summary">
             処理 {(stats.camera_ms + stats.encode_ms + stats.tape_ms + stats.rf_ms + stats.decode_ms + stats.capture_ms).toFixed(2)} ms
@@ -1079,7 +1100,7 @@
     padding: 8px;
   }
   canvas {
-    /* 754x480 の非正方画素を 4:3 で表示 */
+    /* 754x480 の非正方画素を 4:3 で表示 (MUSE の 1122x1032 は 16:9。style で上書き) */
     aspect-ratio: 4 / 3;
     max-width: 100%;
     max-height: 100%;

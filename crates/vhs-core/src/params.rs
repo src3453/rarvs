@@ -41,6 +41,9 @@ pub struct Params {
     pub crt: CrtParams,
     /// 静止画入力の配置・パン。vhs-core 自体は使わず、GUI 側で入力画像を作るときに使う
     pub image: ImageParams,
+    /// MUSE (アナログハイビジョン) の送出・受信。vhs-core 自体は使わず、GUI 側で `musers` を呼ぶ。
+    /// 有効にすると VHS / NTSC の経路の代わりに MUSE の経路を通す
+    pub muse: MuseParams,
     /// 乱数シード (同じシードなら同じ劣化パターン)
     pub seed: u64,
 }
@@ -1178,6 +1181,57 @@ impl Default for DeinterlaceParams {
             qtgmc_search_radius: 2,
             qtgmc_temporal_weight_pct: 88.0,
             qtgmc_sharpness_pct: 12.0,
+        }
+    }
+}
+
+/// MUSE デコーダの種類
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MuseDecoderMode {
+    /// フルスペック: 静止部・動き部を動き検出で適応混合する
+    #[default]
+    Full,
+    /// 簡易型: すべてフィールド内補間 (常に動き部)
+    IntraField,
+    /// すべて静止部 (フレーム間・フィールド間補間)
+    InterFrame,
+}
+
+/// MUSE (ITU-R BO.786) のエンコード → 伝送 → デコード。
+/// 1125/60 のフレーム (処理格子 1122×1032、16:9) 単位で処理する
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct MuseParams {
+    pub enabled: bool,
+    /// 線形・非線形エンファシス (送出側で掛け、受信側で戻す)
+    pub emphasis: bool,
+    /// 全体動きベクトルを推定して送る (偽ならゼロ)
+    pub motion_vectors: bool,
+    /// 動き情報 (制御信号 b16–b18) を前フレームとの差から自動で決める (偽なら「完全静止」)
+    pub auto_motion_info: bool,
+    pub decoder_mode: MuseDecoderMode,
+    /// 動き検出のしきい値 [符号値] (下限以下は静止、上限以上は動き)
+    pub motion_threshold_low: f32,
+    pub motion_threshold_high: f32,
+    /// 伝送路の白色雑音の rms [符号値] (黒 16 〜 白 239)。同期・制御信号にも乗る
+    pub noise: f32,
+    /// 伝送路の利得の誤差 [%] (受信側はクランプラインからレベルを推定して戻す)
+    pub gain_error_pct: f32,
+}
+
+impl Default for MuseParams {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            emphasis: true,
+            motion_vectors: true,
+            auto_motion_info: true,
+            decoder_mode: MuseDecoderMode::Full,
+            motion_threshold_low: 2.0,
+            motion_threshold_high: 6.0,
+            noise: 0.0,
+            gain_error_pct: 0.0,
         }
     }
 }

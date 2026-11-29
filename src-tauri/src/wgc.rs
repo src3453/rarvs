@@ -4,14 +4,14 @@
 //! タイトルに日本語などを含むウィンドウも見つけられないので、ウィンドウハンドルを直接 WGC に渡す。
 //! 取り込んだクライアント領域をフィールド周波数で ffmpeg に流し、切り抜き・縮小・RGB24 変換をさせる。
 
-use crate::ffmpeg::{FrameStream, ScalingMethod, command, ffmpeg_path};
+use crate::ffmpeg::{FrameStream, ScalingMethod, VideoFormat, command, ffmpeg_path};
 use std::io::{Read, Write};
 use std::process::{Child, ChildStdin, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
-use vhs_core::{RgbFrame, Standard};
+use std::time::Instant;
+use vhs_core::RgbFrame;
 use windows::Foundation::TypedEventHandler;
 use windows::Graphics::Capture::{
     Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession,
@@ -305,12 +305,12 @@ impl Scaler {
     fn spawn(
         size: (u32, u32),
         scaling: ScalingMethod,
-        tv: &Standard,
+        fmt: VideoFormat,
         tx: SyncSender<RgbFrame>,
         lossy: bool,
     ) -> Result<Self, String> {
-        let (iw, ih) = tv.image_size();
-        let (n, d) = tv.field_rate_ratio;
+        let (iw, ih) = fmt.size;
+        let (n, d) = fmt.rate;
         let mut cmd = command(&ffmpeg_path());
         cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin"]);
         cmd.args([
@@ -399,7 +399,7 @@ pub fn open_stream(
     crop: (u32, u32, u32, u32),
     scaling: ScalingMethod,
     lossy: bool,
-    tv: &'static Standard,
+    fmt: VideoFormat,
 ) -> Result<FrameStream, String> {
     let (cx, cy, cw, ch) = crop;
     if (cw == 0) != (ch == 0) {
@@ -412,8 +412,7 @@ pub fn open_stream(
     let thread = std::thread::Builder::new()
         .name("vhs-window".into())
         .spawn(move || {
-            let (n, d) = tv.field_rate_ratio;
-            let period = Duration::from_nanos(1_000_000_000 * d as u64 / n as u64);
+            let period = fmt.period();
             let mut next = Instant::now();
             let mut scaler: Option<Scaler> = None;
             let mut buf = Vec::new();
@@ -441,7 +440,7 @@ pub fn open_stream(
                 let (w, h) = ((w & !1).max(2).min(f.width), (h & !1).max(2).min(f.height));
                 if scaler.as_ref().is_none_or(|s| s.size != (w, h)) {
                     scaler = None;
-                    match Scaler::spawn((w, h), scaling, tv, tx.clone(), lossy) {
+                    match Scaler::spawn((w, h), scaling, fmt, tx.clone(), lossy) {
                         Ok(s) => scaler = Some(s),
                         Err(e) => {
                             eprintln!("{e}");
@@ -476,6 +475,7 @@ pub fn open_stream(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     /// 実在のウィンドウが必要:
     /// `VHS_TEST_WINDOW=タイトル VHS_TEST_OUT=out.png cargo test -p vhs-next wgc -- --ignored --nocapture`
@@ -491,7 +491,7 @@ mod tests {
         let h = resolve_window(&title, None).unwrap();
         println!("hwnd {h:#x} pid {}", window_pid(h));
         let tv = vhs_core::Params::default().tv();
-        let stream = open_stream(h, (0, 0, 0, 0), ScalingMethod::Area, false, tv).unwrap();
+        let stream = open_stream(h, (0, 0, 0, 0), ScalingMethod::Area, false, VideoFormat::of(tv)).unwrap();
         let t = Instant::now();
         let mut n = 0;
         let mut last = None;
