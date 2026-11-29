@@ -66,6 +66,7 @@ struct MuseEncodeParams {
     prev_last_write: u32,
     gain: f32,
     noise: f32,
+    channel_mhz: f32,
     seed: u32,
     frame_no: u32,
 }
@@ -86,12 +87,14 @@ pub struct Transmission {
     pub gain: f32,
     /// 白色雑音の標準偏差 [符号値]
     pub noise: f32,
+    /// 伝送路帯域 [MHz]。0 は制限なし
+    pub channel_mhz: f32,
     pub seed: u32,
 }
 
 impl Default for Transmission {
     fn default() -> Self {
-        Self { gain: 1.0, noise: 0.0, seed: 1 }
+        Self { gain: 1.0, noise: 0.0, channel_mhz: 0.0, seed: 1 }
     }
 }
 
@@ -385,6 +388,7 @@ impl GpuMuseEncoder {
             prev_last_write: 1 - self.prev_last,
             gain: t.gain,
             noise: t.noise,
+            channel_mhz: t.channel_mhz,
             seed: t.seed,
             frame_no: self.frame_index as u32,
             ..Default::default()

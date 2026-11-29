@@ -22,6 +22,7 @@ struct MuseEncodeParams_std430_0
     @align(4) prevLastWrite_0 : u32,
     @align(4) gain_0 : f32,
     @align(4) noise_0 : f32,
+    @align(4) channelMhz_0 : f32,
     @align(4) seed_0 : u32,
     @align(4) frameNo_0 : u32,
 };
@@ -126,6 +127,7 @@ struct MuseEncodeParams_0
      prevLastWrite_0 : u32,
      gain_0 : f32,
      noise_0 : f32,
+     channelMhz_0 : f32,
      seed_0 : u32,
      frameNo_0 : u32,
 };
@@ -133,7 +135,7 @@ struct MuseEncodeParams_0
 fn eparams_0() -> MuseEncodeParams_0
 {
     var _S3 : MuseEncodeParams_std430_0 = encParams_0[i32(0)];
-    var _S4 : MuseEncodeParams_0 = MuseEncodeParams_0( _S3.srcWidth_0, _S3.srcHeight_0, _S3.srcFormat_0, _S3.newSlot_0, _S3.pendSlot_0, _S3.motionCur_0, _S3.motionNext_0, _S3.vectorMode_0, _S3.fixedH_0, _S3.fixedV_0, _S3.autoInfo_0, _S3.emphasis_0, _S3.convention_0, _S3.phase0_0, _S3.phase1_0, _S3.control0_0, _S3.control1_0, _S3.prevLastRead_0, _S3.prevLastWrite_0, _S3.gain_0, _S3.noise_0, _S3.seed_0, _S3.frameNo_0 );
+    var _S4 : MuseEncodeParams_0 = MuseEncodeParams_0( _S3.srcWidth_0, _S3.srcHeight_0, _S3.srcFormat_0, _S3.newSlot_0, _S3.pendSlot_0, _S3.motionCur_0, _S3.motionNext_0, _S3.vectorMode_0, _S3.fixedH_0, _S3.fixedV_0, _S3.autoInfo_0, _S3.emphasis_0, _S3.convention_0, _S3.phase0_0, _S3.phase1_0, _S3.control0_0, _S3.control1_0, _S3.prevLastRead_0, _S3.prevLastWrite_0, _S3.gain_0, _S3.noise_0, _S3.channelMhz_0, _S3.seed_0, _S3.frameNo_0 );
     return _S4;
 }
 
@@ -1461,18 +1463,47 @@ fn museEncTransmit(@builtin(global_invocation_id) tid_9 : vec3<u32>)
         return;
     }
     var p_11 : MuseEncodeParams_0 = eparams_0();
-    var v_5 : f32 = 128.0f + (encFrame_0[idx_6] - 128.0f) * p_11.gain_0;
-    var v_6 : f32;
-    if(((p_11.noise_0) > 0.0f))
+    var _S61 : f32 = 128.0f + (encFrame_0[idx_6] - 128.0f) * p_11.gain_0;
+    var v_5 : f32;
+    if(((p_11.channelMhz_0) > 0.0f))
     {
-        var h_2 : u32 = pcgHash_0(((pcgHash_0(((p_11.seed_0) ^ ((pcgHash_0(p_11.frameNo_0)))))) ^ (u32(idx_6))));
-        v_6 = v_5 + p_11.noise_0 * sqrt(-2.0f * log((f32(((pcgHash_0(h_2)) >> (u32(8)))) + 1.0f) / 1.6777216e+07f)) * cos(6.2831854820251465f * (f32(((pcgHash_0((h_2 ^ (u32(2654435769))))) >> (u32(8)))) / 1.6777216e+07f));
+        var sigma_0 : f32 = 2.1465811729431152f / p_11.channelMhz_0;
+        var _S62 : i32 = min(i32(32), i32(ceil(4.0f * sigma_0)));
+        var _S63 : i32 = idx_6 / i32(480) * i32(480);
+        var offset_0 : i32 = i32(-32);
+        v_5 = 0.0f;
+        var weightSum_0 : f32 = 0.0f;
+        loop
+        {
+            if((offset_0 <= i32(32)))
+            {
+            }
+            else
+            {
+                break;
+            }
+            if(((abs(offset_0)) <= _S62))
+            {
+                var x_13 : f32 = f32(offset_0) / sigma_0;
+                var weight_0 : f32 = exp(-0.5f * x_13 * x_13);
+                var weightSum_1 : f32 = weightSum_0 + weight_0;
+                v_5 = v_5 + (128.0f + (encFrame_0[clamp(idx_6 + offset_0, _S63, _S63 + i32(480) - i32(1))] - 128.0f) * p_11.gain_0) * weight_0;
+                weightSum_0 = weightSum_1;
+            }
+            offset_0 = offset_0 + i32(1);
+        }
+        v_5 = v_5 / weightSum_0;
     }
     else
     {
-        v_6 = v_5;
+        v_5 = _S61;
     }
-    signalOut_0[idx_6] = v_6;
+    if(((p_11.noise_0) > 0.0f))
+    {
+        var h_2 : u32 = pcgHash_0(((pcgHash_0(((p_11.seed_0) ^ ((pcgHash_0(p_11.frameNo_0)))))) ^ (u32(idx_6))));
+        v_5 = v_5 + p_11.noise_0 * sqrt(-2.0f * log((f32(((pcgHash_0(h_2)) >> (u32(8)))) + 1.0f) / 1.6777216e+07f)) * cos(6.2831854820251465f * (f32(((pcgHash_0((h_2 ^ (u32(2654435769))))) >> (u32(8)))) / 1.6777216e+07f));
+    }
+    signalOut_0[idx_6] = v_5;
     return;
 }
 

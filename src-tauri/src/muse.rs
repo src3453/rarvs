@@ -256,6 +256,7 @@ impl MuseChain {
         }
         let gain = 1.0 + p.gain_error_pct / 100.0;
         let noise = p.noise.max(0.0);
+        let channel_mhz = p.channel_mhz.clamp(0.0, 8.1);
         match &mut self.backend {
             Backend::Gpu { gpu, chain } => {
                 let t = Instant::now();
@@ -274,7 +275,7 @@ impl MuseChain {
                     },
                 };
                 let seed = (self.seed ^ (self.seed >> 32)) as u32;
-                let produced = chain.push(gpu, input, Transmission { gain, noise, seed });
+                let produced = chain.push(gpu, input, Transmission { gain, noise, channel_mhz, seed });
                 self.timings.encode_ms = t.elapsed().as_secs_f32() * 1e3;
                 produced
             }
@@ -294,7 +295,7 @@ impl MuseChain {
                 let Some(mut frame) = frame else {
                     return false;
                 };
-                transmit(&mut self.rng, &mut frame, gain, noise);
+                transmit(&mut self.rng, &mut frame, gain, noise, channel_mhz);
                 dec.set_config(decoder_config(p));
                 let t = Instant::now();
                 *out = dec.decode(&frame);
@@ -328,15 +329,40 @@ impl MuseChain {
 }
 
 /// 伝送路: 利得の誤差と白色雑音 (CPU 版)
-fn transmit(rng: &mut u64, frame: &mut MuseFrame, gain: f32, noise: f32) {
-    if gain == 1.0 && noise == 0.0 {
+fn transmit(rng: &mut u64, frame: &mut MuseFrame, gain: f32, noise: f32, channel_mhz: f32) {
+    if gain == 1.0 && noise == 0.0 && channel_mhz == 0.0 {
         return;
     }
     let gray = musers::format::level::GRAY;
-    for v in frame.data.iter_mut() {
-        *v = gray + (*v - gray) * gain;
+    for line in 0..musers::format::LINES_PER_FRAME as usize {
+        let start = line * musers::format::CLOCKS_PER_LINE as usize;
+        let samples = &mut frame.data[start..start + musers::format::CLOCKS_PER_LINE as usize];
+        for v in samples.iter_mut() {
+            *v = gray + (*v - gray) * gain;
+        }
+        if channel_mhz > 0.0 {
+            // Gaussian FIR with a -3 dB point at channel_mhz. At 16.2 MHz,
+            // sigma = sqrt(ln 2)/(2*pi*fc); truncate at 4 sigma.
+            let sigma = 0.132505 * 16.2 / channel_mhz;
+            let radius = (4.0 * sigma).ceil().clamp(1.0, 32.0) as isize;
+            let input = samples.to_vec();
+            for (i, v) in samples.iter_mut().enumerate() {
+                let mut sum = 0.0;
+                let mut weight_sum = 0.0;
+                for offset in -radius..=radius {
+                    let j = (i as isize + offset).clamp(0, input.len() as isize - 1) as usize;
+                    let x = offset as f32 / sigma;
+                    let weight = (-0.5 * x * x).exp();
+                    sum += (input[j] - gray) * weight;
+                    weight_sum += weight;
+                }
+                *v = gray + sum / weight_sum;
+            }
+        }
         if noise > 0.0 {
-            *v += noise * gaussian(rng);
+            for v in samples {
+                *v += noise * gaussian(rng);
+            }
         }
     }
 }
@@ -532,6 +558,7 @@ mod tests {
                 gpu,
                 noise: 0.5,
                 gain_error_pct: 5.0,
+                channel_mhz: 0.0,
                 ..Default::default()
             };
             let mut f = RgbFrame::new(754, 480);

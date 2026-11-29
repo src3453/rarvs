@@ -76,6 +76,7 @@ public struct MuseEncodeParams
     // --- 伝送路 ---
     public float gain;
     public float noise;
+    public float channelMhz;
     public uint seed;
     public uint frameNo;
 }
@@ -537,7 +538,7 @@ uint pcgHash(uint v)
     return (word >> 22u) ^ word;
 }
 
-/// 利得の誤差と白色雑音 (Box–Muller、(シード, フレーム, 標本) のハッシュ)
+/// 利得の誤差、帯域制限、白色雑音 (Box–Muller、(シード, フレーム, 標本) のハッシュ)
 [shader("compute")]
 [numthreads(THREADS, 1, 1)]
 void museEncTransmit(uint3 tid : SV_DispatchThreadID)
@@ -546,6 +547,27 @@ void museEncTransmit(uint3 tid : SV_DispatchThreadID)
     if (idx >= LINES * CLOCKS) return;
     MuseEncodeParams p = eparams();
     float v = GRAY + (encFrame[idx] - GRAY) * p.gain;
+    if (p.channelMhz > 0.0)
+    {
+        // Gaussian FIR, -3 dB at channelMhz. Samples are 16.2 MHz.
+        float sigma = 0.132505 * 16.2 / p.channelMhz;
+        int radius = min(32, int(ceil(4.0 * sigma)));
+        int lineStart = (idx / CLOCKS) * CLOCKS;
+        float sum = 0.0;
+        float weightSum = 0.0;
+        for (int offset = -32; offset <= 32; offset++)
+        {
+            if (abs(offset) <= radius)
+            {
+                int sample = clamp(idx + offset, lineStart, lineStart + CLOCKS - 1);
+                float x = float(offset) / sigma;
+                float weight = exp(-0.5 * x * x);
+                sum += (GRAY + (encFrame[sample] - GRAY) * p.gain) * weight;
+                weightSum += weight;
+            }
+        }
+        v = sum / weightSum;
+    }
     if (p.noise > 0.0)
     {
         uint h = pcgHash(pcgHash(p.seed ^ pcgHash(p.frameNo)) ^ uint(idx));

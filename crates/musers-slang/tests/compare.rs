@@ -235,7 +235,7 @@ fn transmission_noise_statistics() {
     let (bytes, q) = quantized(&picture(0, 0.0));
     let input = MuseInput::Rgb8 { data: &bytes, width: q.width as u32, height: q.height as u32 };
     chain.push(&gpu, input, Transmission::default());
-    chain.push(&gpu, input, Transmission { gain: 1.0, noise: 2.0, seed: 7 });
+    chain.push(&gpu, input, Transmission { gain: 1.0, noise: 2.0, channel_mhz: 0.0, seed: 7 });
     let clean = chain.enc.read_frame(&gpu);
     let noisy = chain.dec.read_signal(&gpu);
     let d: Vec<f64> = clean.data.iter().zip(&noisy.data).map(|(a, b)| (b - a) as f64).collect();

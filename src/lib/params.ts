@@ -342,6 +342,7 @@ export type Params = {
     motion_threshold_high: number;
     noise: number;
     gain_error_pct: number;
+    channel_mhz: number;
   };
   /** W-VHS (家庭用ハイビジョン VTR) の HD モード。有効にすると VHS / NTSC の経路の代わりに通す */
   wvhs: {
@@ -421,6 +422,7 @@ export const groups: Group[] = [
       r("muse.motion_threshold_high", "動き検出しきい値 (上限)", 0, 64, 0.5, "符号値"),
       r("muse.noise", "伝送路の雑音", 0, 20, 0.1, "符号値 rms"),
       r("muse.gain_error_pct", "伝送路の利得誤差", -30, 30, 0.5, "%"),
+      r("muse.channel_mhz", "伝送路の帯域", 0.5, 8.1, 0.1, "MHz (0 = 制限なし)"),
     ],
   },
   {
@@ -1103,6 +1105,7 @@ export const help: Record<string, string> = {
   "muse.motion_threshold_high": "フレーム差がこれ以上の画素は動き部として扱う。下限との間は混ぜる。",
   "muse.noise": "伝送路 (衛星 FM の復調後など) の白色雑音。同期・制御信号にも乗るので、大きくすると制御信号の誤りや動き検出の誤動作も起きる。",
   "muse.gain_error_pct": "伝送路の利得の誤差。受信側はクランプラインと制御信号のレベルから利得を推定して戻す。",
+  "muse.channel_mhz": "エンコーダとデコーダの間で MUSE 信号を水平ローパスする伝送路の帯域。標本化周波数 16.2 MHz のナイキスト周波数 (8.1 MHz) 以下で設定する。0 は帯域制限なし。狭くすると細部がぼけ、同期や制御信号にも影響する。",
   // W-VHS
   "wvhs.enabled":
     "日本ビクターの W-VHS (1994) の HD モード (crates/wvhs)。ハイビジョンの Y, Pb, Pr をフィールド内の奇数・偶数ラインで Sub / Main の 2 チャンネルに分け、それぞれ NTSC と同じライン周波数の TCI 信号 (色差 256 → 輝度 768 の時間軸圧縮多重) にして 2 トラックへ同時に FM 記録する。色差は線順次 (Sub が Pb、Main が Pr)。",

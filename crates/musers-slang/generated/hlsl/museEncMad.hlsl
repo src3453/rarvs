@@ -32,6 +32,7 @@ struct MuseEncodeParams_0
     uint prevLastWrite_0;
     float gain_0;
     float noise_0;
+    float channelMhz_0;
     uint seed_0;
     uint frameNo_0;
 };

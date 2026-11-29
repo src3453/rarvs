@@ -32,6 +32,7 @@ struct MuseEncodeParams_0
     uint prevLastWrite_0;
     float gain_0;
     float noise_0;
+    float channelMhz_0;
     uint seed_0;
     uint frameNo_0;
 };
@@ -63,18 +64,47 @@ void museEncTransmit(uint3 tid_0 : SV_DispatchThreadID)
         return;
     }
     MuseEncodeParams_0 p_0 = eparams_0();
-    float v_1 = 128.0f + (encFrame[idx_0] - 128.0f) * p_0.gain_0;
-    float v_2;
-    if((p_0.noise_0) > 0.0f)
+    float _S1 = 128.0f + (encFrame[idx_0] - 128.0f) * p_0.gain_0;
+    float v_1;
+    if((p_0.channelMhz_0) > 0.0f)
     {
-        uint h_0 = pcgHash_0((pcgHash_0((p_0.seed_0) ^ (pcgHash_0(p_0.frameNo_0)))) ^ uint(idx_0));
-        v_2 = v_1 + p_0.noise_0 * sqrt(-2.0f * log((float((pcgHash_0(h_0)) >> 8L) + 1.0f) / 1.6777216e+07f)) * cos(6.2831854820251465f * (float((pcgHash_0(h_0 ^ 2654435769U)) >> 8L) / 1.6777216e+07f));
+        float sigma_0 = 2.1465811729431152f / p_0.channelMhz_0;
+        int _S2 = min(32L, int(ceil(4.0f * sigma_0)));
+        int _S3 = idx_0 / 480L * 480L;
+        int offset_0 = -32L;
+        v_1 = 0.0f;
+        float weightSum_0 = 0.0f;
+        for(;;)
+        {
+            if(offset_0 <= 32L)
+            {
+            }
+            else
+            {
+                break;
+            }
+            if((abs(offset_0)) <= _S2)
+            {
+                float x_0 = float(offset_0) / sigma_0;
+                float weight_0 = exp(-0.5f * x_0 * x_0);
+                float weightSum_1 = weightSum_0 + weight_0;
+                v_1 = v_1 + (128.0f + (encFrame[clamp(idx_0 + offset_0, _S3, _S3 + 480L - 1L)] - 128.0f) * p_0.gain_0) * weight_0;
+                weightSum_0 = weightSum_1;
+            }
+            offset_0 = offset_0 + 1L;
+        }
+        v_1 = v_1 / weightSum_0;
     }
     else
     {
-        v_2 = v_1;
+        v_1 = _S1;
     }
-    signalOut[idx_0] = v_2;
+    if((p_0.noise_0) > 0.0f)
+    {
+        uint h_0 = pcgHash_0((pcgHash_0((p_0.seed_0) ^ (pcgHash_0(p_0.frameNo_0)))) ^ uint(idx_0));
+        v_1 = v_1 + p_0.noise_0 * sqrt(-2.0f * log((float((pcgHash_0(h_0)) >> 8L) + 1.0f) / 1.6777216e+07f)) * cos(6.2831854820251465f * (float((pcgHash_0(h_0 ^ 2654435769U)) >> 8L) / 1.6777216e+07f));
+    }
+    signalOut[idx_0] = v_1;
     return;
 }
 
