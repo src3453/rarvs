@@ -16,7 +16,10 @@
 //! - [`emphasis`] — 線形・非線形エンファシス
 //! - [`interp`] — 補間・周波数変換の部品（規格に記述なし）
 //! - [`encoder`] — 画像 → MUSE 信号
-//! - [`decoder`] — MUSE 信号 → 画像（静止部の再構成）
+//! - [`decoder`] — MUSE 信号 → 画像（静止部・動き部の再構成と混合）
+//!
+//! 動き適応（Phase 2）:
+//! - [`motion`] — 全体動きベクトルの推定、動き情報
 //!
 //! `vhs-core` には依存しない。
 
@@ -30,4 +33,5 @@ pub mod filter;
 pub mod format;
 pub mod interp;
 pub mod lattice;
+pub mod motion;
 pub mod signal;

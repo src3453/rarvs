@@ -1,11 +1,12 @@
 //! museld の `muse-16` 形式の MUSE 信号を復号し、指定フレームを PNG に書き出す。
 //!
 //! ```text
-//! cargo run -p musers --release --example muse_decode -- <入力.u16> <出力.png> [フレーム番号] [--no-emphasis]
+//! cargo run -p musers --release --example muse_decode -- <入力.u16> <出力.png> [フレーム番号] [--no-emphasis] [--mode=full|intra|inter] [--threshold=low,high]
 //! ```
+//! `--mode`: full（静止部・動き部の適応混合）、intra（簡易型、すべてフィールド内補間）、inter（すべて静止部）。
 //! 入力の先頭がフレームの先頭でなくてもよい（HD の極性から探す）。フレーム番号は見つけた先頭から数える。
 
-use musers::decoder::{find_frame_start, Decoder, DecoderConfig};
+use musers::decoder::{find_frame_start, Decoder, DecoderConfig, DecoderMode};
 use musers::format::{CLOCKS_PER_LINE, LINES_PER_FRAME};
 use musers::signal::{MuseFrame, U16Format};
 
@@ -18,6 +19,17 @@ fn main() {
     }
     let target: usize = pos.get(2).map(|s| s.parse().expect("frame")).unwrap_or(2);
     let emphasis = !args.iter().any(|a| a == "--no-emphasis");
+    let mode = match args.iter().find_map(|a| a.strip_prefix("--mode=")) {
+        None | Some("full") => DecoderMode::Full,
+        Some("intra") => DecoderMode::IntraField,
+        Some("inter") => DecoderMode::InterFrame,
+        Some(m) => panic!("unknown mode {m}"),
+    };
+    let mut cfg = DecoderConfig { emphasis, mode, ..Default::default() };
+    if let Some(t) = args.iter().find_map(|a| a.strip_prefix("--threshold=")) {
+        let (a, b) = t.split_once(',').expect("--threshold=low,high");
+        cfg.motion_threshold = (a.parse().expect("low"), b.parse().expect("high"));
+    }
 
     let bytes = std::fs::read(pos[0]).expect("read input");
     let fmt = U16Format::default();
@@ -28,7 +40,7 @@ fn main() {
     let start = find_frame_start(probe).expect("no frame start found");
     eprintln!("frame start at sample {start} (line {}, clock {})", start / 480 + 1, start % 480 + 1);
 
-    let mut dec = Decoder::new(DecoderConfig { emphasis, ..Default::default() });
+    let mut dec = Decoder::new(cfg);
     let mut n = 0;
     let mut at = start;
     while at + frame_len <= samples.len() {
@@ -39,7 +51,7 @@ fn main() {
         let c = &info.control;
         let p = |ph: &musers::lattice::Phases| format!("{}{}{}", ph.b1 as u8, ph.b9 as u8, ph.b10 as u8);
         eprintln!(
-            "frame {n:3}: levels a={:.3} b={:.1}, phases {} {}, ctl corrected {}/{} uncorrectable {}/{} lost {}/{}, motion_info {} {}",
+            "frame {n:3}: levels a={:.3} b={:.1}, phases {} {}, ctl corrected {}/{} uncorrectable {}/{} lost {}/{}, motion_info {} {}, vectors {:?}, moving {:.3}",
             info.levels.0,
             info.levels.1,
             p(&info.phases[0]),
@@ -52,6 +64,8 @@ fn main() {
             c[1].lost_groups,
             c[0].word.motion_info,
             c[1].word.motion_info,
+            info.vectors.map(|v| (v.h, v.v)),
+            info.moving_fraction,
         );
         if n == target {
             let pic = pic.expect("need at least two frames");

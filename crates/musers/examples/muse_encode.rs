@@ -30,11 +30,18 @@ fn main() {
     let pic = src.resize(musers::format::DECODED_WIDTH, musers::format::DECODED_HEIGHT);
 
     let control = ControlWord { motion_info: if still { 1 } else { 0 }, ..Default::default() };
-    let mut enc = Encoder::new(EncoderConfig { emphasis, control, ..Default::default() });
+    // --still のときは動き情報を固定（完全静止）、それ以外は前後のフレームの差から自動で決める
+    let mut enc = Encoder::new(EncoderConfig { emphasis, control, auto_motion_info: !still, ..Default::default() });
     let mut out = BufWriter::new(std::fs::File::create(pos[1]).expect("create output"));
     let fmt = U16Format::default();
+    // 1 フレーム先読み（動き情報・動きベクトルを該当フィールドに正しく載せる）
     for _ in 0..frames {
-        fmt.write_frame(&enc.encode(&pic), &mut out).expect("write");
+        if let Some(f) = enc.push(&pic) {
+            fmt.write_frame(&f, &mut out).expect("write");
+        }
+    }
+    if let Some(f) = enc.finish() {
+        fmt.write_frame(&f, &mut out).expect("write");
     }
     eprintln!("wrote {frames} frames ({} MB)", frames * 1125 * 480 * 2 / 1_000_000);
 }

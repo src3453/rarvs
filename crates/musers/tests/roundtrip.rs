@@ -128,3 +128,15 @@ fn u16_file_format_round_trips() {
         assert!((a - b).abs() <= 0.125 + 1e-4);
     }
 }
+
+/// C 区間が灰色で平らだと、ヘッダの右端と C の組み合わせもヘッダに似る。それに引っかからない。
+#[test]
+fn frame_start_is_not_confused_by_flat_chroma() {
+    let pic = Picture::filled(1122, 1032, [0.5; 3]);
+    let mut enc = Encoder::new(EncoderConfig::default());
+    let mut stream = Vec::new();
+    for _ in 0..3 {
+        stream.extend_from_slice(&enc.encode(&pic).data);
+    }
+    assert_eq!(find_frame_start(&stream), Some(0));
+}

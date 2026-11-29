@@ -20,6 +20,7 @@ use crate::format::{
 };
 use crate::interp::{eval_uniform, filter_1d, lowpass_taps};
 use crate::lattice::{self, Convention, PhaseSequence, Phases};
+use crate::motion::{self, classify_motion, estimate_global_vector, Vector};
 use crate::signal::{frame_row, MuseFrame, Picture};
 
 /// 色差信号に加える利得（+3 dB）。
@@ -42,8 +43,23 @@ pub struct EncoderConfig {
     pub convention: Convention,
     /// 線形・非線形エンファシスをかける。
     pub emphasis: bool,
-    /// 位相ビット以外の制御ビット（動き情報など）。
+    /// 位相ビット・動きベクトル・動き情報以外の制御ビット（感度など）。`auto_motion_info` が偽なら動き情報もここから取る。
     pub control: ControlWord,
+    /// 全体動きベクトルの決め方。
+    pub vectors: VectorMode,
+    /// 動き情報（b16–b18）を前フレームとの差から自動で決める。
+    pub auto_motion_info: bool,
+}
+
+/// 全体動きベクトルの決め方。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VectorMode {
+    /// 常にゼロ（ハイビジョン LD の実信号はこれだった）。
+    Off,
+    /// 前フレームとの全探索で推定する。
+    Estimate,
+    /// 固定値を送る（誤ったベクトルの影響を見るため）。
+    Fixed(Vector),
 }
 
 impl Default for EncoderConfig {
@@ -53,6 +69,8 @@ impl Default for EncoderConfig {
             convention: Convention::default(),
             emphasis: true,
             control: ControlWord::default(),
+            vectors: VectorMode::Estimate,
+            auto_motion_info: true,
         }
     }
 }
@@ -62,6 +80,12 @@ pub struct Encoder {
     cfg: EncoderConfig,
     frame_index: u64,
     prev_last_sample: f32,
+    /// 前フレームの線形 YM 平面（動き推定用）。
+    prev_ym: Option<Vec<f32>>,
+    /// 現フレームの (動きベクトル, 動き情報)。
+    motion: (Vector, u8),
+    /// [`Encoder::push`] で受け取り、次の画像を待っているフレーム。
+    pending: Option<Planes>,
 }
 
 /// 線形光の YM と、+3 dB 済みで帯域制限した色差の平面（処理格子上）。
@@ -129,7 +153,7 @@ pub fn hd_value(line: u16, clock: u16) -> f32 {
 impl Encoder {
     /// エンコーダを作る。
     pub fn new(cfg: EncoderConfig) -> Self {
-        Self { cfg, frame_index: 0, prev_last_sample: level::GRAY }
+        Self { cfg, frame_index: 0, prev_last_sample: level::GRAY, prev_ym: None, motion: (Vector::default(), 0), pending: None }
     }
 
     /// 次に出すフレームの通し番号。
@@ -142,16 +166,69 @@ impl Encoder {
         self.cfg.phases.phases(field_index)
     }
 
-    /// フィールド `field_index` に対する制御語。
-    pub fn control_word(&self, field_index: u64) -> ControlWord {
-        let p = self.phases(field_index);
-        ControlWord { ym_field_phase: p.b1, ym_frame_phase: p.b9, c_frame_phase: p.b10, ..self.cfg.control }
+    /// 直前にエンコードしたフレームの (動きベクトル, 動き情報)。
+    pub fn last_motion(&self) -> (Vector, u8) {
+        self.motion
     }
 
-    /// 1 フレームをエンコードする。
+    /// フィールド `field_index` に対する制御語（動きベクトルと動き情報は `motion`）。
+    pub fn control_word(&self, field_index: u64, motion: (Vector, u8)) -> ControlWord {
+        let p = self.phases(field_index);
+        let (vec, info) = motion;
+        let motion_info = if self.cfg.auto_motion_info { info } else { self.cfg.control.motion_info };
+        ControlWord {
+            ym_field_phase: p.b1,
+            ym_frame_phase: p.b9,
+            c_frame_phase: p.b10,
+            motion_h: vec.h,
+            motion_v: vec.v,
+            motion_info,
+            ..self.cfg.control
+        }
+    }
+
+    /// 前後 2 フレームの YM から (動きベクトル, 動き情報) を決める。
+    fn motion_between(&self, prev: Option<&[f32]>, cur: &[f32]) -> (Vector, u8) {
+        let vector = match (self.cfg.vectors, prev) {
+            (VectorMode::Off, _) | (VectorMode::Estimate, None) => Vector::default(),
+            (VectorMode::Estimate, Some(prev)) => estimate_global_vector(prev, cur, DECODED_WIDTH, DECODED_HEIGHT),
+            (VectorMode::Fixed(v), _) => v,
+        };
+        let info = prev.map_or(motion::info::NORMAL, |prev| classify_motion(prev, cur));
+        (vector, info)
+    }
+
+    /// 1 フレームをエンコードする（先読みなし）。
+    ///
+    /// 制御信号は 1 フィールド前に送るので、次のフレームの第 1 フィールド用の動きベクトル・動き情報は、
+    /// このフレームの値で代用する（一定速度のパンでは同じ値だが、シーンチェンジ直後の第 1 フィールドは
+    /// 「静止」のまま送られる）。正確に送るには [`Encoder::push`] を使う。
     pub fn encode(&mut self, pic: &Picture) -> MuseFrame {
+        self.encode_planes(planes(pic), None)
+    }
+
+    /// 1 フレーム先読みしてエンコードする。前に渡した画像のフレームを返す（最初の呼び出しでは `None`）。
+    /// 最後に [`Encoder::finish`] で残りの 1 フレームを取り出す。
+    pub fn push(&mut self, pic: &Picture) -> Option<MuseFrame> {
         let pl = planes(pic);
+        let out = self.pending.take().map(|prev| self.encode_planes(prev, Some(&pl.ym)));
+        self.pending = Some(pl);
+        out
+    }
+
+    /// [`Encoder::push`] で待っている最後のフレームを出す。
+    pub fn finish(&mut self) -> Option<MuseFrame> {
+        self.pending.take().map(|p| self.encode_planes(p, None))
+    }
+
+    fn encode_planes(&mut self, pl: Planes, next_ym: Option<&[f32]>) -> MuseFrame {
         let conv = self.cfg.convention;
+        self.motion = self.motion_between(self.prev_ym.as_deref(), &pl.ym);
+        // 次のフレームの第 1 フィールド用（このフレームの第 2 フィールドで送る）
+        let next_motion = match next_ym {
+            Some(n) => self.motion_between(Some(&pl.ym), n),
+            None => self.motion,
+        };
         let w = DECODED_WIDTH;
         let mut frame = MuseFrame::default();
         // 映像区間の目標値（エンファシス前の符号値）
@@ -198,7 +275,7 @@ impl Encoder {
         }
 
         self.write_fixed_lines(&mut frame);
-        self.write_control(&mut frame);
+        self.write_control(&mut frame, [self.motion, next_motion]);
 
         // 映像区間・HD をライン順に書く（クロック 1 は前ラインのクロック 480 を使うため）
         let mut prev_last = self.prev_last_sample;
@@ -224,6 +301,7 @@ impl Encoder {
             prev_last = frame.at(line, CLOCKS_PER_LINE);
         }
         self.prev_last_sample = prev_last;
+        self.prev_ym = Some(pl.ym);
         self.frame_index += 1;
         frame
     }
@@ -290,10 +368,12 @@ impl Encoder {
     }
 
     /// 伝送制御信号。各フィールドの制御信号は **次のフィールド** に対して有効。
-    fn write_control(&self, frame: &mut MuseFrame) {
+    /// 伝送制御信号を書く。`motion` は [第 1 フィールドで送る値（このフレームの第 2 フィールド用）,
+    /// 第 2 フィールドで送る値（次のフレームの第 1 フィールド用）]。
+    fn write_control(&self, frame: &mut MuseFrame, motion: [(Vector, u8); 2]) {
         for (fp, field) in [Field::First, Field::Second].into_iter().enumerate() {
             let target = 2 * self.frame_index + fp as u64 + 1;
-            let slots = control::encode_slots(&self.control_word(target));
+            let slots = control::encode_slots(&self.control_word(target, motion[fp]));
             let first_line = *field.control_lines().start();
             for (s, &cw) in slots.iter().enumerate() {
                 let (dl, clock) = control::slot_position(s);
