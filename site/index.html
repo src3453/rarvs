@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="RARVSは、磁気テープと映像信号の記録・再生経路をモデル化するRust製の映像シミュレーターです。">
+    <meta name="theme-color" content="#090d20">
+    <title>RARVS | 映像に、テープの履歴を。</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100,400;100,500;125,300&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="./main.css">
+  </head>
+  <body>
+    <header class="masthead">
+      <a class="wordmark" href="#top" aria-label="RARVS ホーム">RARVS</a>
+      <nav aria-label="ページ内メニュー">
+        <a href="#formats">方式</a>
+        <a href="#limits">実装状況</a>
+        <a href="#integrations">連携</a>
+      </nav>
+      <a class="nav-download" href="https://github.com/src3453/rarvs/releases/tag/nightly">最新ビルド</a>
+    </header>
+
+    <main id="top">
+      <section class="hero container" aria-labelledby="hero-title">
+        <div class="hero-copy">
+          <p class="project-name">Roughly Accurate Retro Video Simulator</p>
+          <h1 id="hero-title">映像に、<br>テープの履歴を。</h1>
+          <p class="lead">磁気テープへの記録から、再生・受像・キャプチャまで。映像信号が通る経路をRustでシミュレートします。</p>
+          <div class="hero-actions">
+            <a class="button button-primary" href="https://github.com/src3453/rarvs/releases/tag/nightly">最新ビルドを入手</a>
+            <a class="text-link" href="https://github.com/src3453/rarvs">ソースコードを見る</a>
+          </div>
+          <p class="release-note">Windows・Linux・macOS向け。nightlyは自動ビルドです。</p>
+        </div>
+
+        <figure class="signal-figure">
+          <svg class="signal-map" viewBox="0 0 700 470" role="img" aria-labelledby="signal-title signal-desc">
+            <title id="signal-title">RARVSの映像信号経路</title>
+            <desc id="signal-desc">映像を信号に変換し、磁気テープ、再生機、受像機を経て出力します。各段で劣化要素を加えられます。</desc>
+            <path class="signal-line signal-line-muted" d="M60 119H640M60 351H640" />
+            <path class="signal-line signal-line-bright" d="M74 235h22l9-18 12 36 12-36 12 36 12-18h38m18 0h33m18 0h36m18 0h33m18 0h36m18 0h33m18 0h58" />
+            <g class="stage stage-input">
+              <rect x="52" y="181" width="110" height="108" />
+              <text x="107" y="226" text-anchor="middle">映像入力</text>
+              <text class="stage-sub" x="107" y="251" text-anchor="middle">camera / video</text>
+            </g>
+            <g class="stage stage-encode">
+              <rect x="202" y="181" width="110" height="108" />
+              <text x="257" y="226" text-anchor="middle">信号化</text>
+              <text class="stage-sub" x="257" y="251" text-anchor="middle">encoder</text>
+            </g>
+            <g class="stage stage-tape">
+              <rect x="352" y="164" width="130" height="142" />
+              <text x="417" y="224" text-anchor="middle">テープ</text>
+              <text class="stage-sub" x="417" y="250" text-anchor="middle">記録・再生</text>
+              <text class="stage-sub" x="417" y="272" text-anchor="middle">媒体・走行系</text>
+            </g>
+            <g class="stage stage-output">
+              <rect x="522" y="181" width="126" height="108" />
+              <text x="585" y="226" text-anchor="middle">受像・出力</text>
+              <text class="stage-sub" x="585" y="251" text-anchor="middle">decode / capture</text>
+            </g>
+            <text class="diagram-label" x="60" y="91">信号経路の概念図</text>
+            <text class="diagram-note" x="60" y="388">ドロップアウト · ジッタ · ノイズ · 周波数特性</text>
+            <text class="diagram-note" x="60" y="417">出力は、信号が通った経路と設定によって変化します。</text>
+          </svg>
+          <figcaption>モデル化した記録・再生経路</figcaption>
+        </figure>
+      </section>
+
+      <section class="formats-section" id="formats" aria-labelledby="formats-title">
+        <div class="container">
+          <div class="section-head">
+            <h2 id="formats-title">アナログからDVまで</h2>
+            <p>規格名のプリセットと、実装モデルの範囲を分けて掲載しています。</p>
+          </div>
+          <dl class="format-list">
+            <div class="format-row">
+              <dt>VHS / NTSC・PAL</dt>
+              <dd><span class="status status-done">実装済み</span><span>磁気記録、再生、RF、受像、キャプチャの各段を処理します。</span></dd>
+            </div>
+            <div class="format-row">
+              <dt>S-VHS</dt>
+              <dd><span class="status status-limited">特性プロファイル</span><span>高保磁力コバルトの磁性体パラメータを選択できます。S-VHS機器全体の規格再現ではありません。</span></dd>
+            </div>
+            <div class="format-row">
+              <dt>DV / Digital8</dt>
+              <dd><span class="status status-limited">簡易モデル</span><span>25 Mbps想定の圧縮、ブロック誤り、訂正・修整をモデル化します。DVビットストリームの完全な規格実装ではありません。</span></dd>
+            </div>
+            <div class="format-row">
+              <dt>MUSE / W-VHS</dt>
+              <dd><span class="status status-proto">試作実装</span><span>アナログHDのMUSE伝送経路とW-VHS HDモードの記録・再生を備えます。1125/60i系を扱います。</span></dd>
+            </div>
+          </dl>
+          <p class="format-footnote">ほかにBeta、SuperBeta、Video8、Hi8のテープ設定があります。信号処理の一部は共通モデルと選択パラメータによる近似です。</p>
+        </div>
+      </section>
+
+      <section class="model-section container" aria-labelledby="model-title">
+        <div class="section-head">
+          <h2 id="model-title">劣化を生む要因を調整する</h2>
+          <p>画面にノイズを重ねるだけではなく、経路の段ごとに信号を処理します。</p>
+        </div>
+        <div class="model-grid">
+          <article>
+            <h3>磁性体と媒体</h3>
+            <p>FM輝度、低域変換色信号、飽和、ヒス、ドロップアウト、しわ、ヘッド目詰まりを設定できます。Jiles Athertonモデルは限定的な試作です。</p>
+          </article>
+          <article>
+            <h3>走行系と受像</h3>
+            <p>ジッタ、ワウフラッタ、スキュー、トラッキングずれ、高周波ノイズやゴーストを経て、自動周波数制御や色信号分離を含む受像側で復号します。</p>
+          </article>
+          <article>
+            <h3>音声と取り込み</h3>
+            <p>リニア音声とHi-Fi音声の劣化、ADC、色差間引き、MPEG-2風圧縮、コマ落ちを含むキャプチャ経路も選べます。</p>
+          </article>
+        </div>
+        <p class="limitation-note"><strong>現在の近似：</strong>垂直同期は上下移動などで近似し、垂直帰線期間の波形全体や実機同等のロック動作はまだ再現していません。高品質な動き適応型デインターレース処理も簡易試作です。</p>
+      </section>
+
+      <section class="live-section" aria-labelledby="live-title">
+        <div class="container live-layout">
+          <div>
+            <h2 id="live-title">カメラをつないで試す</h2>
+            <p>WindowsではDirectShowカメラやOBS仮想カメラ、動画、静止画を入力できます。ライブプレビューと録画に対応します。</p>
+          </div>
+          <div class="live-details">
+            <p><strong>Rust</strong><span>信号処理の一部をAVX2 SIMDで最適化</span></p>
+            <p><strong>信号処理</strong><span>ハイビジョン信号の一部で画像処理プロセッサを利用します。使えない場合は中央演算装置による処理に切り替わります。</span></p>
+            <p><strong>速度について</strong><span>処理速度は設定とパソコンに依存します。アナログハイビジョンのプレビューは処理が入力に追いつかない場合、間のフレームを破棄します。</span></p>
+          </div>
+        </div>
+      </section>
+
+      <section class="integrations-section container" id="integrations" aria-labelledby="integrations-title">
+        <div class="section-head">
+          <h2 id="integrations-title">制作ツールとの連携</h2>
+          <p>単体アプリに加えて、レンダリング工程から使う連携を開発しています。</p>
+        </div>
+        <div class="integration-list">
+          <p><span class="status status-proto">開発中</span><strong>Unity</strong><span>Universal Render Pipeline / High Definition Render Pipeline向け連携。非同期GPU読み戻しを使うため、数フレームの遅延があります。</span></p>
+          <p><span class="status status-proto">開発中</span><strong>Blender</strong><span>レンダーパスを処理するアドオンとC ABIを用意しています。</span></p>
+          <p><span class="status status-planned">予定</span><strong>OpenFX</strong><span>対応を計画しています。現時点でプラグインは公開していません。</span></p>
+        </div>
+      </section>
+
+      <section class="download-section" aria-labelledby="download-title">
+        <div class="container download-layout">
+          <div>
+            <h2 id="download-title">最新ビルドを入手する</h2>
+            <p>nightly ReleaseからWindows、Linux、macOS向け成果物を選べます。自動ビルドのため、更新内容はソースコードで確認してください。</p>
+          </div>
+          <a class="button button-primary" href="https://github.com/src3453/rarvs/releases/tag/nightly">GitHub Releasesを開く</a>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer container">
+      <span>RARVS · Roughly Accurate Retro Video Simulator</span>
+      <a href="https://github.com/src3453/rarvs">ソースコードと詳細</a>
+    </footer>
+  </body>
+</html>

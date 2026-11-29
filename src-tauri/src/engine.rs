@@ -1169,7 +1169,7 @@ mod tests {
     }
 
     /// CRT シェーダーを有効にすると、プレビューが画面の高さ (4:3 の正方画素) で描かれ、元の画像も付く。
-    /// GPU と slang プリセットが必要: `VHS_TEST_SLANGP=.../crt-royale.slangp cargo test -p vhs-next -- --ignored`
+    /// GPU と slang プリセットが必要: `VHS_TEST_SLANGP=.../crt-royale.slangp cargo test -p rarvs -- --ignored`
     #[test]
     #[ignore]
     fn crt_shader_renders_at_viewport_size() {
@@ -1212,7 +1212,7 @@ mod tests {
     }
 
     /// ウィンドウ (タイトルに日本語) を映像と音声ごと取り込んで録画できる。
-    /// 表示のある Windows と ffplay が必要: `cargo test -p vhs-next window_recording -- --ignored --nocapture`
+    /// 表示のある Windows と ffplay が必要: `cargo test -p rarvs window_recording -- --ignored --nocapture`
     #[cfg(windows)]
     #[test]
     #[ignore]

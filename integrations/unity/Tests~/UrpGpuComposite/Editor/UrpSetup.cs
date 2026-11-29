@@ -2,17 +2,17 @@ using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
-using VhsNext.URP;
+using Rarvs.URP;
 
-// Creates a URP asset whose renderer has the VHS Next renderer feature, and makes it active.
+// Creates a URP asset whose renderer has the RARVS renderer feature, and makes it active.
 public static class UrpSetup
 {
     public static void Run()
     {
         var data = ScriptableObject.CreateInstance<UniversalRendererData>();
         AssetDatabase.CreateAsset(data, "Assets/VhsRenderer.asset");
-        var feature = ScriptableObject.CreateInstance<VhsNextRendererFeature>();
-        feature.name = "VhsNext";
+        var feature = ScriptableObject.CreateInstance<RarvsRendererFeature>();
+        feature.name = "Rarvs";
         AssetDatabase.AddObjectToAsset(feature, data);
         data.rendererFeatures.Add(feature);
         EditorUtility.SetDirty(data);

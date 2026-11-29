@@ -91,7 +91,7 @@ stages will match the CPU only statistically.
 - `src/lib.rs`: wgpu reference host (`GpuComposite`) and the CPU reference
   helpers (`reference::test_pattern`, `reference::cpu_decode`).
 - `scripts/build-shaders.ps1`: regenerates the WGSL, the plain HLSL, and the
-  Unity `.compute` files in `integrations/unity/Runtime/Resources/VhsNextComposite`.
+  Unity `.compute` files in `integrations/unity/Runtime/Resources/RarvsComposite`.
 
 ## Regenerate shaders
 

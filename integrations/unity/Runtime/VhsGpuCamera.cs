@@ -4,7 +4,7 @@ using UnityEngine;
 using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
 
-namespace VhsNext
+namespace Rarvs
 {
     /// <summary>
     /// GPU (compute shader) version of the tube camera (vhs-core camera.rs). The kernels are generated
@@ -209,7 +209,7 @@ namespace VhsNext
 
             Output = new RenderTexture(_width, _height, 0, GraphicsFormat.R32G32B32A32_SFloat)
             {
-                name = "VHS Next camera output",
+                name = "RARVS camera output",
                 enableRandomWrite = true,
                 filterMode = FilterMode.Point,
                 wrapMode = TextureWrapMode.Clamp
@@ -263,9 +263,9 @@ namespace VhsNext
         {
             for (int i = 0; i < names.Length; ++i)
             {
-                ComputeShader shader = Resources.Load<ComputeShader>("VhsNextComposite/" + names[i]);
+                ComputeShader shader = Resources.Load<ComputeShader>("RarvsComposite/" + names[i]);
                 if (shader == null)
-                    throw new InvalidOperationException("Missing compute shader VhsNextComposite/" + names[i]);
+                    throw new InvalidOperationException("Missing compute shader RarvsComposite/" + names[i]);
                 shaders[i] = shader;
                 kernels[i] = shader.FindKernel(names[i]);
             }

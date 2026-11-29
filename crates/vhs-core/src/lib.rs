@@ -818,7 +818,7 @@ mod tests {
             dec.decode_field(&field, &p.decoder, false, &mut out);
         }
         let rows = dec.captions().rows();
-        assert!(rows.iter().any(|r| r.contains("VHS NEXT CLOSED CAPTION TEST")), "{rows:?}");
+        assert!(rows.iter().any(|r| r.contains("RARVS CLOSED CAPTION TEST")), "{rows:?}");
     }
 
     /// 文字放送 (JTES) を送り、受像機の文字放送受信機で選んだページを組み立てる
@@ -846,7 +846,7 @@ mod tests {
         assert_eq!(rx.stats.crc_errors, 0, "{:?}", rx.stats);
         assert_eq!(rx.page_numbers(), vec![1, 2]);
         let text = dec.teletext().screen().unwrap().text();
-        assert!(text.contains("VHS NEXT 文字放送") || text.contains("ＶＨＳ"), "{text}");
+        assert!(text.contains("RARVS 文字放送") || text.contains("ＶＨＳ"), "{text}");
         assert!(text.ends_with("二ページ目の本文"), "{text}");
     }
 }

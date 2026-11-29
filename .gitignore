@@ -2,6 +2,8 @@
 Thumbs.db
 Desktop.ini
 
+.hallmark
+
 # Node / Svelte
 node_modules/
 /build/

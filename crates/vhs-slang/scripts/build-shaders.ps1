@@ -2,7 +2,7 @@
 #
 #   - generated/<module>.wgsl                           … wgpu (このクレートの参照ホスト、Tauri アプリ)
 #   - generated/hlsl/<kernel>.hlsl                       … 素の HLSL (Unreal の .usf などへ組み込む元)
-#   - integrations/unity/Runtime/Resources/VhsNextComposite/<kernel>.compute … Unity のコンピュートシェーダー
+#   - integrations/unity/Runtime/Resources/RarvsComposite/<kernel>.compute … Unity のコンピュートシェーダー
 #
 # モジュールは composite (コンポジットのエンコード → デコード) と camera (撮像管カメラ)。
 #
@@ -18,7 +18,7 @@ $slangc = if ($env:SLANGC) { $env:SLANGC } else { (Get-Command slangc -ErrorActi
 $include = Join-Path $crate 'shaders'
 $generated = Join-Path $crate 'generated'
 $hlslDir = Join-Path $generated 'hlsl'
-$unityDir = Join-Path $repo 'integrations\unity\Runtime\Resources\VhsNextComposite'
+$unityDir = Join-Path $repo 'integrations\unity\Runtime\Resources\RarvsComposite'
 New-Item -ItemType Directory -Force $generated, $hlslDir, $unityDir | Out-Null
 
 $modules = [ordered]@{

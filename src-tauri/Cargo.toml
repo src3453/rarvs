@@ -1,13 +1,13 @@
 [package]
-name = "vhs-next"
-description = "VHS / NTSC signal simulator"
+name = "rarvs"
+description = "Roughly Accurate Retro Video Simulator"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [lib]
 # Windows で bin 名と衝突しないよう `_lib` を付ける
-name = "vhs_next_lib"
+name = "rarvs_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

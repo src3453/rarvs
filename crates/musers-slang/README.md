@@ -1,7 +1,7 @@
 # musers-slang
 
 The MUSE (Hi-Vision) chain of [`musers`](../musers): encoder → transmission → decoder, written in
-[Slang](https://shader-slang.org/) and compiled to WGSL (wgpu) and HLSL (Unity, Unreal). The Tauri app (VHS Next)
+[Slang](https://shader-slang.org/) and compiled to WGSL (wgpu) and HLSL (Unity, Unreal). The Tauri app (RARVS)
 uses it for the MUSE preview and export. If no GPU is available, the app falls back to the CPU version.
 
 `musers` is the reference. Every kernel ports one stage of `musers::encoder` / `musers::decoder` and keeps the

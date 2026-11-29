@@ -856,7 +856,7 @@ export const groups: Group[] = [
     controls: [
       b("vbi.enabled", "VBI 信号を載せる"),
       b("vbi.closed_caption", "字幕 (EIA-608、NTSC ライン 21 / 284)"),
-      { kind: "text", path: "vbi.caption_text", label: "字幕の文 (\\n で改行)", placeholder: "VHS NEXT CLOSED CAPTION TEST" },
+      { kind: "text", path: "vbi.caption_text", label: "字幕の文 (\\n で改行)", placeholder: "RARVS CLOSED CAPTION TEST" },
       {
         kind: "select", path: "vbi.caption_mode", label: "字幕の送り方",
         options: [
@@ -878,7 +878,7 @@ export const groups: Group[] = [
       },
       r("vbi.teletext_lines", "文字多重のライン数", 1, 16, 1, "line"),
       r("vbi.jtes_program", "JTES: 送る番組番号", 0, 999, 1),
-      { kind: "text", path: "vbi.jtes_header", label: "JTES: ヘッダ文", placeholder: "VHS NEXT 文字放送" },
+      { kind: "text", path: "vbi.jtes_header", label: "JTES: ヘッダ文", placeholder: "RARVS 文字放送" },
       { kind: "markup", path: "vbi.jtes_pages", label: "JTES: ページ (--- の行で区切る)" },
       b("vbi.jtes_superimpose", "JTES: スーパー (映像に重ねる)"),
       b("vbi.wss", "WSS / CGMS-A (画面サイズ識別)"),

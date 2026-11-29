@@ -3,20 +3,20 @@ using UnityEngine.Rendering;
 using UnityEngine.Rendering.RenderGraphModule;
 using UnityEngine.Rendering.Universal;
 
-namespace VhsNext.URP
+namespace Rarvs.URP
 {
     /// <summary>
     /// Add to a URP Renderer and attach VhsUnityEffect to the camera to process.
     /// Uses Render Graph so it works with current Unity 6 URP versions.
     /// </summary>
-    public sealed class VhsNextRendererFeature : ScriptableRendererFeature
+    public sealed class RarvsRendererFeature : ScriptableRendererFeature
     {
         [SerializeField] private RenderPassEvent injectionPoint = RenderPassEvent.BeforeRenderingPostProcessing;
-        private VhsNextPass _pass;
+        private RarvsPass _pass;
 
         public override void Create()
         {
-            _pass = new VhsNextPass { renderPassEvent = injectionPoint };
+            _pass = new RarvsPass { renderPassEvent = injectionPoint };
             _pass.requiresIntermediateTexture = true;
         }
 
@@ -29,7 +29,7 @@ namespace VhsNext.URP
             renderer.EnqueuePass(_pass);
         }
 
-        private sealed class VhsNextPass : ScriptableRenderPass
+        private sealed class RarvsPass : ScriptableRenderPass
         {
             private sealed class PassData
             {
@@ -64,12 +64,12 @@ namespace VhsNext.URP
 
                 TextureHandle source = resourceData.activeColorTexture;
                 var destinationDescriptor = renderGraph.GetTextureDesc(source);
-                destinationDescriptor.name = "VHS Next Camera Color";
+                destinationDescriptor.name = "RARVS Camera Color";
                 destinationDescriptor.clearBuffer = false;
                 destinationDescriptor.msaaSamples = MSAASamples.None;
                 TextureHandle destination = renderGraph.CreateTexture(destinationDescriptor);
 
-                using (var builder = renderGraph.AddUnsafePass<PassData>("VHS Next", out var passData))
+                using (var builder = renderGraph.AddUnsafePass<PassData>("RARVS", out var passData))
                 {
                     passData.Source = source;
                     passData.Destination = destination;

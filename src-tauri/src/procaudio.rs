@@ -442,7 +442,7 @@ fn run(
 mod tests {
     use super::*;
 
-    /// 音を出しているプロセスが必要 (VHS_TEST_RAW=1 で音声処理を切る): `VHS_TEST_PID=1234 cargo test -p vhs-next procaudio -- --ignored --nocapture`
+    /// 音を出しているプロセスが必要 (VHS_TEST_RAW=1 で音声処理を切る): `VHS_TEST_PID=1234 cargo test -p rarvs procaudio -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn captures_process_audio() {

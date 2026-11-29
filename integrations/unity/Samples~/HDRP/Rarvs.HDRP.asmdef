@@ -1,8 +1,9 @@
 {
-  "name": "VhsNext.Runtime",
-  "rootNamespace": "VhsNext",
+  "name": "Rarvs.HDRP",
+  "rootNamespace": "Rarvs.HDRP",
   "references": [
-    "Unity.Collections"
+    "Rarvs.Runtime",
+    "Unity.RenderPipelines.HighDefinition.Runtime"
   ],
   "includePlatforms": [],
   "excludePlatforms": [],

@@ -1,12 +1,12 @@
 {
-  "name": "VhsNext.URP",
-  "rootNamespace": "VhsNext.URP",
+  "name": "Rarvs.Editor",
+  "rootNamespace": "Rarvs.Editor",
   "references": [
-    "VhsNext.Runtime",
-    "Unity.RenderPipelines.Core.Runtime",
-    "Unity.RenderPipelines.Universal.Runtime"
+    "Rarvs.Runtime"
   ],
-  "includePlatforms": [],
+  "includePlatforms": [
+    "Editor"
+  ],
   "excludePlatforms": [],
   "allowUnsafeCode": false,
   "overrideReferences": false,

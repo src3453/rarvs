@@ -1,12 +1,12 @@
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.HighDefinition;
 
-namespace VhsNext.HDRP
+namespace Rarvs.HDRP
 {
     /// <summary>
     /// Add this pass to an HDRP Custom Pass Volume and attach VhsUnityEffect to its camera.
     /// </summary>
-    public sealed class VhsNextCustomPass : CustomPass
+    public sealed class RarvsCustomPass : CustomPass
     {
         protected override void Execute(CustomPassContext context)
         {

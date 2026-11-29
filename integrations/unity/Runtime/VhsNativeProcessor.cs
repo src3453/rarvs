@@ -2,7 +2,7 @@ using System;
 using System.Runtime.InteropServices;
 using System.Text;
 
-namespace VhsNext
+namespace Rarvs
 {
     /// <summary>Thin managed wrapper around the stateful vhs-ffi C ABI.</summary>
     public sealed class VhsNativeProcessor : IDisposable

@@ -1,7 +1,7 @@
 using UnityEditor;
 using UnityEngine;
 
-namespace VhsNext.Editor
+namespace Rarvs.Editor
 {
     /// <summary>
     /// Inspector for <see cref="VhsUnityEffect"/>. The settings are the component's [SerializeField] fields
@@ -188,7 +188,7 @@ namespace VhsNext.Editor
 
                 foreach (Group group in CameraGroups)
                 {
-                    string key = "VhsNext.CameraGroup." + group.Title;
+                    string key = "Rarvs.CameraGroup." + group.Title;
                     bool open = SessionState.GetBool(key, group.Title == "Optics" || group.Title == "Beam and Burn-in");
                     open = EditorGUILayout.Foldout(open, group.Title, true);
                     SessionState.SetBool(key, open);

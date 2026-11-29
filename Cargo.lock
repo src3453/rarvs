@@ -3806,6 +3806,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ca45419789ae5a7899559e9512e58ca889e41f04f1f2445e9f4b290ceccd1d08"
 
 [[package]]
+name = "rarvs"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "librashader",
+ "musers",
+ "musers-slang",
+ "pollster",
+ "rayon",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-plugin-opener",
+ "vhs-core",
+ "wgpu",
+ "windows",
+ "windows-core",
+ "wvhs",
+]
+
+[[package]]
 name = "raw-window-handle"
 version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5520,29 +5543,6 @@ version = "0.1.0"
 dependencies = [
  "serde_json",
  "vhs-core",
-]
-
-[[package]]
-name = "vhs-next"
-version = "0.1.0"
-dependencies = [
- "image",
- "librashader",
- "musers",
- "musers-slang",
- "pollster",
- "rayon",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-plugin-opener",
- "vhs-core",
- "wgpu",
- "windows",
- "windows-core",
- "wvhs",
 ]
 
 [[package]]

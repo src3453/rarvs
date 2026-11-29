@@ -4,7 +4,7 @@ using System.Text;
 using Unity.Collections;
 using UnityEngine;
 using UnityEngine.Rendering;
-using VhsNext;
+using Rarvs;
 
 /// <summary>
 /// Compares VhsGpuCamera (and VhsGpuComposite with the camera enabled) against CPU reference data

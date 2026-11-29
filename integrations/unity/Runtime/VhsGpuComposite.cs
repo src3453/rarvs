@@ -4,7 +4,7 @@ using UnityEngine;
 using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
 
-namespace VhsNext
+namespace Rarvs
 {
     /// <summary>
     /// GPU (compute shader) version of the composite encode → receiver decode path (PoC).
@@ -132,7 +132,7 @@ namespace VhsNext
             bool pal = string.Equals(json.standard, "pal", StringComparison.OrdinalIgnoreCase);
             _pal = pal;
             if (json.decoder.yc_separation == "comb3d")
-                Debug.LogWarning("VHS Next GPU: 3D Y/C separation is not ported yet; using the line comb.");
+                Debug.LogWarning("RARVS GPU: 3D Y/C separation is not ported yet; using the line comb.");
 
             int lineSamples = pal ? 1135 : 910;
             _lineSamples = lineSamples;
@@ -170,9 +170,9 @@ namespace VhsNext
 
             for (int i = 0; i < KernelNames.Length; ++i)
             {
-                ComputeShader shader = Resources.Load<ComputeShader>("VhsNextComposite/" + KernelNames[i]);
+                ComputeShader shader = Resources.Load<ComputeShader>("RarvsComposite/" + KernelNames[i]);
                 if (shader == null)
-                    throw new InvalidOperationException("Missing compute shader VhsNextComposite/" + KernelNames[i]);
+                    throw new InvalidOperationException("Missing compute shader RarvsComposite/" + KernelNames[i]);
                 _shaders[i] = shader;
                 _kernels[i] = shader.FindKernel(KernelNames[i]);
             }
@@ -191,7 +191,7 @@ namespace VhsNext
 
             Output = new RenderTexture(_activeWidth, 2 * _fieldLines, 0, GraphicsFormat.R32G32B32A32_SFloat)
             {
-                name = "VHS Next GPU output",
+                name = "RARVS GPU output",
                 enableRandomWrite = true,
                 filterMode = FilterMode.Bilinear,
                 wrapMode = TextureWrapMode.Clamp

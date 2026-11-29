@@ -6,7 +6,7 @@ using Unity.Collections;
 using UnityEngine;
 using UnityEngine.Rendering;
 
-namespace VhsNext
+namespace Rarvs
 {
     /// <summary>
     /// Per-camera state and asynchronous GPU-to-CPU bridge. Add this component to the
@@ -141,7 +141,7 @@ namespace VhsNext
                 catch (Exception error)
                 {
                     Status = error.Message;
-                    Debug.LogError("VHS Next: " + error.Message, this);
+                    Debug.LogError("RARVS: " + error.Message, this);
                 }
                 return;
             }
@@ -156,14 +156,14 @@ namespace VhsNext
 
             try
             {
-                Shader aspectShader = Shader.Find("Hidden/VhsNext/AspectFit");
+                Shader aspectShader = Shader.Find("Hidden/Rarvs/AspectFit");
                 if (aspectShader == null)
-                    aspectShader = Resources.Load<Shader>("VhsNextAspectFit");
+                    aspectShader = Resources.Load<Shader>("RarvsAspectFit");
                 if (aspectShader == null)
-                    throw new InvalidOperationException("Could not find the VHS Next 4:3 aspect-fit shader.");
+                    throw new InvalidOperationException("Could not find the RARVS 4:3 aspect-fit shader.");
                 _aspectFitMaterial = new Material(aspectShader)
                 {
-                    name = "VHS Next 4:3 aspect fit",
+                    name = "RARVS 4:3 aspect fit",
                     hideFlags = HideFlags.HideAndDontSave
                 };
 
@@ -185,7 +185,7 @@ namespace VhsNext
                 _worker = new Thread(ProcessFrames)
                 {
                     IsBackground = true,
-                    Name = "VHS Next frame processor"
+                    Name = "RARVS frame processor"
                 };
                 _worker.Start();
                 Status = "Ready";
@@ -203,7 +203,7 @@ namespace VhsNext
                     _gpu = null;
                 }
                 Status = error.Message;
-                Debug.LogError("VHS Next: " + error.Message, this);
+                Debug.LogError("RARVS: " + error.Message, this);
             }
         }
 
@@ -220,7 +220,7 @@ namespace VhsNext
             {
                 _lastReportedError = workerError;
                 Status = workerError;
-                Debug.LogError("VHS Next: " + workerError, this);
+                Debug.LogError("RARVS: " + workerError, this);
             }
 
             Frame latest = null;
@@ -278,7 +278,7 @@ namespace VhsNext
             {
                 if (!_readbackWarningLogged)
                 {
-                    Debug.LogWarning("VHS Next currently supports 2D camera targets only; XR and texture-array targets are skipped.", this);
+                    Debug.LogWarning("RARVS currently supports 2D camera targets only; XR and texture-array targets are skipped.", this);
                     _readbackWarningLogged = true;
                 }
                 return;
@@ -297,7 +297,7 @@ namespace VhsNext
             {
                 if (!_readbackWarningLogged)
                 {
-                    Debug.LogWarning("VHS Next requires AsyncGPUReadback on this device; the camera is left untouched.", this);
+                    Debug.LogWarning("RARVS requires AsyncGPUReadback on this device; the camera is left untouched.", this);
                     _readbackWarningLogged = true;
                 }
                 TryPresentPassthrough(commandBuffer, cameraColorSource, cameraColorDestination);
@@ -315,7 +315,7 @@ namespace VhsNext
                 Status = error.Message;
                 if (!_textureErrorLogged)
                 {
-                    Debug.LogError("VHS Next: " + error.Message, this);
+                    Debug.LogError("RARVS: " + error.Message, this);
                     _textureErrorLogged = true;
                 }
                 TryPresentPassthrough(commandBuffer, cameraColorSource, cameraColorDestination);
@@ -368,7 +368,7 @@ namespace VhsNext
                 Status = error.Message;
                 if (!_textureErrorLogged)
                 {
-                    Debug.LogError("VHS Next: " + error.Message, this);
+                    Debug.LogError("RARVS: " + error.Message, this);
                     _textureErrorLogged = true;
                 }
                 TryPresentPassthrough(commandBuffer, source, destination);
@@ -456,7 +456,7 @@ namespace VhsNext
             };
             _readbackTexture = new RenderTexture(descriptor)
             {
-                name = "VHS Next GPU readback",
+                name = "RARVS GPU readback",
                 filterMode = FilterMode.Bilinear,
                 wrapMode = TextureWrapMode.Clamp
             };
@@ -465,7 +465,7 @@ namespace VhsNext
 
             _presentationTexture = new RenderTexture(descriptor)
             {
-                name = "VHS Next 4:3 presentation",
+                name = "RARVS 4:3 presentation",
                 filterMode = FilterMode.Bilinear,
                 wrapMode = TextureWrapMode.Clamp
             };
@@ -485,7 +485,7 @@ namespace VhsNext
                 Status = error.Message;
                 if (!_textureErrorLogged)
                 {
-                    Debug.LogError("VHS Next: " + error.Message, this);
+                    Debug.LogError("RARVS: " + error.Message, this);
                     _textureErrorLogged = true;
                 }
                 if (!ReferenceEquals(source, destination))
@@ -518,7 +518,7 @@ namespace VhsNext
             };
             _presentationTexture = new RenderTexture(descriptor)
             {
-                name = "VHS Next 4:3 presentation",
+                name = "RARVS 4:3 presentation",
                 filterMode = FilterMode.Bilinear,
                 wrapMode = TextureWrapMode.Clamp
             };
@@ -561,7 +561,7 @@ namespace VhsNext
                     Destroy(_outputTexture);
                 _outputTexture = new Texture2D(frame.Width, frame.Height, TextureFormat.RGBAFloat, false, true)
                 {
-                    name = "VHS Next processed frame",
+                    name = "RARVS processed frame",
                     filterMode = FilterMode.Bilinear,
                     wrapMode = TextureWrapMode.Clamp
                 };

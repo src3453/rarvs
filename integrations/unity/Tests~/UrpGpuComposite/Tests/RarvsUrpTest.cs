@@ -7,7 +7,7 @@ using UnityEngine;
 using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
 using UnityEngine.TestTools;
-using VhsNext;
+using Rarvs;
 
 // Renders a small unlit scene through URP twice: without the VHS effect (raw camera color) and
 // with VhsUnityEffect in GpuComposite mode. Writes the raw frame, the GPU raster and the
@@ -103,8 +103,8 @@ public class VhsUrpTest
         File.WriteAllText(Path.Combine(OutDir, "fields.txt"), fields.ToString());
         Debug.Log("VHS URP test wrote outputs, fields " + fields);
 
-        // GPU / CPU time of the "VHS Next" render-graph pass over 120 frames.
-        var rec = UnityEngine.Profiling.Recorder.Get("VHS Next");
+        // GPU / CPU time of the "RARVS" render-graph pass over 120 frames.
+        var rec = UnityEngine.Profiling.Recorder.Get("RARVS");
         rec.enabled = true;
         var gpuMs = new System.Collections.Generic.List<double>();
         var cpuMs = new System.Collections.Generic.List<double>();

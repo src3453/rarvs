@@ -1,7 +1,7 @@
-# VHS Next
+# RARVS (Roughly Accurate Retro Video Simulator)
 
 磁気テープ (VHS) の記録・再生をシミュレートして映像を劣化させるツール。
-旧 Python 版 (`vhs_next.py`) を Rust + Tauri で書き直したもの。
+旧 Python 版 (`rarvs.py`) を Rust + Tauri で書き直したもの。
 
 NTSC-CRT などの既存プロジェクトは主に NTSC のエンコード/デコードと CRT 表示を扱う。
 このプロジェクトは、その間に入る **磁気テープの記録・再生経路** を物理的にモデル化することに重点を置く。
@@ -14,7 +14,7 @@ crates/musers     MUSE (アナログハイビジョン, ITU-R BO.786) のエン�
 crates/wvhs       W-VHS (家庭用ハイビジョン VTR) HD モードの記録・再生 (docs/wvhs-implementation-plan.md)
 src-tauri         Tauri バックエンド (入力・処理スレッド・録画)
 src               Svelte フロントエンド (プレビュー・パラメータ UI)
-vhs_next.py       旧実装 (参照用)
+rarvs.py       旧実装 (参照用)
 ```
 
 ### 信号の流れ

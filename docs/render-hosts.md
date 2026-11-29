@@ -42,12 +42,12 @@ output must be separate buffers.
 
 ## Blender add-on
 
-The first Blender adapter is `integrations/blender/vhs_next_render_pass.py`.
+The first Blender adapter is `integrations/blender/rarvs_render_pass.py`.
 1. Build the native library with `cargo build -p vhs-ffi --release`.
 2. In Blender 4.2+, install the `.py` file from **Edit → Preferences →
    Get Extensions** using **Install Legacy Add-on** / **Install from Disk**,
    then enable the add-on.
-3. Set the native-library path under **Render Properties → VHS Next**. The
+3. Set the native-library path under **Render Properties → RARVS**. The
    parameters file is optional; an empty path uses core defaults.
 
 **Process Current Render Result** creates or updates a float image named

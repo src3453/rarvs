@@ -2,5 +2,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    vhs_next_lib::run()
+    rarvs_lib::run()
 }

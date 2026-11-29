@@ -649,7 +649,7 @@ mod tests {
     use super::*;
     use std::sync::atomic::AtomicBool;
 
-    /// ffmpeg と音声付きの動画が必要: `VHS_TEST_VIDEO=in.mp4 cargo test -p vhs-next -- --ignored`
+    /// ffmpeg と音声付きの動画が必要: `VHS_TEST_VIDEO=in.mp4 cargo test -p rarvs -- --ignored`
     #[test]
     #[ignore]
     fn export_audio_roundtrip() {

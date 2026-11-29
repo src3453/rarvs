@@ -1,4 +1,4 @@
-# VHS Next for Unity
+# RARVS for Unity
 
 This package adds an asynchronous bridge from a Unity camera render target to
 the existing `vhs-ffi` processor. The included adapters target Unity 6 with URP
@@ -45,7 +45,7 @@ from:
   **Tube Type** buttons set the target gamma, lag and dark current to rough
   Vidicon, Plumbicon or Saticon values. The tape, RF and receiver stages keep
   the core defaults.
-- **Json Asset**: a VHS Next Params JSON `TextAsset`, the same format as the
+- **Json Asset**: a RARVS Params JSON `TextAsset`, the same format as the
   desktop app's presets. An empty field uses the core defaults.
 
 **Copy Params JSON** copies the Params JSON for the current settings to the
@@ -62,14 +62,14 @@ library for the target platform and place it in Unity's platform-specific
 
 ## URP
 
-Add `VhsNextRendererFeature` to the active URP Renderer. Its default injection
+Add `RarvsRendererFeature` to the active URP Renderer. Its default injection
 point is before post-processing so the input matches the native processor's
 scene-linear frame contract; later Unity post-processing will still affect the
 VHS output. Attach `VhsUnityEffect` to each camera that should be processed.
 
 ## HDRP
 
-Create a global Custom Pass Volume, add `VhsNextCustomPass`, and select
+Create a global Custom Pass Volume, add `RarvsCustomPass`, and select
 **Before Post Process** so the input matches the native processor's scene-linear
 frame contract. Later HDRP post-processing will still affect the VHS output.
 Attach `VhsUnityEffect` to the camera.
@@ -98,11 +98,11 @@ same triangle filter as the native path, once per frame for both fields.
 
 On an RX 7600, the wgpu reference host in `crates/vhs-slang` measures about
 0.15 ms per NTSC field plus 0.24 ms per 1920×1080 RGBA32F camera image. Inside
-URP at 1280×720 and 60 fps, the `VHS Next` render-graph pass takes about
+URP at 1280×720 and 60 fps, the `RARVS` render-graph pass takes about
 0.47 ms (D3D11) or 0.50 ms (Vulkan) of GPU time per frame, and 0.03–0.05 ms of
 CPU time.
 
-The generated `.compute` files are in `Runtime/Resources/VhsNextComposite`.
+The generated `.compute` files are in `Runtime/Resources/RarvsComposite`.
 Regenerate them with `crates/vhs-slang/scripts/build-shaders.ps1`; do not edit
 them by hand. A batch-mode Unity 6000.6.10f1 run of these kernels matched the
 CPU simulator to 0.5 LSB on D3D11, D3D12, and Vulkan, with native-size and

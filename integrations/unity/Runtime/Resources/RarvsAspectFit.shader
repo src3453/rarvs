@@ -1,4 +1,4 @@
-Shader "Hidden/VhsNext/AspectFit"
+Shader "Hidden/Rarvs/AspectFit"
 {
     Properties
     {

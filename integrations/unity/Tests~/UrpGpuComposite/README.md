@@ -1,7 +1,7 @@
 # URP check for the GPU composite backend
 
 This PlayMode test renders an unlit test scene through URP 17.6 with
-`VhsNextRendererFeature`. It renders once without the effect and once with
+`RarvsRendererFeature`. It renders once without the effect and once with
 `VhsUnityEffect` set to **Gpu Composite**. It then writes these files:
 
 - `raw`: the camera color without the effect (scene-linear, 1280×720 half float)
@@ -9,7 +9,7 @@ This PlayMode test renders an unlit test scene through URP 17.6 with
 - `presented`: the camera target after the 4:3 aspect fit
 - `fields.txt`: the number of fields processed
 
-The test also logs the GPU and CPU time of the `VHS Next` render-graph pass.
+The test also logs the GPU and CPU time of the `RARVS` render-graph pass.
 
 ## Run
 
@@ -45,8 +45,8 @@ python integrations\unity\Tests~\UrpGpuComposite\compare_urp.py $env:TEMP\vurp-o
 | Unity raster vs wgpu replay of the same camera frame | 0.00 LSB | 0.00 LSB | 0.00 LSB |
 | Side bars | black | black | black |
 | Presented vs raw camera | same orientation | same orientation | same orientation |
-| `VHS Next` pass GPU time per frame (median) | 0.47 ms | not reported | 0.50 ms |
-| `VHS Next` pass CPU time per frame (median) | 0.03 ms | 0.04 ms | 0.05 ms |
+| `RARVS` pass GPU time per frame (median) | 0.47 ms | not reported | 0.50 ms |
+| `RARVS` pass CPU time per frame (median) | 0.03 ms | 0.04 ms | 0.05 ms |
 
 The GPU time covers one field, the 1280×720 resample, and the aspect-fit
 blit at 60 fps. Under D3D12, Unity's `Recorder` returns no GPU time for this

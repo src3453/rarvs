@@ -478,7 +478,7 @@ mod tests {
     use std::time::Duration;
 
     /// 実在のウィンドウが必要:
-    /// `VHS_TEST_WINDOW=タイトル VHS_TEST_OUT=out.png cargo test -p vhs-next wgc -- --ignored --nocapture`
+    /// `VHS_TEST_WINDOW=タイトル VHS_TEST_OUT=out.png cargo test -p rarvs wgc -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn captures_window_by_title() {

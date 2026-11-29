@@ -410,7 +410,7 @@ fn render_teletext(s: &Standard, info: &LineInfo, p: &VbiParams, y: &mut [f32]) 
         let text: String = if row == 0 {
             let (h, m, sec, _, _) = timecode(s, info.frame);
             bytes.extend([0u8, 0, 0, 0, 0, 0, 0, 0].iter().map(|&d| hamming84(d)));
-            format!("P100 VHS NEXT TEXT  {h:02}:{m:02}:{sec:02}  ")
+            format!("P100 RARVS TEXT  {h:02}:{m:02}:{sec:02}  ")
         } else {
             let src = text_lines(&p.caption_text);
             let l = src.get((row as usize - 1) % src.len().max(1)).map(String::as_str).unwrap_or("");

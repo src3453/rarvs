@@ -5,11 +5,11 @@ native library path in the Render properties panel.
 """
 
 bl_info = {
-    "name": "VHS Next Render Pass",
-    "author": "VHS Next contributors",
+    "name": "RARVS Render Pass",
+    "author": "RARVS contributors",
     "version": (0, 1, 0),
     "blender": (4, 2, 0),
-    "location": "Render Properties > VHS Next",
+    "location": "Render Properties > RARVS",
     "description": "Process Blender render results through the VHS signal simulator",
     "category": "Render",
 }
@@ -69,12 +69,12 @@ def _configure_library(library):
 
 class _NativeProcessor:
     def __init__(self, scene):
-        library_path = bpy.path.abspath(scene.vhs_next_library_path)
+        library_path = bpy.path.abspath(scene.rarvs_library_path)
         if not library_path or not os.path.isfile(library_path):
             raise RuntimeError("Set the path to vhs_ffi.dll (or the platform library) first")
 
         self.library = _configure_library(ctypes.CDLL(library_path))
-        params_path = bpy.path.abspath(scene.vhs_next_params_path) if scene.vhs_next_params_path else ""
+        params_path = bpy.path.abspath(scene.rarvs_params_path) if scene.rarvs_params_path else ""
         if params_path:
             with open(params_path, "rb") as params_file:
                 params = params_file.read()
@@ -83,7 +83,7 @@ class _NativeProcessor:
         params_buffer = (ctypes.c_uint8 * len(params)).from_buffer_copy(params)
         error_buffer = ctypes.create_string_buffer(1024)
         fps_num, fps_den = _scene_rate(scene)
-        self.alpha_mode = 1 if scene.vhs_next_alpha_mode == "PREMUL" else 0
+        self.alpha_mode = 1 if scene.rarvs_alpha_mode == "PREMUL" else 0
         self.handle = self.library.vhs_processor_new(
             params_buffer,
             len(params),
@@ -178,10 +178,10 @@ def _process_result(processor, scene, save_sequence_frame=False):
     if render_result is None:
         raise RuntimeError("Render Result is not available")
     width, height, pixels = processor.process(render_result)
-    _set_output_image(width, height, pixels, scene.vhs_next_alpha_mode)
+    _set_output_image(width, height, pixels, scene.rarvs_alpha_mode)
 
-    if save_sequence_frame and scene.vhs_next_output_dir:
-        directory = bpy.path.abspath(scene.vhs_next_output_dir)
+    if save_sequence_frame and scene.rarvs_output_dir:
+        directory = bpy.path.abspath(scene.rarvs_output_dir)
         os.makedirs(directory, exist_ok=True)
         filename = f"vhs_{scene.frame_current:04d}.exr"
         _save_openexr(bpy.data.images[_OUTPUT_IMAGE_NAME], scene, os.path.join(directory, filename))
@@ -191,7 +191,7 @@ def _process_result(processor, scene, save_sequence_frame=False):
 @persistent
 def _render_init(scene):
     global _ACTIVE_RUN
-    if not scene.vhs_next_auto_process:
+    if not scene.rarvs_auto_process:
         return
     _close_active_run()
     try:
@@ -201,16 +201,16 @@ def _render_init(scene):
             "processor": _NativeProcessor(scene),
             "next_frame": scene.frame_current,
         }
-        scene.vhs_next_status = "VHS pass is ready for the render sequence"
+        scene.rarvs_status = "VHS pass is ready for the render sequence"
     except Exception as error:
         _ACTIVE_RUN = None
-        scene.vhs_next_status = str(error)
-        print(f"VHS Next: {error}")
+        scene.rarvs_status = str(error)
+        print(f"RARVS: {error}")
 
 
 @persistent
 def _render_write(scene):
-    if not scene.vhs_next_auto_process:
+    if not scene.rarvs_auto_process:
         return
     if _ACTIVE_RUN is None:
         return
@@ -218,13 +218,13 @@ def _render_write(scene):
         if scene.frame_current != _ACTIVE_RUN["next_frame"]:
             _ACTIVE_RUN["processor"].close()
             _ACTIVE_RUN["processor"] = _NativeProcessor(scene)
-            scene.vhs_next_status = "Frame sequence changed; VHS state was reset"
+            scene.rarvs_status = "Frame sequence changed; VHS state was reset"
         width, height = _process_result(_ACTIVE_RUN["processor"], scene, save_sequence_frame=True)
         _ACTIVE_RUN["next_frame"] = scene.frame_current + 1
-        scene.vhs_next_status = f"Processed frame {scene.frame_current}: {width} × {height}"
+        scene.rarvs_status = f"Processed frame {scene.frame_current}: {width} × {height}"
     except Exception as error:
-        scene.vhs_next_status = str(error)
-        print(f"VHS Next: {error}")
+        scene.rarvs_status = str(error)
+        print(f"RARVS: {error}")
         _close_active_run()
 
 
@@ -240,8 +240,8 @@ def _close_active_run():
         _ACTIVE_RUN = None
 
 
-class VHSNEXT_OT_process_render_result(bpy.types.Operator):
-    bl_idname = "vhs_next.process_render_result"
+class RARVS_OT_process_render_result(bpy.types.Operator):
+    bl_idname = "rarvs.process_render_result"
     bl_label = "Process Current Render Result"
     bl_description = "Process the current Render Result and create a float image named VHS Pass"
     bl_options = {"REGISTER"}
@@ -251,11 +251,11 @@ class VHSNEXT_OT_process_render_result(bpy.types.Operator):
         try:
             processor = _NativeProcessor(context.scene)
             width, height = _process_result(processor, context.scene)
-            context.scene.vhs_next_status = f"Processed current result: {width} × {height}"
-            self.report({"INFO"}, context.scene.vhs_next_status)
+            context.scene.rarvs_status = f"Processed current result: {width} × {height}"
+            self.report({"INFO"}, context.scene.rarvs_status)
             return {"FINISHED"}
         except Exception as error:
-            context.scene.vhs_next_status = str(error)
+            context.scene.rarvs_status = str(error)
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
         finally:
@@ -263,9 +263,9 @@ class VHSNEXT_OT_process_render_result(bpy.types.Operator):
                 processor.close()
 
 
-class RENDER_PT_vhs_next(bpy.types.Panel):
-    bl_label = "VHS Next"
-    bl_idname = "RENDER_PT_vhs_next"
+class RENDER_PT_rarvs(bpy.types.Panel):
+    bl_label = "RARVS"
+    bl_idname = "RENDER_PT_rarvs"
     bl_space_type = "PROPERTIES"
     bl_region_type = "WINDOW"
     bl_context = "render"
@@ -277,35 +277,35 @@ class RENDER_PT_vhs_next(bpy.types.Panel):
     def draw(self, context):
         layout = self.layout
         scene = context.scene
-        layout.prop(scene, "vhs_next_library_path", text="Native library")
-        layout.prop(scene, "vhs_next_params_path", text="Params JSON")
-        layout.prop(scene, "vhs_next_alpha_mode", text="Input alpha")
-        layout.operator(VHSNEXT_OT_process_render_result.bl_idname, icon="IMAGE_DATA")
+        layout.prop(scene, "rarvs_library_path", text="Native library")
+        layout.prop(scene, "rarvs_params_path", text="Params JSON")
+        layout.prop(scene, "rarvs_alpha_mode", text="Input alpha")
+        layout.operator(RARVS_OT_process_render_result.bl_idname, icon="IMAGE_DATA")
         layout.separator()
-        layout.prop(scene, "vhs_next_auto_process", text="Process animation renders")
-        if scene.vhs_next_auto_process:
-            layout.prop(scene, "vhs_next_output_dir", text="EXR sequence folder")
-        if scene.vhs_next_status:
-            layout.label(text=scene.vhs_next_status, icon="INFO")
+        layout.prop(scene, "rarvs_auto_process", text="Process animation renders")
+        if scene.rarvs_auto_process:
+            layout.prop(scene, "rarvs_output_dir", text="EXR sequence folder")
+        if scene.rarvs_status:
+            layout.label(text=scene.rarvs_status, icon="INFO")
 
 
-_CLASSES = (VHSNEXT_OT_process_render_result, RENDER_PT_vhs_next)
+_CLASSES = (RARVS_OT_process_render_result, RENDER_PT_rarvs)
 
 
 def register():
     for cls in _CLASSES:
         bpy.utils.register_class(cls)
-    bpy.types.Scene.vhs_next_library_path = StringProperty(
+    bpy.types.Scene.rarvs_library_path = StringProperty(
         name="Native library",
         description="Path to vhs_ffi.dll, libvhs_ffi.so, or libvhs_ffi.dylib",
         subtype="FILE_PATH",
     )
-    bpy.types.Scene.vhs_next_params_path = StringProperty(
+    bpy.types.Scene.rarvs_params_path = StringProperty(
         name="Params JSON",
-        description="Optional VHS Next parameter JSON; blank uses core defaults",
+        description="Optional RARVS parameter JSON; blank uses core defaults",
         subtype="FILE_PATH",
     )
-    bpy.types.Scene.vhs_next_alpha_mode = EnumProperty(
+    bpy.types.Scene.rarvs_alpha_mode = EnumProperty(
         name="Input alpha",
         description="Alpha convention used by the Blender render result",
         items=(
@@ -314,18 +314,18 @@ def register():
         ),
         default="PREMUL",
     )
-    bpy.types.Scene.vhs_next_auto_process = BoolProperty(
+    bpy.types.Scene.rarvs_auto_process = BoolProperty(
         name="Process animation renders",
         description="Process each sequential render result and write float OpenEXR frames",
         default=False,
     )
-    bpy.types.Scene.vhs_next_output_dir = StringProperty(
+    bpy.types.Scene.rarvs_output_dir = StringProperty(
         name="EXR sequence folder",
         description="Directory for vhs_####.exr frames when animation processing is enabled",
         subtype="DIR_PATH",
         default="//vhs_pass/",
     )
-    bpy.types.Scene.vhs_next_status = StringProperty(name="VHS Next status", default="")
+    bpy.types.Scene.rarvs_status = StringProperty(name="RARVS status", default="")
 
     bpy.app.handlers.render_init.append(_render_init)
     bpy.app.handlers.render_write.append(_render_write)
@@ -344,12 +344,12 @@ def unregister():
         if callback in handlers:
             handlers.remove(callback)
     for name in (
-        "vhs_next_library_path",
-        "vhs_next_params_path",
-        "vhs_next_alpha_mode",
-        "vhs_next_auto_process",
-        "vhs_next_output_dir",
-        "vhs_next_status",
+        "rarvs_library_path",
+        "rarvs_params_path",
+        "rarvs_alpha_mode",
+        "rarvs_auto_process",
+        "rarvs_output_dir",
+        "rarvs_status",
     ):
         if hasattr(bpy.types.Scene, name):
             delattr(bpy.types.Scene, name)

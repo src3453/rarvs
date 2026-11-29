@@ -134,7 +134,7 @@ impl Default for VbiParams {
         Self {
             enabled: true,
             closed_caption: true,
-            caption_text: r"VHS NEXT CLOSED CAPTION TEST\nTHE QUICK BROWN FOX\nJUMPS OVER THE LAZY DOG".into(),
+            caption_text: r"RARVS CLOSED CAPTION TEST\nTHE QUICK BROWN FOX\nJUMPS OVER THE LAZY DOG".into(),
             caption_mode: crate::caption::CaptionMode::PopOn,
             caption_channel: 1,
             vitc: false,
@@ -143,7 +143,7 @@ impl Default for VbiParams {
             teletext_system: TeletextSystem::Nabts,
             teletext_lines: 8,
             jtes_program: 100,
-            jtes_header: "{cyan}VHS NEXT 文字放送".into(),
+            jtes_header: "{cyan}RARVS 文字放送".into(),
             jtes_pages: DEFAULT_JTES_PAGES.into(),
             jtes_superimpose: false,
             wss: false,
