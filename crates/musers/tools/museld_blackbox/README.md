@@ -24,3 +24,16 @@ python crates/musers/tools/museld_blackbox/predict_museld.py chart.png musers_de
   制御信号がないため）。以後は出ない。
 - 原画との差は museld 側の出力変換による: 黒・白を LD のテストディスクで測った 35/218（伝送値）に合わせているため
   コントラストが伸び、原色は SMPTE C → sRGB 変換を通る。
+
+## 実信号での復号（2026-11-29）
+
+museld の回帰テスト用の LD キャプチャ（`https://madeye.org/ld-captures/public/museld-testdata/` の
+`muse-sony-test-disc-120s.ldf`、`muse-ursa-minor-blue-120s.ldf`）を museld で `muse-16` に変換し、musers で復号した。
+
+```powershell
+museld.exe --no-keys --no-sync --no-video --no-audio --write-muse16 ursa.u16 muse-ursa-minor-blue-120s.ldf
+cargo run -p musers --release --example muse_decode -- ursa.u16 ursa_f40.png 40
+```
+
+同期・レベル推定・制御信号（全フレーム誤りなし）・静止部の再構成が実信号で動いた。動いている部分は動き適応がないため
+輪郭がぎざぎざになる。b9 の位相系列はこの実信号に合わせた。

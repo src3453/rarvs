@@ -101,15 +101,21 @@ pub fn find_frame_start(samples: &[f32]) -> Option<usize> {
     if samples.len() < frame_len + w {
         return None;
     }
-    // クロック 4・6・8 が単調ならヘッダ
+    // ヘッダの形: クロック 2〜5 と 7〜10 が平ら、クロック 6 がその中間。
+    // 帯域制限された実信号では平らな区間の端がなまるので、内側のクロック 3・4 と 8・9 だけを見る
     let polarity = |off: usize| -> Option<bool> {
-        let (a, b, c) = (samples[off + 3], samples[off + 5], samples[off + 7]);
-        if a < b && b < c {
-            Some(true)
-        } else if a > b && b > c {
-            Some(false)
-        } else {
+        let a = &samples[off + 2..off + 4];
+        let b = &samples[off + 7..off + 9];
+        let mean = |s: &[f32]| s.iter().sum::<f32>() / s.len() as f32;
+        let (lo, hi) = (mean(a), mean(b));
+        let step = hi - lo;
+        let flat = |s: &[f32], m: f32| s.iter().all(|&v| (v - m).abs() < 0.2 * step.abs());
+        let mid = samples[off + 5];
+        let centered = (mid - 0.5 * (lo + hi)).abs() < 0.25 * step.abs();
+        if step.abs() < 1e-6 || !flat(a, lo) || !flat(b, hi) || !centered {
             None
+        } else {
+            Some(step > 0.0)
         }
     };
     let lines = (samples.len() - w) / w;
@@ -161,8 +167,8 @@ impl Decoder {
         let second = to_phases(&ctl[0].word);
         let (first, inferred) = match self.pending {
             Some(w) => (to_phases(&w), false),
-            // 前フレームが無いときは、同じフレームの第 2 フィールドから推定する（b1・b10 はフィールドごとに反転）
-            None => (Phases { b1: !second.b1, b9: second.b9, b10: !second.b10 }, true),
+            // 前フレームが無いときは、同じフレームの第 2 フィールドから推定する（b1・b9・b10 ともフィールドごとに反転）
+            None => (Phases { b1: !second.b1, b9: !second.b9, b10: !second.b10 }, true),
         };
         self.pending = Some(ctl[1].word);
         let phases = [first, second];

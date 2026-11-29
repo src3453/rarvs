@@ -97,16 +97,18 @@ pub fn c_position(line: u16, index: usize, b10: bool, conv: Convention) -> u32 {
 /// エンコーダが出す位相ビットの系列。
 ///
 /// - b1 はフィールドごとに反転する（フィールドオフセット）。
-/// - b9 はフレームごとに反転する（YM フレームオフセット）。
-/// - C のフレーム位相もフレームごとに反転し、b10 はそれと「第 2 フィールドか」の排他的論理和になる
-///   （b10 の判定に絶対ライン番号を使うため。第 1・第 2 フィールドの対応ラインは 562 離れ、562/2 = 281 が奇数）。
+/// - b9・b10 はどちらも「フレームごとに反転する位相」と「第 2 フィールドか」の排他的論理和になり、
+///   フィールドごとに 0 → 1 → 1 → 0 と並ぶ。ハイビジョン LD の実信号（Sony Test Disc、Ursa Minor Blue）の
+///   制御信号がこの系列だった。b10 については、判定に絶対ライン番号を使うことからも説明できる
+///   （第 1・第 2 フィールドの対応ラインは 562 離れ、562/2 = 281 が奇数）。
+///   b9 は Fig.3 の図からは「第 2 フィールドも同じ位置」と読めたが、実信号に合わせた。
 ///
 /// 初期値の組み合わせは規格に書かれていないので、エンコーダ側で任意に決めて制御信号で伝える。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct PhaseSequence {
     /// フィールド 0 の b1。
     pub b1: bool,
-    /// フレーム 0 の b9。
+    /// フレーム 0 の第 1 フィールドの b9。
     pub b9: bool,
     /// フレーム 0 の C フレーム位相（第 1 フィールドの b10）。
     pub c_frame: bool,
@@ -119,7 +121,7 @@ impl PhaseSequence {
         let odd_frame = (field_index / 2) % 2 == 1;
         Phases {
             b1: self.b1 ^ second,
-            b9: self.b9 ^ odd_frame,
+            b9: (self.b9 ^ odd_frame) ^ second,
             b10: (self.c_frame ^ odd_frame) ^ second,
         }
     }
@@ -222,13 +224,15 @@ mod tests {
         }
     }
 
+    /// ハイビジョン LD の実信号で復号した制御信号の系列（b1 b9 b10）: 100, 011, 111, 000, 100, ...
     #[test]
-    fn phase_sequence_matches_fig3_frame() {
-        // 規格の文言の規約で Fig.3 のフレームは b9 = 0、b10 = 0（第 1）/ 1（第 2）
-        let seq = PhaseSequence { b1: false, b9: false, c_frame: false };
-        assert_eq!(seq.phases(0), Phases { b1: false, b9: false, b10: false });
-        assert_eq!(seq.phases(1), Phases { b1: true, b9: false, b10: true });
-        assert_eq!(seq.phases(2), Phases { b1: false, b9: true, b10: true });
-        assert_eq!(seq.phases(3), Phases { b1: true, b9: true, b10: false });
+    fn phase_sequence_matches_real_ld_signal() {
+        let seq = PhaseSequence { b1: true, b9: false, c_frame: false };
+        let bits = |p: Phases| (p.b1 as u8, p.b9 as u8, p.b10 as u8);
+        let got: Vec<_> = (0..8).map(|i| bits(seq.phases(i))).collect();
+        let expected = [(1, 0, 0), (0, 1, 1), (1, 1, 1), (0, 0, 0)];
+        for (i, g) in got.iter().enumerate() {
+            assert_eq!(*g, expected[i % 4], "field {i}");
+        }
     }
 }
