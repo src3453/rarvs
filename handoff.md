@@ -19,6 +19,7 @@
 | `rarvs-pal` | PAL の GPU シェーダー (`shaders/pal.slang`) と PAL 向け再エクスポート | `rarvs-composite` に依存。PAL の CPU 色処理は親の共有コーデックが使うため `rarvs-composite` 側 |
 | `rarvs-tubecam` | 撮像管カメラ CPU/GPU | 実装済み |
 | `rarvs-dv` | DV / Digital8 25 Mbps モデル | 実装済み |
+| `rarvs-dvdvideo` | DVD-Video の MPEG-2 符号化・復号、ディスク誤り、プレイヤー接続 (Composite / S-Video / Component / Direct) | 実装済み。`rarvs-composite` に依存 |
 | `rarvs-fx` | RF / TBC / デジタルキャプチャ / インターレース解除 / 音声 | 実装済み。`Field` を `rarvs-composite` から使う |
 | `rarvs-magnetic-core` | tanh / Jiles–Atherton、媒体モデル | 実装済み |
 | `rarvs-tape` | `FmChannel`、ヘッド損失、ドロップアウト | 実装済み |
@@ -27,7 +28,7 @@
 | `rarvs-jtes` | JTES データ・符号・波形・受信 | 実装済み。VBI 接続は composite |
 | `rarvs-muse` | MUSE CPU/GPU (`gpu` feature) | 実装済み |
 | `rarvs-ffi` | レンダーホスト向け C ABI | 実装済み |
-| `rarvs-gui` | Tauri バックエンド (`src-tauri`) | `rarvs-composite` / `rarvs-ntsc` / `rarvs-fx` / `rarvs-muse` / `rarvs-wvhs` に依存 |
+| `rarvs-gui` | Tauri バックエンド (`src-tauri`) | `rarvs-composite` / `rarvs-ntsc` / `rarvs-fx` / `rarvs-dvdvideo` / `rarvs-muse` / `rarvs-wvhs` に依存 |
 
 ### 依存方向
 
@@ -37,6 +38,7 @@ rarvs-core
   ├── rarvs-cc
   ├── rarvs-jtes
   ├── rarvs-dv
+  ├── rarvs-dvdvideo ── rarvs-composite
   ├── rarvs-tubecam
   ├── rarvs-composite ── rarvs-cc, rarvs-jtes
   │     ├── rarvs-ntsc ── rarvs-tape ── rarvs-magnetic-core
@@ -208,3 +210,39 @@ cargo run -p rarvs-ntsc --example gpu_replay -- .tmp/ref/pattern.bin 754 480 4 .
 - `integrations/unity/README.md`, `Runtime/VhsGpuComposite.cs`, `Runtime/VhsGpuCamera.cs`,
   `Resources/RarvsComposite/*.compute`（バナー）
 - `docs/crate-architecture.md`, `README.md`, `docs/jtes-implementation-plan.md`
+
+---
+
+## 9. DVD-Video の最適化 (2026-11-30)
+
+`rarvs-dvdvideo` は未追跡のまま (この作業も未コミット)。
+
+### CPU 側 (既定の経路)
+
+- プレイヤーの RGB 出力は同じ復号フレームでは両フィールドで同じ。`DvdSim` が `player_out` と条件
+  (`dac_bits` / `chroma_interpolation` / Direct か) を覚え、フレームごとに 1 回だけ作る
+- `player::write` / `resample_h` / `rgba_to_video` / `video_to_yuv` を rayon で行並列化
+- `Encoder::motion_vectors` を追加し、動き探索を行並列化。レート制御の再符号化でも同じベクトルを使い回す
+  (`encode_with_vectors`)。GPU 版もこの API を使う
+- 実測 (このマシン、16 スレッド): Direct 約 24 → 4.9 ms/field、Composite 約 29 → 9.2 ms/field
+- 1 スレッド (`RAYON_NUM_THREADS=1`): Direct 19.5 ms、Composite 28.4 ms
+
+### GPU 側 (`gpu` feature、既定オフ)
+
+- `shaders/dvdvideo.slang` → `generated/dvdvideo.wgsl` + `generated/hlsl/*.hlsl`
+  (`scripts/build-shaders.ps1`、slangc 2026.23)
+- カーネル: `dvdY` / `dvdChroma` (RGB→4:2:0)、`dvdPlayer` (DAC + 色差アップサンプリング)、
+  `dvdSad` (動き探索。CPU と同じ候補順なのでベクトルは完全一致)
+- `src/gpu/mod.rs` の `GpuDvd` を `DvdSim::with_gpu(&rarvs_composite::GpuContext)` で付ける
+- `tests/gpu_compare.rs`: Direct は同値、Composite / SVideo / Component は最大 1 LSB
+- `examples/gpu_bench.rs`: CPU / GPU の ms/field
+- パラメータ `dvd.gpu` と GUI のチェックボックス、ステータス表示 `DVD-Video (GPU)`
+  - 既存 JSON はそのまま読める (加算のみ、`#[serde(default)]` で false)
+- アナログ接続は CPU のまま (`rarvs-ntsc` の `gpu_compare` は移行前から失敗している既知の別件なので触らない)
+- 16 スレッドでは GPU の読み戻しが重く CPU より 1〜2 ms/field 遅い。1 スレッドでは 1.8〜3.1 倍速い
+
+### 次にやるなら
+
+- 符号化・復号の DCT/IDCT を GPU に移す (レベルの読み戻しが必要)
+- プレイヤー → コンポジット接続 → CRT を GPU テクスチャのままつなぐ (読み戻しをなくす)
+- `rarvs-ntsc` の GPU コンポジット比較の失敗を直す (DVD の接続も GPU にできる)

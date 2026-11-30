@@ -18,6 +18,7 @@
 | `rarvs-pal` | PAL GPU shader module (`shaders/pal.slang`) and PAL-facing re-exports | Implemented in `crates/rarvs-pal`; depends on `rarvs-composite`. PAL CPU color math lives in the parent because the shared encoder/receiver calls it |
 | `rarvs-tubecam` | Tube-camera CPU model and matching GPU implementation | Implemented in `crates/rarvs-tubecam` |
 | `rarvs-dv` | DV/Digital8 frame codec model | Implemented in `crates/rarvs-dv`; the `rarvs-ntsc` pipeline calls it |
+| `rarvs-dvdvideo` | DVD-Video MPEG-2 encoder/decoder, disc error model, and player output connection | Implemented in `crates/rarvs-dvdvideo`; depends on `rarvs-composite` for the composite/S-Video/component path. Optional GPU path (`gpu` feature) covers RGB→YUV, player output, and motion search |
 | `rarvs-fx` | Optional RF, TBC, capture, deinterlace, and audio effects | Implemented in `crates/rarvs-fx`; depends on `rarvs-composite` for `Field` |
 | `rarvs-magnetic-core` | Magnetic material transfer models, including tanh and Jiles–Atherton models | Implemented in `crates/rarvs-magnetic-core` |
 | `rarvs-tape` | Format-neutral FM recording/channel, head-spacing loss, and dropout primitives | Implemented in `crates/rarvs-tape` |
@@ -38,6 +39,7 @@ rarvs-core
   ├── rarvs-cc
   ├── rarvs-jtes
   ├── rarvs-dv
+  ├── rarvs-dvdvideo ── rarvs-composite
   ├── rarvs-tubecam
   ├── rarvs-composite ── rarvs-cc
   │        └──────────── rarvs-jtes
@@ -50,8 +52,8 @@ rarvs-core
 rarvs-wvhs ── rarvs-tape ── rarvs-magnetic-core
      └────── rarvs-core
 
-rarvs-gui ── rarvs-composite, rarvs-ntsc, rarvs-fx, rarvs-muse,
-             rarvs-wvhs, rarvs-pal
+rarvs-gui ── rarvs-composite, rarvs-ntsc, rarvs-fx, rarvs-dvdvideo,
+             rarvs-muse, rarvs-wvhs, rarvs-pal
 ```
 
 The composite boundary is deliberate: `rarvs-composite` has no dependency on a product pipeline. `rarvs-ntsc` and `rarvs-pal` depend on it, and `rarvs-ntsc` has no dependency on `rarvs-pal`. `rarvs-fx` uses `rarvs-composite::Field` and the shared filter/RNG primitives.

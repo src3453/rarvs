@@ -8,21 +8,26 @@ use crate::ffmpeg::{
 use crate::muse::{HdChain, MuseChain, MuseIn, MuseOwnedIn, MuseTimings, MuseWorker};
 use crate::scope::{ScopeField, ScopeRing};
 use crate::still::{Raster, Still, StillFrame};
+use rarvs_composite::rawout::{RawChannel, RawOptions, RawWriter, SampleFormat, describe};
+use rarvs_dvdvideo::{DvdFormat, DvdSim};
+use rarvs_fx::audio::AudioProcessor;
+use rarvs_ntsc::adjust::InputAdjust;
+use rarvs_ntsc::params::InputParams;
+use rarvs_ntsc::{Params, Pipeline, RgbFrame, RgbaFrame, Standard};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
-use rarvs_fx::audio::AudioProcessor;
-use rarvs_ntsc::adjust::InputAdjust;
-use rarvs_ntsc::params::InputParams;
-use rarvs_composite::rawout::{RawChannel, RawOptions, RawWriter, SampleFormat, describe};
-use rarvs_ntsc::{Params, Pipeline, RgbFrame, Standard};
 
 /// VHS パイプラインの先頭と同じ入力画質調整を HD 経路にも適用する。
-fn adjust_hd_input(adjust: &mut InputAdjust, input: MuseIn<'_>, params: &InputParams) -> MuseOwnedIn {
+fn adjust_hd_input(
+    adjust: &mut InputAdjust,
+    input: MuseIn<'_>,
+    params: &InputParams,
+) -> MuseOwnedIn {
     if InputAdjust::is_identity(params) {
         return match input {
             MuseIn::Rgb(frame) => MuseOwnedIn::Rgb(frame.clone()),
@@ -32,6 +37,46 @@ fn adjust_hd_input(adjust: &mut InputAdjust, input: MuseIn<'_>, params: &InputPa
     match input {
         MuseIn::Rgb(frame) => MuseOwnedIn::Rgb(adjust.process_rgb(frame, params).clone()),
         MuseIn::Linear(frame) => MuseOwnedIn::Linear(adjust.process_linear(frame, params).clone()),
+    }
+}
+
+/// YIQ テスト信号を RGB に戻す (DVD の入力に使う)。
+fn yiq_to_rgb(src: &rarvs_composite::frame::YiqFrame) -> RgbFrame {
+    let mut out = RgbFrame::new(src.width, src.height);
+    for (o, v) in out.data.chunks_exact_mut(3).zip(&src.data) {
+        let [y, i, q] = *v;
+        let r = (y + 0.956 * i + 0.621 * q).clamp(0.0, 1.0);
+        let g = (y - 0.272 * i - 0.647 * q).clamp(0.0, 1.0);
+        let b = (y - 1.106 * i + 1.703 * q).clamp(0.0, 1.0);
+        o[0] = (r * 255.0 + 0.5) as u8;
+        o[1] = (g * 255.0 + 0.5) as u8;
+        o[2] = (b * 255.0 + 0.5) as u8;
+    }
+    out
+}
+
+/// 8 bit RGB を DVD の入力 (0..1 の浮動小数点) にする。バッファは使い回す。
+fn rgb_to_video(src: &RgbFrame, out: &mut rarvs_ntsc::VideoFrame) {
+    if out.width != src.width || out.height != src.height {
+        *out = rarvs_ntsc::VideoFrame::new(src.width, src.height);
+    }
+    for (o, px) in out.data.chunks_exact_mut(3).zip(src.data.chunks_exact(3)) {
+        o[0] = px[0] as f32 / 255.0;
+        o[1] = px[1] as f32 / 255.0;
+        o[2] = px[2] as f32 / 255.0;
+    }
+}
+
+/// DVD プレイヤーの RGB 出力 (0..1) を表示用の RGBA にする。
+fn dvd_to_rgba(src: &rarvs_ntsc::VideoFrame, out: &mut RgbaFrame) {
+    if out.width != src.width || out.height != src.height {
+        *out = RgbaFrame::new(src.width, src.height);
+    }
+    for (o, px) in out.data.chunks_exact_mut(4).zip(src.data.chunks_exact(3)) {
+        o[0] = (px[0].clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+        o[1] = (px[1].clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+        o[2] = (px[2].clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+        o[3] = 255;
     }
 }
 
@@ -187,6 +232,10 @@ pub struct Stats {
     pub crt_version: u64,
     /// MUSE の経路を通している (encode_ms / decode_ms は MUSE の 1 フレームぶん)
     pub muse: bool,
+    /// DVD-Video の経路を通している (codec_q / codec_kbit は MPEG-2 のもの)
+    pub dvd: bool,
+    /// DVD-Video の画素処理を GPU で行っている
+    pub dvd_gpu: bool,
     /// MUSE の復号フレーム数 [フレーム/s] (処理が重いので入力より少ない)
     pub muse_fps: f32,
     /// MUSE を GPU で処理している
@@ -525,6 +574,9 @@ fn export(
     if muse {
         return export_muse(app, stream, output, audio, params, total, cancel);
     }
+    if params.dvd.enabled {
+        return export_dvd(app, stream, output, audio, params, total, cancel);
+    }
     let mut crt = Crt::new(false);
     let square = if crt.prepare(&params.crt)? {
         Some(Crt::output_size(params.crt.height))
@@ -576,6 +628,97 @@ fn export(
 /// コンポジット信号を raw サンプル列 (FL2000 + osmo-fl2k などの DAC 用) で書き出す。
 /// 8 bit は 4fsc の 2 倍 (NTSC 28.64 MS/s) にアップサンプルし、16 bit は 4fsc のまま。
 /// 設定 (サンプルレート・レベル) は同じ名前の .txt に書く。音声は含まない
+/// DVD-Video の GPU ホスト (画素処理だけを GPU で行う)。初回だけアダプタを開く
+fn dvd_gpu() -> Option<&'static rarvs_composite::GpuContext> {
+    static GPU: OnceLock<Option<rarvs_composite::GpuContext>> = OnceLock::new();
+    GPU.get_or_init(|| rarvs_composite::GpuContext::new().ok())
+        .as_ref()
+}
+
+/// DVD-Video の経路で全フィールドを処理して動画に書き出す。
+fn export_dvd(
+    app: &AppHandle,
+    stream: FrameStream,
+    output: &Path,
+    audio: Option<AudioTrack>,
+    params: Params,
+    total: Option<u64>,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    let tv = params.tv();
+    let mut crt = Crt::new(false);
+    let square = if crt.prepare(&params.crt)? {
+        Some(Crt::output_size(params.crt.height))
+    } else {
+        None
+    };
+    let rec = Recorder::start(output, audio, VideoFormat::of(tv), square)?;
+    let crt_params = params.crt.clone();
+    let (w, h) = tv.image_size();
+    let fmt = DvdFormat {
+        active_width: w,
+        frame_lines: h,
+        field_rate: tv.field_rate,
+        pal: tv.is_pal(),
+    };
+    let mut sim = DvdSim::new(fmt);
+    if params.dvd.gpu
+        && let Some(gpu) = dvd_gpu()
+    {
+        sim = sim.with_gpu(gpu);
+    }
+    let mut rgba = RgbaFrame::new(w, h);
+    let mut input = rarvs_ntsc::VideoFrame::new(w, h);
+    let mut n = 0u64;
+    for frame in stream.rx.iter() {
+        if cancel.load(Ordering::Relaxed) {
+            drop(rec);
+            let _ = std::fs::remove_file(output);
+            return Err("キャンセルしました".into());
+        }
+        rgb_to_video(&frame, &mut input);
+        let parity = (n & 1) as u8;
+        let frame_no = n / 2;
+        n += 1;
+        let out = sim.process(
+            &input,
+            parity,
+            frame_no,
+            &params.dvd,
+            params.seed,
+            params.dvd.output,
+        );
+        dvd_to_rgba(out, &mut rgba);
+        let data = match crt.process(&crt_params, &rgba, crt_params.height) {
+            Some((_, _, px)) => px,
+            None if square.is_some() => {
+                return Err(crt
+                    .info()
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| "CRT シェーダーが使えません".into()));
+            }
+            None => &rgba.data,
+        };
+        if !rec.push(data) {
+            return Err("エンコーダへの書き込みに失敗しました".into());
+        }
+        if n % 30 == 0 {
+            let _ = app.emit(
+                "export-progress",
+                ExportProgress {
+                    done: n,
+                    total,
+                    finished: false,
+                    error: None,
+                },
+            );
+        }
+    }
+    drop(stream);
+    rec.finish()
+}
+
 fn export_raw(
     app: &AppHandle,
     input: &Path,
@@ -586,6 +729,9 @@ fn export_raw(
     cancel: &AtomicBool,
 ) -> Result<(), String> {
     use std::io::Write;
+    if params.dvd.enabled {
+        return Err("DVD-Video では raw コンポジット出力に対応していません".into());
+    }
     if !params.encoder.enabled {
         return Err("エンコーダが無効なのでコンポジット信号がありません".into());
     }
@@ -732,7 +878,10 @@ fn export_muse_signal(
     let mut chain = MuseChain::new(&params.muse, params.seed);
     let mut adjust = InputAdjust::default();
     // 1 フレーム通し、エンコードしたフレームができていれば信号を書く
-    let step = |chain: &mut MuseChain, adjust: &mut InputAdjust, frame: &RgbFrame, w: &mut std::io::BufWriter<std::fs::File>| {
+    let step = |chain: &mut MuseChain,
+                adjust: &mut InputAdjust,
+                frame: &RgbFrame,
+                w: &mut std::io::BufWriter<std::fs::File>| {
         let input = adjust_hd_input(adjust, MuseIn::Rgb(frame), &params.input);
         if !chain.process(input.as_in(), &params.muse) {
             return Ok(());
@@ -796,6 +945,20 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
     let mut tv = pipeline.standard();
     // MUSE の経路を通すか (入力の大きさ・周波数が変わるので、変わったら入力を開き直す)
     let mut muse_on = pipeline.params().hd();
+    // DVD-Video の経路 (MUSE / W-VHS が有効ならそちらが優先)
+    let mut dvd_on = pipeline.params().dvd.enabled;
+    let mut dvd_gpu_on = false;
+    // B フレーム枚数とフィールド動き補償が変わったら符号化状態 (並べ替え) を作り直す
+    let mut dvd_coding = (
+        pipeline.params().dvd.b_frames,
+        pipeline.params().dvd.field_motion,
+    );
+    let mut dvd_sim: Option<DvdSim> = None;
+    let mut dvd_rgba = RgbaFrame::new(0, 0);
+    let mut dvd_input = rarvs_ntsc::VideoFrame::new(0, 0);
+    let mut dvd_field = 0u64;
+    let mut dvd_ms = 0.0f32;
+    let mut dvd_stats = rarvs_dvdvideo::DvdStats::default();
     let mut muse_worker: Option<MuseWorker> = None;
     // 最後に復号した MUSE のフレーム (RGBA)。復号が入力より遅いので、届くまでこれを出し続ける
     let mut muse_rgba: Vec<u8> = Vec::new();
@@ -875,7 +1038,17 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             let p = shared.params.lock().unwrap().clone();
             crt_params = p.crt.clone();
             let new_muse = p.hd();
+            let new_dvd = p.dvd.enabled;
+            let new_dvd_gpu = new_dvd && p.dvd.gpu && dvd_gpu().is_some();
+            let new_dvd_coding = (p.dvd.b_frames, p.dvd.field_motion);
             pipeline.set_params(p);
+            if new_dvd != dvd_on || new_dvd_gpu != dvd_gpu_on || new_dvd_coding != dvd_coding {
+                dvd_on = new_dvd;
+                dvd_gpu_on = new_dvd_gpu;
+                dvd_coding = new_dvd_coding;
+                dvd_sim = None;
+                dvd_field = 0;
+            }
             if !new_muse {
                 // MUSE の処理スレッドと最後のフレームを捨てる
                 muse_worker = None;
@@ -886,6 +1059,8 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                 // 入力を開き直す。録画中のファイルは途中でサイズを変えられないので止める
                 tv = pipeline.standard();
                 muse_on = new_muse;
+                dvd_sim = None;
+                dvd_field = 0;
                 let mut st = shared.stats.lock().unwrap();
                 st.muse = muse_on;
                 if let Some(r) = recorder.take() {
@@ -970,8 +1145,16 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             // 処理スレッドが空いているときだけ入力を渡す (処理格子への変換は処理スレッド側で行う)
             if worker.idle() {
                 let owned = match input {
-                    EngineInput::Rgb(f) => Some(adjust_hd_input(&mut hd_adjust, MuseIn::Rgb(f), &pipeline.params().input)),
-                    EngineInput::Linear(f) => Some(adjust_hd_input(&mut hd_adjust, MuseIn::Linear(f), &pipeline.params().input)),
+                    EngineInput::Rgb(f) => Some(adjust_hd_input(
+                        &mut hd_adjust,
+                        MuseIn::Rgb(f),
+                        &pipeline.params().input,
+                    )),
+                    EngineInput::Linear(f) => Some(adjust_hd_input(
+                        &mut hd_adjust,
+                        MuseIn::Linear(f),
+                        &pipeline.params().input,
+                    )),
                     EngineInput::Yiq(_) => None,
                 };
                 if let Some(owned) = owned {
@@ -1032,10 +1215,53 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
         }
 
         // ---- 処理 ----
-        let out = match input {
-            EngineInput::Rgb(f) => pipeline.process_field(f),
-            EngineInput::Linear(f) => pipeline.process_field_linear(f),
-            EngineInput::Yiq(f) => pipeline.process_field_yiq(f),
+        // DVD-Video は MPEG-2 の符号化 → ディスク → 復号 → プレイヤー接続を経た映像を出す。
+        // MUSE / W-VHS が有効なときはそちらを優先する。
+        let dvd = dvd_on && !muse_on;
+        let out: &RgbaFrame = if dvd {
+            let p = pipeline.params();
+            let owned: RgbFrame;
+            let rgb: &RgbFrame = match input {
+                EngineInput::Rgb(f) => f,
+                EngineInput::Linear(f) => {
+                    owned = f.to_rgb();
+                    &owned
+                }
+                EngineInput::Yiq(f) => {
+                    owned = yiq_to_rgb(f);
+                    &owned
+                }
+            };
+            let (w, h) = tv.image_size();
+            let sim = dvd_sim.get_or_insert_with(|| {
+                let fmt = DvdFormat {
+                    active_width: w,
+                    frame_lines: h,
+                    field_rate: tv.field_rate,
+                    pal: tv.is_pal(),
+                };
+                let mut sim = DvdSim::new(fmt);
+                if dvd_gpu_on && let Some(gpu) = dvd_gpu() {
+                    sim = sim.with_gpu(gpu);
+                }
+                sim
+            });
+            let parity = (dvd_field & 1) as u8;
+            let frame_no = dvd_field / 2;
+            dvd_field += 1;
+            rgb_to_video(rgb, &mut dvd_input);
+            let t = Instant::now();
+            let frame = sim.process(&dvd_input, parity, frame_no, &p.dvd, p.seed, p.dvd.output);
+            dvd_ms = t.elapsed().as_secs_f32() * 1e3;
+            dvd_to_rgba(frame, &mut dvd_rgba);
+            dvd_stats = sim.stats();
+            &dvd_rgba
+        } else {
+            match input {
+                EngineInput::Rgb(f) => pipeline.process_field(f),
+                EngineInput::Linear(f) => pipeline.process_field_linear(f),
+                EngineInput::Yiq(f) => pipeline.process_field_yiq(f),
+            }
         };
 
         // ---- ブラウン管 ----
@@ -1090,7 +1316,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
         }
 
         // オシロスコープ・生信号ビュー: 開いているときだけ最新フィールドの信号を写す
-        if shared.scope_active.load(Ordering::Relaxed) != 0 {
+        if !dvd && shared.scope_active.load(Ordering::Relaxed) != 0 {
             let f = ScopeField::from_field(frame_id, pipeline.composite());
             shared.scope.lock().unwrap().push(f);
         }
@@ -1108,18 +1334,32 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             let t = pipeline.timings;
             let mut st = shared.stats.lock().unwrap();
             st.muse = false;
+            st.dvd = dvd;
+            st.dvd_gpu = dvd && dvd_sim.as_ref().is_some_and(|s| s.on_gpu());
             st.fields_per_sec = window_count as f32 / el.as_secs_f32();
-            // 入力の画質調整もカメラと同じ前段として数える
-            st.camera_ms = (t.input + t.camera).as_secs_f32() * 1e3;
-            st.encode_ms = t.encode.as_secs_f32() * 1e3;
-            st.tape_ms = t.tape.as_secs_f32() * 1e3;
-            st.rf_ms = t.rf.as_secs_f32() * 1e3;
-            st.decode_ms = t.decode.as_secs_f32() * 1e3;
-            st.capture_ms = t.capture.as_secs_f32() * 1e3;
             st.crt_ms = crt_time.as_secs_f32() * 1e3;
-            let cs = pipeline.codec_stats();
-            st.codec_q = cs.map(|c| c.q);
-            st.codec_kbit = cs.map(|c| c.bits as f32 / 1e3);
+            if dvd {
+                // MPEG-2 符号化・ディスク・復号・プレイヤー接続をまとめて 1 段として数える
+                st.camera_ms = 0.0;
+                st.encode_ms = dvd_ms;
+                st.tape_ms = 0.0;
+                st.rf_ms = 0.0;
+                st.decode_ms = 0.0;
+                st.capture_ms = 0.0;
+                st.codec_q = Some(dvd_stats.q as f32);
+                st.codec_kbit = Some(dvd_stats.bits as f32 / 1e3);
+            } else {
+                // 入力の画質調整もカメラと同じ前段として数える
+                st.camera_ms = (t.input + t.camera).as_secs_f32() * 1e3;
+                st.encode_ms = t.encode.as_secs_f32() * 1e3;
+                st.tape_ms = t.tape.as_secs_f32() * 1e3;
+                st.rf_ms = t.rf.as_secs_f32() * 1e3;
+                st.decode_ms = t.decode.as_secs_f32() * 1e3;
+                st.capture_ms = t.capture.as_secs_f32() * 1e3;
+                let cs = pipeline.codec_stats();
+                st.codec_q = cs.map(|c| c.q);
+                st.codec_kbit = cs.map(|c| c.bits as f32 / 1e3);
+            }
             window_start = Instant::now();
             window_count = 0;
         }
@@ -1165,6 +1405,58 @@ mod tests {
 
         p.standard = rarvs_ntsc::TvStandard::Ntsc;
         engine.set_params(p);
+        assert_eq!(wait_size(&engine, (754, 480)), (754, 480));
+    }
+
+    /// DVD-Video を有効にすると MPEG-2 の経路に切り替わり、プレビューが 754×480 のまま更新される。
+    #[test]
+    fn switching_dvd_uses_mpeg2_path() {
+        let engine = Engine::start();
+        assert_eq!(wait_size(&engine, (754, 480)), (754, 480));
+
+        let mut p = Params::default();
+        p.dvd.enabled = true;
+        p.dvd.bitrate_kbps = 3000.0;
+        engine.set_params(p);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !engine.shared.stats.lock().unwrap().dvd && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let st = engine.shared.stats.lock().unwrap().clone();
+        assert!(st.dvd, "DVD path did not start: {st:?}");
+        assert_eq!(st.error, None);
+        assert!(st.codec_q.is_some());
+        assert_eq!(wait_size(&engine, (754, 480)), (754, 480));
+
+        let mut p = Params::default();
+        p.dvd.enabled = false;
+        engine.set_params(p);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while engine.shared.stats.lock().unwrap().dvd && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!engine.shared.stats.lock().unwrap().dvd);
+    }
+
+    /// `dvd.gpu` を有効にすると、GPU が使える環境では画素処理を GPU で行う (無ければ CPU のまま)。
+    #[test]
+    fn switching_dvd_gpu_reports_backend() {
+        let engine = Engine::start();
+        assert_eq!(wait_size(&engine, (754, 480)), (754, 480));
+
+        let mut p = Params::default();
+        p.dvd.enabled = true;
+        p.dvd.gpu = true;
+        p.dvd.bitrate_kbps = 3000.0;
+        engine.set_params(p);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !engine.shared.stats.lock().unwrap().dvd && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let st = engine.shared.stats.lock().unwrap().clone();
+        assert!(st.dvd, "DVD path did not start: {st:?}");
+        assert_eq!(st.error, None);
+        assert_eq!(st.dvd_gpu, dvd_gpu().is_some(), "backend: {st:?}");
         assert_eq!(wait_size(&engine, (754, 480)), (754, 480));
     }
 

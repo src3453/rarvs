@@ -345,6 +345,30 @@ export type Params = {
     channel_filter: boolean;
     channel_mhz: number;
   };
+  /** DVD-Video。有効にすると VHS / NTSC の経路の代わりに MPEG-2 の記録・再生とプレイヤー接続を通す */
+  dvd: {
+    enabled: boolean;
+    output: Connection;
+    bitrate_kbps: number;
+    gop_frames: number;
+    motion_search: number;
+    /** アンカーフレーム間に挟む B フレームの枚数 */
+    b_frames: number;
+    /** フィールド単位の動き補償 (インターレース) */
+    field_motion: boolean;
+    rate_control: number;
+    read_error_rate: number;
+    scratch_rate: number;
+    scratch_length: number;
+    scratch_density: number;
+    ecc: boolean;
+    ecc_miss: number;
+    concealment: boolean;
+    dac_bits: number;
+    chroma_interpolation: boolean;
+    /** 画素処理 (RGB→YUV・プレイヤー出力・動き探索) を GPU で行う */
+    gpu: boolean;
+  };
   /** W-VHS (家庭用ハイビジョン VTR) の HD モード。有効にすると VHS / NTSC の経路の代わりに通す */
   wvhs: {
     enabled: boolean;
@@ -452,6 +476,43 @@ export const groups: Group[] = [
       r("wvhs.tbc_range_us", "TBC の補正範囲", 0, 3, 0.05, "µs"),
       b("wvhs.cal", "CAL でトラック間のレベルを合わせる"),
       b("wvhs.doc", "ドロップアウト補償"),
+    ],
+  },
+  {
+    title: "DVD-Video",
+    note:
+      "有効にすると VHS / NTSC の経路の代わりに、入力映像を実際の MPEG-2 で符号化してディスクに書き、傷・読み取り誤りを経て復号し、" +
+      "プレイヤーの出力 (コンポジット / S 映像 / コンポーネント / ダイレクト) を受像機へつなぐ。MUSE / W-VHS が有効なときはそちらが優先。" +
+      "量子化スケールと符号量は下のステータスに q / kbit で出る。音声・VOB/IFO ナビゲーションは未実装。" +
+      "B フレームとフィールド動き補償はコード順への並べ替えを含めて実際の MPEG-2 として符号化される" +
+      "(動き探索は B / フィールドとも CPU の並列探索)。",
+    controls: [
+      b("dvd.enabled", "DVD-Video の経路を通す"),
+      {
+        kind: "select", path: "dvd.output", label: "プレイヤーの映像出力",
+        options: [
+          { value: "composite", label: "コンポジット (映像端子)" },
+          { value: "s_video", label: "S 映像 (Y/C 分離)" },
+          { value: "component", label: "コンポーネント (Y, Pb, Pr)" },
+          { value: "direct", label: "ダイレクト (HDMI)" },
+        ],
+      },
+      r("dvd.bitrate_kbps", "目標ビットレート", 1000, 9800, 100, "kbps"),
+      r("dvd.gop_frames", "GOP 長", 1, 30, 1, "frame"),
+      r("dvd.motion_search", "動き探索範囲", 0, 16, 1, "px"),
+      r("dvd.b_frames", "B フレーム", 0, 3, 1, "枚"),
+      b("dvd.field_motion", "フィールド動き補償 (インターレース)"),
+      r("dvd.rate_control", "レート制御の追従", 0, 1, 0.01),
+      r("dvd.read_error_rate", "読み取りエラー", 0, 100, 0.1, "回/s"),
+      r("dvd.scratch_rate", "傷 (バースト誤り)", 0, 50, 0.1, "回/s"),
+      r("dvd.scratch_length", "傷の長さ", 1, 2000, 1, "byte"),
+      r("dvd.scratch_density", "傷の中の誤り率", 0, 1, 0.01),
+      b("dvd.ecc", "誤り訂正 (ECC)"),
+      r("dvd.ecc_miss", "誤りの見逃し", 0, 1, 0.01),
+      b("dvd.concealment", "エラー修整 (前のフレームで埋める)"),
+      r("dvd.dac_bits", "プレイヤー DAC のビット数", 4, 10, 1, "bit"),
+      b("dvd.chroma_interpolation", "色差を補間してアップサンプル"),
+      b("dvd.gpu", "画素処理を GPU で行う (読み戻し込み)"),
     ],
   },
   {
@@ -1631,6 +1692,8 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
   // MUSE
   "muse.": (p) => p.muse.enabled,
   "muse.channel_mhz": (p) => p.muse.enabled && p.muse.channel_filter,
+  // DVD-Video
+  "dvd.": (p) => p.dvd.enabled,
   // W-VHS
   "wvhs.": (p) => p.wvhs.enabled,
   "wvhs.play_temporal": (p) => p.wvhs.enabled,
@@ -1807,6 +1870,7 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
 /** グループ全体の条件 ("camera." など) を掛けない path (グループのオン・オフ自体のスイッチなど) */
 const ignoreGroup = new Set([
   "muse.enabled",
+  "dvd.enabled",
   "wvhs.enabled",
   "input.enabled",
   "camera.enabled",

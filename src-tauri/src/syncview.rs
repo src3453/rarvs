@@ -61,7 +61,11 @@ impl Stream {
         let mut start = fields.len() - 1;
         while start > 0 {
             let (a, b) = (&fields[start - 1], &fields[start]);
-            if a.id + 1 != b.id || a.line_samples != b.line_samples || a.pal != b.pal || a.parity == b.parity {
+            if a.id + 1 != b.id
+                || a.line_samples != b.line_samples
+                || a.pal != b.pal
+                || a.parity == b.parity
+            {
                 break;
             }
             start -= 1;
@@ -70,10 +74,18 @@ impl Stream {
         let mut data = Vec::new();
         let mut segs = Vec::new();
         for f in &fields[start..] {
-            segs.push(Seg { offset: data.len(), first_line: f.first_line });
+            segs.push(Seg {
+                offset: data.len(),
+                first_line: f.first_line,
+            });
             data.extend_from_slice(&f.data[..f.own_lines * ls]);
         }
-        Some(Stream { data, segs, ls, total: last.frame_total_lines })
+        Some(Stream {
+            data,
+            segs,
+            ls,
+            total: last.frame_total_lines,
+        })
     }
 
     /// 位置 `s` [サンプル] のライン番号 (1 始まり、小数部はライン内の位置)
@@ -90,7 +102,8 @@ impl Stream {
         let total = self.total as f64;
         for (i, g) in self.segs.iter().enumerate().rev() {
             let end = self.segs.get(i + 1).map_or(len, |n| n.offset as f64);
-            let s = g.offset as f64 + (line - g.first_line as f64).rem_euclid(total) * self.ls as f64;
+            let s =
+                g.offset as f64 + (line - g.first_line as f64).rem_euclid(total) * self.ls as f64;
             if s < end && s + need <= len {
                 return Some(s);
             }
@@ -168,7 +181,9 @@ fn find_vsyncs(d: &[f32], ls: usize) -> Vec<f64> {
         if !fresh {
             continue;
         }
-        let Some(j) = (i..(i + win).min(n - EDGE)).find(|&j| sm[j] < th && low_in(j, EDGE) >= EDGE_NEED) else {
+        let Some(j) =
+            (i..(i + win).min(n - EDGE)).find(|&j| sm[j] < th && low_in(j, EDGE) >= EDGE_NEED)
+        else {
             continue;
         };
         // しきい値を横切る位置を前のサンプルとの間で補間する
@@ -223,7 +238,13 @@ impl SyncImage {
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut o = Vec::with_capacity(56 + self.gray.len());
         o.extend_from_slice(&self.id.to_le_bytes());
-        for v in [self.width, self.height, self.lock as usize, self.pal as usize, self.total_lines] {
+        for v in [
+            self.width,
+            self.height,
+            self.lock as usize,
+            self.pal as usize,
+            self.total_lines,
+        ] {
             o.extend_from_slice(&(v as u32).to_le_bytes());
         }
         o.extend_from_slice(&self.first_line.to_le_bytes());
@@ -250,7 +271,11 @@ pub fn render(fields: &[Arc<ScopeField>], req: &SyncViewReq) -> Option<SyncImage
     let lsf = ls as f64;
     let w = req.width.clamp(lsf * 0.25, lsf * 4.0);
     let pre = req.pre_lines.clamp(0.0, 50.0);
-    let span_lines = if req.frame { st.total as f64 } else { st.total as f64 / 2.0 };
+    let span_lines = if req.frame {
+        st.total as f64
+    } else {
+        st.total as f64 / 2.0
+    };
     let view = (span_lines + 2.0 * pre) * lsf;
     let rows = (view / w).ceil() as usize;
     // 1 行の画素数はラインのサンプル数のまま (幅を変えても画像の大きさは変えない)
@@ -370,7 +395,11 @@ mod tests {
                     for k in 0..ls {
                         let pos = (line - 1) as f32 + k as f32 / ls as f32;
                         let half = (k as f32 / ls as f32 * 2.0).fract() * ls as f32 / 2.0;
-                        let low = if in_v(pos) { half < ls as f32 / 2.0 - s.serration_width } else { k < s.sync_end };
+                        let low = if in_v(pos) {
+                            half < ls as f32 / 2.0 - s.serration_width
+                        } else {
+                            k < s.sync_end
+                        };
                         if low {
                             d[k] = sync;
                         }
@@ -382,7 +411,15 @@ mod tests {
     }
 
     fn req(width: f64, frame: bool, anchor: Anchor) -> SyncViewReq {
-        SyncViewReq { width, phase: 0.0, frame, anchor, sync: true, pre_lines: 3.0, hold: None }
+        SyncViewReq {
+            width,
+            phase: 0.0,
+            frame,
+            anchor,
+            sync: true,
+            pre_lines: 3.0,
+            hold: None,
+        }
     }
 
     fn check(s: &'static Standard) {
@@ -393,18 +430,32 @@ mod tests {
         assert_eq!(img.lock, Lock::Locked);
         // 第 1 フィールドの垂直同期の 3 ライン前から始まる
         let want = (s.vsync_line[0] as f64 - 3.0 - 1.0).rem_euclid(total) + 1.0;
-        assert!(circ_dist(img.first_line, want, total) < 0.01, "{} {}", img.first_line, want);
+        assert!(
+            circ_dist(img.first_line, want, total) < 0.01,
+            "{} {}",
+            img.first_line,
+            want
+        );
         assert_eq!(img.width, s.line_samples);
         assert_eq!(img.height, s.frame_total_lines + 6);
         // 揃えた位置 (3 行目の先頭) は同期レベル、その前は帰線レベル
-        assert!((img.ire(2, 3) - s.ire.sync).abs() < 1.0, "{}", img.ire(2, 3));
+        assert!(
+            (img.ire(2, 3) - s.ire.sync).abs() < 1.0,
+            "{}",
+            img.ire(2, 3)
+        );
         assert!(img.ire(img.width / 2, 1) > 40.0);
 
         // 第 2 フィールドで揃えても、行の頭はラインの頭 (半ラインずれない)
         let img = render(&fields, &req(ls, false, Anchor::Field2)).unwrap();
         assert_eq!(img.lock, Lock::Locked);
         let want = (s.vsync_line[1].floor() as f64 - 3.0 - 1.0).rem_euclid(total) + 1.0;
-        assert!(circ_dist(img.first_line, want, total) < 0.01, "{} {}", img.first_line, want);
+        assert!(
+            circ_dist(img.first_line, want, total) < 0.01,
+            "{} {}",
+            img.first_line,
+            want
+        );
     }
 
     #[test]
@@ -432,9 +483,20 @@ mod tests {
         assert_eq!(img.lock, Lock::Free);
         assert!((img.lines_per_row - 910.5 / 910.0).abs() < 1e-9);
         // 見失っても、前の位置を渡せばそこを保つ
-        let img = render(&fields, &SyncViewReq { hold: Some(1.0), ..r }).unwrap();
+        let img = render(
+            &fields,
+            &SyncViewReq {
+                hold: Some(1.0),
+                ..r
+            },
+        )
+        .unwrap();
         assert_eq!(img.lock, Lock::Hold);
-        assert!(circ_dist(img.first_line, 1.0, 525.0) < 1e-6, "{}", img.first_line);
+        assert!(
+            circ_dist(img.first_line, 1.0, 525.0) < 1e-6,
+            "{}",
+            img.first_line
+        );
     }
 
     /// 実際のパイプライン (エンコーダ・テープ) の信号で、同期が劣化していても毎回同じ位置に揃う。
@@ -479,7 +541,10 @@ mod tests {
                 // テープを通った分の遅れ (数十サンプル) はあってよい
                 assert!(circ_dist(l, want, total) < 0.1, "pal={pal} {l} {want}");
                 // 毎回同じ位置 (テープの時間軸の揺れ程度まで)
-                assert!(circ_dist(l, lines2v[0], total) < 8.0 / ls, "pal={pal} 2V の位置が揺れる: {lines2v:?}");
+                assert!(
+                    circ_dist(l, lines2v[0], total) < 8.0 / ls,
+                    "pal={pal} 2V の位置が揺れる: {lines2v:?}"
+                );
             }
             let f0 = fracs1v[0];
             for &f in &fracs1v {

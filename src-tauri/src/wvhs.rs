@@ -8,7 +8,9 @@ use crate::muse::FORMAT;
 use rarvs_ntsc::params::WvhsParams;
 use rarvs_wvhs::format::{DECODED_HEIGHT, DECODED_WIDTH, TCI_CLOCK_HZ};
 use rarvs_wvhs::signal::{Picture, Resampler};
-use rarvs_wvhs::{Decoder, DecoderConfig, Encoder, EncoderConfig, Tape, TapeConfig, TciField, TemporalEmphasis};
+use rarvs_wvhs::{
+    Decoder, DecoderConfig, Encoder, EncoderConfig, Tape, TapeConfig, TciField, TemporalEmphasis,
+};
 
 /// 記録側・再生側を作り直す必要がある設定
 #[derive(Clone, Copy, PartialEq)]
@@ -39,7 +41,10 @@ fn tape_config(p: &WvhsParams) -> TapeConfig {
 
 fn decoder_config(p: &WvhsParams) -> DecoderConfig {
     DecoderConfig {
-        temporal: TemporalEmphasis { enabled: p.play_temporal, ..Default::default() },
+        temporal: TemporalEmphasis {
+            enabled: p.play_temporal,
+            ..Default::default()
+        },
         cal: p.cal,
         tbc: p.tbc,
         tbc_range: p.tbc_range_us.max(0.0) * 1e-6 * TCI_CLOCK_HZ,
@@ -65,11 +70,17 @@ pub struct WvhsChain {
 
 impl WvhsChain {
     pub fn new(p: &WvhsParams, seed: u64) -> Self {
-        let key = Key { rec_temporal: p.rec_temporal, play_temporal: p.play_temporal };
+        let key = Key {
+            rec_temporal: p.rec_temporal,
+            play_temporal: p.play_temporal,
+        };
         Self {
             key,
             enc: Encoder::new(EncoderConfig {
-                temporal: TemporalEmphasis { enabled: p.rec_temporal, ..Default::default() },
+                temporal: TemporalEmphasis {
+                    enabled: p.rec_temporal,
+                    ..Default::default()
+                },
             }),
             tape: Tape::new(tape_config(p)),
             dec: Decoder::new(decoder_config(p)),
@@ -78,20 +89,28 @@ impl WvhsChain {
             widen: Resampler::new(DECODED_WIDTH, FORMAT.size.0),
             rec: [TciField::blank(0), TciField::blank(1)],
             play: [TciField::blank(0), TciField::blank(1)],
-            decoded: Picture { width: 0, height: 0, data: Vec::new() },
+            decoded: Picture {
+                width: 0,
+                height: 0,
+                data: Vec::new(),
+            },
         }
     }
 
     /// R'G'B' (0..1) の画像を 1 フレーム通し、RGBA8 (1122 × 1032) を `out` に書く
     pub fn process(&mut self, pic: &Picture, p: &WvhsParams, out: &mut Vec<u8>) {
-        let key = Key { rec_temporal: p.rec_temporal, play_temporal: p.play_temporal };
+        let key = Key {
+            rec_temporal: p.rec_temporal,
+            play_temporal: p.play_temporal,
+        };
         if key != self.key {
             *self = Self::new(p, self.seed);
         }
         self.tape.set_config(tape_config(p));
         self.dec.set_config(decoder_config(p));
         self.enc.encode_frame_into(pic, &mut self.rec);
-        self.tape.process_frame_into(&self.rec, self.seed, self.field, &mut self.play);
+        self.tape
+            .process_frame_into(&self.rec, self.seed, self.field, &mut self.play);
         self.field += 2;
         self.dec.decode_frame_into(&self.play, &mut self.decoded);
         self.to_rgba(&self.decoded, out);
@@ -122,14 +141,23 @@ impl WvhsChain {
 }
 
 /// RGBA8 / R'G'B' 8 bit の画像を W-VHS の入力にする。`out` のバッファを使い回す
-pub fn picture_from_rgb8_into(data: &[u8], width: usize, height: usize, stride: usize, out: &mut Picture) {
+pub fn picture_from_rgb8_into(
+    data: &[u8],
+    width: usize,
+    height: usize,
+    stride: usize,
+    out: &mut Picture,
+) {
     use rayon::prelude::*;
     out.width = width;
     out.height = height;
     out.data.resize(width * height, [0.0; 3]);
-    out.data.par_chunks_mut(width).zip(data.par_chunks(width * stride)).for_each(|(o, s)| {
-        for (o, p) in o.iter_mut().zip(s.chunks_exact(stride)) {
-            *o = [p[0], p[1], p[2]].map(|v| v as f32 / 255.0);
-        }
-    });
+    out.data
+        .par_chunks_mut(width)
+        .zip(data.par_chunks(width * stride))
+        .for_each(|(o, s)| {
+            for (o, p) in o.iter_mut().zip(s.chunks_exact(stride)) {
+                *o = [p[0], p[1], p[2]].map(|v| v as f32 / 255.0);
+            }
+        });
 }

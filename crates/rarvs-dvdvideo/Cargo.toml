@@ -1,0 +1,26 @@
+[package]
+name = "rarvs-dvdvideo"
+description = "DVD-Video simulation: real MPEG-2 disc bitstream, read errors, and player video output"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["gpu"]
+gpu = ["rarvs-composite/gpu", "dep:wgpu", "dep:bytemuck"]
+
+[[test]]
+name = "gpu_compare"
+required-features = ["gpu"]
+
+[[example]]
+name = "gpu_bench"
+required-features = ["gpu"]
+
+[dependencies]
+rarvs-core = { path = "../rarvs-core" }
+rarvs-composite = { path = "../rarvs-composite" }
+rayon.workspace = true
+serde.workspace = true
+wgpu = { version = "30", optional = true }
+bytemuck = { version = "1", features = ["derive"], optional = true }

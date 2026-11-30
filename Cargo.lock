@@ -3821,6 +3821,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "rarvs-dvdvideo"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "rarvs-composite",
+ "rarvs-core",
+ "rayon",
+ "serde",
+ "wgpu",
+]
+
+[[package]]
 name = "rarvs-ffi"
 version = "0.1.0"
 dependencies = [
@@ -3848,6 +3860,7 @@ dependencies = [
  "librashader",
  "pollster",
  "rarvs-composite",
+ "rarvs-dvdvideo",
  "rarvs-fx",
  "rarvs-muse",
  "rarvs-ntsc",
@@ -3899,6 +3912,7 @@ dependencies = [
  "rarvs-composite",
  "rarvs-core",
  "rarvs-dv",
+ "rarvs-dvdvideo",
  "rarvs-fx",
  "rarvs-magnetic-core",
  "rarvs-tape",

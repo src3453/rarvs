@@ -18,6 +18,7 @@ crates/rarvs-pal           PAL の GPU シェーダーヘルパー (CPU 色処�
 crates/rarvs-fx            RF / TBC / キャプチャ / インターレース解除 / 音声の効果
 crates/rarvs-cc            EIA/CEA-608 字幕の符号化・受信・表示
 crates/rarvs-dv            DV / Digital8 の 25 Mbps 記録・再生モデル
+crates/rarvs-dvdvideo      DVD-Video の MPEG-2 記録・再生とプレイヤー接続
 crates/rarvs-tubecam       撮像管カメラ CPU/GPU 経路
 crates/rarvs-muse          MUSE CPU/GPU 経路 (ITU-R BO.786, Slang → wgpu)
 crates/rarvs-wvhs          W-VHS HD モード (rarvs-core / magnetic-core / tape に依存)
@@ -78,6 +79,27 @@ NTSC の忠実さだけでなく「実際に再生して取り込んだらどう
 25 Mbps を想定した YCbCr 標本化、DCT・量子化、セグメント単位の固定符号量、データ誤り・ECC・エラー修整を扱う。
 DV ビットストリームを生成する実装ではなく、規格の量子化表や符号化は傾向に合わせた近似。
 コンポジット経路を無効にすればデジタル出力、オンにすればデッキのアナログ出力経路を通せる。
+
+### DVD-Video
+
+`crates/rarvs-dvdvideo` は DVD-Video を **実際の MPEG-2 エレメンタリストリーム** として扱う。
+I/P フレーム、4:2:0、720×480 / 720×576、量子化マトリクス、動き補償、GOP、レート制御を備え、
+出力した `.m2v` は ffmpeg でそのまま復号できる。ディスクの傷・読み取り誤りはビットストリームに与え、
+デコーダはスライスを再同期してマクロブロック単位で隠す。
+
+プレイヤー出力は `DvdOutput` で選ぶ。`Direct` (HDMI) は復号した YCbCr を DAC・色差アップサンプリングして
+そのまま返す。`Composite` / `SVideo` / `Component` はプレイヤーの RGB 出力を `rarvs-composite` の
+コンポジット符号化・受像機に通すので、ドットクロール・クロスカラー・Y/C 分離の差がそのまま出る。
+接続経路はフィールド単位で状態 (水平 AFC・バースト PLL・Y/C 分離) を保持する。
+GUI の「DVD-Video」を有効にすると、いま開いている入力 (テストパターン・画像・動画) をこの経路に通し、
+プレイヤー出力をコンポジット / S 映像 / コンポーネント / ダイレクトから選べる。録画・書き出しも同じ経路を使う。
+B フレーム・フィールド動き補償を含む I/P/B の映像 ES を符号化し、コード順の並べ替えも行う。VOB/IFO のナビゲーション・音声は未実装 (映像 ES と接続経路のみ)。
+1 フィールドの処理時間は CPU の並列度に大きく左右される。16 スレッドでは Direct 5 ms / Composite 9 ms 程度、
+1 スレッドでは 20〜30 ms かかる。画素単位の重い処理 (RGB→YUV・プレイヤー出力・P フレームのフレーム予測動き探索) を
+GPU で行う経路もあり、`dvd.gpu` で切り替える。B フレームとフィールド予測の探索は読み戻しの分だけ損なので
+CPU の行並列に任せる。GPU は結果を CPU に読み戻すため強い CPU では CPU 版よりやや遅いが、
+スレッド数の少ない環境では 2〜3 倍速い (RX 7600 + 1 スレッドで Direct 19.5 → 6.3 ms、Composite 28.4 → 16.1 ms)。
+動き探索は行並列化済み。マクロブロック解析全体の並列化・レート制御の単一パス化は今後の課題。
 
 ### 撮像管カメラ、字幕、文字放送
 

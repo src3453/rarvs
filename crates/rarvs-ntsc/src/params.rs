@@ -32,6 +32,8 @@ pub struct Params {
     pub tape: TapeParams,
     /// DV の記録・再生 (tape.format が DV / Digital8 のとき)
     pub dv: DvParams,
+    /// DVD-Video の MPEG-2 記録・再生とプレイヤー接続
+    pub dvd: DvdVideoParams,
     pub transport: TransportParams,
     /// 再生機のタイムベースコレクタ (テープの後、受像機の前)
     pub tbc: TbcParams,
@@ -191,6 +193,7 @@ impl TapeFormat {
 
 /// DV の記録・再生。符号化 (25 Mbps 固定長) とテープのエラーの出方を決める
 pub use rarvs_dv::DvParams;
+pub use rarvs_dvdvideo::DvdVideoParams;
 
 /// 輝度の FM 記録のモデル
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]

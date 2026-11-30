@@ -8,18 +8,18 @@
 
 use crate::ffmpeg::VideoFormat;
 use crate::still::Raster;
+use crate::wvhs::{WvhsChain, picture_from_rgb8_into};
 use rarvs_muse::decoder::{Decoder, DecoderConfig, DecoderMode};
 use rarvs_muse::encoder::{Encoder, EncoderConfig, VectorMode};
 use rarvs_muse::format::{DECODED_HEIGHT, DECODED_WIDTH};
 use rarvs_muse::signal::{MuseFrame, Picture};
+use rarvs_muse::{GpuContext, GpuMuseChain, MuseInput, Transmission};
+use rarvs_ntsc::params::{MuseDecoderMode, MuseParams, WvhsParams};
+use rarvs_ntsc::{LinearFrame, RgbFrame};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
-use rarvs_ntsc::params::{MuseDecoderMode, MuseParams, WvhsParams};
-use crate::wvhs::{WvhsChain, picture_from_rgb8_into};
-use rarvs_ntsc::{LinearFrame, RgbFrame};
-use rarvs_muse::{GpuContext, GpuMuseChain, MuseInput, Transmission};
 
 /// MUSE のフレーム (処理格子 1122×1032、30 Hz、16:9)
 pub const FORMAT: VideoFormat = VideoFormat {
@@ -256,7 +256,11 @@ impl MuseChain {
         }
         let gain = 1.0 + p.gain_error_pct / 100.0;
         let noise = p.noise.max(0.0);
-        let channel_mhz = if p.channel_filter { p.channel_mhz.clamp(0.5, 8.1) } else { 0.0 };
+        let channel_mhz = if p.channel_filter {
+            p.channel_mhz.clamp(0.5, 8.1)
+        } else {
+            0.0
+        };
         match &mut self.backend {
             Backend::Gpu { gpu, chain } => {
                 let t = Instant::now();
@@ -275,7 +279,16 @@ impl MuseChain {
                     },
                 };
                 let seed = (self.seed ^ (self.seed >> 32)) as u32;
-                let produced = chain.push(gpu, input, Transmission { gain, noise, channel_mhz, seed });
+                let produced = chain.push(
+                    gpu,
+                    input,
+                    Transmission {
+                        gain,
+                        noise,
+                        channel_mhz,
+                        seed,
+                    },
+                );
                 self.timings.encode_ms = t.elapsed().as_secs_f32() * 1e3;
                 produced
             }
@@ -408,7 +421,11 @@ impl HdChain {
             wvhs: None,
             seed,
             rgba: Vec::new(),
-            pic: rarvs_wvhs::Picture { width: 0, height: 0, data: Vec::new() },
+            pic: rarvs_wvhs::Picture {
+                width: 0,
+                height: 0,
+                data: Vec::new(),
+            },
             timings: MuseTimings::default(),
         }
     }
@@ -456,10 +473,16 @@ impl HdChain {
             picture_from_rgb8_into(&self.rgba, w0, h0, 4, &mut self.pic);
         } else {
             match input {
-                MuseIn::Rgb(f) => picture_from_rgb8_into(&f.data, f.width, f.height, 3, &mut self.pic),
+                MuseIn::Rgb(f) => {
+                    picture_from_rgb8_into(&f.data, f.width, f.height, 3, &mut self.pic)
+                }
                 MuseIn::Linear(f) => {
                     let p = picture_from_linear(f);
-                    self.pic = rarvs_wvhs::Picture { width: p.width, height: p.height, data: p.data };
+                    self.pic = rarvs_wvhs::Picture {
+                        width: p.width,
+                        height: p.height,
+                        data: p.data,
+                    };
                 }
             }
         }
@@ -510,7 +533,11 @@ impl MuseWorker {
     /// 処理を頼む。前のフレームを処理中なら捨てて false
     pub fn submit(&self, input: MuseOwnedIn, p: &MuseParams, w: &WvhsParams, seed: u64) -> bool {
         self.busy.store(true, Ordering::Release);
-        match self.tx.as_ref().map(|tx| tx.try_send((input, p.clone(), w.clone(), seed))) {
+        match self
+            .tx
+            .as_ref()
+            .map(|tx| tx.try_send((input, p.clone(), w.clone(), seed)))
+        {
             Some(Ok(())) => true,
             Some(Err(TrySendError::Full(_))) => true,
             Some(Err(TrySendError::Disconnected(_))) | None => false,
@@ -564,7 +591,11 @@ mod tests {
             let mut f = RgbFrame::new(754, 480);
             for (i, px) in f.data.chunks_exact_mut(3).enumerate() {
                 let x = i % 754;
-                px.copy_from_slice(if x < 377 { &[200, 60, 40] } else { &[40, 90, 200] });
+                px.copy_from_slice(if x < 377 {
+                    &[200, 60, 40]
+                } else {
+                    &[40, 90, 200]
+                });
             }
             let mut chain = MuseChain::new(&p, 1);
             if gpu && !chain.on_gpu() {
@@ -583,7 +614,10 @@ mod tests {
             let (l, r) = (at(200), at(900));
             for (got, want) in [(l, [200, 60, 40]), (r, [40, 90, 200])] {
                 for c in 0..3 {
-                    assert!((got[c] - want[c]).abs() < 25, "gpu={gpu}: {got:?} vs {want:?}");
+                    assert!(
+                        (got[c] - want[c]).abs() < 25,
+                        "gpu={gpu}: {got:?} vs {want:?}"
+                    );
                 }
             }
             assert!(chain.last_signal().is_some());

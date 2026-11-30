@@ -37,6 +37,7 @@ required-features = ["gpu"]
 rayon.workspace = true
 rarvs-core = { path = "../rarvs-core" }
 rarvs-dv = { path = "../rarvs-dv" }
+rarvs-dvdvideo = { path = "../rarvs-dvdvideo" }
 rarvs-fx = { path = "../rarvs-fx" }
 rarvs-magnetic-core = { path = "../rarvs-magnetic-core" }
 rarvs-composite = { path = "../rarvs-composite" }
