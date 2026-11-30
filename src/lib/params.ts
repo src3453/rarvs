@@ -2487,6 +2487,127 @@ export const presets: { name: string; diff: DeepPartial<Params> }[] = [
     name: "PAL VHS (シンプル PAL 受像機)",
     diff: { ...standardDiffs.pal, decoder: { pal_delay_line: false, burst_pll: 0.3 } },
   },
+  // --- ハイビジョン (MUSE / W-VHS) ---
+  {
+    name: "MUSE ハイビジョン放送",
+    diff: {
+      muse: { enabled: true, channel_filter: true, channel_mhz: 8.1 },
+      output: { screen_aspect: "sixteen_nine" },
+    },
+  },
+  {
+    name: "MUSE 受信の劣化",
+    diff: {
+      muse: {
+        enabled: true, decoder_mode: "intra_field", noise: 3.5, gain_error_pct: 8,
+        channel_filter: true, channel_mhz: 5.5,
+      },
+      output: { screen_aspect: "sixteen_nine" },
+    },
+  },
+  {
+    name: "W-VHS ハイビジョン録画",
+    diff: {
+      wvhs: { enabled: true },
+      output: { screen_aspect: "sixteen_nine" },
+    },
+  },
+  {
+    name: "劣化した W-VHS テープ",
+    diff: {
+      wvhs: {
+        enabled: true, noise: 0.08, channel_mhz: 12, gain_mismatch_pct: 6, offset_mismatch: 2,
+        wow_ns: 800, jitter_ns: 5, head_jitter_ns: 15, skew_ns: 200,
+        dropouts_per_field: 4, dropout_us: 20, clog_rate: 0.01, clog_fields: 30,
+      },
+      output: { screen_aspect: "sixteen_nine" },
+    },
+  },
+  {
+    name: "W-VHS の帰線 DATA ライン",
+    diff: {
+      wvhs: { enabled: true, show_blanking: true },
+      output: { screen_aspect: "sixteen_nine" },
+    },
+  },
+  // --- 光ディスク (DVD / Video CD / LaserDisc) ---
+  {
+    name: "DVD-Video (MPEG-2)",
+    diff: {
+      dvd: {
+        enabled: true, video: "mpeg2", output: "component", bitrate_kbps: 6000,
+        gop_frames: 15, b_frames: 2, field_motion: true,
+      },
+    },
+  },
+  {
+    name: "DVD-Video 16:9 (アナモルフィック)",
+    diff: {
+      dvd: { enabled: true, aspect: "sixteen_nine", output: "component" },
+      output: { screen_aspect: "sixteen_nine" },
+    },
+  },
+  {
+    name: "傷ついた DVD (ECC なし)",
+    diff: {
+      dvd: {
+        enabled: true, output: "component", read_error_rate: 3, scratch_rate: 1.5,
+        scratch_length: 300, scratch_density: 0.5, ecc: false, concealment: true,
+      },
+    },
+  },
+  {
+    name: "Video CD 2.0",
+    diff: { vcd: { enabled: true } },
+  },
+  {
+    name: "劣化した Video CD",
+    diff: {
+      vcd: {
+        enabled: true,
+        disc: {
+          scratch_rate: 1, scratch_length: 500, scratch_density: 0.6, error_correction: false,
+        },
+      },
+    },
+  },
+  {
+    name: "LaserDisc CAV",
+    diff: {
+      ld: { enabled: true, disc: { disc_type: "cav" }, channel: { cnr_db: 46 } },
+    },
+  },
+  {
+    name: "傷んだ LaserDisc (Disc Rot)",
+    diff: {
+      ld: {
+        enabled: true,
+        disc: { disc_type: "clv" },
+        channel: { cnr_db: 34, doc: false },
+        defects: {
+          pinholes: 400, dust: 800, dust_size_um: 200, scratches: 12, scratch_length_mm: 25,
+          scratch_width_um: 40, rot_areas: 3, rot_size_mm: 12, rot_severity: 0.8,
+        },
+      },
+    },
+  },
+  // --- VBI (字幕・文字放送) ---
+  {
+    name: "字幕付き放送 (EIA-608)",
+    diff: {
+      tape: { enabled: false },
+      vbi: { enabled: true, closed_caption: true },
+      decoder: { caption_display: true, caption_channel: 1 },
+    },
+  },
+  {
+    name: "文字放送 (JTES)",
+    diff: {
+      tape: { enabled: false },
+      vbi: { enabled: true, teletext: true, teletext_system: "jtes" },
+      decoder: { teletext_display: true, teletext_program: 100, teletext_page: 1 },
+    },
+  },
 ];
 
 export function applyDiff(base: any, diff: any): any {

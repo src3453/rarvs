@@ -213,6 +213,20 @@
     "壊れた DV ファイル (誤り訂正なし)": "BROKEN DV",
     "撮像管カメラだけ (信号処理なし)": "CAMERA ONLY",
     "PAL VHS (シンプル PAL 受像機)": "PAL VHS",
+    "MUSE ハイビジョン放送": "MUSE HD",
+    "MUSE 受信の劣化": "MUSE WEAK",
+    "W-VHS ハイビジョン録画": "W-VHS HD",
+    "劣化した W-VHS テープ": "W-VHS WORN",
+    "W-VHS の帰線 DATA ライン": "W-VHS VBLANK",
+    "DVD-Video (MPEG-2)": "DVD MPEG-2",
+    "DVD-Video 16:9 (アナモルフィック)": "DVD 16:9",
+    "傷ついた DVD (ECC なし)": "DVD SCRATCH",
+    "Video CD 2.0": "VCD 2.0",
+    "劣化した Video CD": "VCD WORN",
+    "LaserDisc CAV": "LD CAV",
+    "傷んだ LaserDisc (Disc Rot)": "LD ROT",
+    "字幕付き放送 (EIA-608)": "CC AIR",
+    "文字放送 (JTES)": "JTES TEXT",
   };
 
   function presetName(i: number) {

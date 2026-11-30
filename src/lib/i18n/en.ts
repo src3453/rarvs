@@ -689,6 +689,20 @@ const presets: Record<string, string> = {
   "壊れた DV ファイル (誤り訂正なし)": "Corrupted DV File (No ECC)",
   "撮像管カメラだけ (信号処理なし)": "Camera Tube Only (No Signal Processing)",
   "PAL VHS (シンプル PAL 受像機)": "PAL VHS (Simple PAL Receiver)",
+  "MUSE ハイビジョン放送": "MUSE Hi-Vision Broadcast",
+  "MUSE 受信の劣化": "Degraded MUSE Reception",
+  "W-VHS ハイビジョン録画": "W-VHS Hi-Vision Recording",
+  "劣化した W-VHS テープ": "Worn W-VHS Tape",
+  "W-VHS の帰線 DATA ライン": "W-VHS Blanking DATA Line",
+  "DVD-Video (MPEG-2)": "DVD-Video (MPEG-2)",
+  "DVD-Video 16:9 (アナモルフィック)": "DVD-Video 16:9 (Anamorphic)",
+  "傷ついた DVD (ECC なし)": "Scratched DVD (No ECC)",
+  "Video CD 2.0": "Video CD 2.0",
+  "劣化した Video CD": "Worn Video CD",
+  "LaserDisc CAV": "LaserDisc CAV",
+  "傷んだ LaserDisc (Disc Rot)": "Damaged LaserDisc (Disc Rot)",
+  "字幕付き放送 (EIA-608)": "Broadcast with Closed Captions",
+  "文字放送 (JTES)": "Teletext Broadcast (JTES)",
 };
 
 const units: Record<string, string> = {
