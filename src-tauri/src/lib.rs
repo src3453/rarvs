@@ -315,12 +315,63 @@ async fn check_font(path: String, index: u32) -> Result<String, String> {
     rarvs_composite::osd::face::describe(&path, index)
 }
 
+/// 起動時の表示モード (`--simple` / `--detail` / `--mode simple|detail`)。
+/// 指定がなければフロントエンドが前回の選択 (localStorage) を復元する。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StartupMode {
+    Simple,
+    Detail,
+}
+
+impl StartupMode {
+    fn as_str(self) -> &'static str {
+        match self {
+            StartupMode::Simple => "simple",
+            StartupMode::Detail => "detail",
+        }
+    }
+}
+
+fn startup_mode_from(value: &str) -> Option<StartupMode> {
+    match value {
+        "simple" => Some(StartupMode::Simple),
+        "detail" => Some(StartupMode::Detail),
+        _ => None,
+    }
+}
+
+fn parse_startup_mode(args: impl IntoIterator<Item = String>) -> Option<StartupMode> {
+    let mut mode = None;
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--simple" => mode = Some(StartupMode::Simple),
+            "--detail" => mode = Some(StartupMode::Detail),
+            "--mode" => mode = args.next().as_deref().and_then(startup_mode_from).or(mode),
+            other => {
+                if let Some(value) = other.strip_prefix("--mode=") {
+                    mode = startup_mode_from(value).or(mode);
+                }
+            }
+        }
+    }
+    mode
+}
+
+/// コマンドラインで指定された起動時の表示モード (指定がなければ null)
+#[tauri::command]
+fn startup_mode(mode: State<'_, Option<StartupMode>>) -> Option<String> {
+    mode.inner().as_ref().map(|m| m.as_str().to_owned())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let start_mode = parse_startup_mode(std::env::args().skip(1));
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(Engine::start())
+        .manage(start_mode)
         .invoke_handler(tauri::generate_handler![
             get_params,
             default_params,
@@ -344,6 +395,7 @@ pub fn run() {
             get_crt_info,
             reload_crt,
             set_viewport,
+            startup_mode,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

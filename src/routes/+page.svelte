@@ -4,7 +4,7 @@
   import { open, save } from "@tauri-apps/plugin-dialog";
   import { onMount, untrack } from "svelte";
   import { parseQuery, search, segments, type SearchResult } from "#lib/search.ts";
-  import { groups, help, getPath, setPath, isActive, presets, applyDiff, retarget, type Params } from "#lib/params.ts";
+  import { groups, help, getPath, setPath, isActive, presets, applyDiff, retarget, type Params, type Standard, type TapeFormat } from "#lib/params.ts";
   import { i18n, pGroupNote, pGroupTitle, pHelp, pLabel, pOption, pPreset, pUnit, t } from "#lib/i18n.svelte.ts";
   import Scopes from "#lib/Scopes.svelte";
   import Oscilloscope from "#lib/Oscilloscope.svelte";
@@ -12,6 +12,8 @@
   import ScopeOverlay from "#lib/ScopeOverlay.svelte";
   import Immersive from "#lib/Immersive.svelte";
   import Menu from "#lib/Menu.svelte";
+  import Simple from "#lib/Simple.svelte";
+  import { macroBase, macroValues, setStandard, setTapeFormat } from "#lib/simple.ts";
   import { getCurrentWindow } from "@tauri-apps/api/window";
 
   type Stats = {
@@ -120,6 +122,24 @@
   let crtInfo = $state<CrtInfo | null>(null);
   let crtVersion = -1;
   let crtFilter = $state("");
+
+  // 表示モード (かんたん接続 / 詳細)。params は 1 つの共有オブジェクトで、
+  // 切り替えでは中身を変更しない (最後に選んだモードだけを localStorage に残す)
+  const SIMPLE_KEY = "vhs-simple-mode";
+  let simpleMode = $state<boolean>(
+    (() => {
+      try {
+        return localStorage.getItem(SIMPLE_KEY) !== "0";
+      } catch {
+        return true;
+      }
+    })(),
+  );
+  $effect(() => {
+    try {
+      localStorage.setItem(SIMPLE_KEY, simpleMode ? "1" : "0");
+    } catch {}
+  });
 
   // ---- パラメータ検索 ----
   // 検索中は一致したグループを自動で開き、一致しないグループは閉じる。
@@ -478,6 +498,25 @@
     } else setPath(params, path, v);
   }
 
+  /** かんたんモードのフォーマット切替 (つまみの位置を保ったまま、フォーマットの値を当てる) */
+  function setSimpleFormat(format: TapeFormat) {
+    if (!params || !defaults) return;
+    const values = macroValues(params, macroBase(defaults, params));
+    params = setTapeFormat($state.snapshot(params) as Params, defaults, format, values);
+  }
+
+  /** かんたんモードの方式切替 (方式で変わる値だけ) */
+  function setSimpleStandard(standard: Standard) {
+    if (!params) return;
+    params = setStandard($state.snapshot(params) as Params, standard);
+  }
+
+  /** かんたんモードのプリセット (詳細モードと同じ定義を名前で引く) */
+  function applySimplePreset(name: string) {
+    const i = presets.findIndex((p) => p.name === name);
+    if (i >= 0) applyPreset(i);
+  }
+
   // イマーシブモード: UI を隠して全画面にし、デッキのメニュー表示 (映像信号に重畳) で操作する
   let immersive = $state(false);
   async function setImmersive(on: boolean) {
@@ -577,6 +616,10 @@
     });
 
     (async () => {
+      // 起動時の表示モード (コマンドラインの --simple / --detail)。指定がなければ最後に選んだモード
+      const mode = await invoke<string | null>("startup_mode").catch(() => null);
+      if (mode === "simple") simpleMode = true;
+      else if (mode === "detail") simpleMode = false;
       defaults = await invoke<Params>("default_params");
       params = await invoke<Params>("get_params");
       await refreshCameras().catch((e) => (message = String(e)));
@@ -626,9 +669,17 @@
   />
 {/if}
 
-<main class:immersive>
+<main class:immersive class:simple={simpleMode}>
   <section class="stage">
     <div class="toolbar">
+      <div class="mode-switch" role="group" aria-label={t("mode.title", "表示モード")}>
+        <button class:on={simpleMode} aria-pressed={simpleMode} onclick={() => (simpleMode = true)} title={t("mode.title", "表示モード")}>
+          {t("mode.simple", "かんたん")}
+        </button>
+        <button class:on={!simpleMode} aria-pressed={!simpleMode} onclick={() => (simpleMode = false)} title={t("mode.title", "表示モード")}>
+          {t("mode.detail", "詳細")}
+        </button>
+      </div>
       <Menu label={t("toolbar.pattern", "テストパターン")} title={t("toolbar.pattern.title", "テストパターンを表示する")}>
         {#snippet children(close)}
           {#each PATTERNS as p (p.kind)}
@@ -812,7 +863,23 @@
     </div>
   </section>
 
-  <aside class="panel">
+  <aside class="panel" class:simple={simpleMode}>
+    {#if simpleMode}
+      {#if params && defaults}
+        <Simple
+          {params}
+          {defaults}
+          source={stats?.source ?? ""}
+          onPickFile={openFile}
+          onOpenCamera={openCamera}
+          onSetFormat={setSimpleFormat}
+          onSetStandard={setSimpleStandard}
+          onApplyPreset={applySimplePreset}
+        />
+      {:else}
+        <p class="note">{t("simple.loading", "読み込み中…")}</p>
+      {/if}
+    {:else}
     <div class="presets">
       <select
         onchange={(e) => {
@@ -1028,6 +1095,7 @@
         {/if}
       </details>
     {/if}
+    {/if}
   </aside>
 </main>
 
@@ -1057,6 +1125,34 @@
     grid-template-rows: minmax(0, 1fr);
     height: 100vh;
     overflow: hidden;
+  }
+  /* かんたんモードはパッチベイとつまみを並べるので広く取る */
+  main.simple {
+    grid-template-columns: minmax(0, 1fr) minmax(420px, 480px);
+  }
+  @media (max-width: 1000px) {
+    main.simple {
+      grid-template-columns: minmax(0, 1fr) 400px;
+    }
+  }
+  .mode-switch {
+    display: inline-flex;
+    flex: none;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    overflow: hidden;
+  }
+  .mode-switch button {
+    border: none;
+    border-radius: 0;
+    padding: 4px 12px;
+    background: var(--panel);
+    color: var(--text);
+  }
+  .mode-switch button.on {
+    background: var(--accent);
+    color: #0b0d12;
+    font-weight: 600;
   }
   .stage {
     display: flex;
