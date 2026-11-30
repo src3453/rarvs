@@ -1,11 +1,35 @@
-//! W-VHS の各段の処理時間を測る。
+//! W-VHS の各段の処理時間を測る。`rgba` は GUI の出力 (768 → 1122 の横補間と 8 bit 化) を含む。
 //!
 //! ```text
 //! cargo run -p rarvs-wvhs --release --example wvhs_bench -- [frames]
 //! ```
 
-use std::time::Instant;
+use rarvs_wvhs::format::DECODED_WIDTH;
+use rarvs_wvhs::signal::Resampler;
 use rarvs_wvhs::*;
+use std::time::Instant;
+
+/// GUI の出力幅 (MUSE と同じ 1122)
+const OUT_W: usize = 1122;
+
+fn to_rgba(p: &Picture, widen: &Resampler, out: &mut [u8]) {
+    use rayon::prelude::*;
+    out.par_chunks_mut(OUT_W * 4).enumerate().for_each_init(
+        || (vec![0f32; p.width], vec![0f32; OUT_W]),
+        |(ch, wide), (y, row)| {
+            let src = &p.data[y * p.width..(y + 1) * p.width];
+            for c in 0..3 {
+                for (d, s) in ch.iter_mut().zip(src) {
+                    *d = s[c];
+                }
+                widen.apply(ch, 1, wide);
+                for (x, v) in wide.iter().enumerate() {
+                    row[x * 4 + c] = (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+                }
+            }
+        },
+    );
+}
 
 fn main() {
     let frames: usize = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(20);
@@ -19,7 +43,9 @@ fn main() {
         ..TapeConfig::default()
     });
     let mut dec = Decoder::new(DecoderConfig::default());
-    let (mut te, mut tt, mut td) = (0.0, 0.0, 0.0);
+    let widen = Resampler::new(DECODED_WIDTH, OUT_W);
+    let mut rgba = vec![0u8; OUT_W * h * 4];
+    let (mut te, mut tt, mut td, mut tr) = (0.0, 0.0, 0.0, 0.0);
     let mut sum = 0f64;
     // 実際の経路 (src-tauri の WvhsChain) と同じく、バッファはフレーム間で使い回す
     let mut rec = [TciField::blank(0), TciField::blank(1)];
@@ -33,20 +59,24 @@ fn main() {
         let t2 = Instant::now();
         dec.decode_frame_into(&play, &mut out);
         let t3 = Instant::now();
-        sum += out.data.iter().map(|p| (p[0] + 2.0 * p[1] + 3.0 * p[2]) as f64).sum::<f64>();
+        to_rgba(&out, &widen, &mut rgba);
+        let t4 = Instant::now();
+        sum += rgba.iter().step_by(97).map(|&v| v as f64).sum::<f64>();
         if f >= 2 {
             te += (t1 - t0).as_secs_f64();
             tt += (t2 - t1).as_secs_f64();
             td += (t3 - t2).as_secs_f64();
+            tr += (t4 - t3).as_secs_f64();
         }
     }
     let n = frames as f64 * 1e-3;
     println!("checksum {sum:.6}");
     println!(
-        "encode {:6.2} ms  tape {:6.2} ms  decode {:6.2} ms  total {:6.2} ms / frame",
+        "encode {:6.2} ms  tape {:6.2} ms  decode {:6.2} ms  rgba {:6.2} ms  total {:6.2} ms / frame",
         te / n,
         tt / n,
         td / n,
-        (te + tt + td) / n
+        tr / n,
+        (te + tt + td + tr) / n
     );
 }

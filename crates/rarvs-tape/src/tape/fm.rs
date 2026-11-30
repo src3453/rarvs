@@ -71,11 +71,13 @@ pub struct FmChannel {
 /// `x[m-1]` と `x[m]` の間のゼロ交差の位置 (0..1)。
 ///
 /// 線形補間や 3 次補間では、1 周期 7〜8 サンプルの正弦波の曲がりで交差位置が搬送波の位相に応じてずれ、
-/// 復調出力に細かい揺れが残る。帯域制限した補間 (Lanczos 窓付き sinc、16 タップ) の値ではさみうち法で詰める
+/// 復調出力に細かい揺れが残る。帯域制限した補間 (Lanczos 窓付き sinc、16 タップ) の値ではさみうち法で詰める。
+/// 補間の重みは位相を [`XC_PHASES`] 分割した表から引く (サンプルごとに sin を計算しない)
+#[inline(always)]
 fn cross_fraction(x: &[f32], m: usize) -> f32 {
     let (p1, p2) = (x[m - 1], x[m]);
     let base = (m - 1) as isize;
-    let eval = |t: f32| lanczos_at(x, base, t);
+    let eval = |t: f32| cross_eval(x, base, t);
     // 線形補間の推定から始めて、交差を挟んだまま 2 回詰める (はさみうち法)
     let (mut t0, mut f0) = (0.0f32, p1);
     let (mut t1, mut f1) = (1.0f32, p2);
@@ -330,124 +332,75 @@ fn cross_fractions(x: &[f32], ms: &[usize], out: &mut [f32]) {
 }
 
 crate::simd::x8_kernel! {
-    /// [`cross_fraction`] を 8 交差ずつ同時に解く (交差 = レーン)。各レーンの演算・分岐はスカラー版と同じ
+    /// [`cross_fraction`] を 8 交差ずつ解く。1 交差の補間は 16 タップのドット積 (2 本の 8 幅ロード) なので、
+    /// AVX2 の文脈でインライン展開すると 2 本の FMA と横方向の和になる
     fn cross_fractions_x8(x: &[f32], ms: &[usize], out: &mut [f32]) {
-        use crate::simd::{F32x8, LANES};
+        use crate::simd::LANES;
         for (mc, oc) in ms.chunks_exact(LANES).zip(out.chunks_exact_mut(LANES)) {
-            let p1 = F32x8::from_fn(|l| x[mc[l] - 1]);
-            let p2 = F32x8::from_fn(|l| x[mc[l]]);
-            let base: [isize; LANES] = std::array::from_fn(|l| mc[l] as isize - 1);
-            let (mut t0, mut f0) = ([0f32; LANES], p1.0);
-            let (mut t1, mut f1) = ([1f32; LANES], p2.0);
-            let mut t = F32x8::from_fn(|l| p1.0[l] / (p1.0[l] - p2.0[l])).0;
-            let mut done = [false; LANES];
-            for _ in 0..2 {
-                let f = lanczos_at_x8(x, &base, F32x8(t)).0;
-                for l in 0..LANES {
-                    if done[l] {
-                        continue;
-                    }
-                    if (f[l] < 0.0) == (f0[l] < 0.0) {
-                        (t0[l], f0[l]) = (t[l], f[l]);
-                    } else {
-                        (t1[l], f1[l]) = (t[l], f[l]);
-                    }
-                    let d = f1[l] - f0[l];
-                    if d.abs() < 1e-12 {
-                        done[l] = true;
-                        continue;
-                    }
-                    t[l] = t0[l] - f0[l] * (t1[l] - t0[l]) / d;
-                }
-            }
             for l in 0..LANES {
-                oc[l] = t[l].clamp(0.0, 1.0);
+                oc[l] = cross_fraction(x, mc[l]);
             }
         }
     }
 }
 
-/// [`lanczos_at`] の 8 レーン版 (レーンごとに別の位置)。各レーンの足し算の順序は同じ
-#[inline(always)]
-fn lanczos_at_x8(x: &[f32], base: &[isize; crate::simd::LANES], t: crate::simd::F32x8) -> crate::simd::F32x8 {
-    #[cfg(target_arch = "x86_64")]
-    {
-        // SAFETY: AVX2 の経路 (x8_kernel の中) からだけ呼ばれる
-        if let Some(v) = unsafe { lanczos_at_avx2(x, base, t) } {
-            return v;
-        }
-        let mut r = crate::simd::F32x8::splat(0.0);
-        for l in 0..crate::simd::LANES {
-            r.0[l] = lanczos_at(x, base[l], t.0[l]);
-        }
-        r
+/// 交差補間の位相の分割数。t を 1/2048 サンプルに量子化して重みを引く
+const XC_PHASES: usize = 2048;
+/// 交差補間のタップ数 (Lanczos-8 の両側)
+const XC_TAPS: usize = 2 * LANCZOS_A;
+
+/// Lanczos-8 の窓 (f64 で作って f32 に落とす)
+fn lanczos8(d: f64) -> f64 {
+    let a = LANCZOS_A as f64;
+    if d.abs() < 1e-12 {
+        1.0
+    } else if d.abs() >= a {
+        0.0
+    } else {
+        let p = std::f64::consts::PI * d;
+        a * p.sin() * (p / a).sin() / (p * p)
     }
-    #[cfg(not(target_arch = "x86_64"))]
-    lanczos_at_x8_portable(x, base, t)
 }
 
-/// [`lanczos_at_x8`] の AVX2 版: 信号と窓の表を gather で引く。
-/// 窓の表の添字がどれかのレーンで範囲外 (異常な t) なら None を返し、呼び出し側がスカラーで計算する
-#[cfg(target_arch = "x86_64")]
-#[inline(always)]
-unsafe fn lanczos_at_avx2(x: &[f32], base: &[isize; crate::simd::LANES], t: crate::simd::F32x8) -> Option<crate::simd::F32x8> {
-    use std::arch::x86_64::*;
-    const A: i32 = LANCZOS_A as i32;
-    let table = lanczos_table();
-    debug_assert!(x.len() < i32::MAX as usize);
-    unsafe {
-        let tv = _mm256_loadu_ps(t.0.as_ptr());
-        let res = _mm256_set1_ps(LANCZOS_RES as f32);
-        let sign = _mm256_set1_ps(-0.0);
-        // 表の添字 j と j + 1 が範囲に収まるか (pos < len - 1。NaN は外れる)
-        let limit = _mm256_set1_ps((table.len() - 1) as f32);
-        let mut ok = true;
-        let base_v = _mm256_setr_epi32(
-            base[0] as i32, base[1] as i32, base[2] as i32, base[3] as i32,
-            base[4] as i32, base[5] as i32, base[6] as i32, base[7] as i32,
-        );
-        let (lo, hi) = (_mm256_setzero_si256(), _mm256_set1_epi32(x.len() as i32 - 1));
-        let mut acc = _mm256_setzero_ps();
-        for k in (1 - A)..=A {
-            let i = _mm256_min_epi32(_mm256_max_epi32(_mm256_add_epi32(base_v, _mm256_set1_epi32(k)), lo), hi);
-            let xv = _mm256_i32gather_ps::<4>(x.as_ptr(), i);
-            let pos = _mm256_mul_ps(_mm256_andnot_ps(sign, _mm256_sub_ps(tv, _mm256_set1_ps(k as f32))), res);
-            ok &= _mm256_movemask_ps(_mm256_cmp_ps::<_CMP_LT_OQ>(pos, limit)) == 0xFF;
-            if !ok {
-                return None;
+/// 位相ごとの Lanczos-8 の重み (行 = 位相 `p`、列 = `k = -(A-1)..=A`)。
+/// 1 サンプルごとに sin と窓の表引きをする代わりに、量子化した位相の行を読む
+fn cross_weights() -> &'static [f32] {
+    use std::sync::OnceLock;
+    static T: OnceLock<Vec<f32>> = OnceLock::new();
+    T.get_or_init(|| {
+        let a = LANCZOS_A as isize;
+        let mut v = Vec::with_capacity((XC_PHASES + 1) * XC_TAPS);
+        for p in 0..=XC_PHASES {
+            let t = p as f64 / XC_PHASES as f64;
+            for k in (1 - a)..=a {
+                v.push(lanczos8(t - k as f64) as f32);
             }
-            let j = _mm256_cvttps_epi32(pos);
-            let fr = _mm256_sub_ps(pos, _mm256_cvtepi32_ps(j));
-            let w0 = _mm256_i32gather_ps::<4>(table.as_ptr(), j);
-            let w1 = _mm256_i32gather_ps::<4>(table.as_ptr().add(1), j);
-            let w = _mm256_add_ps(w0, _mm256_mul_ps(_mm256_sub_ps(w1, w0), fr));
-            acc = _mm256_add_ps(acc, _mm256_mul_ps(xv, w));
         }
-        let mut r = crate::simd::F32x8::splat(0.0);
-        _mm256_storeu_ps(r.0.as_mut_ptr(), acc);
-        Some(r)
-    }
+        v
+    })
 }
 
-#[cfg(not(target_arch = "x86_64"))]
+/// `x[base]` から `t` (0..=1) だけ進んだ位置の値。窓が信号の内側なら 16 タップのドット積
+/// (AVX2 の文脈では 2 本のロードと FMA)、端では範囲外を端の値で埋める
 #[inline(always)]
-fn lanczos_at_x8_portable(x: &[f32], base: &[isize; crate::simd::LANES], t: crate::simd::F32x8) -> crate::simd::F32x8 {
-    use crate::simd::{F32x8, LANES};
-    const A: isize = LANCZOS_A as isize;
-    let table = lanczos_table();
-    let last = x.len() as isize - 1;
-    let mut acc = F32x8::splat(0.0);
-    for k in (1 - A)..=A {
-        let xv = F32x8::from_fn(|l| x[(base[l] + k).clamp(0, last) as usize]);
-        let pos = F32x8::from_fn(|l| (t.0[l] - k as f32).abs() * LANCZOS_RES as f32);
-        let j: [usize; LANES] = std::array::from_fn(|l| pos.0[l] as usize);
-        let fr = F32x8::from_fn(|l| pos.0[l] - j[l] as f32);
-        let w0 = F32x8::from_fn(|l| table[j[l]]);
-        let w1 = F32x8::from_fn(|l| table[j[l] + 1]);
-        let w = w0 + (w1 - w0) * fr;
-        acc = acc + xv * w;
+fn cross_eval(x: &[f32], base: isize, t: f32) -> f32 {
+    let p = ((t.clamp(0.0, 1.0) * XC_PHASES as f32 + 0.5) as usize).min(XC_PHASES);
+    let w = &cross_weights()[p * XC_TAPS..p * XC_TAPS + XC_TAPS];
+    let b0 = base - (LANCZOS_A as isize - 1);
+    if b0 >= 0 && b0 as usize + XC_TAPS <= x.len() {
+        use crate::simd::F32x8;
+        let s = F32x8::load(&x[b0 as usize..]) * F32x8::load(&w[..8])
+            + F32x8::load(&x[b0 as usize + 8..]) * F32x8::load(&w[8..]);
+        s.0.iter().sum()
+    } else {
+        let last = x.len() as isize - 1;
+        let mut acc = 0.0;
+        for (j, &wj) in w.iter().enumerate() {
+            let k = j as isize + 1 - LANCZOS_A as isize;
+            acc += x[(base + k).clamp(0, last) as usize] * wj;
+        }
+        acc
     }
-    acc
 }
 
 /// cos の表の大きさ (1 周期)
@@ -479,49 +432,6 @@ fn fast_sin(table: &[f32], phase: f32) -> f32 {
 
 /// Lanczos 窓の半幅 (タップ数はこの 2 倍)
 const LANCZOS_A: usize = 8;
-/// 窓関数の表の分解能 [点 / サンプル]
-const LANCZOS_RES: usize = 512;
-
-/// Lanczos-8 の重みの表 (|d| = 0..8 を LANCZOS_RES 刻み)。sin を毎回計算すると FM 復調が重くなるので表引きにする
-fn lanczos_table() -> &'static [f32] {
-    use std::sync::OnceLock;
-    static T: OnceLock<Vec<f32>> = OnceLock::new();
-    T.get_or_init(|| {
-        use std::f64::consts::PI;
-        let a = LANCZOS_A as f64;
-        (0..=LANCZOS_A * LANCZOS_RES + 1)
-            .map(|i| {
-                let d = i as f64 / LANCZOS_RES as f64;
-                if d < 1e-9 {
-                    1.0
-                } else if d >= a {
-                    0.0
-                } else {
-                    let pd = PI * d;
-                    (a * pd.sin() * (pd / a).sin() / (pd * pd)) as f32
-                }
-            })
-            .collect()
-    })
-}
-
-/// `x[base]` から t (0..1) だけ進んだ位置の値 (Lanczos-8 補間)
-#[inline]
-fn lanczos_at(x: &[f32], base: isize, t: f32) -> f32 {
-    const A: isize = LANCZOS_A as isize;
-    let table = lanczos_table();
-    let last = x.len() as isize - 1;
-    let mut acc = 0f32;
-    for k in (1 - A)..=A {
-        let i = (base + k).clamp(0, last) as usize;
-        let pos = (t - k as f32).abs() * LANCZOS_RES as f32;
-        let j = pos as usize;
-        let fr = pos - j as f32;
-        let w = table[j] + (table[j + 1] - table[j]) * fr;
-        acc += x[i] * w;
-    }
-    acc
-}
 
 /// フィルタの直流での群遅延 (インパルス応答の重心) [サンプル]
 fn dc_delay(f: Cascade) -> f32 {

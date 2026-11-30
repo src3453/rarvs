@@ -26,6 +26,10 @@ pub const VBLANK_LINES: usize = 4;
 pub const CHANNEL_LINES: usize = VBLANK_LINES + ACTIVE_LINES_PER_CHANNEL;
 /// 垂直ブランキングの中で CAL (チャンネル間のレベル補正の基準) を置くライン (位置は仮定)
 pub const CAL_LINE: usize = 2;
+/// 垂直ブランキングの中で DATA (128 ビット NRZ のタイムコード) を置くライン (位置は仮定)
+pub const DATA_LINE: usize = 1;
+/// DATA ラインのビット数 (論文: 128 ビット NRZ)
+pub const DATA_BITS: usize = 128;
 
 /// 輝度の水平画素数 (論文)
 pub const Y_SAMPLES: usize = 768;

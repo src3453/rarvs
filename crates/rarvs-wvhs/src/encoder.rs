@@ -43,11 +43,13 @@ pub struct Encoder {
     /// フィールドの偶奇ごとに、テンポラル・エンファシスを掛ける前の TCI 信号 (1 フレーム前)
     history: [Option<[Vec<f32>; 2]>; 2],
     scratch: Scratch,
+    /// 記録したフレーム数 (DATA ラインのタイムコード)
+    frame: u64,
 }
 
 impl Encoder {
     pub fn new(cfg: EncoderConfig) -> Self {
-        Self { cfg, history: [None, None], scratch: Scratch::default() }
+        Self { cfg, history: [None, None], scratch: Scratch::default(), frame: 0 }
     }
 
     /// 1 フレーム (2 フィールド) を記録する。入力の大きさは任意 (16:9 の画面として 768 × 1032 に合わせる)
@@ -63,12 +65,14 @@ impl Encoder {
         for (parity, f) in out.iter_mut().enumerate() {
             self.encode_field(parity as u8, f);
         }
+        self.frame = self.frame.wrapping_add(1);
     }
 
     fn encode_field(&mut self, parity: u8, out: &mut TciField) {
         let [y, pb, pr] = &self.scratch.planes;
         field_planes(y, pb, pr, parity, &mut self.scratch.field);
         let fp = &self.scratch.field;
+        let frame = self.frame;
         out.reset(parity);
         for track in Track::BOTH {
             let buf = &mut out.tracks[track as usize];
@@ -77,6 +81,9 @@ impl Encoder {
                 if line < VBLANK_LINES {
                     if line == CAL_LINE {
                         cal_line(l);
+                    }
+                    if line == DATA_LINE {
+                        data_line(l, frame);
                     }
                     return;
                 }
@@ -199,4 +206,31 @@ fn cal_line(l: &mut [f32]) {
     l[C_START..C_START + C_SAMPLES].fill(level::C_ZERO);
     l[Y_START..Y_START + half].fill(level::BLACK);
     l[Y_START + half..Y_START + Y_SAMPLES].fill(level::WHITE);
+}
+
+/// DATA: 128 ビット NRZ のタイムコード (ビットレートは仮定)。1 を白、0 を黒で送る。
+/// 実機のモニタで垂直位置がずれると、このラインが画面の上端に白黒の刻みとして見える
+fn data_line(l: &mut [f32], frame: u64) {
+    l[C_START..C_START + C_SAMPLES].fill(level::C_ZERO);
+    let bits = data_bits(frame);
+    let per = Y_SAMPLES / DATA_BITS;
+    for (i, &one) in bits.iter().enumerate() {
+        let x = i * per;
+        let end = if i + 1 == DATA_BITS { Y_SAMPLES } else { x + per };
+        l[Y_START + x..Y_START + end].fill(if one { level::WHITE } else { level::BLACK });
+    }
+}
+
+/// DATA ラインのビット列。8 ビットごとの刻みに、フレーム番号の 1 のビットを黒として重ねる
+fn data_bits(frame: u64) -> [bool; DATA_BITS] {
+    let mut bits = [true; DATA_BITS];
+    for i in (0..DATA_BITS).step_by(8) {
+        bits[i] = false;
+    }
+    for i in 0..16 {
+        if (frame >> i) & 1 != 0 {
+            bits[16 + i] = false;
+        }
+    }
+    bits
 }

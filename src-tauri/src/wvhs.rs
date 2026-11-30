@@ -49,6 +49,7 @@ fn decoder_config(p: &WvhsParams) -> DecoderConfig {
         tbc: p.tbc,
         tbc_range: p.tbc_range_us.max(0.0) * 1e-6 * TCI_CLOCK_HZ,
         doc: p.doc,
+        show_blanking: p.show_blanking,
     }
 }
 

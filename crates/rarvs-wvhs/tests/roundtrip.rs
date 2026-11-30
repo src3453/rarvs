@@ -52,6 +52,28 @@ fn baseband_roundtrip() {
 }
 
 #[test]
+fn blanking_data_line_shows_at_top() {
+    let pic = Picture::filled(DECODED_WIDTH, DECODED_HEIGHT, [0.5, 0.5, 0.5]);
+    let (plain, _) = run(&pic, None, DecoderConfig::default(), 2);
+    let (shown, _) = run(&pic, None, DecoderConfig { show_blanking: true, ..Default::default() }, 2);
+    let w = DECODED_WIDTH;
+    // 上端の 1 行だけが DATA ラインに置き換わり、残りは同じ画
+    assert!(plain.data[w..] == shown.data[w..], "active picture changed");
+    let row = &shown.data[..w];
+    let bright = row.iter().map(|p| p[0]).fold(0.0, f32::max);
+    let dark = row.iter().map(|p| p[0]).fold(1.0, f32::min);
+    assert!(bright > 0.9, "DATA line should be white: {bright}");
+    assert!(dark < 0.1, "DATA line should have black ticks: {dark}");
+    // 明るい行は 1 本だけ (太らない)
+    let bright_rows = (0..16)
+        .filter(|&r| shown.data[r * w..(r + 1) * w].iter().map(|p| p[0]).fold(0.0, f32::max) > 0.9)
+        .count();
+    assert_eq!(bright_rows, 1, "DATA line should be one row");
+    // 出さないときは上端も平坦な灰色のまま
+    assert!(plain.data[..w].iter().all(|p| (p[0] - 0.5).abs() < 0.02));
+}
+
+#[test]
 fn fm_roundtrip_without_noise() {
     let pic = test_picture();
     let mut tape = Tape::new(TapeConfig { noise: 0.0, ..Default::default() });

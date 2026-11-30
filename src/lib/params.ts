@@ -450,6 +450,7 @@ export type Params = {
     tbc_range_us: number;
     cal: boolean;
     doc: boolean;
+    show_blanking: boolean;
   };
   seed: number;
 };
@@ -534,6 +535,7 @@ export const groups: Group[] = [
       r("wvhs.tbc_range_us", "TBC の補正範囲", 0, 3, 0.05, "µs"),
       b("wvhs.cal", "CAL でトラック間のレベルを合わせる"),
       b("wvhs.doc", "ドロップアウト補償"),
+      b("wvhs.show_blanking", "帰線の DATA ラインを画面の上端に 1 行で出す"),
     ],
   },
   {
@@ -1440,6 +1442,7 @@ export const help: Record<string, string> = {
   "wvhs.tbc_range_us": "TBC のラインメモリの余裕。これを超えたずれは残る。",
   "wvhs.cal": "垂直ブランキングの CAL 信号でトラックごとの利得・オフセットを測って合わせる。",
   "wvhs.doc": "エンベロープ検出で RF が落ちた区間を補う。輝度は上下の行 (相手のトラック)、色差は 2 行上から。トラックがまるごと読めないときは相手のトラックだけで画を作る。",
+  "wvhs.show_blanking": "垂直ブランキングの DATA ライン (128 ビット NRZ のタイムコード) を画像の上端に 1 行だけ出す。実機のモニタで帰線のデータが見えている状態。DATA は白を 1、黒を 0 とし、8 ビットごとの刻みとフレーム番号を送る (ビットレートと位置は仮定)。上端の 1 行だけが置き換わり、残りの画は変わらない。",
   // 画像入力
   "image.fit": "画像を画面 (4:3) に合わせる方法。「オリジナルサイズ」は画像の画素数を保ち、画面より大きい部分は位置・パンで見る。「ドットクロック同期」は 1 画素を 4fsc の整数サンプル × 整数ラインに補間せず置き (640 幅 → 1 サンプル、320 幅 → 2 サンプル)、横位置を副搬送波の周期に揃える。CGA・Apple II の画面のアーティファクトカラー用。",
   ntsc_228:

@@ -5,7 +5,7 @@
 //! ```
 //! 出力は 768 × 1032 (16:9 で表示する)。`frames` だけ同じ画を流してテンポラル・エンファシスを効かせる。
 //! `rough` はジッタ・ドロップアウト・トラック間の差を入れる。`nosub` は Sub トラックを読めなくする。
-//! `notbc` は `rough` で TBC を切る。
+//! `notbc` は `rough` で TBC を切る。`blanking` は垂直ブランキングの DATA ラインを画面の上端に出す。
 
 use rarvs_wvhs::format::*;
 use rarvs_wvhs::*;
@@ -75,7 +75,11 @@ fn main() {
         _ => TapeConfig { noise, ..Default::default() },
     };
     let mut tape = Tape::new(tape_cfg);
-    let mut dec = Decoder::new(DecoderConfig { tbc: mode != "notbc", ..Default::default() });
+    let mut dec = Decoder::new(DecoderConfig {
+        tbc: mode != "notbc",
+        show_blanking: mode == "blanking",
+        ..Default::default()
+    });
     let t0 = std::time::Instant::now();
     let mut out = None;
     for f in 0..frames {

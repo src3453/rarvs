@@ -135,6 +135,7 @@ const labels: Record<string, string> = {
   "wvhs.tbc_range_us": "TBC correction range",
   "wvhs.cal": "CAL: match levels between tracks",
   "wvhs.doc": "Dropout compensation",
+  "wvhs.show_blanking": "Show the blanking DATA line as one row at the top",
   "dvd.enabled": "Use the DVD-Video path",
   "dvd.bitrate_kbps": "Target bitrate",
   "dvd.gop_frames": "GOP length",

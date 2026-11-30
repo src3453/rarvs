@@ -540,6 +540,8 @@ pub struct WvhsParams {
     pub cal: bool,
     /// ドロップアウト補償 (読めないトラックの補間を含む)
     pub doc: bool,
+    /// 垂直ブランキングの DATA ラインを画像の上端に出す (実機のモニタで帰線が見える状態)
+    pub show_blanking: bool,
 }
 
 impl Default for WvhsParams {
@@ -566,6 +568,7 @@ impl Default for WvhsParams {
             tbc_range_us: 1.4,
             cal: true,
             doc: true,
+            show_blanking: false,
         }
     }
 }

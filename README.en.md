@@ -144,7 +144,8 @@ Enabling "W-VHS (HDTV VTR)" in the GUI runs `crates/rarvs-wvhs`'s W-VHS HD mode 
 into two channels by odd/even field lines, converting to TCI signals and FM-recording on two tracks) through record → tape → playback.
 It handles transport (wow, jitter, inter-track skew), per-track TBC / CAL / dropout compensation, head clogs
 (if one track is unreadable, vertical resolution halves and either Pb or Pr disappears) and temporal emphasis.
-With MUSE also enabled, the MUSE received picture is recorded on W-VHS. About 30 ms per frame on the CPU. See `docs/wvhs-implementation-plan.md` for details.
+The vertical-blanking DATA line (128-bit NRZ) can optionally be shown as a single row at the top of the picture.
+With MUSE also enabled, the MUSE received picture is recorded on W-VHS. About 15 ms per frame on the CPU (16 threads, through the 1122×1032 RGBA output). See `docs/wvhs-implementation-plan.md` for details.
 
 ## Running
 

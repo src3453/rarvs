@@ -25,11 +25,20 @@ pub struct DecoderConfig {
     pub tbc_range: f32,
     /// ドロップアウト補償と、読めないトラックの補間
     pub doc: bool,
+    /// 垂直ブランキングの DATA ラインを画像の上端に 1 行だけ出す
+    pub show_blanking: bool,
 }
 
 impl Default for DecoderConfig {
     fn default() -> Self {
-        Self { temporal: TemporalEmphasis::default(), cal: true, tbc: true, tbc_range: 24.0, doc: true }
+        Self {
+            temporal: TemporalEmphasis::default(),
+            cal: true,
+            tbc: true,
+            tbc_range: 24.0,
+            doc: true,
+            show_blanking: false,
+        }
     }
 }
 
@@ -56,6 +65,10 @@ pub struct Decoder {
     tracks: [Vec<f32>; 2],
     fy: Vec<f32>,
     fc: Vec<f32>,
+    /// 帰線を見せるときの TCI ライン → 768 画素 (同期・ブランキングごと縮める)
+    blanking: Resampler,
+    /// 画面の上端に出す DATA ライン (768 画素、正規化した輝度)
+    blanking_line: Vec<f32>,
 }
 
 impl Decoder {
@@ -73,6 +86,8 @@ impl Decoder {
             tracks: [Vec::new(), Vec::new()],
             fy: vec![0.0; ACTIVE_LINES_PER_FIELD * Y_SAMPLES],
             fc: vec![0.0; ACTIVE_LINES_PER_FIELD * C_SAMPLES],
+            blanking: Resampler::new(TCI_LINE_SAMPLES, Y_SAMPLES),
+            blanking_line: vec![0.0; Y_SAMPLES],
         }
     }
 
@@ -175,6 +190,15 @@ impl Decoder {
         let doc = self.cfg.doc;
         let dead = [0, 1].map(|t| doc && track_dead(&field.dropouts[t]));
         self.last_dead = dead;
+        // 帰線を見せるときは、DATA ライン (128 ビット NRZ) を 1 行ぶん取り出しておく
+        if self.cfg.show_blanking {
+            let l = &tracks[Track::Sub as usize]
+                [DATA_LINE * TCI_LINE_SAMPLES..(DATA_LINE + 1) * TCI_LINE_SAMPLES];
+            self.blanking.apply(l, 1, &mut self.blanking_line);
+            for v in self.blanking_line.iter_mut() {
+                *v = (*v - level::BLACK) / (level::WHITE - level::BLACK);
+            }
+        }
         let (fy, fc) = (&mut self.fy, &mut self.fc);
         fy.par_chunks_mut(Y_SAMPLES).zip(fc.par_chunks_mut(C_SAMPLES)).enumerate().for_each(|(r, (fy, fc))| {
             let track = Track::of_row(r);
@@ -234,7 +258,15 @@ impl Decoder {
         out.width = Y_SAMPLES;
         out.height = h;
         out.data.resize(Y_SAMPLES * h, [0.0; 3]);
+        let show = self.cfg.show_blanking;
         out.data.par_chunks_mut(Y_SAMPLES).enumerate().for_each(|(r, row)| {
+            // 上端の 1 行だけ DATA ライン (輝度のみ) にする
+            if show && r == 0 {
+                for (o, &y) in row.iter_mut().zip(&self.blanking_line) {
+                    *o = [y.clamp(0.0, 1.0); 3];
+                }
+                return;
+            }
             let (mut pb, mut pr) = ([0f32; Y_SAMPLES], [0f32; Y_SAMPLES]);
             rx.apply(&self.pb[r * C_SAMPLES..(r + 1) * C_SAMPLES], 1, &mut pb);
             rx.apply(&self.pr[r * C_SAMPLES..(r + 1) * C_SAMPLES], 1, &mut pr);
