@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/rarvs-cc", "crates/rarvs-core", "crates/rarvs-dv", "crates/rarvs-ffi", "crates/rarvs-jtes", "crates/rarvs-magnetic-core", "crates/rarvs-muse", "crates/rarvs-pal", "crates/rarvs-tape", "crates/rarvs-ntsc", "crates/rarvs-tubecam", "crates/rarvs-wvhs", "src-tauri"]
+members = ["crates/rarvs-cc", "crates/rarvs-core", "crates/rarvs-dv", "crates/rarvs-ffi", "crates/rarvs-fx", "crates/rarvs-jtes", "crates/rarvs-magnetic-core", "crates/rarvs-muse", "crates/rarvs-pal", "crates/rarvs-tape", "crates/rarvs-ntsc", "crates/rarvs-tubecam", "crates/rarvs-wvhs", "src-tauri"]
 
 [workspace.package]
 version = "0.1.0"
@@ -24,6 +24,8 @@ opt-level = 3
 [profile.dev.package.rarvs-pal]
 opt-level = 3
 [profile.dev.package.rarvs-dv]
+opt-level = 3
+[profile.dev.package.rarvs-fx]
 opt-level = 3
 [profile.dev.package.rarvs-muse]
 opt-level = 3

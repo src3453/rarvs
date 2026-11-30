@@ -38,6 +38,7 @@ rayon.workspace = true
 rarvs-core = { path = "../rarvs-core" }
 rarvs-cc = { path = "../rarvs-cc" }
 rarvs-dv = { path = "../rarvs-dv" }
+rarvs-fx = { path = "../rarvs-fx" }
 rarvs-magnetic-core = { path = "../rarvs-magnetic-core" }
 rarvs-pal = { path = "../rarvs-pal" }
 rarvs-tape = { path = "../rarvs-tape" }

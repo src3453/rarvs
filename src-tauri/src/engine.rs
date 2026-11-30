@@ -15,7 +15,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
-use rarvs_ntsc::audio::AudioProcessor;
+use rarvs_fx::audio::AudioProcessor;
 use rarvs_ntsc::adjust::InputAdjust;
 use rarvs_ntsc::params::InputParams;
 use rarvs_ntsc::rawout::{RawChannel, RawOptions, RawWriter, SampleFormat, describe};
@@ -492,7 +492,7 @@ fn export(
         let tmp = TempFile(
             std::env::temp_dir().join(format!("vhs_audio_{}_{nanos}.wav", std::process::id())),
         );
-        let mut proc = AudioProcessor::new(&params, AUDIO_RATE);
+        let mut proc = AudioProcessor::new(&params.audio, &params.audio_env(), AUDIO_RATE);
         let latency = proc.latency();
         if process_audio(input, &tmp.0, latency, cancel, |buf| proc.process(buf))? {
             audio_tmp = Some(tmp);

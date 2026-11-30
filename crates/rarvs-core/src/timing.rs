@@ -85,7 +85,7 @@ pub struct Standard {
     pub total_lines_per_field: f64,
     /// 1 フレームの総ライン数 (525 / 625)
     pub frame_total_lines: usize,
-    /// 1 フィールドのバッファ ([`crate::frame::Field`]) のライン数 (帰線区間込み)。
+    /// 1 フィールドのバッファ ([`crate::field::Field`]) のライン数 (帰線区間込み)。
     /// 第 1 フィールドの末尾 1 ラインは次のフィールドの先頭と重なる (ld-decode と同じく両フィールドを同じ大きさにする)
     pub raster_lines: usize,
     /// フィールドバッファの先頭のライン番号 (1 始まり) [第 1, 第 2 フィールド]。

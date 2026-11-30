@@ -14,12 +14,12 @@
 //!
 //! 同期・ブランキングは作り直すので、TBC が誤ったずれは受像機の AFC ではもう直らない。
 
-use crate::filter::fractional_shift;
-use crate::frame::Field;
+use rarvs_core::filter::fractional_shift;
+use rarvs_core::field::Field;
 use crate::params::TbcParams;
-use crate::raster;
-use crate::rng::Rng;
-use crate::timing::*;
+use rarvs_core::raster;
+use rarvs_core::rng::Rng;
+use rarvs_core::timing::*;
 use rarvs_core::sync::find_sync_edge;
 use rayon::prelude::*;
 

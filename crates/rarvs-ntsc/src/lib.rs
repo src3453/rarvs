@@ -5,16 +5,14 @@
 //! RgbFrame / LinearFrame(HDR) ─ adjust (画質調整) ─ camera (撮像管) ─ VideoFrame(f32) ─ encoder ─▶ Field(コンポジット, 4fsc) ─ (rf) ─ tape ─ (tbc) ─▶ (rf) ─▶ Field ─ decoder ─▶ RgbaFrame
 //!          ─ capture (YCbCr・色差間引き・DCT 圧縮) ─▶ RgbaFrame
 //! ```
-//! 音声は `audio` (テープ音声トラック → 再生機 → キャプチャ ADC) で別に処理する。
+//! 音声は `rarvs_fx::audio` (テープ音声トラック → 再生機 → キャプチャ ADC) で別に処理する。
+//! RF・TBC・キャプチャ・インターレース解除・音声は `rarvs-fx` が所有し、ここではパイプラインから呼ぶ。
 //! GUI や入出力には依存しない純粋なライブラリ。
 
 pub mod adjust;
-pub mod audio;
-pub mod capture;
 pub mod component;
 mod clock;
 pub mod decoder;
-pub mod deinterlace;
 pub mod encoder;
 pub use rarvs_core::{filter, rng, simd};
 pub mod frame;
@@ -26,10 +24,8 @@ pub mod pattern;
 pub mod pipeline;
 mod nr;
 pub mod rawout;
-pub mod rf;
 pub mod tape;
 pub mod teletext;
-pub mod tbc;
 /// `timing` と `raster` は `rarvs-core` から再エクスポート
 pub mod timing {
     pub use rarvs_core::timing::*;

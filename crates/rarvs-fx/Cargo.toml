@@ -1,0 +1,13 @@
+[package]
+name = "rarvs-fx"
+description = "Optional RF, TBC, capture, deinterlace, and audio effects for RARVS signal chains"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rarvs-core = { path = "../rarvs-core" }
+rarvs-magnetic-core = { path = "../rarvs-magnetic-core" }
+rarvs-tape = { path = "../rarvs-tape" }
+rayon.workspace = true
+serde.workspace = true

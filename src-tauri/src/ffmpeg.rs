@@ -658,7 +658,7 @@ mod tests {
         let wav = dir.join("vhs_test_audio.wav");
         let out = dir.join("vhs_test_out.mp4");
         let params = rarvs_ntsc::Params::default();
-        let mut proc = rarvs_ntsc::audio::AudioProcessor::new(&params, AUDIO_RATE);
+        let mut proc = rarvs_fx::audio::AudioProcessor::new(&params.audio, &params.audio_env(), AUDIO_RATE);
         let latency = proc.latency();
         let has = process_audio(&input, &wav, latency, &AtomicBool::new(false), |b| {
             proc.process(b)

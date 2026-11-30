@@ -6,14 +6,14 @@
 
 use std::io::{Read, Write};
 use rarvs_ntsc::Params;
-use rarvs_ntsc::audio::AudioProcessor;
+use rarvs_fx::audio::AudioProcessor;
 
 fn main() {
     let params: Params = match std::env::args().nth(1) {
         Some(p) => serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap(),
         None => Params::default(),
     };
-    let mut proc = AudioProcessor::new(&params, 48000);
+    let mut proc = AudioProcessor::new(&params.audio, &params.audio_env(), 48000);
     let mut skip = proc.latency() * 2;
     let (mut stdin, mut stdout) = (std::io::stdin().lock(), std::io::stdout().lock());
     let mut bytes = vec![0u8; 4096 * 8];

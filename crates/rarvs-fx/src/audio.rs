@@ -5,19 +5,20 @@
 //! リニア (ノーマル) トラック:
 //!   モノラル化 → 録音レベル (磁気飽和。映像と同じ磁性体モデル `tape.magnetic_model`) → 帯域制限 (低域カット・高域カット・ヘッドバンプ)
 //!   → ワウフラッタ (変調遅延線によるピッチの揺れ) → テープヒス → ドロップアウト (こもり・レベル低下)
-//!   → 再生ヘッドの損失 (テープ速度・スペーシング・ギャップ。SP 用の再生 EQ で補いきれないぶん、[`crate::tape::head`])
+//!   → 再生ヘッドの損失 (テープ速度・スペーシング・ギャップ。SP 用の再生 EQ で補いきれないぶん、[`rarvs_tape::tape::head`])
 //! Hi-Fi トラック:
 //!   ステレオ・広帯域 → ワウフラッタ (弱め) → コンパンダによるノイズの浮き沈み
 //!   → ヘッド切替バズ (59.94 Hz の周期的な欠落とスパイク。トラッキングずれで悪化) → FM 欠落
 //! 周辺機器:
 //!   電源ハム (グラウンドループ) → AGC (ポンピング) → ADC (サンプリング周波数・量子化) → モノラル化
 
-use crate::filter::{Biquad, Cascade};
-use crate::params::{AudioMode, AudioParams, Params};
-use crate::rng::Rng;
-use crate::tape::head::{Fir, design_fir, playback_loss};
-use crate::tape::magnetic::MagneticTransfer;
-use crate::timing::TvStandard;
+use rarvs_core::filter::{Biquad, Cascade};
+use crate::params::{AudioMode, AudioParams};
+use rarvs_core::rng::Rng;
+use rarvs_tape::tape::head::{Fir, design_fir, playback_loss};
+use rarvs_magnetic_core::magnetic::MagneticTransfer;
+use rarvs_magnetic_core::{MagneticMedia, MagneticModel};
+use rarvs_core::timing::TvStandard;
 use std::f32::consts::TAU;
 
 const DELAY_LEN: usize = 1 << 15;
@@ -102,11 +103,42 @@ pub struct AudioProcessor {
     hold_phase: f32,
 }
 
+/// 音声処理が映像側から受け取る周辺条件。
+///
+/// `AudioParams` は音声トラック自身の設定だけを持ち、テレビ方式・テープの磁性体モデル・
+/// シード・トラッキングずれは映像パイプラインの設定から渡す。
+#[derive(Clone, Copy, Debug)]
+pub struct AudioEnvironment {
+    /// 映像のテレビ方式 (テープ速度とヘッド損失の基準)
+    pub standard: TvStandard,
+    /// 映像のフィールド周波数 [Hz] (Hi-Fi のヘッド切替の周期)
+    pub field_rate: f32,
+    /// 乱数シード
+    pub seed: u64,
+    /// トラッキングずれ (0..1)。Hi-Fi のヘッド切替バズが増える
+    pub tracking_error: f32,
+    pub magnetic_model: MagneticModel,
+    pub magnetic_media: MagneticMedia,
+}
+
+impl Default for AudioEnvironment {
+    fn default() -> Self {
+        Self {
+            standard: TvStandard::Ntsc,
+            field_rate: 60_000.0 / 1001.0,
+            seed: 0,
+            tracking_error: 0.0,
+            magnetic_model: MagneticModel::Tanh,
+            magnetic_media: MagneticMedia::Cobalt,
+        }
+    }
+}
+
 impl AudioProcessor {
-    pub fn new(params: &Params, sample_rate: u32) -> Self {
-        let p = params.audio.clone();
+    pub fn new(params: &AudioParams, env: &AudioEnvironment, sample_rate: u32) -> Self {
+        let p = params.clone();
         let fs = sample_rate as f32;
-        let field_rate = params.tv().field_rate;
+        let field_rate = env.field_rate;
         let linear = p.mode == AudioMode::Linear;
         let band = if linear {
             let lo = Cascade::butter_highpass_at(2, p.low_cut_hz.max(5.0), fs);
@@ -134,7 +166,7 @@ impl AudioProcessor {
             adc_pre,
             adc_post,
             held: 0.0,
-            head: if linear { head_loss_fir(&p, params.standard, fs) } else { None },
+            head: if linear { head_loss_fir(&p, env.standard, fs) } else { None },
         };
         let head_delay = chan.head.as_ref().map_or(0, Fir::delay) as f32;
 
@@ -146,10 +178,10 @@ impl AudioProcessor {
         let fl_w = [0.6f32, 0.3, 0.1];
         let fl_amp = std::array::from_fn(|i| p.flutter_pct.max(0.0) / 100.0 * speed_scale * fl_w[i] / (TAU * fl_f[i]) * fs);
         let base_delay = (wow_amp + fl_amp.iter().sum::<f32>()) * 1.5 + 0.002 * fs;
-        let mut rng = Rng::new(params.seed ^ 0xA0D10);
+        let mut rng = Rng::new(env.seed ^ 0xA0D10);
         let flutter_phase = std::array::from_fn(|_| rng.uniform() * TAU);
 
-        let buzz = if linear { 0.0 } else { p.hifi_buzz.max(0.0) + 1.5 * params.transport.tracking_error.clamp(0.0, 1.0) };
+        let buzz = if linear { 0.0 } else { p.hifi_buzz.max(0.0) + 1.5 * env.tracking_error.clamp(0.0, 1.0) };
 
         Self {
             fs,
@@ -173,7 +205,7 @@ impl AudioProcessor {
             agc_gain: 1.0,
             comp_env: 0.0,
             hold_phase: 1.0,
-            mag: MagneticTransfer::audio(params.tape.magnetic_model, params.tape.magnetic_media, p.bias_level),
+            mag: MagneticTransfer::audio(env.magnetic_model, env.magnetic_media, p.bias_level),
             p,
         }
     }
@@ -388,14 +420,14 @@ mod tests {
 
     #[test]
     fn linear_track_cuts_high_frequencies() {
-        let mut p = Params::default();
-        p.audio.dropout_rate = 0.0;
-        p.audio.hiss_db = -90.0;
+        let mut p = AudioParams::default();
+        p.dropout_rate = 0.0;
+        p.hiss_db = -90.0;
         let fs = 48000.0;
         let mut lo = sine(fs, 1000.0, 48000, 0.3);
         let mut hi = sine(fs, 16000.0, 48000, 0.3);
-        AudioProcessor::new(&p, 48000).process(&mut lo);
-        AudioProcessor::new(&p, 48000).process(&mut hi);
+        AudioProcessor::new(&p, &AudioEnvironment::default(), 48000).process(&mut lo);
+        AudioProcessor::new(&p, &AudioEnvironment::default(), 48000).process(&mut hi);
         let (a, b) = (rms(&lo[20000..]), rms(&hi[20000..]));
         assert!(a > 0.15, "1 kHz should pass: {a}");
         assert!(b < 0.03, "16 kHz should be cut: {b}");
@@ -405,34 +437,34 @@ mod tests {
     /// SP の標準状態では損失の FIR を掛けない
     #[test]
     fn slower_tape_loses_treble() {
-        let mut p = Params::default();
-        p.audio.dropout_rate = 0.0;
-        p.audio.hiss_db = -90.0;
-        p.audio.wow_pct = 0.0;
-        p.audio.flutter_pct = 0.0;
-        assert!(AudioProcessor::new(&p, 48000).ch[0].head.is_none());
-        let level = |p: &Params, f: f32| {
+        let mut p = AudioParams::default();
+        p.dropout_rate = 0.0;
+        p.hiss_db = -90.0;
+        p.wow_pct = 0.0;
+        p.flutter_pct = 0.0;
+        assert!(AudioProcessor::new(&p, &AudioEnvironment::default(), 48000).ch[0].head.is_none());
+        let level = |p: &AudioParams, f: f32| {
             let mut v = sine(48000.0, f, 48000, 0.2);
-            AudioProcessor::new(p, 48000).process(&mut v);
+            AudioProcessor::new(p, &AudioEnvironment::default(), 48000).process(&mut v);
             rms(&v[20000..])
         };
         let (sp_lo, sp_hi) = (level(&p, 300.0), level(&p, 6000.0));
-        p.audio.tape_speed = 1.0 / 3.0;
+        p.tape_speed = 1.0 / 3.0;
         let (ep_lo, ep_hi) = (level(&p, 300.0), level(&p, 6000.0));
         assert!((ep_lo / sp_lo - 1.0).abs() < 0.05, "300 Hz: {sp_lo} -> {ep_lo}");
         let drop_db = 20.0 * (sp_hi / ep_hi).log10();
         assert!(drop_db > 6.0 && drop_db < 20.0, "6 kHz drop {drop_db} dB");
         // 余分なスペーシングでも高域が落ちる
-        p.audio.tape_speed = 1.0;
-        p.audio.head_spacing_um = 0.5;
+        p.tape_speed = 1.0;
+        p.head_spacing_um = 0.5;
         assert!(level(&p, 6000.0) < 0.7 * sp_hi);
     }
 
     #[test]
     fn silence_gets_hiss_and_stays_bounded() {
-        let p = Params::default();
+        let p = AudioParams::default();
         let mut buf = vec![0f32; 96000];
-        AudioProcessor::new(&p, 48000).process(&mut buf);
+        AudioProcessor::new(&p, &AudioEnvironment::default(), 48000).process(&mut buf);
         let r = rms(&buf[10000..]);
         assert!(r > 1e-4 && r < 0.05, "hiss rms {r}");
         assert!(buf.iter().all(|v| v.is_finite() && v.abs() <= 1.0));

@@ -3814,12 +3814,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "rarvs-fx"
+version = "0.1.0"
+dependencies = [
+ "rarvs-core",
+ "rarvs-magnetic-core",
+ "rarvs-tape",
+ "rayon",
+ "serde",
+]
+
+[[package]]
 name = "rarvs-gui"
 version = "0.1.0"
 dependencies = [
  "image",
  "librashader",
  "pollster",
+ "rarvs-fx",
  "rarvs-muse",
  "rarvs-ntsc",
  "rarvs-wvhs",
@@ -3872,6 +3884,7 @@ dependencies = [
  "rarvs-cc",
  "rarvs-core",
  "rarvs-dv",
+ "rarvs-fx",
  "rarvs-jtes",
  "rarvs-magnetic-core",
  "rarvs-pal",

@@ -2,18 +2,18 @@
 
 use crate::adjust::InputAdjust;
 use rarvs_tubecam::camera::{CameraInput, CameraSim};
-use crate::capture::{CaptureSim, CodecStats};
+use rarvs_fx::capture::{CaptureSim, CodecStats};
 use crate::component::ComponentOut;
 use crate::decoder::Decoder;
-use crate::deinterlace::Deinterlacer;
+use rarvs_fx::deinterlace::Deinterlacer;
 use rarvs_dv::{DvFormat, DvSim, DvStats};
 use crate::encoder::{encode_field_full, encode_field_full_yiq, encode_field_yc_with_signal};
 use crate::frame::{Field, LinearFrame, RgbFrame, RgbaFrame, VideoFrame, YiqFrame};
 use crate::osd::Osd;
 use crate::params::{Connection, DecoderParams, OsdMode, OsdParams, Params};
-use crate::rf::RfSim;
+use rarvs_fx::rf::RfSim;
 use crate::tape::TapeSim;
-use crate::tbc::Tbc;
+use rarvs_fx::tbc::Tbc;
 use crate::timing::Standard;
 use rayon::prelude::*;
 use std::time::{Duration, Instant};

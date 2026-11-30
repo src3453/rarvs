@@ -9,11 +9,12 @@ NTSC-CRT などの既存プロジェクトは主に NTSC のエンコード/デ�
 ## 構成
 
 ```
-crates/rarvs-core          共通 DSP、SIMD、決定論的 RNG
+crates/rarvs-core          共通 DSP、SIMD、決定論的 RNG、画像・Field バッファ
 crates/rarvs-magnetic-core 磁性体モデル (tanh / Jiles–Atherton)
 crates/rarvs-tape          共通 FM チャネル、ヘッド損失、ドロップアウト
-crates/rarvs-ntsc          NTSC/PAL コンポジットと各種効果 (分割中、コンポジット GPU 含む)
+crates/rarvs-ntsc          NTSC/PAL コンポジット符号化・受信とパイプライン (分割中、コンポジット GPU 含む)
 crates/rarvs-pal           PAL の色処理・バースト・アイデント・シェーダー (分割中)
+crates/rarvs-fx            RF / TBC / キャプチャ / インターレース解除 / 音声の効果
 crates/rarvs-cc            EIA/CEA-608 字幕の符号化・受信・表示
 crates/rarvs-dv            DV / Digital8 の 25 Mbps 記録・再生モデル
 crates/rarvs-tubecam       撮像管カメラ CPU/GPU 経路

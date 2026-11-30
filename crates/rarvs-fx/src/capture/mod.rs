@@ -13,9 +13,9 @@
 
 pub(crate) mod codec;
 
-use crate::frame::RgbaFrame;
+use rarvs_core::video::RgbaFrame;
 use crate::params::{CaptureLevels, CaptureParams, ChromaSubsampling};
-use crate::rng::Rng;
+use rarvs_core::rng::Rng;
 use codec::Codec;
 use rayon::prelude::*;
 
@@ -71,7 +71,7 @@ impl CaptureSim {
         self.out.as_ref()
     }
 
-    pub(crate) fn output_mut(&mut self) -> Option<&mut RgbaFrame> {
+    pub fn output_mut(&mut self) -> Option<&mut RgbaFrame> {
         self.out.as_mut()
     }
 

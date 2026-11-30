@@ -9,11 +9,11 @@
 //!   負変調 (同期先端 = 搬送波 100%、ブランキング 75%) の包絡線に直して利得をかけ、包絡線検波で戻す。
 //!   雑音・妨害は受信機の入口で一定なので、弱電界で AGC が利得を上げるほど相対的に増える
 
-use crate::filter::Cascade;
-use crate::frame::Field;
+use rarvs_core::filter::Cascade;
+use rarvs_core::field::Field;
 use crate::params::{AgcMode, RfParams};
-use crate::rng::Rng;
-use crate::timing::Standard;
+use rarvs_core::rng::Rng;
+use rarvs_core::timing::Standard;
 use rayon::prelude::*;
 
 const STREAM_RF: u64 = 11;
@@ -280,7 +280,7 @@ fn line_stat(e: &[f32], w: usize) -> LineStat {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::timing::NTSC;
+    use rarvs_core::timing::NTSC;
 
     /// 同期 + ブランキング + 灰色の絵のフィールド
     fn test_field(apl: f32) -> Field {

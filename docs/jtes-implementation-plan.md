@@ -260,7 +260,7 @@
 | `crates/rarvs-ntsc/src/params.rs` `VbiParams` | `teletext: bool`、`teletext_lines` | `teletext_system`（`Nabts` / `Jtes`）と、送るページの内容（本文・色・付加音の MML 風テキスト・画像） |
 | `crates/rarvs-ntsc/src/decoder.rs` | ライン 21 の CC をスライスして `rarvs-cc` で描画 | JTES スライサ + (272,190) 多数決復号 + 番組データ解析 + 画面描画 + 付加音 |
 | `crates/rarvs-ntsc/src/osd/`、`fonts/vcr-jp.ttf` | OSD 文字描画 | 248 × 204 の文字放送画面の描画に流用（JIS 第1水準の字形が必要） |
-| `crates/rarvs-ntsc/src/audio.rs` | テープ音声の劣化 | OPLL 出力のミックス先 |
+| `crates/rarvs-fx/src/audio.rs` | テープ音声の劣化 | OPLL 出力のミックス先 |
 
 ## 実装ステップ
 

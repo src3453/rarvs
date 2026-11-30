@@ -2,6 +2,7 @@
 
 pub mod config;
 pub mod dct;
+pub mod field;
 pub mod filter;
 pub mod font;
 pub mod raster;

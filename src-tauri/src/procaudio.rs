@@ -14,7 +14,7 @@ use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
-use rarvs_ntsc::audio::AudioProcessor;
+use rarvs_fx::audio::AudioProcessor;
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::Media::Audio::{
     AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
@@ -363,7 +363,7 @@ fn run(
         if v != seen {
             seen = v;
             let p = shared.params.lock().unwrap().clone();
-            proc = p.audio.enabled.then(|| AudioProcessor::new(&p, AUDIO_RATE));
+            proc = p.audio.enabled.then(|| AudioProcessor::new(&p.audio, &p.audio_env(), AUDIO_RATE));
             latency = proc.as_ref().map_or(0, AudioProcessor::latency);
         }
 
