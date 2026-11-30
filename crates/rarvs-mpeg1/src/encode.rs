@@ -107,7 +107,7 @@ impl Encoder {
             kind => {
                 let forward = self.prev.clone();
                 let motions = self.plan_motion(src, kind, forward.as_ref(), None, p);
-                let mut anchor = self.encode_anchor(src, kind, forward.as_ref(), p, &motions);
+                let anchor = self.encode_anchor(src, kind, forward.as_ref(), p, &motions);
 
                 let target =
                     p.bitrate_kbps.max(200.0) * 1000.0 / (self.format.frame_rate as f32).max(1.0);
@@ -116,26 +116,9 @@ impl Encoder {
                 } else {
                     target
                 };
-                if anchor.bits as f32 > type_target * 1.6 && anchor.q + 2 <= 31 {
-                    let q2 = ((anchor.bits as f32 / type_target).sqrt() * anchor.q as f32)
-                        .round()
-                        .clamp((anchor.q + 2) as f32, 31.0) as u32;
-                    if q2 > anchor.q {
-                        let again = self.encode_picture(
-                            src,
-                            kind,
-                            forward.as_ref(),
-                            None,
-                            self.temporal,
-                            q2,
-                            p,
-                            &motions,
-                        );
-                        if again.bits < anchor.bits {
-                            anchor = again;
-                        }
-                    }
-                }
+                // オーバーシュートはこのフレームを符号化し直すのではなく、次の
+                // アンカーの q に反映する。再符号化は同じ絵の DCT/VLC をもう一度
+                // 回すため、内容によってフレーム時間が 2 倍に跳ねる。
                 self.update_rate(anchor.bits, type_target, kind, p);
 
                 let backward = anchor.recon.clone();
@@ -938,10 +921,9 @@ fn store_block(
 mod tests {
     use super::*;
 
-    /// 低ビットレートで q が 30 まで上がった再符号化では、下限 (q+2) が 31 を
-    /// 超えて `clamp(32.0, 31.0)` が panic していた。
+    /// 量子化スケールは常に 1..=31 (MPEG-1/2 の構文) に収まる。
     #[test]
-    fn reencode_near_max_q_stays_in_range() {
+    fn quantiser_stays_in_range() {
         let format = CodecFormat {
             width: 352,
             height: 288,

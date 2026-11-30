@@ -100,7 +100,9 @@ with one thread it takes 20–30 ms. There is also a path that does heavy per-pi
 on the GPU, switched with `dvd.gpu`. B-frame and field-prediction searches lose out to readback,
 so they are left to CPU row parallelism. GPU results are read back to the CPU, so on a strong CPU the GPU version is slightly slower,
 but on few-thread systems it is 2–3× faster (RX 7600 + 1 thread: Direct 19.5 → 6.3 ms, Composite 28.4 → 16.1 ms).
-Motion search is already row-parallelized. Parallelizing the whole macroblock analysis and making rate control single-pass remain future work.
+Motion search is already row-parallelized. Rate control is single-pass: a bit overshoot is fed into the next
+anchor's q instead of re-encoding the picture (which made frame time jump by content). Parallelizing the
+whole macroblock analysis remains future work.
 
 ### LaserDisc (LD)
 

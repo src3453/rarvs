@@ -228,8 +228,7 @@ cargo run -p rarvs-ntsc --example gpu_replay -- .tmp/ref/pattern.bin 754 480 4 .
 - プレイヤーの RGB 出力は同じ復号フレームでは両フィールドで同じ。`DvdSim` が `player_out` と条件
   (`dac_bits` / `chroma_interpolation` / Direct か) を覚え、フレームごとに 1 回だけ作る
 - `player::write` / `resample_h` / `rgba_to_video` / `video_to_yuv` を rayon で行並列化
-- `Encoder::motion_vectors` を追加し、動き探索を行並列化。レート制御の再符号化でも同じベクトルを使い回す
-  (`encode_with_vectors`)。GPU 版もこの API を使う
+- `Encoder::motion_vectors` を追加し、動き探索を行並列化 (`push_with_vectors`)。GPU 版もこの API を使う
 - 実測 (このマシン、16 スレッド): Direct 約 24 → 4.9 ms/field、Composite 約 29 → 9.2 ms/field
 - 1 スレッド (`RAYON_NUM_THREADS=1`): Direct 19.5 ms、Composite 28.4 ms
 
