@@ -19,6 +19,7 @@ rarvs-composite = { path = "../crates/rarvs-composite" }
 rarvs-fx = { path = "../crates/rarvs-fx" }
 rarvs-dvdvideo = { path = "../crates/rarvs-dvdvideo" }
 rarvs-vcd = { path = "../crates/rarvs-vcd" }
+rarvs-ld = { path = "../crates/rarvs-ld" }
 rarvs-muse = { path = "../crates/rarvs-muse" }
 # W-VHS (家庭用ハイビジョン VTR)
 rarvs-wvhs = { path = "../crates/rarvs-wvhs" }

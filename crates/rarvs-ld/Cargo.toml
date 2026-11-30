@@ -1,0 +1,17 @@
+[package]
+name = "rarvs-ld"
+description = "LaserDisc (LaserVision) simulation: CAV/CLV mechanics, FM video, VBI codes, and disc defects"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rarvs-core = { path = "../rarvs-core" }
+rarvs-composite = { path = "../rarvs-composite" }
+rarvs-tape = { path = "../rarvs-tape" }
+rarvs-fx = { path = "../rarvs-fx" }
+rayon.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

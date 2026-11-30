@@ -24,10 +24,26 @@ impl Default for Biquad {
 }
 
 impl Biquad {
-    pub const IDENTITY: Biquad = Biquad { b0: 1.0, b1: 0.0, b2: 0.0, a1: 0.0, a2: 0.0, z1: 0.0, z2: 0.0 };
+    pub const IDENTITY: Biquad = Biquad {
+        b0: 1.0,
+        b1: 0.0,
+        b2: 0.0,
+        a1: 0.0,
+        a2: 0.0,
+        z1: 0.0,
+        z2: 0.0,
+    };
 
     fn norm(b0: f32, b1: f32, b2: f32, a0: f32, a1: f32, a2: f32) -> Self {
-        Self { b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0, z1: 0.0, z2: 0.0 }
+        Self {
+            b0: b0 / a0,
+            b1: b1 / a0,
+            b2: b2 / a0,
+            a1: a1 / a0,
+            a2: a2 / a0,
+            z1: 0.0,
+            z2: 0.0,
+        }
     }
 
     fn w0(fc: f32, fs: f32) -> (f32, f32) {
@@ -48,13 +64,27 @@ impl Biquad {
     pub fn lowpass_at(fc: f32, q: f32, fs: f32) -> Self {
         let (c, s) = Self::w0(fc, fs);
         let alpha = s / (2.0 * q);
-        Self::norm((1.0 - c) / 2.0, 1.0 - c, (1.0 - c) / 2.0, 1.0 + alpha, -2.0 * c, 1.0 - alpha)
+        Self::norm(
+            (1.0 - c) / 2.0,
+            1.0 - c,
+            (1.0 - c) / 2.0,
+            1.0 + alpha,
+            -2.0 * c,
+            1.0 - alpha,
+        )
     }
 
     pub fn highpass_at(fc: f32, q: f32, fs: f32) -> Self {
         let (c, s) = Self::w0(fc, fs);
         let alpha = s / (2.0 * q);
-        Self::norm((1.0 + c) / 2.0, -(1.0 + c), (1.0 + c) / 2.0, 1.0 + alpha, -2.0 * c, 1.0 - alpha)
+        Self::norm(
+            (1.0 + c) / 2.0,
+            -(1.0 + c),
+            (1.0 + c) / 2.0,
+            1.0 + alpha,
+            -2.0 * c,
+            1.0 - alpha,
+        )
     }
 
     pub fn bandpass_at(fc: f32, q: f32, fs: f32) -> Self {
@@ -71,7 +101,14 @@ impl Biquad {
         let (c, s) = Self::w0(fc, fs);
         let a = 10f32.powf(gain_db / 40.0);
         let alpha = s / (2.0 * q);
-        Self::norm(1.0 + alpha * a, -2.0 * c, 1.0 - alpha * a, 1.0 + alpha / a, -2.0 * c, 1.0 - alpha / a)
+        Self::norm(
+            1.0 + alpha * a,
+            -2.0 * c,
+            1.0 - alpha * a,
+            1.0 + alpha / a,
+            -2.0 * c,
+            1.0 - alpha / a,
+        )
     }
 
     pub fn high_shelf_at(fc: f32, gain_db: f32, fs: f32) -> Self {
@@ -135,7 +172,10 @@ pub struct Cascade {
 
 impl Default for Cascade {
     fn default() -> Self {
-        Self { s: [Biquad::IDENTITY; MAX_SECTIONS], n: 0 }
+        Self {
+            s: [Biquad::IDENTITY; MAX_SECTIONS],
+            n: 0,
+        }
     }
 }
 
@@ -160,13 +200,17 @@ impl Cascade {
 
     /// Butterworth ローパス (偶数次、最大 8 次)
     pub fn butter_lowpass_at(order: usize, fc: f32, fs: f32) -> Self {
-        let v: Vec<Biquad> = Self::butter_qs(order).map(|q| Biquad::lowpass_at(fc, q, fs)).collect();
+        let v: Vec<Biquad> = Self::butter_qs(order)
+            .map(|q| Biquad::lowpass_at(fc, q, fs))
+            .collect();
         Self::new(&v)
     }
 
     /// Butterworth ハイパス (偶数次、最大 8 次)
     pub fn butter_highpass_at(order: usize, fc: f32, fs: f32) -> Self {
-        let v: Vec<Biquad> = Self::butter_qs(order).map(|q| Biquad::highpass_at(fc, q, fs)).collect();
+        let v: Vec<Biquad> = Self::butter_qs(order)
+            .map(|q| Biquad::highpass_at(fc, q, fs))
+            .collect();
         Self::new(&v)
     }
 
@@ -203,7 +247,10 @@ impl Cascade {
     /// 同じ係数・同じ状態のフィルタをレーン型 `V` で回す版 (縦方向 SIMD 用。各レーンが 1 本のライン)
     #[inline(always)]
     pub fn lanes<V: Lane>(&self) -> CascadeX<V> {
-        let mut c = CascadeX { s: [BiquadX::from(&Biquad::IDENTITY); MAX_SECTIONS], n: self.n };
+        let mut c = CascadeX {
+            s: [BiquadX::from(&Biquad::IDENTITY); MAX_SECTIONS],
+            n: self.n,
+        };
         for (d, s) in c.s.iter_mut().zip(&self.s[..self.n]) {
             *d = BiquadX::from(s);
         }
@@ -227,7 +274,15 @@ pub struct BiquadX<V> {
 impl<V: Lane> BiquadX<V> {
     #[inline(always)]
     fn from(b: &Biquad) -> Self {
-        Self { b0: b.b0, b1: b.b1, b2: b.b2, a1: b.a1, a2: b.a2, z1: V::splat(b.z1), z2: V::splat(b.z2) }
+        Self {
+            b0: b.b0,
+            b1: b.b1,
+            b2: b.b2,
+            a1: b.a1,
+            a2: b.a2,
+            z1: V::splat(b.z1),
+            z2: V::splat(b.z2),
+        }
     }
 
     #[inline(always)]
@@ -268,7 +323,13 @@ pub fn fractional_shift(src: &[f32], dst: &mut [f32], shift: f32, fill: f32) {
     let i0 = shift.floor();
     let frac = shift - i0;
     let i0 = i0 as isize;
-    let get = |k: isize| if (0..len).contains(&k) { src[k as usize] } else { fill };
+    let get = |k: isize| {
+        if (0..len).contains(&k) {
+            src[k as usize]
+        } else {
+            fill
+        }
+    };
     if frac == 0.0 {
         for (n, d) in dst.iter_mut().enumerate() {
             *d = get(n as isize - i0);
@@ -353,7 +414,9 @@ mod tests {
     /// 半サンプルずらしても 4fsc の副搬送波 (fs/4) の振幅がほぼ保たれ、整数ずらしはそのままコピーになる
     #[test]
     fn fractional_shift_keeps_subcarrier() {
-        let src: Vec<f32> = (0..400).map(|n| (PI / 2.0 * n as f32 + 0.3).sin()).collect();
+        let src: Vec<f32> = (0..400)
+            .map(|n| (PI / 2.0 * n as f32 + 0.3).sin())
+            .collect();
         let mut dst = vec![0f32; 400];
         for shift in [0.5f32, 0.25, -0.5, 1.75] {
             fractional_shift(&src, &mut dst, shift, 0.0);
@@ -363,7 +426,11 @@ mod tests {
                 assert!((amp - 1.0).abs() < 0.03, "shift {shift}: {amp} at {k}");
             }
             let want = (PI / 2.0 * (200.0 - shift) + 0.3).sin();
-            assert!((dst[200] - want).abs() < 0.03, "shift {shift}: {} vs {want}", dst[200]);
+            assert!(
+                (dst[200] - want).abs() < 0.03,
+                "shift {shift}: {} vs {want}",
+                dst[200]
+            );
         }
         fractional_shift(&src, &mut dst, 3.0, -1.0);
         assert_eq!(&dst[3..], &src[..397]);
@@ -393,7 +460,10 @@ mod tests {
 
     #[test]
     fn shelf_inverse_is_flat() {
-        let f = Cascade::new(&[Biquad::high_shelf_at(0.5e6, 10.0, FS), Biquad::high_shelf_at(0.5e6, -10.0, FS)]);
+        let f = Cascade::new(&[
+            Biquad::high_shelf_at(0.5e6, 10.0, FS),
+            Biquad::high_shelf_at(0.5e6, -10.0, FS),
+        ]);
         for fr in [10e3, 0.5e6, 2e6, 5e6] {
             assert!((gain_at(f, fr) - 1.0).abs() < 0.02, "{fr}");
         }

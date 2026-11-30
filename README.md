@@ -21,6 +21,7 @@ crates/rarvs-fx            RF / TBC / キャプチャ / インターレース解
 crates/rarvs-cc            EIA/CEA-608 字幕の符号化・受信・表示
 crates/rarvs-dv            DV / Digital8 の 25 Mbps 記録・再生モデル
 crates/rarvs-dvdvideo      DVD-Video の MPEG-2 記録・再生とプレイヤー接続
+crates/rarvs-ld           LaserDisc (CAV/CLV・ビデオ FM・VBI・ディスク欠陥)
 crates/rarvs-tubecam       撮像管カメラ CPU/GPU 経路
 crates/rarvs-muse          MUSE CPU/GPU 経路 (ITU-R BO.786, Slang → wgpu)
 crates/rarvs-wvhs          W-VHS HD モード (rarvs-core / magnetic-core / tape に依存)
@@ -102,6 +103,15 @@ GPU で行う経路もあり、`dvd.gpu` で切り替える。B フレームと�
 CPU の行並列に任せる。GPU は結果を CPU に読み戻すため強い CPU では CPU 版よりやや遅いが、
 スレッド数の少ない環境では 2〜3 倍速い (RX 7600 + 1 スレッドで Direct 19.5 → 6.3 ms、Composite 28.4 → 16.1 ms)。
 動き探索は行並列化済み。マクロブロック解析全体の並列化・レート制御の単一パス化は今後の課題。
+
+### LaserDisc (LD)
+
+`crates/rarvs-ld` は LaserDisc (LaserVision) を CAV/CLV のディスク機構から受像機まで通す。番組領域の連続再生だけを対象にし、
+回転数・半径・線速度から読み出し位置を求め、NTSC 8.1 MHz / PAL 7.1 MHz のビデオ FM、プリエンファシス、24-bit バイフェーズコード、
+NTSC 40-bit FM コードとホワイトフラグを実際の波形として作る。ディスク上の Disc Rot・ゴミ・傷は固定座標の欠陥として生成し、
+弦長と線速度からドロップアウトの長さを決め、DOC・TBE・TBC を経て受像機に渡す。音声 (AFM/CX/EFM) は作らず、音声モードは
+ステータスコードにだけ反映する。数値は IEC 60857:1986 + Amd 2、IEC 60856:1986 + Amd 2 と金丸「レーザディスクの規格」に基づき、
+GPL の ld-decode / videosynth のコードは使っていない。GUI の「LaserDisc (LD)」で有効にすると、いま開いている入力をこの経路に通す。
 
 ### 撮像管カメラ、字幕、文字放送
 

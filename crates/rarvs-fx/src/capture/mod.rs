@@ -13,10 +13,10 @@
 
 pub(crate) mod codec;
 
-use rarvs_core::video::RgbaFrame;
 use crate::params::{CaptureLevels, CaptureParams, ChromaSubsampling};
-use rarvs_core::rng::Rng;
 use codec::Codec;
+use rarvs_core::rng::Rng;
+use rarvs_core::video::RgbaFrame;
 use rayon::prelude::*;
 
 pub use codec::CodecStats;
@@ -80,10 +80,22 @@ impl CaptureSim {
     }
 
     /// `frame_rate`: 映像のフレーム周波数 [Hz] (圧縮の符号量の割り当てに使う)
-    pub fn process(&mut self, input: &RgbaFrame, p: &CaptureParams, seed: u64, index: u64, frame_rate: f32) -> &RgbaFrame {
+    pub fn process(
+        &mut self,
+        input: &RgbaFrame,
+        p: &CaptureParams,
+        seed: u64,
+        index: u64,
+        frame_rate: f32,
+    ) -> &RgbaFrame {
         let mut rng = Rng::derive(seed, index, 0, STREAM_CAPTURE);
         let drop = rng.uniform() < p.frame_drop_rate.clamp(0.0, 1.0);
-        if drop && self.out.as_ref().is_some_and(|o| o.width == input.width && o.height == input.height) {
+        if drop
+            && self
+                .out
+                .as_ref()
+                .is_some_and(|o| o.width == input.width && o.height == input.height)
+        {
             return self.out.as_ref().unwrap();
         }
 
@@ -119,7 +131,11 @@ impl CaptureSim {
         self.full_cb.resize(pw, ph);
         self.full_cr.resize(pw, ph);
         let full_range = p.levels == CaptureLevels::Crushed;
-        let (y_off, y_span, c_span) = if full_range { (0.0, 255.0, 255.0) } else { (16.0, 219.0, 224.0) };
+        let (y_off, y_span, c_span) = if full_range {
+            (0.0, 255.0, 255.0)
+        } else {
+            (16.0, 219.0, 224.0)
+        };
         let step = 2f32.powi(8 - p.adc_bits.clamp(1, 8) as i32);
 
         let q = |v: f32| ((v / step).round() * step).clamp(0.0, 255.0);
@@ -134,7 +150,11 @@ impl CaptureSim {
                 for x in 0..pw {
                     let sx = x.min(w - 1);
                     let px = &input.data[(sy * w + sx) * 4..][..3];
-                    let (r, g, b) = (px[0] as f32 / 255.0, px[1] as f32 / 255.0, px[2] as f32 / 255.0);
+                    let (r, g, b) = (
+                        px[0] as f32 / 255.0,
+                        px[1] as f32 / 255.0,
+                        px[2] as f32 / 255.0,
+                    );
                     let yy = 0.299 * r + 0.587 * g + 0.114 * b;
                     py[x] = q(y_off + y_span * yy);
                     pcb[x] = q(128.0 + c_span * (b - yy) / 1.772);
@@ -148,49 +168,65 @@ impl CaptureSim {
 fn downsample(src: &Plane, dst: &mut Plane, cw: usize, ch: usize, fx: usize, fy: usize) {
     dst.resize(cw, ch);
     let norm = 1.0 / (fx * fy) as f32;
-    dst.data.par_chunks_mut(cw).enumerate().for_each(|(y, row)| {
-        for (x, d) in row.iter_mut().enumerate() {
-            let mut s = 0.0;
-            for dy in 0..fy {
-                let r = &src.data[(y * fy + dy) * src.w..];
-                for dx in 0..fx {
-                    s += r[x * fx + dx];
+    dst.data
+        .par_chunks_mut(cw)
+        .enumerate()
+        .for_each(|(y, row)| {
+            for (x, d) in row.iter_mut().enumerate() {
+                let mut s = 0.0;
+                for dy in 0..fy {
+                    let r = &src.data[(y * fy + dy) * src.w..];
+                    for dx in 0..fx {
+                        s += r[x * fx + dx];
+                    }
                 }
+                *d = s * norm;
             }
-            *d = s * norm;
-        }
-    });
+        });
 }
 
 /// 色差を補間して RGB に戻す (再生ソフト側のデコーダ)
-fn reconstruct(planes: &[Plane; 3], out: &mut RgbaFrame, levels: CaptureLevels, fx: usize, fy: usize) {
+fn reconstruct(
+    planes: &[Plane; 3],
+    out: &mut RgbaFrame,
+    levels: CaptureLevels,
+    fx: usize,
+    fy: usize,
+) {
     let w = out.width;
     // 送り側が 16-235 なのに 0-255 として表示する (WashedOut) などの取り違え
     let decode_full = levels == CaptureLevels::WashedOut;
-    let (y_off, y_span, c_span) = if decode_full { (0.0, 255.0, 255.0) } else { (16.0, 219.0, 224.0) };
+    let (y_off, y_span, c_span) = if decode_full {
+        (0.0, 255.0, 255.0)
+    } else {
+        (16.0, 219.0, 224.0)
+    };
     let (py, pcb, pcr) = (&planes[0], &planes[1], &planes[2]);
-    out.data.par_chunks_mut(w * 4).enumerate().for_each(|(y, row)| {
-        let cy = (y / fy) as isize;
-        for x in 0..w {
-            // 水平は線形補間 (色差サンプルは左端の輝度サンプルと同位置)
-            let cxf = x as f32 / fx as f32;
-            let cx0 = cxf.floor() as isize;
-            let t = cxf - cx0 as f32;
-            let cb = pcb.at_clamped(cx0, cy) * (1.0 - t) + pcb.at_clamped(cx0 + 1, cy) * t;
-            let cr = pcr.at_clamped(cx0, cy) * (1.0 - t) + pcr.at_clamped(cx0 + 1, cy) * t;
-            let yy = (py.data[y * py.w + x] - y_off) / y_span;
-            let cb = (cb - 128.0) / c_span;
-            let cr = (cr - 128.0) / c_span;
-            let r = yy + 1.402 * cr;
-            let g = yy - 0.344_136 * cb - 0.714_136 * cr;
-            let b = yy + 1.772 * cb;
-            let o = &mut row[x * 4..x * 4 + 4];
-            o[0] = to_u8(r);
-            o[1] = to_u8(g);
-            o[2] = to_u8(b);
-            o[3] = 255;
-        }
-    });
+    out.data
+        .par_chunks_mut(w * 4)
+        .enumerate()
+        .for_each(|(y, row)| {
+            let cy = (y / fy) as isize;
+            for x in 0..w {
+                // 水平は線形補間 (色差サンプルは左端の輝度サンプルと同位置)
+                let cxf = x as f32 / fx as f32;
+                let cx0 = cxf.floor() as isize;
+                let t = cxf - cx0 as f32;
+                let cb = pcb.at_clamped(cx0, cy) * (1.0 - t) + pcb.at_clamped(cx0 + 1, cy) * t;
+                let cr = pcr.at_clamped(cx0, cy) * (1.0 - t) + pcr.at_clamped(cx0 + 1, cy) * t;
+                let yy = (py.data[y * py.w + x] - y_off) / y_span;
+                let cb = (cb - 128.0) / c_span;
+                let cr = (cr - 128.0) / c_span;
+                let r = yy + 1.402 * cr;
+                let g = yy - 0.344_136 * cb - 0.714_136 * cr;
+                let b = yy + 1.772 * cb;
+                let o = &mut row[x * 4..x * 4 + 4];
+                o[0] = to_u8(r);
+                o[1] = to_u8(g);
+                o[2] = to_u8(b);
+                o[3] = 255;
+            }
+        });
 }
 
 #[inline(always)]

@@ -99,6 +99,10 @@
             <dd><span class="status status-limited">Simplified model</span><span>Models 25 Mbps sampling and DCT compression, per-segment bit budgets, data errors, ECC and concealment. It does not generate a DV bitstream.</span></dd>
           </div>
           <div class="format-row">
+            <dt>LaserDisc (LD)</dt>
+            <dd><span class="status status-proto">Implemented</span><span>CAV/CLV disc mechanics, video FM, 24/40-bit VBI codes, disc rot, dust and scratches. No audio is generated.</span></dd>
+          </div>
+          <div class="format-row">
             <dt>MUSE / W-VHS</dt>
             <dd><span class="status status-proto">Implemented</span><span>Supports MUSE transmission and reception, and W-VHS HD-mode recording and playback. MUSE can use a GPU path; enabling both records the MUSE received picture onto W-VHS.</span></dd>
           </div>
@@ -120,7 +124,7 @@
           decode --&gt; output["Output&lt;br/&gt;preview and export"]</pre>
         <figcaption id="pipeline-caption">The basic VHS / NTSC and PAL path. RF transmission can be added before recording, after playback, or both. Capture compression and CRT shaders are used on the output side as needed.</figcaption>
       </figure>
-      <p class="pipeline-note"><strong>Format differences:</strong> MUSE passes through transmission and reception, DV through digital recording and playback, and W-VHS through HD signal recording and playback, so some stages differ from the basic VHS path.</p>
+      <p class="pipeline-note"><strong>Format differences:</strong> MUSE passes through transmission and reception, DV through digital recording and playback, LaserDisc through CAV/CLV disc readout, and W-VHS through HD signal recording and playback, so some stages differ from the basic VHS path.</p>
     </section>
 
     <section class="model-section container" id="limits" aria-labelledby="model-title">

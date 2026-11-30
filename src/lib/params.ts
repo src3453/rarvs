@@ -371,6 +371,44 @@ export type Params = {
     /** 画素処理 (RGB→YUV・プレイヤー出力・動き探索) を GPU で行う */
     gpu: boolean;
   };
+  /** LaserDisc (LaserVision)。CAV/CLV の機構・ビデオ FM・VBI・ディスク欠陥 */
+  ld: {
+    enabled: boolean;
+    disc: {
+      disc_type: "cav" | "clv";
+      size: "12_inch" | "8_inch";
+      side: "side_1" | "side_2";
+      track_pitch_um: number;
+      linear_velocity_mps: number;
+      start_picture: number;
+      chapter: number;
+      cx: boolean;
+      audio_mode: "stereo" | "mono" | "bilingual" | "ch1_mono_dump";
+      teletext: boolean;
+      copy_permitted: boolean;
+    };
+    channel: {
+      cnr_db: number;
+      response_mhz: number;
+      tbe_scale: number;
+      tbc: boolean;
+      tbc_window_us: number;
+      doc: boolean;
+      doc_threshold_db: number;
+    };
+    defects: {
+      pinholes: number;
+      dust: number;
+      dust_size_um: number;
+      scratches: number;
+      scratch_length_mm: number;
+      scratch_width_um: number;
+      scratch_radial: number;
+      rot_areas: number;
+      rot_size_mm: number;
+      rot_severity: number;
+    };
+  };
   /** Video CD 2.0。有効にすると MPEG-1 System / CD-ROM XA の経路を通す */
   vcd: {
     enabled: boolean;
@@ -541,6 +579,70 @@ export const groups: Group[] = [
       r("dvd.dac_bits", "プレイヤー DAC のビット数", 4, 10, 1, "bit"),
       b("dvd.chroma_interpolation", "色差を補間してアップサンプル"),
       b("dvd.gpu", "画素処理を GPU で行う (読み戻し込み)"),
+    ],
+  },
+  {
+    title: "LaserDisc (LD)",
+    note:
+      "有効にすると VHS / NTSC の経路の代わりに、CAV/CLV のディスク機構 → ビデオ FM (8.1/7.1 MHz) → VBI の 24/40-bit コード → " +
+      "受像機を通す。Disc Rot・ゴミ・傷はディスク座標上の固定欠陥として再現し、DOC / TBE / TBC を経て画に出る。" +
+      "音声 (AFM/CX/EFM) は作らない。送信側は工場録音相当の既定値を使う。MUSE / W-VHS が有効なときはそちらが優先。",
+    controls: [
+      b("ld.enabled", "LaserDisc の経路を通す"),
+      {
+        kind: "select", path: "ld.disc.disc_type", label: "記録方式",
+        options: [
+          { value: "cav", label: "CAV (標準再生・1 フレーム = 1 回転)" },
+          { value: "clv", label: "CLV (長時間再生・線速度一定)" },
+        ],
+      },
+      {
+        kind: "select", path: "ld.disc.size", label: "ディスク直径",
+        options: [
+          { value: "12_inch", label: "12 インチ (最大半径 145 mm)" },
+          { value: "8_inch", label: "8 インチ (最大半径 96 mm)" },
+        ],
+      },
+      {
+        kind: "select", path: "ld.disc.side", label: "面 (ステータスコード)",
+        options: [
+          { value: "side_1", label: "第 1 面" },
+          { value: "side_2", label: "第 2 面" },
+        ],
+      },
+      r("ld.disc.track_pitch_um", "トラックピッチ", 1.4, 2.0, 0.01, "µm"),
+      r("ld.disc.linear_velocity_mps", "CLV 線速度 (0 = 自動)", 0, 12, 0.05, "m/s"),
+      r("ld.disc.start_picture", "CAV の最初のピクチャ番号", 1, 79999, 1),
+      r("ld.disc.chapter", "チャプタ番号", 0, 79, 1),
+      b("ld.disc.cx", "CX 方式 (ステータス DC/BA)"),
+      {
+        kind: "select", path: "ld.disc.audio_mode", label: "音声モード (ステータスのみ)",
+        options: [
+          { value: "stereo", label: "ステレオ" },
+          { value: "mono", label: "モノラル" },
+          { value: "bilingual", label: "二か国語" },
+          { value: "ch1_mono_dump", label: "Ch1 モノラルダンプ" },
+        ],
+      },
+      b("ld.disc.teletext", "文字放送 (ステータス X33)"),
+      b("ld.disc.copy_permitted", "コピー許可 (ステータス X34)"),
+      r("ld.channel.cnr_db", "RF 搬送波対雑音比", 10, 60, 0.5, "dB"),
+      r("ld.channel.response_mhz", "再生低域の帯域 (0 = 自動)", 0, 6, 0.1, "MHz"),
+      r("ld.channel.tbe_scale", "時間軸誤差の倍率", 0, 2, 0.01),
+      b("ld.channel.tbc", "プレイヤーの TBC"),
+      r("ld.channel.tbc_window_us", "TBC の補正範囲", 0, 30, 0.5, "µs"),
+      b("ld.channel.doc", "ドロップアウト補償 (DOC)"),
+      r("ld.channel.doc_threshold_db", "DOC の検出しきい値", 0, 40, 0.5, "dB"),
+      r("ld.defects.pinholes", "ピンホール", 0, 5000, 10, "個/面"),
+      r("ld.defects.dust", "ゴミ", 0, 5000, 10, "個/面"),
+      r("ld.defects.dust_size_um", "ゴミの直径 (中央値)", 10, 3000, 10, "µm"),
+      r("ld.defects.scratches", "傷", 0, 50, 1, "本/面"),
+      r("ld.defects.scratch_length_mm", "傷の長さ", 1, 50, 0.5, "mm"),
+      r("ld.defects.scratch_width_um", "傷の幅", 5, 200, 1, "µm"),
+      r("ld.defects.scratch_radial", "傷の向き (円周 ↔ 半径)", 0, 1, 0.01),
+      r("ld.defects.rot_areas", "Disc Rot の領域", 0, 8, 1, "箇所/面"),
+      r("ld.defects.rot_size_mm", "Rot 領域の半径", 2, 30, 0.5, "mm"),
+      r("ld.defects.rot_severity", "Rot の進行度", 0, 1, 0.01),
     ],
   },
   {
@@ -1259,6 +1361,44 @@ export const help: Record<string, string> = {
   "dvd.dac_bits": "プレイヤーの映像 DAC のビット数。少ないほど階調に段 (バンディング) が出る。8 bit が通常、10 bit は高級機。",
   "dvd.chroma_interpolation": "色差を補間してアップサンプルする。切ると最近傍になり、色の境界がブロック状になる。",
   "dvd.gpu": "RGB→YUV・プレイヤー出力・MPEG-2 の動き探索を GPU で行う。符号化・復号の可変長符号は CPU のまま。MPEG-1 モードでは使わない。",
+  // LaserDisc
+  "ld.enabled":
+    "LaserDisc (LaserVision) の経路を通す。入力映像を工場録音相当のコンポジットとしてディスクに載せ、" +
+    "CAV/CLV の回転・半径・線速度から読み出し位置を決め、ビデオ FM (NTSC 8.1 MHz / PAL 7.1 MHz) と VBI の 24/40-bit コードを経て、" +
+    "Disc Rot・ゴミ・傷によるドロップアウト、DOC、TBE、TBC、受像機まで通す。音声 (AFM/CX/EFM) は作らない。" +
+    "MUSE / W-VHS が有効なときはそちらが優先。",
+  "ld.disc.disc_type":
+    "CAV は 1 フレーム = 1 回転で、半径がフレームごとにトラックピッチずつ増える。CLV は線速度一定で、" +
+    "半径がフレームの平方根で増える。CAV はスチル・コマ送りに向き、CLV は片面の再生時間が長い。",
+  "ld.disc.size":
+    "12 インチは番組領域の最大半径 145 mm、8 インチは 96 mm。どちらも番組開始は半径 55 mm。",
+  "ld.disc.side":
+    "ステータスコードの面ビットだけを変える。物理的な位置や回転方向は変えない。",
+  "ld.disc.track_pitch_um": "トラックピッチ。規格は 1.6 µm。広げると同じ回転数で半径が速く増え、再生時間が短くなる。",
+  "ld.disc.linear_velocity_mps": "CLV の線速度。0 で自動 (NTSC 11.0 / PAL 9.0 m/s)。規格は NTSC 10.1–11.4、PAL 8.4–9.5 m/s。",
+  "ld.disc.start_picture": "CAV の最初のピクチャ番号。24/40-bit コードとステータス表示だけに効き、物理位置は常に半径 55 mm から始まる。",
+  "ld.disc.chapter": "チャプタ番号 (0–79)。VBI のチャプタコードにストップビット 1 で入る。",
+  "ld.disc.cx": "CX 方式のステータス (DC = CX あり、BA = なし)。音声は復調しないので、コードだけに反映する。",
+  "ld.disc.audio_mode": "音声モードのステータス X4 (ステレオ 0 / モノラル 1 / 二か国語 3 / Ch1 モノラルダンプ 8)。音声そのものは作らない。",
+  "ld.disc.teletext": "文字放送のステータス X33。文字放送の信号は作らない。",
+  "ld.disc.copy_permitted": "コピー許可のステータス X34。オフでコピー禁止。",
+  "ld.channel.cnr_db": "RF 搬送波対雑音比。低いほど FM 復調後の雑音が増え、DOC を切ると砂嵐になる。",
+  "ld.channel.response_mhz": "再生低域の帯域。0 で自動 (NTSC 4.2 / PAL 5.0 MHz)。狭いほど細部がぼける。",
+  "ld.channel.tbe_scale": "規格の時間軸誤差 (CAV 10→4 µs、CLV 10/12 µs p-p) に対する倍率。0 で時間軸誤差なし。",
+  "ld.channel.tbc": "プレイヤーのライン TBC。時間軸誤差と欠陥のサーボ揺れを、補正範囲内で水平同期に合わせて戻す。",
+  "ld.channel.tbc_window_us": "TBC のラインメモリの余裕 (片側)。これを超えたずれは残る。",
+  "ld.channel.doc": "ドロップアウト補償。RF がしきい値以上に落ちた区間を 1H 前のラインで置き換える。切ると FM 閾値雑音がそのまま出る。",
+  "ld.channel.doc_threshold_db": "DOC が検出する RF の低下。小さいほど弱い傷も補償し、大きいほど砂嵐が残る。",
+  "ld.defects.pinholes": "プレス起因の微小なピンホール (1–8 µm)。短いドロップアウトとしてスパークルになる。",
+  "ld.defects.dust": "ディスク表面のゴミ。直径は対数正規分布で、弦長 / 線速度の長さのドロップアウトになる。",
+  "ld.defects.dust_size_um": "ゴミ直径の中央値。対数正規 (σ = 0.5) で 10 µm–3 mm に収める。",
+  "ld.defects.scratches": "傷の本数。円周方向は長い連続ドロップアウト、半径方向は 1 回転ごとに短いドロップアウトになる。",
+  "ld.defects.scratch_length_mm": "傷の長さ。25 µm 間隔の点列としてディスク座標に置く。",
+  "ld.defects.scratch_width_um": "傷の幅。読み出し半径がこの帯に入る区間だけがドロップアウトになる。",
+  "ld.defects.scratch_radial": "各傷を半径方向にする確率。0 で円周方向、1 で半径方向、間は混在。",
+  "ld.defects.rot_areas": "Disc Rot の領域の数。領域内は反射率が下がり、多数の微小ピンホールがスパークルになる。",
+  "ld.defects.rot_size_mm": "Rot 領域の半径。領域内のピンホール密度は面積に比例する。",
+  "ld.defects.rot_severity": "Rot の進行度。反射率低下 (最大 30%) とピンホール密度 (2000 個/cm²) に比例する。",
   // Video CD
   "vcd.enabled":
     "Video CD 2.0 の経路を通す。入力映像を MPEG-1 (352×240/288、1152 kbps) で符号化し、" +
@@ -1811,6 +1951,18 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
   "dvd.": (p) => p.dvd.enabled,
   "dvd.field_motion": (p) => p.dvd.enabled && p.dvd.video === "mpeg2",
   "dvd.gpu": (p) => p.dvd.enabled && p.dvd.video === "mpeg2",
+  // LaserDisc
+  "ld.": (p) => p.ld.enabled,
+  "ld.disc.linear_velocity_mps": (p) => p.ld.enabled && p.ld.disc.disc_type === "clv",
+  "ld.disc.start_picture": (p) => p.ld.enabled && p.ld.disc.disc_type === "cav",
+  "ld.channel.tbc_window_us": (p) => p.ld.enabled && p.ld.channel.tbc,
+  "ld.channel.doc_threshold_db": (p) => p.ld.enabled && p.ld.channel.doc,
+  "ld.defects.rot_size_mm": (p) => p.ld.enabled && p.ld.defects.rot_areas > 0,
+  "ld.defects.rot_severity": (p) => p.ld.enabled && p.ld.defects.rot_areas > 0,
+  "ld.defects.dust_size_um": (p) => p.ld.enabled && p.ld.defects.dust > 0,
+  "ld.defects.scratch_length_mm": (p) => p.ld.enabled && p.ld.defects.scratches > 0,
+  "ld.defects.scratch_width_um": (p) => p.ld.enabled && p.ld.defects.scratches > 0,
+  "ld.defects.scratch_radial": (p) => p.ld.enabled && p.ld.defects.scratches > 0,
   // Video CD
   "vcd.": (p) => p.vcd.enabled,
   // W-VHS
@@ -1990,6 +2142,7 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
 const ignoreGroup = new Set([
   "muse.enabled",
   "dvd.enabled",
+  "ld.enabled",
   "vcd.enabled",
   "wvhs.enabled",
   "input.enabled",

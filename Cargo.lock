@@ -3864,6 +3864,7 @@ dependencies = [
  "rarvs-composite",
  "rarvs-dvdvideo",
  "rarvs-fx",
+ "rarvs-ld",
  "rarvs-muse",
  "rarvs-ntsc",
  "rarvs-vcd",
@@ -3885,6 +3886,19 @@ name = "rarvs-jtes"
 version = "0.1.0"
 dependencies = [
  "encoding_rs",
+]
+
+[[package]]
+name = "rarvs-ld"
+version = "0.1.0"
+dependencies = [
+ "rarvs-composite",
+ "rarvs-core",
+ "rarvs-fx",
+ "rarvs-tape",
+ "rayon",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -3934,6 +3948,7 @@ dependencies = [
  "rarvs-dv",
  "rarvs-dvdvideo",
  "rarvs-fx",
+ "rarvs-ld",
  "rarvs-magnetic-core",
  "rarvs-tape",
  "rarvs-tubecam",

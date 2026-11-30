@@ -39,6 +39,7 @@ rarvs-core = { path = "../rarvs-core" }
 rarvs-dv = { path = "../rarvs-dv" }
 rarvs-dvdvideo = { path = "../rarvs-dvdvideo" }
 rarvs-vcd = { path = "../rarvs-vcd" }
+rarvs-ld = { path = "../rarvs-ld" }
 rarvs-fx = { path = "../rarvs-fx" }
 rarvs-magnetic-core = { path = "../rarvs-magnetic-core" }
 rarvs-composite = { path = "../rarvs-composite" }

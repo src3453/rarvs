@@ -99,6 +99,10 @@
             <dd><span class="status status-limited">簡易モデル</span><span>25 Mbps想定の標本化・DCT圧縮、セグメントごとの符号量、データ誤り、ECC・修整をモデル化します。DVビットストリームは生成しません。</span></dd>
           </div>
           <div class="format-row">
+            <dt>LaserDisc (LD)</dt>
+            <dd><span class="status status-proto">実装あり</span><span>CAV/CLV のディスク機構、ビデオ FM、24/40-bit VBI コード、Disc Rot・ゴミ・傷を再現。音声は作りません。</span></dd>
+          </div>
+          <div class="format-row">
             <dt>MUSE / W-VHS</dt>
             <dd><span class="status status-proto">実装あり</span><span>MUSE伝送・受信、W-VHS HDモードの記録・再生に対応。MUSEはGPU経路を選べ、両方を有効にするとMUSE受信画をW-VHSに記録します。</span></dd>
           </div>
@@ -120,7 +124,7 @@
           decode --&gt; output["出力&lt;br/&gt;プレビュー・書き出し"]</pre>
         <figcaption id="pipeline-caption">VHS / NTSC・PAL の基本経路。RF伝送は録画前・再生後のいずれか、または両方に追加できます。キャプチャ圧縮とCRTシェーダーは必要に応じて出力側で使います。</figcaption>
       </figure>
-      <p class="pipeline-note"><strong>方式による違い：</strong>MUSEは伝送・受信、DVはデジタル記録・再生、W‑VHSはHD信号のテープ記録・再生を通るため、VHSの基本経路とは一部の処理段が異なります。</p>
+      <p class="pipeline-note"><strong>方式による違い：</strong>MUSEは伝送・受信、DVはデジタル記録・再生、LaserDiscはCAV/CLVのディスク読み出し、W‑VHSはHD信号のテープ記録・再生を通るため、VHSの基本経路とは一部の処理段が異なります。</p>
     </section>
 
     <section class="model-section container" id="limits" aria-labelledby="model-title">

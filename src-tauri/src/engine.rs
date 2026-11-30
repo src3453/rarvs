@@ -11,6 +11,7 @@ use crate::still::{Raster, Still, StillFrame};
 use rarvs_composite::rawout::{RawChannel, RawOptions, RawWriter, SampleFormat, describe};
 use rarvs_dvdvideo::{DvdFormat, DvdSim};
 use rarvs_vcd::{VcdFormat, VcdSim};
+use rarvs_ld::{LdFormat, LdSim};
 use rarvs_fx::audio::AudioProcessor;
 use rarvs_ntsc::adjust::InputAdjust;
 use rarvs_ntsc::params::InputParams;
@@ -239,6 +240,12 @@ pub struct Stats {
     pub dvd_gpu: bool,
     /// Video CD の経路を通している (codec_q / codec_kbit は MPEG-1 のもの)
     pub vcd: bool,
+    /// LaserDisc の経路を通している
+    pub ld: bool,
+    /// LaserDisc のアドレス表示 (CAV #123 / CLV 0:01:02)
+    pub ld_label: String,
+    /// 直前に再生したフィールドのドロップアウト数
+    pub ld_dropouts: u32,
     /// MUSE の復号フレーム数 [フレーム/s] (処理が重いので入力より少ない)
     pub muse_fps: f32,
     /// MUSE を GPU で処理している
@@ -577,6 +584,9 @@ fn export(
     if muse {
         return export_muse(app, stream, output, audio, params, total, cancel);
     }
+    if params.ld.enabled {
+        return export_ld(app, stream, output, audio, params, total, cancel);
+    }
     if params.dvd.enabled {
         return export_dvd(app, stream, output, audio, params, total, cancel);
     }
@@ -673,6 +683,80 @@ fn export_vcd(
         let frame_no = n / 2;
         n += 1;
         let out = sim.process(&input, parity, frame_no, &params.vcd, params.seed);
+        video_to_rgba(out, &mut rgba);
+        let data = match crt.process(&crt_params, &rgba, crt_params.height) {
+            Some((_, _, px)) => px,
+            None if square.is_some() => {
+                return Err(crt
+                    .info()
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| "CRT シェーダーが使えません".into()));
+            }
+            None => &rgba.data,
+        };
+        if !rec.push(data) {
+            return Err("エンコーダへの書き込みに失敗しました".into());
+        }
+        if n % 30 == 0 {
+            let _ = app.emit(
+                "export-progress",
+                ExportProgress {
+                    done: n,
+                    total,
+                    finished: false,
+                    error: None,
+                },
+            );
+        }
+    }
+    drop(stream);
+    rec.finish()
+}
+
+/// LaserDisc の経路で全フィールドを処理して動画に書き出す。
+fn export_ld(
+    app: &AppHandle,
+    stream: FrameStream,
+    output: &Path,
+    audio: Option<AudioTrack>,
+    params: Params,
+    total: Option<u64>,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    let tv = params.tv();
+    let mut crt = Crt::new(false);
+    let square = if crt.prepare(&params.crt)? {
+        Some(Crt::output_size(params.crt.height))
+    } else {
+        None
+    };
+    let rec = Recorder::start(output, audio, VideoFormat::of(tv), square)?;
+    let crt_params = params.crt.clone();
+    let (w, h) = tv.image_size();
+    let fmt = LdFormat {
+        active_width: w,
+        frame_lines: h,
+        field_rate_num: if tv.is_pal() { 50 } else { 60_000 },
+        field_rate_den: if tv.is_pal() { 1 } else { 1001 },
+        pal: tv.is_pal(),
+    };
+    let mut sim = LdSim::new(fmt);
+    sim.set_decoder_params(&params.decoder);
+    let mut rgba = RgbaFrame::new(w, h);
+    let mut input = rarvs_ntsc::VideoFrame::new(w, h);
+    let mut n = 0u64;
+    for frame in stream.rx.iter() {
+        if cancel.load(Ordering::Relaxed) {
+            drop(rec);
+            let _ = std::fs::remove_file(output);
+            return Err("キャンセルしました".into());
+        }
+        rgb_to_video(&frame, &mut input);
+        let parity = (n & 1) as u8;
+        let frame_no = n / 2;
+        n += 1;
+        let out = sim.process(&input, parity, frame_no, &params.ld, params.seed);
         video_to_rgba(out, &mut rgba);
         let data = match crt.process(&crt_params, &rgba, crt_params.height) {
             Some((_, _, px)) => px,
@@ -809,8 +893,8 @@ fn export_raw(
     cancel: &AtomicBool,
 ) -> Result<(), String> {
     use std::io::Write;
-    if params.dvd.enabled || params.vcd.enabled {
-        return Err("DVD-Video / Video CD では raw コンポジット出力に対応していません".into());
+    if params.dvd.enabled || params.vcd.enabled || params.ld.enabled {
+        return Err("DVD-Video / Video CD / LaserDisc では raw コンポジット出力に対応していません".into());
     }
     if !params.encoder.enabled {
         return Err("エンコーダが無効なのでコンポジット信号がありません".into());
@@ -1053,6 +1137,14 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
     let mut vcd_field = 0u64;
     let mut vcd_ms = 0.0f32;
     let mut vcd_stats = rarvs_vcd::VcdStats::default();
+    // LaserDisc の経路 (MUSE / W-VHS が有効ならそちらが優先。DVD/VCD より優先)
+    let mut ld_on = pipeline.params().ld.enabled;
+    let mut ld_sim: Option<LdSim> = None;
+    let mut ld_rgba = RgbaFrame::new(0, 0);
+    let mut ld_input = rarvs_ntsc::VideoFrame::new(0, 0);
+    let mut ld_field = 0u64;
+    let mut ld_ms = 0.0f32;
+    let mut ld_stats = rarvs_ld::LdStats::default();
     let mut muse_worker: Option<MuseWorker> = None;
     // 最後に復号した MUSE のフレーム (RGBA)。復号が入力より遅いので、届くまでこれを出し続ける
     let mut muse_rgba: Vec<u8> = Vec::new();
@@ -1137,6 +1229,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             let new_dvd_coding = (p.dvd.b_frames, p.dvd.field_motion, p.dvd.video);
             let new_vcd = p.vcd.enabled;
             let new_vcd_coding = (p.vcd.b_frames, p.vcd.gop_frames, p.vcd.motion_search);
+            let new_ld = p.ld.enabled;
             pipeline.set_params(p);
             if new_dvd != dvd_on || new_dvd_gpu != dvd_gpu_on || new_dvd_coding != dvd_coding {
                 dvd_on = new_dvd;
@@ -1150,6 +1243,11 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                 vcd_coding = new_vcd_coding;
                 vcd_sim = None;
                 vcd_field = 0;
+            }
+            if new_ld != ld_on {
+                ld_on = new_ld;
+                ld_sim = None;
+                ld_field = 0;
             }
             if !new_muse {
                 // MUSE の処理スレッドと最後のフレームを捨てる
@@ -1165,6 +1263,8 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                 dvd_field = 0;
                 vcd_sim = None;
                 vcd_field = 0;
+                ld_sim = None;
+                ld_field = 0;
                 let mut st = shared.stats.lock().unwrap();
                 st.muse = muse_on;
                 if let Some(r) = recorder.take() {
@@ -1321,9 +1421,45 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
         // ---- 処理 ----
         // DVD-Video は MPEG-2 の符号化 → ディスク → 復号 → プレイヤー接続を経た映像を出す。
         // MUSE / W-VHS が有効なときはそちらを優先する。
-        let dvd = dvd_on && !muse_on;
-        let vcd = vcd_on && !muse_on && !dvd;
-        let out: &RgbaFrame = if dvd {
+        let ld = ld_on && !muse_on;
+        let dvd = dvd_on && !muse_on && !ld;
+        let vcd = vcd_on && !muse_on && !ld && !dvd;
+        let out: &RgbaFrame = if ld {
+            let p = pipeline.params();
+            let owned: RgbFrame;
+            let rgb: &RgbFrame = match input {
+                EngineInput::Rgb(f) => f,
+                EngineInput::Linear(f) => {
+                    owned = f.to_rgb();
+                    &owned
+                }
+                EngineInput::Yiq(f) => {
+                    owned = yiq_to_rgb(f);
+                    &owned
+                }
+            };
+            let (w, h) = tv.image_size();
+            let sim = ld_sim.get_or_insert_with(|| {
+                LdSim::new(LdFormat {
+                    active_width: w,
+                    frame_lines: h,
+                    field_rate_num: if tv.is_pal() { 50 } else { 60_000 },
+                    field_rate_den: if tv.is_pal() { 1 } else { 1001 },
+                    pal: tv.is_pal(),
+                })
+            });
+            sim.set_decoder_params(&p.decoder);
+            let parity = (ld_field & 1) as u8;
+            let frame_no = ld_field / 2;
+            ld_field += 1;
+            rgb_to_video(rgb, &mut ld_input);
+            let t = Instant::now();
+            let frame = sim.process(&ld_input, parity, frame_no, &p.ld, p.seed);
+            ld_ms = t.elapsed().as_secs_f32() * 1e3;
+            video_to_rgba(frame, &mut ld_rgba);
+            ld_stats = sim.stats();
+            &ld_rgba
+        } else if dvd {
             let p = pipeline.params();
             let owned: RgbFrame;
             let rgb: &RgbFrame = match input {
@@ -1457,8 +1593,11 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
         }
 
         // オシロスコープ・生信号ビュー: 開いているときだけ最新フィールドの信号を写す
-        if !dvd && !vcd && shared.scope_active.load(Ordering::Relaxed) != 0 {
+        if !ld && !dvd && !vcd && shared.scope_active.load(Ordering::Relaxed) != 0 {
             let f = ScopeField::from_field(frame_id, pipeline.composite());
+            shared.scope.lock().unwrap().push(f);
+        } else if ld && shared.scope_active.load(Ordering::Relaxed) != 0 {
+            let f = ScopeField::from_field(frame_id, ld_sim.as_ref().unwrap().composite());
             shared.scope.lock().unwrap().push(f);
         }
 
@@ -1478,9 +1617,28 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             st.dvd = dvd;
             st.dvd_gpu = dvd && dvd_sim.as_ref().is_some_and(|s| s.on_gpu());
             st.vcd = vcd;
+            st.ld = ld;
+            if ld {
+                let p = pipeline.params();
+                st.ld_label = if matches!(p.ld.disc.disc_type, rarvs_ld::LdDiscType::Cav) {
+                    format!("CAV #{}", ld_stats.cav_picture)
+                } else {
+                    format!("CLV {}:{:02}:{:02}", ld_stats.clv_hours, ld_stats.clv_minutes, ld_stats.clv_seconds)
+                };
+                st.ld_dropouts = ld_stats.dropouts;
+            }
             st.fields_per_sec = window_count as f32 / el.as_secs_f32();
             st.crt_ms = crt_time.as_secs_f32() * 1e3;
-            if dvd {
+            if ld {
+                st.camera_ms = 0.0;
+                st.encode_ms = ld_ms;
+                st.tape_ms = 0.0;
+                st.rf_ms = 0.0;
+                st.decode_ms = 0.0;
+                st.capture_ms = 0.0;
+                st.codec_q = None;
+                st.codec_kbit = None;
+            } else if dvd {
                 // MPEG-2 符号化・ディスク・復号・プレイヤー接続をまとめて 1 段として数える
                 st.camera_ms = 0.0;
                 st.encode_ms = dvd_ms;
@@ -1640,6 +1798,33 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert!(!engine.shared.stats.lock().unwrap().vcd);
+    }
+
+    /// LaserDisc を有効にすると CAV の経路に切り替わり、CAV のピクチャ表示が出る。
+    #[test]
+    fn switching_ld_uses_ld_path() {
+        let engine = Engine::start();
+        assert_eq!(wait_size(&engine, (754, 480)), (754, 480));
+
+        let mut p = Params::default();
+        p.ld.enabled = true;
+        engine.set_params(p.clone());
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !engine.shared.stats.lock().unwrap().ld && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let st = engine.shared.stats.lock().unwrap().clone();
+        assert!(st.ld, "LD path did not start: {st:?}");
+        assert_eq!(st.error, None);
+        assert!(st.ld_label.starts_with("CAV #"), "label: {}", st.ld_label);
+        assert_eq!(wait_size(&engine, (754, 480)), (754, 480));
+
+        p.standard = rarvs_ntsc::TvStandard::Pal;
+        engine.set_params(p);
+        assert_eq!(wait_size(&engine, (922, 576)), (922, 576));
+        let st = engine.shared.stats.lock().unwrap().clone();
+        assert!(st.ld);
+        assert_eq!(st.error, None);
     }
 
     /// `dvd.gpu` を有効にすると、GPU が使える環境では画素処理を GPU で行う (無ければ CPU のまま)。

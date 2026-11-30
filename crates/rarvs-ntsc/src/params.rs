@@ -12,6 +12,7 @@ pub use rarvs_fx::params::{
 };
 pub use rarvs_magnetic_core::{JaSolver, MagneticMedia, MagneticModel};
 pub use rarvs_vcd::{DiscParams as VcdDiscParams, VcdParams};
+pub use rarvs_ld::LdParams;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -37,6 +38,8 @@ pub struct Params {
     pub dvd: DvdVideoParams,
     /// Video CD 2.0 の MPEG-1 記録・再生 (MPEG-1 System / CD-ROM XA)
     pub vcd: rarvs_vcd::VcdParams,
+    /// LaserDisc (LaserVision) の CAV/CLV 機構・FM 映像・VBI・ディスク欠陥
+    pub ld: LdParams,
     pub transport: TransportParams,
     /// 再生機のタイムベースコレクタ (テープの後、受像機の前)
     pub tbc: TbcParams,
@@ -634,3 +637,21 @@ impl Default for ImageParams {
 }
 
 
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn params_include_ld_in_serde_roundtrip() {
+        let mut p = Params::default();
+        p.ld.enabled = true;
+        p.ld.disc.disc_type = rarvs_ld::LdDiscType::Clv;
+        p.ld.defects.rot_areas = 2;
+        let json = serde_json::to_string(&p).unwrap();
+        let back: Params = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.ld, p.ld);
+        assert!(json.contains("\"ld\""));
+    }
+}

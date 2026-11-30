@@ -9,9 +9,9 @@
 //!   負変調 (同期先端 = 搬送波 100%、ブランキング 75%) の包絡線に直して利得をかけ、包絡線検波で戻す。
 //!   雑音・妨害は受信機の入口で一定なので、弱電界で AGC が利得を上げるほど相対的に増える
 
-use rarvs_core::filter::Cascade;
-use rarvs_composite::field::Field;
 use crate::params::{AgcMode, RfParams};
+use rarvs_composite::field::Field;
+use rarvs_core::filter::Cascade;
 use rarvs_core::rng::Rng;
 use rarvs_core::timing::Standard;
 use rayon::prelude::*;
@@ -151,7 +151,9 @@ impl RfSim {
                     let t = t0 + n as f64;
                     if p.interference_ire > 0.0 {
                         // 周波数がゆっくり揺らぐので縞の傾きが少しずつ変わる
-                        v += p.interference_ire * inv * (interf_w * t + 40.0 * (t * 1e-7).sin()).sin() as f32;
+                        v += p.interference_ire
+                            * inv
+                            * (interf_w * t + 40.0 * (t * 1e-7).sin()).sin() as f32;
                     }
                     if p.sound_beat > 0.0 {
                         let amp = p.sound_beat * 4.0 * (0.6 + 0.4 * audio.abs().min(1.0));
@@ -167,7 +169,11 @@ impl RfSim {
                         v
                     };
                 }
-                if agc { line_stat(out, key_w) } else { LineStat::default() }
+                if agc {
+                    line_stat(out, key_w)
+                } else {
+                    LineStat::default()
+                }
             })
             .collect_into_vec(&mut stats);
         self.stats = stats;
@@ -184,18 +190,22 @@ impl RfSim {
         // IF・映像増幅の出力の頭打ち (同期先端が標準の 1.4 倍まで)
         let if_max = 1.4;
         let blank_env = envelope(s, s.ire.blank);
-        field.data.par_chunks_mut(ls).enumerate().for_each(|(l, out)| {
-            let (g0, g1) = (g[l], g[l + 1]);
-            let dg = (g1 - g0) / ls as f32;
-            // このラインのブランキングの包絡線 (フロントエンドの圧縮込み)
-            let a_blank = soft_clip(level[l] * blank_env, overload);
-            for (n, x) in out.iter_mut().enumerate() {
-                let gn = g0 + dg * n as f32;
-                let e = gn * *x;
-                let clamp = s.ire.blank - detect(s, soft_clip(gn * a_blank, if_max));
-                *x = detect(s, e.signum() * soft_clip(e.abs(), if_max)) + clamp;
-            }
-        });
+        field
+            .data
+            .par_chunks_mut(ls)
+            .enumerate()
+            .for_each(|(l, out)| {
+                let (g0, g1) = (g[l], g[l + 1]);
+                let dg = (g1 - g0) / ls as f32;
+                // このラインのブランキングの包絡線 (フロントエンドの圧縮込み)
+                let a_blank = soft_clip(level[l] * blank_env, overload);
+                for (n, x) in out.iter_mut().enumerate() {
+                    let gn = g0 + dg * n as f32;
+                    let e = gn * *x;
+                    let clamp = s.ire.blank - detect(s, soft_clip(gn * a_blank, if_max));
+                    *x = detect(s, e.signum() * soft_clip(e.abs(), if_max)) + clamp;
+                }
+            });
     }
 
     fn run_agc(&mut self, s: &Standard, p: &RfParams, line_time: f64) {
@@ -216,7 +226,11 @@ impl RfSim {
         // 初回・方式の切り替え時は、今の受信レベルでの定常値から始める
         if self.agc_init != Some(mode) {
             let m = self.stats.first().map(measure).unwrap_or(1.0).max(1e-4);
-            self.agc_log_gain = if mode == AgcMode::Manual { 0.0 } else { (reference - m.ln()).clamp(-range, range) };
+            self.agc_log_gain = if mode == AgcMode::Manual {
+                0.0
+            } else {
+                (reference - m.ln()).clamp(-range, range)
+            };
             self.agc_init = Some(mode);
         }
 
@@ -231,11 +245,19 @@ impl RfSim {
             self.gain.push((lg + offset).exp());
             // 検波器が見るのは利得をかけた後の包絡線。基準との比 (対数) で利得を動かす
             let err = reference - (lg + measure(st).max(1e-4).ln());
-            let a = if mode == AgcMode::Peak && err < 0.0 { alpha_attack } else { alpha };
+            let a = if mode == AgcMode::Peak && err < 0.0 {
+                alpha_attack
+            } else {
+                alpha
+            };
             lg = (lg + a * err).clamp(-range, range);
         }
         self.agc_log_gain = lg;
-        self.gain.push(if mode == AgcMode::Manual { offset.exp() } else { (lg + offset).exp() });
+        self.gain.push(if mode == AgcMode::Manual {
+            offset.exp()
+        } else {
+            (lg + offset).exp()
+        });
     }
 }
 
@@ -274,7 +296,11 @@ fn line_stat(e: &[f32], w: usize) -> LineStat {
             keyed = keyed.max(acc);
         }
     }
-    LineStat { keyed: keyed / w as f32, peak, mean: sum / e.len() as f32 }
+    LineStat {
+        keyed: keyed / w as f32,
+        peak,
+        mean: sum / e.len() as f32,
+    }
 }
 
 #[cfg(test)]
@@ -391,13 +417,17 @@ mod tests {
         p.flutter_hz = 5.0;
         p.agc_time_ms = 500.0;
         let mut sim = RfSim::default();
-        let levels: Vec<f32> = (0..24).map(|i| {
-            let mut f = test_field(50.0);
-            f.set_index(i);
-            sim.process(&mut f, &p, 1);
-            mid(&f)
-        }).collect();
-        let (lo, hi) = levels.iter().fold((f32::MAX, f32::MIN), |(a, b), &x| (a.min(x), b.max(x)));
+        let levels: Vec<f32> = (0..24)
+            .map(|i| {
+                let mut f = test_field(50.0);
+                f.set_index(i);
+                sim.process(&mut f, &p, 1);
+                mid(&f)
+            })
+            .collect();
+        let (lo, hi) = levels
+            .iter()
+            .fold((f32::MAX, f32::MIN), |(a, b), &x| (a.min(x), b.max(x)));
         assert!(hi - lo > 5.0, "{levels:?}");
     }
 }

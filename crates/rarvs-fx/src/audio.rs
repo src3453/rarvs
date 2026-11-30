@@ -12,13 +12,13 @@
 //! 周辺機器:
 //!   電源ハム (グラウンドループ) → AGC (ポンピング) → ADC (サンプリング周波数・量子化) → モノラル化
 
-use rarvs_core::filter::{Biquad, Cascade};
 use crate::params::{AudioMode, AudioParams};
+use rarvs_core::filter::{Biquad, Cascade};
 use rarvs_core::rng::Rng;
-use rarvs_tape::tape::head::{Fir, design_fir, playback_loss};
+use rarvs_core::timing::TvStandard;
 use rarvs_magnetic_core::magnetic::MagneticTransfer;
 use rarvs_magnetic_core::{MagneticMedia, MagneticModel};
-use rarvs_core::timing::TvStandard;
+use rarvs_tape::tape::head::{Fir, design_fir, playback_loss};
 use std::f32::consts::TAU;
 
 const DELAY_LEN: usize = 1 << 15;
@@ -54,7 +54,11 @@ fn head_loss_fir(p: &AudioParams, standard: TvStandard, fs: f32) -> Option<Fir> 
 }
 
 fn db(v: f32) -> f32 {
-    if v <= -89.9 { 0.0 } else { 10f32.powf(v / 20.0) }
+    if v <= -89.9 {
+        0.0
+    } else {
+        10f32.powf(v / 20.0)
+    }
 }
 
 #[derive(Clone)]
@@ -149,11 +153,19 @@ impl AudioProcessor {
             v.extend(sections(&hi));
             Cascade::new(&v)
         } else {
-            Cascade::new(&[Biquad::highpass_at(15.0, 0.707, fs), Biquad::lowpass_at(20000.0, 0.707, fs)])
+            Cascade::new(&[
+                Biquad::highpass_at(15.0, 0.707, fs),
+                Biquad::lowpass_at(20000.0, 0.707, fs),
+            ])
         };
         // ヘッドバンプ: 固定ヘッドの低域のうねり
-        let bump = if linear { Biquad::peaking_at(p.low_cut_hz.max(5.0) * 1.6, 1.2, 3.0, fs) } else { Biquad::IDENTITY };
-        let hiss_lp = Cascade::butter_lowpass_at(2, if linear { p.high_cut_hz * 1.2 } else { 18000.0 }, fs);
+        let bump = if linear {
+            Biquad::peaking_at(p.low_cut_hz.max(5.0) * 1.6, 1.2, 3.0, fs)
+        } else {
+            Biquad::IDENTITY
+        };
+        let hiss_lp =
+            Cascade::butter_lowpass_at(2, if linear { p.high_cut_hz * 1.2 } else { 18000.0 }, fs);
         let sr = p.sample_rate_hz.clamp(2000.0, fs);
         let adc_pre = Cascade::butter_lowpass_at(2, 0.45 * sr, fs);
         let adc_post = Cascade::butter_lowpass_at(4, 0.45 * sr, fs);
@@ -166,7 +178,11 @@ impl AudioProcessor {
             adc_pre,
             adc_post,
             held: 0.0,
-            head: if linear { head_loss_fir(&p, env.standard, fs) } else { None },
+            head: if linear {
+                head_loss_fir(&p, env.standard, fs)
+            } else {
+                None
+            },
         };
         let head_delay = chan.head.as_ref().map_or(0, Fir::delay) as f32;
 
@@ -176,12 +192,18 @@ impl AudioProcessor {
         let wow_amp = p.wow_pct.max(0.0) / 100.0 * speed_scale / (TAU * 0.6) * fs;
         let fl_f = [6.3f32, 9.7, 13.1];
         let fl_w = [0.6f32, 0.3, 0.1];
-        let fl_amp = std::array::from_fn(|i| p.flutter_pct.max(0.0) / 100.0 * speed_scale * fl_w[i] / (TAU * fl_f[i]) * fs);
+        let fl_amp = std::array::from_fn(|i| {
+            p.flutter_pct.max(0.0) / 100.0 * speed_scale * fl_w[i] / (TAU * fl_f[i]) * fs
+        });
         let base_delay = (wow_amp + fl_amp.iter().sum::<f32>()) * 1.5 + 0.002 * fs;
         let mut rng = Rng::new(env.seed ^ 0xA0D10);
         let flutter_phase = std::array::from_fn(|_| rng.uniform() * TAU);
 
-        let buzz = if linear { 0.0 } else { p.hifi_buzz.max(0.0) + 1.5 * env.tracking_error.clamp(0.0, 1.0) };
+        let buzz = if linear {
+            0.0
+        } else {
+            p.hifi_buzz.max(0.0) + 1.5 * env.tracking_error.clamp(0.0, 1.0)
+        };
 
         Self {
             fs,
@@ -223,12 +245,24 @@ impl AudioProcessor {
         let drive = 0.5 * db(p.drive_db).max(1e-3);
         let mag = self.mag.clone();
         let drive_norm = 1.0 / mag.transfer(drive).max(1e-3);
-        let hiss = if linear { db(p.hiss_db) } else { db(p.hiss_db - 25.0) };
+        let hiss = if linear {
+            db(p.hiss_db)
+        } else {
+            db(p.hiss_db - 25.0)
+        };
         // 帯域制限した白色雑音の rms を戻す係数
-        let hiss_norm = hiss * if linear { (0.5 * fs / (p.high_cut_hz * 1.2)).sqrt() } else { 1.2 };
+        let hiss_norm = hiss
+            * if linear {
+                (0.5 * fs / (p.high_cut_hz * 1.2)).sqrt()
+            } else {
+                1.2
+            };
         let hum = db(p.hum_db);
         let agc = p.agc.clamp(0.0, 1.0);
-        let (atk, rel) = (1.0 - (-1.0 / (0.005 * fs)).exp(), 1.0 - (-1.0 / (0.4 * fs)).exp());
+        let (atk, rel) = (
+            1.0 - (-1.0 / (0.005 * fs)).exp(),
+            1.0 - (-1.0 / (0.4 * fs)).exp(),
+        );
         let sr = p.sample_rate_hz.clamp(2000.0, fs);
         let resample = sr < fs * 0.99;
         let levels = 2f32.powi(p.bits.clamp(2, 24) as i32 - 1);
@@ -265,7 +299,11 @@ impl AudioProcessor {
 
             // ---- ドロップアウト ----
             if self.dropout.0 == 0 && self.rng.uniform() < dropout_prob {
-                let len = if linear { self.rng.exponential(0.08) } else { self.rng.exponential(0.006) };
+                let len = if linear {
+                    self.rng.exponential(0.08)
+                } else {
+                    self.rng.exponential(0.006)
+                };
                 let n = ((len + 0.005) * fs) as u32;
                 self.dropout = (n, n, 0.3 + 0.6 * self.rng.uniform());
             }
@@ -304,12 +342,20 @@ impl AudioProcessor {
 
             // コンパンダの包絡線 (Hi-Fi のノイズは信号に合わせて浮き沈みする)
             let lvl = 0.5 * (l.abs() + r.abs());
-            self.comp_env += (lvl - self.comp_env) * if lvl > self.comp_env { atk } else { rel * 4.0 };
-            let noise_mod = if linear { 1.0 } else { 0.3 + 6.0 * self.comp_env };
+            self.comp_env +=
+                (lvl - self.comp_env) * if lvl > self.comp_env { atk } else { rel * 4.0 };
+            let noise_mod = if linear {
+                1.0
+            } else {
+                0.3 + 6.0 * self.comp_env
+            };
 
             let hum_v = if hum > 0.0 {
                 let ph = TAU * p.hum_hz * t;
-                hum * (ph.sin() + 0.5 * (2.0 * ph).sin() + 0.3 * (3.0 * ph).sin() + 0.15 * (5.0 * ph).sin())
+                hum * (ph.sin()
+                    + 0.5 * (2.0 * ph).sin()
+                    + 0.3 * (3.0 * ph).sin()
+                    + 0.15 * (5.0 * ph).sin())
             } else {
                 0.0
             };
@@ -442,7 +488,11 @@ mod tests {
         p.hiss_db = -90.0;
         p.wow_pct = 0.0;
         p.flutter_pct = 0.0;
-        assert!(AudioProcessor::new(&p, &AudioEnvironment::default(), 48000).ch[0].head.is_none());
+        assert!(
+            AudioProcessor::new(&p, &AudioEnvironment::default(), 48000).ch[0]
+                .head
+                .is_none()
+        );
         let level = |p: &AudioParams, f: f32| {
             let mut v = sine(48000.0, f, 48000, 0.2);
             AudioProcessor::new(p, &AudioEnvironment::default(), 48000).process(&mut v);
@@ -451,7 +501,10 @@ mod tests {
         let (sp_lo, sp_hi) = (level(&p, 300.0), level(&p, 6000.0));
         p.tape_speed = 1.0 / 3.0;
         let (ep_lo, ep_hi) = (level(&p, 300.0), level(&p, 6000.0));
-        assert!((ep_lo / sp_lo - 1.0).abs() < 0.05, "300 Hz: {sp_lo} -> {ep_lo}");
+        assert!(
+            (ep_lo / sp_lo - 1.0).abs() < 0.05,
+            "300 Hz: {sp_lo} -> {ep_lo}"
+        );
         let drop_db = 20.0 * (sp_hi / ep_hi).log10();
         assert!(drop_db > 6.0 && drop_db < 20.0, "6 kHz drop {drop_db} dB");
         // 余分なスペーシングでも高域が落ちる

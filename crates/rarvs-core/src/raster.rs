@@ -134,7 +134,15 @@ pub fn line_info(s: &Standard, stream: u64) -> LineInfo {
         let a = n.checked_sub(s.active_first_line[f])?;
         (a < s.field_lines).then_some(2 * a + f)
     });
-    LineInfo { stream, frame, number: n, halves, video, burst, image_row }
+    LineInfo {
+        stream,
+        frame,
+        number: n,
+        halves,
+        video,
+        burst,
+        image_row,
+    }
 }
 
 /// PAL のブルッフ・ブランキング: バーストを抜くラインか。
@@ -143,8 +151,20 @@ pub fn line_info(s: &Standard, stream: u64) -> LineInfo {
 fn bruch_blanked(frame: u64, n: usize) -> bool {
     let even = frame % 2 == 0;
     match n {
-        1..=6 => if even { n <= 6 } else { n <= 5 },
-        310..=319 => if even { n <= 318 } else { n >= 311 },
+        1..=6 => {
+            if even {
+                n <= 6
+            } else {
+                n <= 5
+            }
+        }
+        310..=319 => {
+            if even {
+                n <= 318
+            } else {
+                n >= 311
+            }
+        }
         622..=625 => {
             // 次のフレームが偶数 (= 第 1 フィールド) なら 623〜、奇数 (第 3 フィールド) なら 622〜
             if !even { n >= 623 } else { n >= 622 }
@@ -199,12 +219,20 @@ mod tests {
         for s in [&NTSC, &NTSC_228, &PAL] {
             for p in 0..2u8 {
                 let first = line_info(s, s.stream_line(0, 0, p));
-                assert!(first.halves.iter().all(|h| *h != Pulse::Broad), "{:?} parity {p}", s.kind);
+                assert!(
+                    first.halves.iter().all(|h| *h != Pulse::Broad),
+                    "{:?} parity {p}",
+                    s.kind
+                );
                 // 次のフィールドの最初の幅広パルス
                 let (nf, np) = if p == 0 { (0, 1) } else { (1, 0) };
                 let v = s.vsync_stream_pos(nf, np);
                 let i = (v.floor() as u64 - s.stream_line(0, 0, p)) as usize;
-                assert!(i < s.stream_lines(p), "{:?} parity {p}: vsync at {i}", s.kind);
+                assert!(
+                    i < s.stream_lines(p),
+                    "{:?} parity {p}: vsync at {i}",
+                    s.kind
+                );
                 let info = line_info(s, v.floor() as u64);
                 let half = (v.fract() > 0.25) as usize;
                 assert_eq!(info.halves[half], Pulse::Broad, "{:?} parity {p}", s.kind);
@@ -221,8 +249,14 @@ mod tests {
                 let d = s.stream_line(a, 0, p) as f64 - s.vsync_stream_pos(0, p);
                 assert_eq!(d, s.vsync_to_active() + 0.5 * p as f64);
             }
-            assert_eq!(s.stream_line(0, 0, 0) + s.stream_lines(0) as u64, s.stream_line(0, 0, 1));
-            assert_eq!(s.stream_line(0, 0, 1) + s.stream_lines(1) as u64, s.stream_line(0, 1, 0));
+            assert_eq!(
+                s.stream_line(0, 0, 0) + s.stream_lines(0) as u64,
+                s.stream_line(0, 0, 1)
+            );
+            assert_eq!(
+                s.stream_line(0, 0, 1) + s.stream_lines(1) as u64,
+                s.stream_line(0, 1, 0)
+            );
         }
     }
 
@@ -243,7 +277,11 @@ mod tests {
                         }
                     }
                 }
-                let want = if s.kind == TvStandard::Ntsc { (12, 6) } else { (10, 5) };
+                let want = if s.kind == TvStandard::Ntsc {
+                    (12, 6)
+                } else {
+                    (10, 5)
+                };
                 assert_eq!((eq, broad), want, "{:?} parity {p}", s.kind);
             }
         }

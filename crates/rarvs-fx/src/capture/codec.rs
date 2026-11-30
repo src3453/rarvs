@@ -10,8 +10,8 @@
 
 use super::Plane;
 use crate::params::CaptureParams;
-use rayon::prelude::*;
 pub(crate) use rarvs_core::dct::{ZIGZAG, fdct, idct};
+use rayon::prelude::*;
 
 /// MPEG-2 既定のイントラ量子化マトリクス (ラスタ順)
 const INTRA_MATRIX: [f32; 64] = [
@@ -32,7 +32,11 @@ const Q_MAX: f32 = 112.0;
 #[inline]
 fn vlc_bits(run: u32, level: u32) -> u32 {
     let lv = 32 - level.leading_zeros(); // ceil(log2(level+1)) 相当
-    let rn = if run == 0 { 0 } else { 1 + 2 * (32 - run.leading_zeros()) };
+    let rn = if run == 0 {
+        0
+    } else {
+        1 + 2 * (32 - run.leading_zeros())
+    };
     (3 + 2 * (lv - 1) + rn).min(24)
 }
 
@@ -63,7 +67,11 @@ fn code_block(src: &[f32; 64], intra: bool, q: f32) -> ([f32; 64], u32) {
         } else {
             // フラットマトリクス + デッドゾーン付き切り捨て
             let l = (f / q).trunc();
-            rec[zi] = if l != 0.0 { (2.0 * l + l.signum()) * q / 2.0 } else { 0.0 };
+            rec[zi] = if l != 0.0 {
+                (2.0 * l + l.signum()) * q / 2.0
+            } else {
+                0.0
+            };
             l
         };
         if level != 0.0 {
@@ -149,7 +157,10 @@ impl Codec {
     /// `frame_rate`: 符号量を割り当てるフレーム周波数 [Hz]
     /// (1 出力フレーム = 2 フィールドを織り込んだ 1 フレーム。NTSC なら 29.97)
     pub fn encode(&mut self, planes: &mut [Plane; 3], p: &CaptureParams, frame_rate: f32) {
-        let dims_ok = self.reference.as_ref().is_some_and(|r| (0..3).all(|i| r[i].w == planes[i].w && r[i].h == planes[i].h));
+        let dims_ok = self
+            .reference
+            .as_ref()
+            .is_some_and(|r| (0..3).all(|i| r[i].w == planes[i].w && r[i].h == planes[i].h));
         let gop = p.gop.max(1);
         if !dims_ok || self.gop_pos >= gop {
             self.gop_pos = 0;
@@ -164,7 +175,11 @@ impl Codec {
         let (yw, yh) = (planes[0].w, planes[0].h);
         let (mbw, mbh) = (yw / 16, yh / 16);
         self.mbs.resize(mbw * mbh, MbInfo::default());
-        let reference = if intra_frame { None } else { self.reference.as_ref() };
+        let reference = if intra_frame {
+            None
+        } else {
+            self.reference.as_ref()
+        };
 
         // ---- 輝度: マクロブロック単位 (動き探索・イントラ判定込み) ----
         let cur_y = &planes[0];
@@ -177,7 +192,10 @@ impl Codec {
                 let mut bits = 0u64;
                 for (mx, info) in infos.iter_mut().enumerate() {
                     let (x0, y0) = (mx * 16, my * 16);
-                    let mut mb = MbInfo { mv: (0, 0), intra: true };
+                    let mut mb = MbInfo {
+                        mv: (0, 0),
+                        intra: true,
+                    };
                     if let Some(rf) = reference {
                         let rfy = &rf[0];
                         // 3 ステップ探索
@@ -190,7 +208,10 @@ impl Codec {
                             for dy in [-step, 0, step] {
                                 for dx in [-step, 0, step] {
                                     let v = (center.0 + dx, center.1 + dy);
-                                    if (dx == 0 && dy == 0) || v.0.abs() > search || v.1.abs() > search {
+                                    if (dx == 0 && dy == 0)
+                                        || v.0.abs() > search
+                                        || v.1.abs() > search
+                                    {
                                         continue;
                                     }
                                     let s = sad16(cur_y, rfy, x0, y0, v.0, v.1, best);
@@ -220,7 +241,10 @@ impl Codec {
                                 dev += (cur_y.data[(y0 + y) * yw + x0 + x] - mean).abs();
                             }
                         }
-                        mb = MbInfo { mv: c, intra: dev + 500.0 < best as f32 };
+                        mb = MbInfo {
+                            mv: c,
+                            intra: dev + 500.0 < best as f32,
+                        };
                         bits += if mb.intra { 4 } else { 1 + mv_bits(c) };
                     } else {
                         bits += 2;
@@ -249,7 +273,8 @@ impl Codec {
                         bits += b_bits as u64;
                         for y in 0..8 {
                             for x in 0..8 {
-                                rows[(by + y) * yw + bx + x] = (pred[y * 8 + x] + res[y * 8 + x]).clamp(0.0, 255.0);
+                                rows[(by + y) * yw + bx + x] =
+                                    (pred[y * 8 + x] + res[y * 8 + x]).clamp(0.0, 255.0);
                             }
                         }
                     }
@@ -277,16 +302,20 @@ impl Codec {
                         let lmx = (((bx as f32 + 4.0) * sx) as usize / 16).min(mbw - 1);
                         let lmy = (((by as f32 + 4.0) * sy) as usize / 16).min(mbh - 1);
                         let mb = mbs[lmy * mbw + lmx];
-                        let mv = ((mb.mv.0 as f32 / sx).round() as isize, (mb.mv.1 as f32 / sy).round() as isize);
+                        let mv = (
+                            (mb.mv.0 as f32 / sx).round() as isize,
+                            (mb.mv.1 as f32 / sy).round() as isize,
+                        );
                         let mut src = [0f32; 64];
                         let mut pred = [0f32; 64];
                         for y in 0..8 {
                             for x in 0..8 {
                                 let cv = cur.data[(by + y) * cw + bx + x];
                                 let pv = match rf {
-                                    Some(r) if !mb.intra => {
-                                        r.at_clamped((bx + x) as isize + mv.0, (by + y) as isize + mv.1)
-                                    }
+                                    Some(r) if !mb.intra => r.at_clamped(
+                                        (bx + x) as isize + mv.0,
+                                        (by + y) as isize + mv.1,
+                                    ),
                                     _ => 128.0,
                                 };
                                 pred[y * 8 + x] = pv;
@@ -297,7 +326,8 @@ impl Codec {
                         bits += b_bits as u64;
                         for y in 0..8 {
                             for x in 0..8 {
-                                rows[y * cw + bx + x] = (pred[y * 8 + x] + res[y * 8 + x]).clamp(0.0, 255.0);
+                                rows[y * cw + bx + x] =
+                                    (pred[y * 8 + x] + res[y * 8 + x]).clamp(0.0, 255.0);
                             }
                         }
                     }
@@ -309,7 +339,11 @@ impl Codec {
         // VLC 長の近似は実際より長めに出るので補正する。300 bit はヘッダ類
         let bits = ((luma_bits + chroma_bits) as f32 * 0.7) as u64 + 300;
         self.rate_control(bits, intra_frame, p, gop, frame_rate);
-        self.stats = CodecStats { bits, q, intra_frame };
+        self.stats = CodecStats {
+            bits,
+            q,
+            intra_frame,
+        };
 
         // 再構成画像を出力し、次のフレームの参照にする
         for i in 0..3 {
@@ -326,11 +360,22 @@ impl Codec {
         self.gop_pos += 1;
     }
 
-    fn rate_control(&mut self, bits: u64, intra: bool, p: &CaptureParams, gop: u32, frame_rate: f32) {
+    fn rate_control(
+        &mut self,
+        bits: u64,
+        intra: bool,
+        p: &CaptureParams,
+        gop: u32,
+        frame_rate: f32,
+    ) {
         let target = p.bitrate_kbps.max(50.0) * 1000.0 / frame_rate;
         // GOP 内で I に 3 倍の符号量を割り当てる
         let g = gop as f32;
-        let tp = if gop > 1 { g * target / (g + 2.0) } else { target };
+        let tp = if gop > 1 {
+            g * target / (g + 2.0)
+        } else {
+            target
+        };
         let ti = if gop > 1 { 3.0 * tp } else { target };
         // 1 フレーム遅れの帰還なので、ゲインが高すぎると 1 フレームおきに画質が振動する
         let k = 0.05 + 0.45 * p.rate_control.clamp(0.0, 1.0);
@@ -347,7 +392,13 @@ impl Codec {
 }
 
 fn mv_bits(mv: (i32, i32)) -> u64 {
-    let c = |v: i32| if v == 0 { 1 } else { 2 + 2 * (32 - v.unsigned_abs().leading_zeros()) as u64 };
+    let c = |v: i32| {
+        if v == 0 {
+            1
+        } else {
+            2 + 2 * (32 - v.unsigned_abs().leading_zeros()) as u64
+        }
+    };
     c(mv.0) + c(mv.1)
 }
 

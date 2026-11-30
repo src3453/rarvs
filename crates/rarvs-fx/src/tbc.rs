@@ -14,13 +14,13 @@
 //!
 //! 同期・ブランキングは作り直すので、TBC が誤ったずれは受像機の AFC ではもう直らない。
 
-use rarvs_core::filter::fractional_shift;
-use rarvs_composite::field::Field;
 use crate::params::TbcParams;
+use rarvs_composite::field::Field;
+use rarvs_core::filter::fractional_shift;
 use rarvs_core::raster;
 use rarvs_core::rng::Rng;
-use rarvs_core::timing::*;
 use rarvs_core::sync::find_sync_edge;
+use rarvs_core::timing::*;
 use rayon::prelude::*;
 
 const STREAM_TBC: u64 = 11;
@@ -72,7 +72,8 @@ impl Tbc {
         for l in 0..fl {
             let mut rng = Rng::derive(seed, field.index, l as u64, STREAM_TBC);
             let wide_open = self.lost >= p.reacquire_lines;
-            let found = find_sync_edge(field.line(l), s).filter(|&pos| wide_open || (pos - self.sync_pos).abs() <= gate);
+            let found = find_sync_edge(field.line(l), s)
+                .filter(|&pos| wide_open || (pos - self.sync_pos).abs() <= gate);
             let mut pos = match found {
                 Some(pos) => {
                     self.lost = 0;
@@ -94,7 +95,8 @@ impl Tbc {
                 self.held = pos - nominal;
             }
             // 補正範囲を超えた分は直せない
-            self.corrections[l] = self.held.clamp(-window, window) + rng.normal() * p.residual_samples;
+            self.corrections[l] =
+                self.held.clamp(-window, window) + rng.normal() * p.residual_samples;
         }
 
         // --- ラインメモリから読み出し直す ---
@@ -110,38 +112,47 @@ impl Tbc {
         let separate = field.separate;
         // 同期を作り直すのは水平同期で始まるライン (垂直同期の区間の等化・幅広パルスと VBI のデータはそのまま通す)
         let (frame, parity) = (field.frame, field.parity);
-        let hline: Vec<bool> =
-            (0..fl).map(|l| raster::line_info(s, s.stream_line(l, frame, parity)).has_hsync()).collect();
+        let hline: Vec<bool> = (0..fl)
+            .map(|l| raster::line_info(s, s.stream_line(l, frame, parity)).has_hsync())
+            .collect();
         let hline = &hline;
         self.tmp.copy_from_slice(&field.data);
         let src = &self.tmp;
-        field.data.par_chunks_mut(ls).enumerate().for_each(|(l, out)| {
-            let line = &src[l * ls..(l + 1) * ls];
-            fractional_shift(line, out, -corr[l], lv.blank);
-            if let Some((lo, hi, steps)) = quant {
-                let k = steps / (hi - lo);
-                for v in out.iter_mut() {
-                    *v = ((*v - lo) * k).round().clamp(0.0, steps) / k + lo;
+        field
+            .data
+            .par_chunks_mut(ls)
+            .enumerate()
+            .for_each(|(l, out)| {
+                let line = &src[l * ls..(l + 1) * ls];
+                fractional_shift(line, out, -corr[l], lv.blank);
+                if let Some((lo, hi, steps)) = quant {
+                    let k = steps / (hi - lo);
+                    for v in out.iter_mut() {
+                        *v = ((*v - lo) * k).round().clamp(0.0, steps) / k + lo;
+                    }
                 }
-            }
-            if regen && hline[l] {
-                out[..s.sync_end].fill(lv.sync);
-                out[s.sync_end..s.burst_start].fill(lv.blank);
-                out[s.burst_end..s.active_start].fill(lv.blank);
-                out[s.active_end().min(ls)..].fill(lv.blank);
-            }
-        });
+                if regen && hline[l] {
+                    out[..s.sync_end].fill(lv.sync);
+                    out[s.sync_end..s.burst_start].fill(lv.blank);
+                    out[s.burst_end..s.active_start].fill(lv.blank);
+                    out[s.active_end().min(ls)..].fill(lv.blank);
+                }
+            });
         if separate {
             self.tmp.copy_from_slice(&field.chroma);
             let src = &self.tmp;
-            field.chroma.par_chunks_mut(ls).enumerate().for_each(|(l, out)| {
-                fractional_shift(&src[l * ls..(l + 1) * ls], out, -corr[l], 0.0);
-                if regen && hline[l] {
-                    out[..s.burst_start].fill(0.0);
-                    out[s.burst_end..s.active_start].fill(0.0);
-                    out[s.active_end().min(ls)..].fill(0.0);
-                }
-            });
+            field
+                .chroma
+                .par_chunks_mut(ls)
+                .enumerate()
+                .for_each(|(l, out)| {
+                    fractional_shift(&src[l * ls..(l + 1) * ls], out, -corr[l], 0.0);
+                    if regen && hline[l] {
+                        out[..s.burst_start].fill(0.0);
+                        out[s.burst_end..s.active_start].fill(0.0);
+                        out[s.active_end().min(ls)..].fill(0.0);
+                    }
+                });
         }
     }
 }
@@ -186,7 +197,13 @@ mod tests {
         let offsets = [0.0, 3.5, -2.25, 5.0, 1.0, -4.0];
         let mut f = test_field(&offsets);
         let mut tbc = Tbc::default();
-        let p = TbcParams { enabled: true, residual_samples: 0.0, bits: 0, gate_samples: 20.0, ..Default::default() };
+        let p = TbcParams {
+            enabled: true,
+            residual_samples: 0.0,
+            bits: 0,
+            gate_samples: 20.0,
+            ..Default::default()
+        };
         tbc.process(&mut f, &p, 1);
         let ls = NTSC.line_samples;
         // 同期のスライスの偏り (全ラインで同じ) を差し引くため、ずれのない 0 ライン目と比べる
@@ -200,7 +217,14 @@ mod tests {
 
     #[test]
     fn residual_beyond_window() {
-        let p = TbcParams { enabled: true, window_samples: 5.0, residual_samples: 0.0, bits: 0, reacquire_lines: 0, ..Default::default() };
+        let p = TbcParams {
+            enabled: true,
+            window_samples: 5.0,
+            residual_samples: 0.0,
+            bits: 0,
+            reacquire_lines: 0,
+            ..Default::default()
+        };
         let ls = NTSC.line_samples;
         // 補正範囲で頭打ちになるラインは同期のスライスの偏りも直さないので、処理前の信号と比べる
         let e0 = edge(&test_field(&[0.0]).data[10 * ls..11 * ls]);

@@ -25,4 +25,3 @@ pub fn find_sync_edge(line: &[f32], s: &Standard) -> Option<f32> {
     }
     None
 }
-

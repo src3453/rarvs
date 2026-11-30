@@ -3,8 +3,8 @@
 //! Field history is kept here so every output mode (composite receiver and
 //! digital bypass) uses the same temporal deinterlacing implementation.
 
-use rarvs_core::video::RgbaFrame;
 use crate::params::{Deinterlace, DeinterlaceParams};
+use rarvs_core::video::RgbaFrame;
 use rayon::prelude::*;
 use std::collections::VecDeque;
 

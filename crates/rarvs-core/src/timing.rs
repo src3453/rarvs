@@ -29,7 +29,10 @@ impl Levels {
     }
 
     pub fn with_setup(self, setup: crate::config::Setup) -> Self {
-        Self { black: setup.ire().unwrap_or(self.black), ..self }
+        Self {
+            black: setup.ire().unwrap_or(self.black),
+            ..self
+        }
     }
 }
 
@@ -151,7 +154,8 @@ impl Standard {
     /// ストリームは帰線区間も含めて途切れなく続くライン列で、副搬送波位相・PAL スイッチ・ライン番号はこれで決まる
     #[inline]
     pub fn stream_line(&self, raster_line: usize, frame: u64, parity: u8) -> u64 {
-        frame * self.frame_total_lines as u64 + (self.raster_first_line[parity as usize & 1] - 1 + raster_line) as u64
+        frame * self.frame_total_lines as u64
+            + (self.raster_first_line[parity as usize & 1] - 1 + raster_line) as u64
     }
 
     /// 通算ライン番号 → (フレーム番号, フレーム内のライン番号 1..=frame_total_lines)
@@ -165,13 +169,18 @@ impl Standard {
     #[inline]
     pub fn stream_lines(&self, parity: u8) -> usize {
         let half = self.frame_total_lines / 2;
-        if parity & 1 == 0 { half } else { self.frame_total_lines - half }
+        if parity & 1 == 0 {
+            half
+        } else {
+            self.frame_total_lines - half
+        }
     }
 
     /// フィールド (frame, parity) の垂直同期の始まる通算ライン位置 (第 2 フィールドは半ライン)
     #[inline]
     pub fn vsync_stream_pos(&self, frame: u64, parity: u8) -> f64 {
-        (frame * self.frame_total_lines as u64) as f64 + self.vsync_line[parity as usize & 1] as f64 - 1.0
+        (frame * self.frame_total_lines as u64) as f64 + self.vsync_line[parity as usize & 1] as f64
+            - 1.0
     }
 
     /// 垂直同期の始まりから有効映像の 1 行目までのライン数 (第 1 フィールドで数える)
@@ -253,7 +262,13 @@ const NTSC_FIELDS: Standard = Standard {
     field_rate_ratio: (60000, 1001),
     sound_carrier_hz: 4.5e6,
     video_bw_hz: 4.2e6,
-    ire: Levels { sync: -40.0, blank: 0.0, black: 7.5, white: 100.0, burst: 20.0 },
+    ire: Levels {
+        sync: -40.0,
+        blank: 0.0,
+        black: 7.5,
+        white: 100.0,
+        burst: 20.0,
+    },
 };
 
 /// NTSC の非標準ライン: 1 ライン = 228 周期 (912 サンプル = 63.7 µs)。
@@ -261,7 +276,10 @@ const NTSC_FIELDS: Standard = Standard {
 /// 副搬送波の位相がラインごと・フレームごとに反転しないので、画素の縞 (アーティファクトカラー) が
 /// どのラインでも同じ色になる。代わりにくし形 Y/C 分離では色が消える (上下のラインで色が打ち消し合わない)。
 /// それ以外の値 (同期・バースト・有効区間・ライン数) は [`NTSC`] と同じ
-pub static NTSC_228: Standard = Standard { line_samples: 912, ..NTSC_FIELDS };
+pub static NTSC_228: Standard = Standard {
+    line_samples: 912,
+    ..NTSC_FIELDS
+};
 
 /// PAL-B/G。4fsc = 17.734475 MHz、1 ライン 64 µs = 1135 サンプル。
 /// 同期 4.7 µs、バースト 10 周期 (同期の立ち下がりから 5.6 µs)、有効映像 52 µs (10.5 µs から)
@@ -290,10 +308,17 @@ pub static PAL: Standard = Standard {
     sound_carrier_hz: 5.5e6,
     video_bw_hz: 5.0e6,
     // 同期 300 mV、バースト 300 mVp-p (700 mV = 100)。黒 = ブランキング (セットアップなし)
-    ire: Levels { sync: -300.0 / 7.0, blank: 0.0, black: 0.0, white: 100.0, burst: 150.0 / 7.0 },
+    ire: Levels {
+        sync: -300.0 / 7.0,
+        blank: 0.0,
+        black: 0.0,
+        white: 100.0,
+        burst: 150.0 / 7.0,
+    },
 };
 
-const _: () = assert!(NTSC.line_samples <= MAX_LINE_SAMPLES && NTSC.active_width <= MAX_ACTIVE_WIDTH);
+const _: () =
+    assert!(NTSC.line_samples <= MAX_LINE_SAMPLES && NTSC.active_width <= MAX_ACTIVE_WIDTH);
 const _: () = assert!(NTSC_228.line_samples <= MAX_LINE_SAMPLES);
 const _: () = assert!(PAL.line_samples <= MAX_LINE_SAMPLES && PAL.active_width <= MAX_ACTIVE_WIDTH);
 

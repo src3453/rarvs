@@ -21,6 +21,7 @@ crates/rarvs-fx            RF / TBC / capture / deinterlacing / audio effects
 crates/rarvs-cc            EIA/CEA-608 caption encoding, reception and display
 crates/rarvs-dv            DV / Digital8 25 Mbps recording and playback model
 crates/rarvs-dvdvideo      DVD-Video MPEG-2 recording/playback and player connections
+crates/rarvs-ld           LaserDisc (CAV/CLV, video FM, VBI, disc defects)
 crates/rarvs-tubecam       Camera-tube camera CPU/GPU paths
 crates/rarvs-muse          MUSE CPU/GPU paths (ITU-R BO.786, Slang → wgpu)
 crates/rarvs-wvhs          W-VHS HD mode (depends on rarvs-core / magnetic-core / tape)
@@ -100,6 +101,16 @@ on the GPU, switched with `dvd.gpu`. B-frame and field-prediction searches lose 
 so they are left to CPU row parallelism. GPU results are read back to the CPU, so on a strong CPU the GPU version is slightly slower,
 but on few-thread systems it is 2–3× faster (RX 7600 + 1 thread: Direct 19.5 → 6.3 ms, Composite 28.4 → 16.1 ms).
 Motion search is already row-parallelized. Parallelizing the whole macroblock analysis and making rate control single-pass remain future work.
+
+### LaserDisc (LD)
+
+`crates/rarvs-ld` runs LaserDisc (LaserVision) from CAV/CLV disc mechanics to the receiver. It covers continuous playback of the program area:
+rotation, radius and linear velocity select the read position; NTSC 8.1 MHz / PAL 7.1 MHz video FM, pre-emphasis, 24-bit biphase codes,
+and the NTSC 40-bit FM code plus white flag are generated as real waveforms. Disc rot, dust and scratches are generated at fixed disc
+coordinates; chord length and linear velocity determine dropout duration, which then passes through DOC, TBE and TBC to the receiver.
+Audio (AFM/CX/EFM) is not generated, and the audio mode only appears in the status code. Values follow IEC 60857:1986 + Amd 2,
+IEC 60856:1986 + Amd 2 and Kanamaru, "Laser Disc Standards" (J. ITE 45-12); no GPL ld-decode / videosynth code is used.
+Enabling "LaserDisc (LD)" in the GUI routes the currently open input through this path.
 
 ### Camera-tube camera, captions, teletext
 

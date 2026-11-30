@@ -132,7 +132,9 @@ pub fn gather_idx(table: &[f32], idx: &[i32; LANES], off: usize) -> F32x8 {
 /// 添字がどれも 0 以上で、`idx + n` までが表に収まるか確かめる
 #[inline(always)]
 fn check_idx(table: &[f32], idx: &[i32; LANES], n: usize) {
-    let (lo, hi) = idx.iter().fold((i32::MAX, i32::MIN), |(a, b), &i| (a.min(i), b.max(i)));
+    let (lo, hi) = idx
+        .iter()
+        .fold((i32::MAX, i32::MIN), |(a, b), &i| (a.min(i), b.max(i)));
     assert!(lo >= 0 && hi as usize + n <= table.len() && table.len() < i32::MAX as usize);
 }
 
@@ -148,7 +150,10 @@ pub fn gather4(table: &[f32], idx: &[i32; LANES]) -> [F32x8; 4] {
         let p = table.as_ptr();
         // 下半分にレーン k、上半分にレーン k + 4 の 4 個を置き、128bit ごとに 4×4 を転置する
         let row = |k: usize| {
-            _mm256_set_m128(_mm_loadu_ps(p.add(idx[k + 4] as usize)), _mm_loadu_ps(p.add(idx[k] as usize)))
+            _mm256_set_m128(
+                _mm_loadu_ps(p.add(idx[k + 4] as usize)),
+                _mm_loadu_ps(p.add(idx[k] as usize)),
+            )
         };
         let (r0, r1, r2, r3) = (row(0), row(1), row(2), row(3));
         let (t0, t1) = (_mm256_unpacklo_ps(r0, r1), _mm256_unpackhi_ps(r0, r1));
@@ -210,7 +215,9 @@ impl Neg for F32x8 {
 }
 
 /// スカラー (`f32`) と [`F32x8`] に共通の演算。フィルタをレーン型でジェネリックに書くために使う
-pub trait Lane: Copy + Add<Output = Self> + Sub<Output = Self> + Mul<Output = Self> + Neg<Output = Self> {
+pub trait Lane:
+    Copy + Add<Output = Self> + Sub<Output = Self> + Mul<Output = Self> + Neg<Output = Self>
+{
     fn splat(v: f32) -> Self;
 }
 
@@ -241,11 +248,17 @@ pub enum Level {
 pub fn level() -> Level {
     static LEVEL: OnceLock<Level> = OnceLock::new();
     *LEVEL.get_or_init(|| {
-        let forced = std::env::var("VHS_SIMD").ok().map(|s| s.to_ascii_lowercase());
+        let forced = std::env::var("VHS_SIMD")
+            .ok()
+            .map(|s| s.to_ascii_lowercase());
         if matches!(forced.as_deref(), Some("scalar" | "off" | "0")) {
             return Level::Scalar;
         }
-        if x8_supported() { Level::X8 } else { Level::Scalar }
+        if x8_supported() {
+            Level::X8
+        } else {
+            Level::Scalar
+        }
     })
 }
 
@@ -329,7 +342,21 @@ mod tests {
         let table: Vec<f32> = (0..=100).map(|i| (i as f32 * 0.37).sin()).collect();
         let max_i = 99;
         let cases = [
-            0.0, 0.5, 1.25, 50.75, 98.9, 99.0, 99.5, 120.0, -0.5, -3.0, f32::NAN, f32::INFINITY, -f32::INFINITY, 3e9, 2147483648.0,
+            0.0,
+            0.5,
+            1.25,
+            50.75,
+            98.9,
+            99.0,
+            99.5,
+            120.0,
+            -0.5,
+            -3.0,
+            f32::NAN,
+            f32::INFINITY,
+            -f32::INFINITY,
+            3e9,
+            2147483648.0,
             1e-30,
         ];
         for chunk in cases.chunks(LANES) {
@@ -374,14 +401,23 @@ mod tests {
         let fs = crate::timing::NTSC.fs;
         let f = Cascade::butter_lowpass_at(4, 1.3e6, fs);
         let ls = 1000;
-        let lines: Vec<Vec<f32>> =
-            (0..LANES).map(|l| (0..ls).map(|n| ((n * (l + 3)) as f32 * 0.37).sin() * (l as f32 + 0.5)).collect()).collect();
+        let lines: Vec<Vec<f32>> = (0..LANES)
+            .map(|l| {
+                (0..ls)
+                    .map(|n| ((n * (l + 3)) as f32 * 0.37).sin() * (l as f32 + 0.5))
+                    .collect()
+            })
+            .collect();
         let mut out = vec![0f32; LANES * ls];
         run_x8(&f, &lines, &mut out, ls);
         for (l, line) in lines.iter().enumerate() {
             let mut s = f;
             for n in 0..ls {
-                assert_eq!(s.process(line[n]).to_bits(), out[l * ls + n].to_bits(), "lane {l} n {n}");
+                assert_eq!(
+                    s.process(line[n]).to_bits(),
+                    out[l * ls + n].to_bits(),
+                    "lane {l} n {n}"
+                );
             }
         }
     }

@@ -37,6 +37,12 @@
     dvd_gpu: boolean;
     /** Video CD (MPEG-1) の経路を通している */
     vcd: boolean;
+    /** LaserDisc の経路を通している */
+    ld: boolean;
+    /** LaserDisc のアドレス表示 (CAV #123 / CLV 0:01:02) */
+    ld_label: string;
+    /** 直前に再生したフィールドのドロップアウト数 */
+    ld_dropouts: number;
     codec_q: number | null;
     codec_kbit: number | null;
     recording: string | null;
@@ -219,7 +225,7 @@
     const codec = params?.dvd.video === "mpeg1" ? "MPEG-1" : "MPEG-2";
     return [
       { key: "camera", label: t("perf.camera", "入力・カメラ"), ms: stats.camera_ms },
-      { key: "encode", label: stats.dvd ? t("perf.encode.dvd", "DVD ({codec} → 接続)", { codec }) : stats.vcd ? t("perf.encode.vcd", "Video CD (MPEG-1)") : t("perf.encode", "エンコード"), ms: stats.encode_ms },
+      { key: "encode", label: stats.ld ? t("perf.encode.ld", "LaserDisc (CAV/CLV)") : stats.dvd ? t("perf.encode.dvd", "DVD ({codec} → 接続)", { codec }) : stats.vcd ? t("perf.encode.vcd", "Video CD (MPEG-1)") : t("perf.encode", "エンコード"), ms: stats.encode_ms },
       { key: "tape", label: t("perf.tape", "テープ"), ms: stats.tape_ms },
       { key: "rf", label: "RF", ms: stats.rf_ms },
       { key: "decode", label: t("perf.decode", "デコード"), ms: stats.decode_ms },
@@ -330,9 +336,10 @@
     const muse = !!params?.muse.enabled;
     const wvhs = !!params?.wvhs.enabled;
     const dvd = !!params?.dvd.enabled;
+    const ld = !!params?.ld.enabled;
     const vcd = !!params?.vcd.enabled;
     const output = await save({
-      defaultPath: input.replace(/\.[^.\\/]+$/, "") + (muse ? "_muse.mp4" : wvhs ? "_wvhs.mp4" : dvd ? (params?.dvd.video === "mpeg1" ? "_dvd-mpeg1.mp4" : "_dvd.mp4") : vcd ? "_vcd.mp4" : "_vhs.mp4"),
+      defaultPath: input.replace(/\.[^.\\/]+$/, "") + (muse ? "_muse.mp4" : wvhs ? "_wvhs.mp4" : ld ? "_ld.mp4" : dvd ? (params?.dvd.video === "mpeg1" ? "_dvd-mpeg1.mp4" : "_dvd.mp4") : vcd ? "_vcd.mp4" : "_vhs.mp4"),
       filters: wvhs && !muse
         ? [{ name: t("dialog.mp4", "MP4"), extensions: ["mp4"] }]
         : muse
@@ -341,6 +348,8 @@
             // MUSE 信号 (museld の muse-16 形式: u16 LE、1 フレーム 1125 ライン × 480 サンプル)
             { name: t("dialog.museSignal", "MUSE 信号 (museld muse-16)"), extensions: ["u16"] },
           ]
+        : ld
+        ? [{ name: t("dialog.mp4", "MP4"), extensions: ["mp4"] }]
         : [
             { name: t("dialog.mp4", "MP4"), extensions: ["mp4"] },
             // コンポジット信号の raw サンプル列 (FL2000 + osmo-fl2k などで実機のテレビへ)
@@ -747,13 +756,14 @@
           </span>
         {:else}
           {#if stats.dvd}<span title={t("status.dvd.title", "{codec} の符号化 → ディスク → 復号 → プレイヤー接続", { codec: params?.dvd.video === "mpeg1" ? "MPEG-1" : "MPEG-2" })}>DVD-Video ({params?.dvd.video === "mpeg1" ? "MPEG-1" : "MPEG-2"}{stats.dvd_gpu ? " / GPU" : ""})</span>{/if}
+          {#if stats.ld}<span title={t("status.ld.title", "CAV/CLV の読み出し → ビデオ FM → VBI → 欠陥 → 受像機")}>LaserDisc ({stats.ld_label}) · {stats.ld_dropouts} {t("status.ld.dropouts", "dropouts")}</span>{/if}
           {#if stats.vcd}<span title={t("status.vcd.title", "MPEG-1 の符号化 → System 多重化 → CD-ROM XA セクター → 復号")}>Video CD (MPEG-1)</span>{/if}
           <span>{stats.fields_per_sec.toFixed(1)} {t("status.fields", "fields/s")}</span>
         {/if}
         <div class="perf-display">
           <span class="perf-summary">
             {t("status.processing", "処理 {ms} ms", { ms: (stats.camera_ms + stats.encode_ms + stats.tape_ms + stats.rf_ms + stats.decode_ms + stats.capture_ms).toFixed(2) })}
-            ({stats.camera_ms > 0.01 ? `cam ${stats.camera_ms.toFixed(2)} / ` : ""}{stats.dvd ? "dvd" : stats.vcd ? "vcd" : "enc"} {stats.encode_ms.toFixed(2)} / tape {stats.tape_ms.toFixed(2)}{stats.rf_ms > 0.01
+            ({stats.camera_ms > 0.01 ? `cam ${stats.camera_ms.toFixed(2)} / ` : ""}{stats.ld ? "ld" : stats.dvd ? "dvd" : stats.vcd ? "vcd" : "enc"} {stats.encode_ms.toFixed(2)} / tape {stats.tape_ms.toFixed(2)}{stats.rf_ms > 0.01
               ? ` / rf ${stats.rf_ms.toFixed(2)}`
               : ""} / dec {stats.decode_ms.toFixed(2)}{stats.capture_ms > 0.01 ? ` / cap ${stats.capture_ms.toFixed(2)}` : ""}{stats.crt_ms > 0.01
               ? ` / crt ${stats.crt_ms.toFixed(2)}`
