@@ -5,7 +5,7 @@
   import { onMount, untrack } from "svelte";
   import { parseQuery, search, segments, type SearchResult } from "#lib/search.ts";
   import { groups, help, getPath, setPath, isActive, presets, applyDiff, retarget, setDvdCodec, type Params, type Standard, type TapeFormat } from "#lib/params.ts";
-  import { i18n, pGroupNote, pGroupTitle, pHelp, pLabel, pOption, pPreset, pUnit, t } from "#lib/i18n.svelte.ts";
+  import { i18n, pGroupNote, pGroupTitle, pHelp, pLabel, pOption, pPreset, pUnit, sourceName, t } from "#lib/i18n.svelte.ts";
   import Scopes from "#lib/Scopes.svelte";
   import Oscilloscope from "#lib/Oscilloscope.svelte";
   import SyncView from "#lib/SyncView.svelte";
@@ -802,7 +802,7 @@
     </div>
 
     <div class="status">
-      <span>{stats?.source ?? "…"}</span>
+      <span>{sourceName(stats?.source ?? "…")}</span>
       {#if stats}
         {#if stats.muse}
           <span title={t("status.switch.title", "入力のフレーム数と、ハイビジョンの経路で処理できたフレーム数 (処理が追いつかないと入力より少ない)")}>
@@ -1269,7 +1269,12 @@
     align-items: center;
   }
   .presets select {
-    flex: 1;
+    flex: 1 1 0;
+    /* 英語の長いプリセット名でも、セレクトがボタンを押し出さないようにする */
+    min-width: 0;
+  }
+  .presets button {
+    flex: none;
   }
   .seed input {
     flex: 1;

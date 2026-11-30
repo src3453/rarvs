@@ -17,7 +17,7 @@
     type Signal,
   } from "#lib/simple.ts";
   import { isDigitalFormat, type Connection, type Params, type Standard, type TapeFormat } from "#lib/params.ts";
-  import { pOption, pPreset, t } from "#lib/i18n.svelte.ts";
+  import { pOption, pPreset, sourceName, t } from "#lib/i18n.svelte.ts";
 
   let {
     params,
@@ -216,7 +216,7 @@
       </svg>
       <div class="body">
         <p class="src">
-          {source ? t("simple.camera.source", "入力: {source}", { source }) : t("simple.camera.none", "映像入力なし")}
+          {source ? t("simple.camera.source", "入力: {source}", { source: sourceName(source) }) : t("simple.camera.none", "映像入力なし")}
         </p>
         <div class="btns">
           <button onclick={onPickFile}>{t("simple.camera.file", "映像ファイル…")}</button>

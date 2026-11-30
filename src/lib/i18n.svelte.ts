@@ -107,3 +107,21 @@ export function pPreset(ja: string): string {
 export function pUnit(ja: string): string {
   return localeState === "en" ? (en.params.units[ja] ?? ja) : ja;
 }
+
+/** エンジンが返す入力名 (日本語) を表示言語に合わせる */
+export function sourceName(raw: string): string {
+  if (localeState !== "en" || !raw) return raw;
+  if (raw === "テストパターン") return t("pattern.diagnostic", raw);
+  if (raw === "SMPTE カラーバー") return t("pattern.smpte", raw);
+  if (raw === "EBU カラーバー") return t("pattern.ebu", raw);
+  const named = [
+    ["画像: ", "source.image"],
+    ["カメラ: ", "source.camera"],
+    ["ウィンドウ: ", "source.window"],
+    ["動画: ", "source.file"],
+  ] as const;
+  for (const [prefix, key] of named) {
+    if (raw.startsWith(prefix)) return t(key, raw, { name: raw.slice(prefix.length) });
+  }
+  return raw;
+}
