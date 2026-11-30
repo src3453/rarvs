@@ -10,6 +10,7 @@ use crate::scope::{ScopeField, ScopeRing};
 use crate::still::{Raster, Still, StillFrame};
 use rarvs_composite::rawout::{RawChannel, RawOptions, RawWriter, SampleFormat, describe};
 use rarvs_dvdvideo::{DvdFormat, DvdSim};
+use rarvs_vcd::{VcdFormat, VcdSim};
 use rarvs_fx::audio::AudioProcessor;
 use rarvs_ntsc::adjust::InputAdjust;
 use rarvs_ntsc::params::InputParams;
@@ -68,7 +69,7 @@ fn rgb_to_video(src: &RgbFrame, out: &mut rarvs_ntsc::VideoFrame) {
 }
 
 /// DVD プレイヤーの RGB 出力 (0..1) を表示用の RGBA にする。
-fn dvd_to_rgba(src: &rarvs_ntsc::VideoFrame, out: &mut RgbaFrame) {
+fn video_to_rgba(src: &rarvs_ntsc::VideoFrame, out: &mut RgbaFrame) {
     if out.width != src.width || out.height != src.height {
         *out = RgbaFrame::new(src.width, src.height);
     }
@@ -232,10 +233,12 @@ pub struct Stats {
     pub crt_version: u64,
     /// MUSE の経路を通している (encode_ms / decode_ms は MUSE の 1 フレームぶん)
     pub muse: bool,
-    /// DVD-Video の経路を通している (codec_q / codec_kbit は MPEG-2 のもの)
+    /// DVD-Video の経路を通している (codec_q / codec_kbit は MPEG-2 / MPEG-1 のもの)
     pub dvd: bool,
     /// DVD-Video の画素処理を GPU で行っている
     pub dvd_gpu: bool,
+    /// Video CD の経路を通している (codec_q / codec_kbit は MPEG-1 のもの)
+    pub vcd: bool,
     /// MUSE の復号フレーム数 [フレーム/s] (処理が重いので入力より少ない)
     pub muse_fps: f32,
     /// MUSE を GPU で処理している
@@ -577,6 +580,9 @@ fn export(
     if params.dvd.enabled {
         return export_dvd(app, stream, output, audio, params, total, cancel);
     }
+    if params.vcd.enabled {
+        return export_vcd(app, stream, output, audio, params, total, cancel);
+    }
     let mut crt = Crt::new(false);
     let square = if crt.prepare(&params.crt)? {
         Some(Crt::output_size(params.crt.height))
@@ -614,6 +620,79 @@ fn export(
                 "export-progress",
                 ExportProgress {
                     done,
+                    total,
+                    finished: false,
+                    error: None,
+                },
+            );
+        }
+    }
+    drop(stream);
+    rec.finish()
+}
+
+/// Video CD の経路で全フィールドを処理して動画に書き出す。
+fn export_vcd(
+    app: &AppHandle,
+    stream: FrameStream,
+    output: &Path,
+    audio: Option<AudioTrack>,
+    params: Params,
+    total: Option<u64>,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    let tv = params.tv();
+    let mut crt = Crt::new(false);
+    let square = if crt.prepare(&params.crt)? {
+        Some(Crt::output_size(params.crt.height))
+    } else {
+        None
+    };
+    let rec = Recorder::start(output, audio, VideoFormat::of(tv), square)?;
+    let crt_params = params.crt.clone();
+    let (w, h) = tv.image_size();
+    let fmt = VcdFormat {
+        active_width: w,
+        frame_lines: h,
+        field_rate_num: if tv.is_pal() { 50 } else { 60_000 },
+        field_rate_den: if tv.is_pal() { 1 } else { 1001 },
+        pal: tv.is_pal(),
+    };
+    let mut sim = VcdSim::new(fmt);
+    let mut rgba = RgbaFrame::new(w, h);
+    let mut input = rarvs_ntsc::VideoFrame::new(w, h);
+    let mut n = 0u64;
+    for frame in stream.rx.iter() {
+        if cancel.load(Ordering::Relaxed) {
+            drop(rec);
+            let _ = std::fs::remove_file(output);
+            return Err("キャンセルしました".into());
+        }
+        rgb_to_video(&frame, &mut input);
+        let parity = (n & 1) as u8;
+        let frame_no = n / 2;
+        n += 1;
+        let out = sim.process(&input, parity, frame_no, &params.vcd, params.seed);
+        video_to_rgba(out, &mut rgba);
+        let data = match crt.process(&crt_params, &rgba, crt_params.height) {
+            Some((_, _, px)) => px,
+            None if square.is_some() => {
+                return Err(crt
+                    .info()
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| "CRT シェーダーが使えません".into()));
+            }
+            None => &rgba.data,
+        };
+        if !rec.push(data) {
+            return Err("エンコーダへの書き込みに失敗しました".into());
+        }
+        if n % 30 == 0 {
+            let _ = app.emit(
+                "export-progress",
+                ExportProgress {
+                    done: n,
                     total,
                     finished: false,
                     error: None,
@@ -689,7 +768,7 @@ fn export_dvd(
             params.seed,
             params.dvd.output,
         );
-        dvd_to_rgba(out, &mut rgba);
+        video_to_rgba(out, &mut rgba);
         let data = match crt.process(&crt_params, &rgba, crt_params.height) {
             Some((_, _, px)) => px,
             None if square.is_some() => {
@@ -730,8 +809,8 @@ fn export_raw(
     cancel: &AtomicBool,
 ) -> Result<(), String> {
     use std::io::Write;
-    if params.dvd.enabled {
-        return Err("DVD-Video では raw コンポジット出力に対応していません".into());
+    if params.dvd.enabled || params.vcd.enabled {
+        return Err("DVD-Video / Video CD では raw コンポジット出力に対応していません".into());
     }
     if !params.encoder.enabled {
         return Err("エンコーダが無効なのでコンポジット信号がありません".into());
@@ -961,6 +1040,19 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
     let mut dvd_field = 0u64;
     let mut dvd_ms = 0.0f32;
     let mut dvd_stats = rarvs_dvdvideo::DvdStats::default();
+    // Video CD の経路 (DVD-Video / MUSE / W-VHS が有効ならそちらが優先)
+    let mut vcd_on = pipeline.params().vcd.enabled;
+    let mut vcd_coding = (
+        pipeline.params().vcd.b_frames,
+        pipeline.params().vcd.gop_frames,
+        pipeline.params().vcd.motion_search,
+    );
+    let mut vcd_sim: Option<VcdSim> = None;
+    let mut vcd_rgba = RgbaFrame::new(0, 0);
+    let mut vcd_input = rarvs_ntsc::VideoFrame::new(0, 0);
+    let mut vcd_field = 0u64;
+    let mut vcd_ms = 0.0f32;
+    let mut vcd_stats = rarvs_vcd::VcdStats::default();
     let mut muse_worker: Option<MuseWorker> = None;
     // 最後に復号した MUSE のフレーム (RGBA)。復号が入力より遅いので、届くまでこれを出し続ける
     let mut muse_rgba: Vec<u8> = Vec::new();
@@ -1043,6 +1135,8 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             let new_dvd = p.dvd.enabled;
             let new_dvd_gpu = new_dvd && p.dvd.gpu && dvd_gpu().is_some();
             let new_dvd_coding = (p.dvd.b_frames, p.dvd.field_motion, p.dvd.video);
+            let new_vcd = p.vcd.enabled;
+            let new_vcd_coding = (p.vcd.b_frames, p.vcd.gop_frames, p.vcd.motion_search);
             pipeline.set_params(p);
             if new_dvd != dvd_on || new_dvd_gpu != dvd_gpu_on || new_dvd_coding != dvd_coding {
                 dvd_on = new_dvd;
@@ -1050,6 +1144,12 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                 dvd_coding = new_dvd_coding;
                 dvd_sim = None;
                 dvd_field = 0;
+            }
+            if new_vcd != vcd_on || new_vcd_coding != vcd_coding {
+                vcd_on = new_vcd;
+                vcd_coding = new_vcd_coding;
+                vcd_sim = None;
+                vcd_field = 0;
             }
             if !new_muse {
                 // MUSE の処理スレッドと最後のフレームを捨てる
@@ -1063,6 +1163,8 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                 muse_on = new_muse;
                 dvd_sim = None;
                 dvd_field = 0;
+                vcd_sim = None;
+                vcd_field = 0;
                 let mut st = shared.stats.lock().unwrap();
                 st.muse = muse_on;
                 if let Some(r) = recorder.take() {
@@ -1220,6 +1322,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
         // DVD-Video は MPEG-2 の符号化 → ディスク → 復号 → プレイヤー接続を経た映像を出す。
         // MUSE / W-VHS が有効なときはそちらを優先する。
         let dvd = dvd_on && !muse_on;
+        let vcd = vcd_on && !muse_on && !dvd;
         let out: &RgbaFrame = if dvd {
             let p = pipeline.params();
             let owned: RgbFrame;
@@ -1257,9 +1360,43 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             let t = Instant::now();
             let frame = sim.process(&dvd_input, parity, frame_no, &p.dvd, p.seed, p.dvd.output);
             dvd_ms = t.elapsed().as_secs_f32() * 1e3;
-            dvd_to_rgba(frame, &mut dvd_rgba);
+            video_to_rgba(frame, &mut dvd_rgba);
             dvd_stats = sim.stats();
             &dvd_rgba
+        } else if vcd {
+            let p = pipeline.params();
+            let owned: RgbFrame;
+            let rgb: &RgbFrame = match input {
+                EngineInput::Rgb(f) => f,
+                EngineInput::Linear(f) => {
+                    owned = f.to_rgb();
+                    &owned
+                }
+                EngineInput::Yiq(f) => {
+                    owned = yiq_to_rgb(f);
+                    &owned
+                }
+            };
+            let (w, h) = tv.image_size();
+            let sim = vcd_sim.get_or_insert_with(|| {
+                VcdSim::new(VcdFormat {
+                    active_width: w,
+                    frame_lines: h,
+                    field_rate_num: if tv.is_pal() { 50 } else { 60_000 },
+                    field_rate_den: if tv.is_pal() { 1 } else { 1001 },
+                    pal: tv.is_pal(),
+                })
+            });
+            let parity = (vcd_field & 1) as u8;
+            let frame_no = vcd_field / 2;
+            vcd_field += 1;
+            rgb_to_video(rgb, &mut vcd_input);
+            let t = Instant::now();
+            let frame = sim.process(&vcd_input, parity, frame_no, &p.vcd, p.seed);
+            vcd_ms = t.elapsed().as_secs_f32() * 1e3;
+            video_to_rgba(frame, &mut vcd_rgba);
+            vcd_stats = sim.stats();
+            &vcd_rgba
         } else {
             match input {
                 EngineInput::Rgb(f) => pipeline.process_field(f),
@@ -1320,7 +1457,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
         }
 
         // オシロスコープ・生信号ビュー: 開いているときだけ最新フィールドの信号を写す
-        if !dvd && shared.scope_active.load(Ordering::Relaxed) != 0 {
+        if !dvd && !vcd && shared.scope_active.load(Ordering::Relaxed) != 0 {
             let f = ScopeField::from_field(frame_id, pipeline.composite());
             shared.scope.lock().unwrap().push(f);
         }
@@ -1340,6 +1477,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             st.muse = false;
             st.dvd = dvd;
             st.dvd_gpu = dvd && dvd_sim.as_ref().is_some_and(|s| s.on_gpu());
+            st.vcd = vcd;
             st.fields_per_sec = window_count as f32 / el.as_secs_f32();
             st.crt_ms = crt_time.as_secs_f32() * 1e3;
             if dvd {
@@ -1352,6 +1490,16 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                 st.capture_ms = 0.0;
                 st.codec_q = Some(dvd_stats.q as f32);
                 st.codec_kbit = Some(dvd_stats.bits as f32 / 1e3);
+            } else if vcd {
+                // MPEG-1 符号化・多重化・セクター・復号をまとめて 1 段として数える
+                st.camera_ms = 0.0;
+                st.encode_ms = vcd_ms;
+                st.tape_ms = 0.0;
+                st.rf_ms = 0.0;
+                st.decode_ms = 0.0;
+                st.capture_ms = 0.0;
+                st.codec_q = Some(vcd_stats.q as f32);
+                st.codec_kbit = Some(vcd_stats.bits as f32 / 1e3);
             } else {
                 // 入力の画質調整もカメラと同じ前段として数える
                 st.camera_ms = (t.input + t.camera).as_secs_f32() * 1e3;
@@ -1440,6 +1588,58 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert!(!engine.shared.stats.lock().unwrap().dvd);
+    }
+
+    /// DVD-Video の映像コーデックを MPEG-1 に切り替えても経路が動き続ける。
+    #[test]
+    fn switching_dvd_mpeg1_keeps_path() {
+        let engine = Engine::start();
+        assert_eq!(wait_size(&engine, (754, 480)), (754, 480));
+
+        let mut p = Params::default();
+        p.dvd.enabled = true;
+        p.dvd.video = rarvs_dvdvideo::DvdVideoCodec::Mpeg1;
+        p.dvd.bitrate_kbps = 1856.0;
+        p.dvd.b_frames = 2;
+        engine.set_params(p);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !engine.shared.stats.lock().unwrap().dvd && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let st = engine.shared.stats.lock().unwrap().clone();
+        assert!(st.dvd, "DVD MPEG-1 path did not start: {st:?}");
+        assert_eq!(st.error, None);
+        assert_eq!(wait_size(&engine, (754, 480)), (754, 480));
+    }
+
+    /// Video CD を有効にすると MPEG-1 の経路に切り替わり、プレビューが 754×480 のまま更新される。
+    #[test]
+    fn switching_vcd_uses_mpeg1_path() {
+        let engine = Engine::start();
+        assert_eq!(wait_size(&engine, (754, 480)), (754, 480));
+
+        let mut p = Params::default();
+        p.vcd.enabled = true;
+        p.vcd.bitrate_kbps = 1152.0;
+        engine.set_params(p);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !engine.shared.stats.lock().unwrap().vcd && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let st = engine.shared.stats.lock().unwrap().clone();
+        assert!(st.vcd, "Video CD path did not start: {st:?}");
+        assert_eq!(st.error, None);
+        assert!(st.codec_q.is_some());
+        assert_eq!(wait_size(&engine, (754, 480)), (754, 480));
+
+        let mut p = Params::default();
+        p.vcd.enabled = false;
+        engine.set_params(p);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while engine.shared.stats.lock().unwrap().vcd && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!engine.shared.stats.lock().unwrap().vcd);
     }
 
     /// `dvd.gpu` を有効にすると、GPU が使える環境では画素処理を GPU で行う (無ければ CPU のまま)。

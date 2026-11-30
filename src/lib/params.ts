@@ -345,9 +345,11 @@ export type Params = {
     channel_filter: boolean;
     channel_mhz: number;
   };
-  /** DVD-Video。有効にすると VHS / NTSC の経路の代わりに MPEG-2 の記録・再生とプレイヤー接続を通す */
+  /** DVD-Video。有効にすると VHS / NTSC の経路の代わりに MPEG-2 / MPEG-1 の記録・再生とプレイヤー接続を通す */
   dvd: {
     enabled: boolean;
+    /** 映像コーデック (mpeg1 は 352×240/288) */
+    video: "mpeg2" | "mpeg1";
     output: Connection;
     bitrate_kbps: number;
     gop_frames: number;
@@ -368,6 +370,24 @@ export type Params = {
     chroma_interpolation: boolean;
     /** 画素処理 (RGB→YUV・プレイヤー出力・動き探索) を GPU で行う */
     gpu: boolean;
+  };
+  /** Video CD 2.0。有効にすると MPEG-1 System / CD-ROM XA の経路を通す */
+  vcd: {
+    enabled: boolean;
+    bitrate_kbps: number;
+    gop_frames: number;
+    motion_search: number;
+    b_frames: number;
+    rate_control: number;
+    concealment: boolean;
+    disc: {
+      read_error_rate: number;
+      scratch_rate: number;
+      scratch_length: number;
+      scratch_density: number;
+      error_correction: boolean;
+      ecc_miss: number;
+    };
   };
   /** W-VHS (家庭用ハイビジョン VTR) の HD モード。有効にすると VHS / NTSC の経路の代わりに通す */
   wvhs: {
@@ -481,13 +501,21 @@ export const groups: Group[] = [
   {
     title: "DVD-Video",
     note:
-      "有効にすると VHS / NTSC の経路の代わりに、入力映像を実際の MPEG-2 で符号化してディスクに書き、傷・読み取り誤りを経て復号し、" +
+      "有効にすると VHS / NTSC の経路の代わりに、入力映像を実際の MPEG-2 または MPEG-1 で符号化してディスクに書き、傷・読み取り誤りを経て復号し、" +
       "プレイヤーの出力 (コンポジット / S 映像 / コンポーネント / ダイレクト) を受像機へつなぐ。MUSE / W-VHS が有効なときはそちらが優先。" +
+      "MPEG-1 を選ぶと 352×240/288 (DVD-Video の MPEG-1 モード) になり、ビットレートは 1.856 Mbps に制限される。" +
       "量子化スケールと符号量は下のステータスに q / kbit で出る。音声・VOB/IFO ナビゲーションは未実装。" +
-      "B フレームとフィールド動き補償はコード順への並べ替えを含めて実際の MPEG-2 として符号化される" +
+      "B フレームとフィールド動き補償はコード順への並べ替えを含めて実際のビットストリームとして符号化される" +
       "(動き探索は B / フィールドとも CPU の並列探索)。",
     controls: [
       b("dvd.enabled", "DVD-Video の経路を通す"),
+      {
+        kind: "select", path: "dvd.video", label: "映像コーデック",
+        options: [
+          { value: "mpeg2", label: "MPEG-2 (720×480/576)" },
+          { value: "mpeg1", label: "MPEG-1 (352×240/288)" },
+        ],
+      },
       {
         kind: "select", path: "dvd.output", label: "プレイヤーの映像出力",
         options: [
@@ -513,6 +541,30 @@ export const groups: Group[] = [
       r("dvd.dac_bits", "プレイヤー DAC のビット数", 4, 10, 1, "bit"),
       b("dvd.chroma_interpolation", "色差を補間してアップサンプル"),
       b("dvd.gpu", "画素処理を GPU で行う (読み戻し込み)"),
+    ],
+  },
+  {
+    title: "Video CD (VCD 2.0)",
+    note:
+      "有効にすると VHS / NTSC の経路の代わりに、入力映像を MPEG-1 (352×240/288、1152 kbps) で符号化し、" +
+      "MPEG-1 System のパック / PES に多重化して CD-ROM XA Mode 2 Form 2 の 2324 バイトセクターに載せ、" +
+      "傷・読み取り誤りを経て復号する。出力はプレイヤーのダイレクト映像 (受像機のアナログ処理は通さない)。" +
+      "DVD-Video / MUSE / W-VHS が有効なときはそちらが優先。音声は未実装 (MPEG-1 Layer II のフレームは透過できる)。" +
+      "量子化スケールと符号量は下のステータスに q / kbit で出る。",
+    controls: [
+      b("vcd.enabled", "Video CD の経路を通す"),
+      r("vcd.bitrate_kbps", "目標ビットレート", 400, 1856, 8, "kbps"),
+      r("vcd.gop_frames", "GOP 長", 1, 30, 1, "frame"),
+      r("vcd.motion_search", "動き探索範囲", 0, 16, 1, "px"),
+      r("vcd.b_frames", "B フレーム", 0, 3, 1, "枚"),
+      r("vcd.rate_control", "レート制御の追従", 0, 1, 0.01),
+      b("vcd.concealment", "エラー修整 (前のフレームで埋める)"),
+      r("vcd.disc.read_error_rate", "読み取りエラー", 0, 100, 0.1, "回/s"),
+      r("vcd.disc.scratch_rate", "傷 (バースト誤り)", 0, 50, 0.1, "回/s"),
+      r("vcd.disc.scratch_length", "傷の長さ", 1, 2000, 1, "byte"),
+      r("vcd.disc.scratch_density", "傷の中の誤り率", 0, 1, 0.01),
+      b("vcd.disc.error_correction", "誤り訂正 (CIRC / EDC)"),
+      r("vcd.disc.ecc_miss", "誤りの見逃し", 0, 1, 0.01),
     ],
   },
   {
@@ -1170,6 +1222,61 @@ export const help: Record<string, string> = {
   "muse.gain_error_pct": "伝送路の利得の誤差。受信側はクランプラインと制御信号のレベルから利得を推定して戻す。",
   "muse.channel_filter": "エンコーダとデコーダの間に水平ローパスフィルタを入れる。オフなら帯域制限を行わない。",
   "muse.channel_mhz": "伝送路の水平帯域。標本化周波数 16.2 MHz のナイキスト周波数 (8.1 MHz) 以下で設定する。狭くすると細部がぼけ、同期や制御信号にも影響する。",
+  // DVD-Video
+  "dvd.enabled":
+    "DVD-Video の経路を通す。入力映像を実際の MPEG-2 / MPEG-1 エレメンタリストリームとして符号化し、" +
+    "ディスクの傷・読み取り誤り (PI/PO の ECC) を経て復号し、プレイヤーの映像出力を受像機へつなぐ。" +
+    "MUSE / W-VHS / Video CD が有効なときはそちらが優先。音声と VOB/IFO のナビゲーションは未実装。",
+  "dvd.video":
+    "映像コーデック。MPEG-2 は 720×480/576 (Main Profile @ Main Level)。" +
+    "MPEG-1 は DVD-Video の MPEG-1 モードで 352×240/288、4:3、ビットレート上限 1.856 Mbps。" +
+    "MPEG-1 ではフィールド動き補償と GPU の画素処理は使わず、半画素のフレーム動き補償になる。",
+  "dvd.output":
+    "プレイヤーから受像機への接続。コンポジットは Y/C 分離のクロスカラー、S 映像は Y/C 分離、" +
+    "コンポーネントは色差をそのまま渡す。ダイレクト (HDMI) はアナログの符号化を通さず、DAC と色差補間だけを掛ける。",
+  "dvd.bitrate_kbps":
+    "映像の目標ビットレート。DVD-Video の上限は 9.8 Mbps。低いほど量子化が粗くなり、ブロックノイズとモスキートノイズが増える。" +
+    "MPEG-1 モードでは 1.856 Mbps に制限される。",
+  "dvd.gop_frames": "I フレームの間隔。長いほど符号量が減るが、誤りやシーン切替の影響が長く続き、I フレームで画質が周期的に変わる (ポンピング)。",
+  "dvd.motion_search": "P / B フレームの動き探索範囲 [画素]。広いほど速いパンに追従するが、符号量と処理時間が増える。0 で動き補償なし。",
+  "dvd.b_frames": "アンカー (I/P) の間に挟む B フレームの枚数。多いほど符号量は減るが、並べ替えの遅延と B 特有の劣化が増える。",
+  "dvd.field_motion":
+    "MPEG-2 でフィールド単位の動き補償も試す。インターレース素材の縦の動き・細部でフレーム予測より有利。" +
+    "MPEG-1 モードでは使わない (フレーム予測のみ)。",
+  "dvd.rate_control":
+    "レート制御の追従の速さ。大きいほど目標ビットレートへ速く戻るが、場面ごとに量子化スケールが動いて画質が「呼吸」する。",
+  "dvd.read_error_rate":
+    "ECC で直る程度の小さい読み取り誤りの頻度。PI/PO の訂正能力内なら画に影響しない。" +
+    "ECC を切ると 1 ビットの誤りでも復号結果が化ける。",
+  "dvd.scratch_rate": "傷・指紋などによるバースト誤りの頻度。ECC の訂正能力を超えると、その区間のマクロブロックが失われる。",
+  "dvd.scratch_length": "バースト誤り 1 回の平均の長さ [バイト]。長いほどスライスをまたいで失われ、画面の広い範囲が前のフレームで止まる。",
+  "dvd.scratch_density": "バースト区間内で実際にビットが化ける割合。ECC が見逃したときの崩れ方の激しさになる。",
+  "dvd.ecc":
+    "DVD の PI/PO 誤り訂正を行う。短い誤りは直り、長い誤りは検出して修整 (前のフレームで埋める) に回る。" +
+    "切ると誤りはすべて化けたまま復号される。",
+  "dvd.ecc_miss": "訂正しきれない誤りを検出し損ねる確率。見逃すと化けたデータがそのまま復号され、ブロックノイズや色ずれになる。",
+  "dvd.concealment": "復号できないマクロブロックを前のフレームの同じ位置で埋める。動く映像ではモザイク状の残像になる。切るとでたらめな画が出る。",
+  "dvd.dac_bits": "プレイヤーの映像 DAC のビット数。少ないほど階調に段 (バンディング) が出る。8 bit が通常、10 bit は高級機。",
+  "dvd.chroma_interpolation": "色差を補間してアップサンプルする。切ると最近傍になり、色の境界がブロック状になる。",
+  "dvd.gpu": "RGB→YUV・プレイヤー出力・MPEG-2 の動き探索を GPU で行う。符号化・復号の可変長符号は CPU のまま。MPEG-1 モードでは使わない。",
+  // Video CD
+  "vcd.enabled":
+    "Video CD 2.0 の経路を通す。入力映像を MPEG-1 (352×240/288、1152 kbps) で符号化し、" +
+    "MPEG-1 System のパック / PES に多重化、CD-ROM XA Mode 2 Form 2 の 2324 バイトセクターに載せて、" +
+    "傷・読み取り誤りを経て復号する。出力はダイレクト映像で、受像機のアナログ処理は通さない。" +
+    "DVD-Video / MUSE / W-VHS が有効なときはそちらが優先。音声は未実装。",
+  "vcd.bitrate_kbps": "MPEG-1 映像の目標ビットレート。Video CD 2.0 の規格値は 1152 kbps。低いほどブロックノイズが増える。",
+  "vcd.gop_frames": "I フレームの間隔。Video CD は 15 前後が普通。長いほど符号量は減るが、誤りやシーン切替の影響が長く続く。",
+  "vcd.motion_search": "P / B フレームの半画素動き探索の範囲 [画素]。広いほど速い動きに追従するが、符号量と処理時間が増える。",
+  "vcd.b_frames": "アンカー (I/P) の間に挟む B フレームの枚数。多いほど符号量は減るが、並べ替えの遅延が増える。",
+  "vcd.rate_control": "レート制御の追従の速さ。大きいほど目標ビットレートへ速く戻り、画質が場面ごとに呼吸する。",
+  "vcd.concealment": "復号できないマクロブロックを前のフレームで埋める。セクター誤りでスライスが失われたときの崩れを抑える。",
+  "vcd.disc.read_error_rate": "CD の CIRC / EDC で直る程度の小さい読み取り誤りの頻度。訂正能力内なら画に影響しない。",
+  "vcd.disc.scratch_rate": "傷・指紋などによるバースト誤りの頻度。訂正能力を超えると PES やスライスが失われる。",
+  "vcd.disc.scratch_length": "バースト誤り 1 回の平均の長さ [バイト]。長いほどパック / PES をまたいで失われ、フレーム全体が落ちることがある。",
+  "vcd.disc.scratch_density": "バースト区間内で実際にビットが化ける割合。",
+  "vcd.disc.error_correction": "CD の誤り訂正 (CIRC / EDC) を行う。短い誤りは直り、長い誤りは検出して修整に回る。切ると誤りはすべて化けたまま復号される。",
+  "vcd.disc.ecc_miss": "訂正しきれない誤りを検出し損ねる確率。見逃すと化けたパックがそのまま復号され、ブロックノイズや色ずれになる。",
   // W-VHS
   "wvhs.enabled":
     "日本ビクターの W-VHS (1994) の HD モード (crates/rarvs-wvhs)。ハイビジョンの Y, Pb, Pr をフィールド内の奇数・偶数ラインで Sub / Main の 2 チャンネルに分け、それぞれ NTSC と同じライン周波数の TCI 信号 (色差 256 → 輝度 768 の時間軸圧縮多重) にして 2 トラックへ同時に FM 記録する。色差は線順次 (Sub が Pb、Main が Pr)。",
@@ -1499,6 +1606,8 @@ export const help: Record<string, string> = {
     "NTSC では画面全体の色相ずれ (色合いツマミで直す類のもの)、PAL では彩度低下になる。0 で理想的な発振器。14 ppm ≒ 50 Hz (NTSC)。",
   "decoder.clocks.chroma.drift_ppm": "色副搬送波発振器の温度などによるゆっくりした不規則な周波数変化 (rms)。PLL の追従が有限だと色相がゆっくりさまよう。",
   "decoder.clocks.chroma.wow_ppm": "色副搬送波発振器の遅い周期的な周波数の揺れ。色相がゆっくり行き来する。",
+  "decoder.clocks.chroma.wow_hz": "色副搬送波のワウの周期。0.1 Hz なら約 10 秒で色相が一周する。",
+  "decoder.clocks.chroma.flutter_hz": "色副搬送波のフラッタの周期。電源リプル (50/60 Hz とその高調波) に近いと横縞の色むらになる。",
   "decoder.clocks.chroma.flutter_ppm": "色副搬送波発振器の速い周期的な周波数の揺れ (電源リプル・振動など)。色相が細かく揺れ、周波数によっては横縞になる。",
   "decoder.clocks.chroma.jitter_ns": "色副搬送波の基準位相のラインごとの揺れ (rms)。1 ns ≒ 1.3° (NTSC)。色相のライン単位のざらつきになる。",
   "decoder.clocks.horizontal.offset_ppm":
@@ -1506,12 +1615,16 @@ export const help: Record<string, string> = {
     "引き込み範囲を超えると同期が外れて画面が斜めに裂ける。",
   "decoder.clocks.horizontal.drift_ppm": "水平発振器のゆっくりした不規則な周波数変化 (rms)。画面の横位置がゆっくりさまよう。",
   "decoder.clocks.horizontal.wow_ppm": "水平発振器の遅い周期的な周波数の揺れ。画面がゆっくり左右に揺れる。",
+  "decoder.clocks.horizontal.wow_hz": "水平発振器のワウの周期。0.1 Hz なら約 10 秒で画面が左右に一往復する。",
+  "decoder.clocks.horizontal.flutter_hz": "水平発振器のフラッタの周期。電源リプルに近いと縦の線が細かく波打つ。",
   "decoder.clocks.horizontal.flutter_ppm": "水平発振器の速い周期的な周波数の揺れ (電源リプルなど)。縦の線が波打つ。",
   "decoder.clocks.horizontal.jitter_ns": "水平発振器のラインごとの時間の揺れ (rms)。1 サンプル ≒ 70 ns (NTSC)。縦の輪郭がぎざぎざになる。",
   "decoder.clocks.vertical.offset_ppm":
     "垂直発振器の周波数ずれ (垂直ホールドの自走周期にさらに掛かる)。同期の窓の中なら引き込まれ、外れると画面が上下に流れる。",
   "decoder.clocks.vertical.drift_ppm": "垂直発振器のゆっくりした不規則な周波数変化 (rms)。窓の端にいると、ときどき同期が外れて流れる。",
   "decoder.clocks.vertical.wow_ppm": "垂直発振器の遅い周期的な周波数の揺れ。",
+  "decoder.clocks.vertical.wow_hz": "垂直発振器のワウの周期。同期が外れているときの上下の流れの速さを変える。",
+  "decoder.clocks.vertical.flutter_hz": "垂直発振器のフラッタの周期。自走中に画面が上下に細かく震える。",
   "decoder.clocks.vertical.flutter_ppm": "垂直発振器の速い周期的な周波数の揺れ。",
   "decoder.clocks.vertical.jitter_ns": "垂直発振器が自走するときのトリガ時刻の揺れ (rms)。1 ライン ≒ 63.6 µs。自走で流れているときに画面が上下に震える。",
   "decoder.clocks.chroma.drift_time_s": "ドリフトの相関時間。これより長い時間をかけて別の周波数へ移っていく。",
@@ -1611,8 +1724,10 @@ export const help: Record<string, string> = {
     "切ると壊れたブロックがでたらめな色のまま出る。",
   "dv.error_rate": "マクロブロックごとの読み取りエラー (検出されて修整される) の確率 [1/フレーム]。",
   "dv.burst_rate": "テープの傷などでセグメント単位に読めない区間 (ドロップアウト) の頻度。",
+  "dv.burst_length": "ドロップアウト 1 回の平均の長さ [セグメント]。長いと複数のトラックにまたがり、画面の広い範囲が前のフレームで止まる。",
   "dv.head_clog_rate":
     "ヘッドの目詰まり。片方のヘッドなら 1 本おきのトラック (画面に散らばったブロック) が、両方なら画面全体が前のフレームで止まる。",
+  "dv.head_clog_frames": "目詰まり 1 回の平均の長さ [フレーム]。長いほど修整の残像が長く続く。",
 
   // キャプチャ
   "capture.enabled": "受像した映像をキャプチャ機器でデジタル化・圧縮した状態にする。",
@@ -1694,6 +1809,10 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
   "muse.channel_mhz": (p) => p.muse.enabled && p.muse.channel_filter,
   // DVD-Video
   "dvd.": (p) => p.dvd.enabled,
+  "dvd.field_motion": (p) => p.dvd.enabled && p.dvd.video === "mpeg2",
+  "dvd.gpu": (p) => p.dvd.enabled && p.dvd.video === "mpeg2",
+  // Video CD
+  "vcd.": (p) => p.vcd.enabled,
   // W-VHS
   "wvhs.": (p) => p.wvhs.enabled,
   "wvhs.play_temporal": (p) => p.wvhs.enabled,
@@ -1871,6 +1990,7 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
 const ignoreGroup = new Set([
   "muse.enabled",
   "dvd.enabled",
+  "vcd.enabled",
   "wvhs.enabled",
   "input.enabled",
   "camera.enabled",

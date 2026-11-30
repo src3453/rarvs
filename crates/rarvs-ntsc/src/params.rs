@@ -11,6 +11,7 @@ pub use rarvs_fx::params::{
     RfPlacement, TbcParams,
 };
 pub use rarvs_magnetic_core::{JaSolver, MagneticMedia, MagneticModel};
+pub use rarvs_vcd::{DiscParams as VcdDiscParams, VcdParams};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -32,8 +33,10 @@ pub struct Params {
     pub tape: TapeParams,
     /// DV の記録・再生 (tape.format が DV / Digital8 のとき)
     pub dv: DvParams,
-    /// DVD-Video の MPEG-2 記録・再生とプレイヤー接続
+    /// DVD-Video の MPEG-2/MPEG-1 記録・再生とプレイヤー接続
     pub dvd: DvdVideoParams,
+    /// Video CD 2.0 の MPEG-1 記録・再生 (MPEG-1 System / CD-ROM XA)
+    pub vcd: rarvs_vcd::VcdParams,
     pub transport: TransportParams,
     /// 再生機のタイムベースコレクタ (テープの後、受像機の前)
     pub tbc: TbcParams,

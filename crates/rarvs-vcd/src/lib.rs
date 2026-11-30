@@ -38,6 +38,8 @@ impl From<&VcdParams> for rarvs_mpeg1::EncodeParams {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct VcdParams {
+    /// Video CD の経路を使う
+    pub enabled: bool,
     /// 映像の目標ビットレート [kbps]。Video CD 2.0 は 1152
     pub bitrate_kbps: f32,
     /// GOP 長 [フレーム]
@@ -57,6 +59,7 @@ pub struct VcdParams {
 impl Default for VcdParams {
     fn default() -> Self {
         Self {
+            enabled: false,
             bitrate_kbps: 1152.0,
             gop_frames: 15,
             motion_search: 8,

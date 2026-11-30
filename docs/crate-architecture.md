@@ -58,7 +58,7 @@ rarvs-core
 rarvs-wvhs ── rarvs-tape ── rarvs-magnetic-core
      └────── rarvs-core
 
-rarvs-gui ── rarvs-composite, rarvs-ntsc, rarvs-fx, rarvs-dvdvideo,
+rarvs-gui ── rarvs-composite, rarvs-ntsc, rarvs-fx, rarvs-dvdvideo, rarvs-vcd,
              rarvs-muse, rarvs-wvhs, rarvs-pal
 ```
 

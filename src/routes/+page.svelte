@@ -34,6 +34,8 @@
     dvd: boolean;
     /** DVD-Video の画素処理を GPU で行っている */
     dvd_gpu: boolean;
+    /** Video CD (MPEG-1) の経路を通している */
+    vcd: boolean;
     codec_q: number | null;
     codec_kbit: number | null;
     recording: string | null;
@@ -215,7 +217,7 @@
     if (!stats) return [];
     return [
       { key: "camera", label: "入力・カメラ", ms: stats.camera_ms },
-      { key: "encode", label: stats.dvd ? "DVD (MPEG-2 → 接続)" : "エンコード", ms: stats.encode_ms },
+      { key: "encode", label: stats.dvd ? `DVD (${params?.dvd.video === "mpeg1" ? "MPEG-1" : "MPEG-2"} → 接続)` : stats.vcd ? "Video CD (MPEG-1)" : "エンコード", ms: stats.encode_ms },
       { key: "tape", label: "テープ", ms: stats.tape_ms },
       { key: "rf", label: "RF", ms: stats.rf_ms },
       { key: "decode", label: "デコード", ms: stats.decode_ms },
@@ -326,8 +328,9 @@
     const muse = !!params?.muse.enabled;
     const wvhs = !!params?.wvhs.enabled;
     const dvd = !!params?.dvd.enabled;
+    const vcd = !!params?.vcd.enabled;
     const output = await save({
-      defaultPath: input.replace(/\.[^.\\/]+$/, "") + (muse ? "_muse.mp4" : wvhs ? "_wvhs.mp4" : dvd ? "_dvd.mp4" : "_vhs.mp4"),
+      defaultPath: input.replace(/\.[^.\\/]+$/, "") + (muse ? "_muse.mp4" : wvhs ? "_wvhs.mp4" : dvd ? (params?.dvd.video === "mpeg1" ? "_dvd-mpeg1.mp4" : "_dvd.mp4") : vcd ? "_vcd.mp4" : "_vhs.mp4"),
       filters: wvhs && !muse
         ? [{ name: "MP4", extensions: ["mp4"] }]
         : muse
@@ -724,19 +727,20 @@
       {#if stats}
         {#if stats.muse}
           <span title="入力のフレーム数と、ハイビジョンの経路で処理できたフレーム数 (処理が追いつかないと入力より少ない)">
-            {[params?.muse.enabled ? `MUSE (${stats.muse_gpu ? "GPU" : "CPU"})` : "", params?.wvhs.enabled ? "W-VHS" : "", params?.dvd.enabled ? "DVD-Video" : ""]
+            {[params?.muse.enabled ? `MUSE (${stats.muse_gpu ? "GPU" : "CPU"})` : "", params?.wvhs.enabled ? "W-VHS" : "", params?.dvd.enabled ? (params?.dvd.video === "mpeg1" ? "DVD-Video (MPEG-1)" : "DVD-Video (MPEG-2)") : "", params?.vcd.enabled ? "Video CD" : ""]
               .filter(Boolean)
               .join(" → ")}
             {stats.muse_fps.toFixed(1)} / {stats.fields_per_sec.toFixed(1)} frames/s
           </span>
         {:else}
-          {#if stats.dvd}<span title="MPEG-2 の符号化 → ディスク → 復号 → プレイヤー接続">DVD-Video ({stats.dvd_gpu ? "GPU" : "CPU"})</span>{/if}
+          {#if stats.dvd}<span title={`${params?.dvd.video === "mpeg1" ? "MPEG-1" : "MPEG-2"} の符号化 → ディスク → 復号 → プレイヤー接続`}>DVD-Video ({params?.dvd.video === "mpeg1" ? "MPEG-1" : "MPEG-2"}{stats.dvd_gpu ? " / GPU" : ""})</span>{/if}
+          {#if stats.vcd}<span title="MPEG-1 の符号化 → System 多重化 → CD-ROM XA セクター → 復号">Video CD (MPEG-1)</span>{/if}
           <span>{stats.fields_per_sec.toFixed(1)} fields/s</span>
         {/if}
         <div class="perf-display">
           <span class="perf-summary">
             処理 {(stats.camera_ms + stats.encode_ms + stats.tape_ms + stats.rf_ms + stats.decode_ms + stats.capture_ms).toFixed(2)} ms
-            ({stats.camera_ms > 0.01 ? `cam ${stats.camera_ms.toFixed(2)} / ` : ""}{stats.dvd ? "dvd" : "enc"} {stats.encode_ms.toFixed(2)} / tape {stats.tape_ms.toFixed(2)}{stats.rf_ms > 0.01
+            ({stats.camera_ms > 0.01 ? `cam ${stats.camera_ms.toFixed(2)} / ` : ""}{stats.dvd ? "dvd" : stats.vcd ? "vcd" : "enc"} {stats.encode_ms.toFixed(2)} / tape {stats.tape_ms.toFixed(2)}{stats.rf_ms > 0.01
               ? ` / rf ${stats.rf_ms.toFixed(2)}`
               : ""} / dec {stats.decode_ms.toFixed(2)}{stats.capture_ms > 0.01 ? ` / cap ${stats.capture_ms.toFixed(2)}` : ""}{stats.crt_ms > 0.01
               ? ` / crt ${stats.crt_ms.toFixed(2)}`
