@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::thread::JoinHandle;
-use vhs_core::{RgbFrame, Standard};
+use rarvs_ntsc::{RgbFrame, Standard};
 
 /// 入出力する映像の形式 (画像サイズ・周波数・表示の縦横比)。
 /// テレビ方式 ([`Standard`]) のフィールドのほか、MUSE (ハイビジョン) のフレームにも使う
@@ -649,7 +649,7 @@ mod tests {
     use super::*;
     use std::sync::atomic::AtomicBool;
 
-    /// ffmpeg と音声付きの動画が必要: `VHS_TEST_VIDEO=in.mp4 cargo test -p rarvs -- --ignored`
+    /// ffmpeg と音声付きの動画が必要: `VHS_TEST_VIDEO=in.mp4 cargo test -p rarvs-gui -- --ignored`
     #[test]
     #[ignore]
     fn export_audio_roundtrip() {
@@ -657,8 +657,8 @@ mod tests {
         let dir = std::env::temp_dir();
         let wav = dir.join("vhs_test_audio.wav");
         let out = dir.join("vhs_test_out.mp4");
-        let params = vhs_core::Params::default();
-        let mut proc = vhs_core::audio::AudioProcessor::new(&params, AUDIO_RATE);
+        let params = rarvs_ntsc::Params::default();
+        let mut proc = rarvs_ntsc::audio::AudioProcessor::new(&params, AUDIO_RATE);
         let latency = proc.latency();
         let has = process_audio(&input, &wav, latency, &AtomicBool::new(false), |b| {
             proc.process(b)

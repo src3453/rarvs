@@ -15,11 +15,11 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
-use vhs_core::audio::AudioProcessor;
-use vhs_core::adjust::InputAdjust;
-use vhs_core::params::InputParams;
-use vhs_core::rawout::{RawChannel, RawOptions, RawWriter, SampleFormat, describe};
-use vhs_core::{Params, Pipeline, RgbFrame, Standard};
+use rarvs_ntsc::audio::AudioProcessor;
+use rarvs_ntsc::adjust::InputAdjust;
+use rarvs_ntsc::params::InputParams;
+use rarvs_ntsc::rawout::{RawChannel, RawOptions, RawWriter, SampleFormat, describe};
+use rarvs_ntsc::{Params, Pipeline, RgbFrame, Standard};
 
 /// VHS パイプラインの先頭と同じ入力画質調整を HD 経路にも適用する。
 fn adjust_hd_input(adjust: &mut InputAdjust, input: MuseIn<'_>, params: &InputParams) -> MuseOwnedIn {
@@ -255,7 +255,7 @@ pub struct Engine {
 
 enum Source {
     Still(RgbFrame),
-    YiqPattern(vhs_core::frame::YiqFrame),
+    YiqPattern(rarvs_ntsc::frame::YiqFrame),
     /// 画像ファイル (配置・パンはフィールドごとに `params.image` で決める)
     Image(Box<Still>),
     Stream(FrameStream),
@@ -263,8 +263,8 @@ enum Source {
 
 enum EngineInput<'a> {
     Rgb(&'a RgbFrame),
-    Linear(&'a vhs_core::LinearFrame),
-    Yiq(&'a vhs_core::frame::YiqFrame),
+    Linear(&'a rarvs_ntsc::LinearFrame),
+    Yiq(&'a rarvs_ntsc::frame::YiqFrame),
 }
 
 fn source_name(spec: &SourceSpec) -> String {
@@ -319,18 +319,18 @@ fn open_audio(_: &SourceSpec, _: &Arc<Shared>) -> Option<LiveAudio> {
 /// 入力を開く。画像サイズ・フィールド周波数はテレビ方式 `tv` (MUSE ならそのフレーム) に合わせる
 fn open_source(spec: &SourceSpec, tv: &'static Standard, muse: bool) -> Result<Source, String> {
     Ok(match spec {
-        SourceSpec::Pattern => Source::Still(vhs_core::pattern::color_bars(tv)),
+        SourceSpec::Pattern => Source::Still(rarvs_ntsc::pattern::color_bars(tv)),
         // コンポジット信号で作るカラーバーは MUSE では使えないので RGB のカラーバーにする
         SourceSpec::SmpteBars | SourceSpec::EbuBars if muse => {
-            Source::Still(vhs_core::pattern::color_bars(tv))
+            Source::Still(rarvs_ntsc::pattern::color_bars(tv))
         }
-        SourceSpec::SmpteBars => Source::YiqPattern(vhs_core::pattern::color_bar_signal(
+        SourceSpec::SmpteBars => Source::YiqPattern(rarvs_ntsc::pattern::color_bar_signal(
             tv,
-            vhs_core::pattern::ColorBarStandard::Smpte,
+            rarvs_ntsc::pattern::ColorBarStandard::Smpte,
         )),
-        SourceSpec::EbuBars => Source::YiqPattern(vhs_core::pattern::color_bar_signal(
+        SourceSpec::EbuBars => Source::YiqPattern(rarvs_ntsc::pattern::color_bar_signal(
             tv,
-            vhs_core::pattern::ColorBarStandard::Ebu,
+            rarvs_ntsc::pattern::ColorBarStandard::Ebu,
         )),
         SourceSpec::Image(p) => Source::Image(Box::new(Still::load(p)?)),
         SourceSpec::Stream(s) => {
@@ -728,7 +728,7 @@ fn export_muse_signal(
     )?;
     let file = std::fs::File::create(output).map_err(|e| format!("{}: {e}", output.display()))?;
     let mut w = std::io::BufWriter::with_capacity(1 << 22, file);
-    let fmt = musers::signal::U16Format::default();
+    let fmt = rarvs_muse::signal::U16Format::default();
     let mut chain = MuseChain::new(&params.muse, params.seed);
     let mut adjust = InputAdjust::default();
     // 1 フレーム通し、エンコードしたフレームができていれば信号を書く
@@ -804,7 +804,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
     let mut muse_count = 0u32;
     // 方式が変わったときに開き直すため、今の入力の指定を覚えておく
     let mut spec = SourceSpec::Pattern;
-    let mut source = Source::Still(vhs_core::pattern::color_bars(tv));
+    let mut source = Source::Still(rarvs_ntsc::pattern::color_bars(tv));
     shared.stats.lock().unwrap().source = source_name(&SourceSpec::Pattern);
     let mut recorder: Option<Recording> = None;
     let mut audio: Option<LiveAudio> = None;
@@ -823,7 +823,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             match cmd {
                 Cmd::Open(new_spec, reply) => {
                     // 先に古いソースを閉じる (同じカメラを開き直す場合のため)
-                    source = Source::Still(vhs_core::pattern::color_bars(tv));
+                    source = Source::Still(rarvs_ntsc::pattern::color_bars(tv));
                     spec = SourceSpec::Pattern;
                     // 録画中に音声の取り込みを差し替えられないので、音声付きの録画は止める
                     stop_audio(&mut audio, &mut recorder, &shared);
@@ -896,7 +896,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                 drop(st);
                 // 画像は方式に合わせて毎フィールド配置し直すので開き直さなくてよい
                 if !matches!(source, Source::Image(_)) {
-                    source = Source::Still(vhs_core::pattern::color_bars(tv));
+                    source = Source::Still(rarvs_ntsc::pattern::color_bars(tv));
                     audio = None;
                     match open_source(&spec, tv, muse_on) {
                         Ok(s) => {
@@ -955,7 +955,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                     st.source = source_name(&SourceSpec::Pattern);
                     drop(st);
                     stop_audio(&mut audio, &mut recorder, &shared);
-                    source = Source::Still(vhs_core::pattern::color_bars(tv));
+                    source = Source::Still(rarvs_ntsc::pattern::color_bars(tv));
                     spec = SourceSpec::Pattern;
                     continue;
                 }
@@ -1158,18 +1158,18 @@ mod tests {
         assert_eq!(wait_size(&engine, (754, 480)), (754, 480));
 
         let mut p = Params::default();
-        p.standard = vhs_core::TvStandard::Pal;
+        p.standard = rarvs_ntsc::TvStandard::Pal;
         engine.set_params(p.clone());
         assert_eq!(wait_size(&engine, (922, 576)), (922, 576));
         assert_eq!(engine.shared.stats.lock().unwrap().error, None);
 
-        p.standard = vhs_core::TvStandard::Ntsc;
+        p.standard = rarvs_ntsc::TvStandard::Ntsc;
         engine.set_params(p);
         assert_eq!(wait_size(&engine, (754, 480)), (754, 480));
     }
 
     /// CRT シェーダーを有効にすると、プレビューが画面の高さ (4:3 の正方画素) で描かれ、元の画像も付く。
-    /// GPU と slang プリセットが必要: `VHS_TEST_SLANGP=.../crt-royale.slangp cargo test -p rarvs -- --ignored`
+    /// GPU と slang プリセットが必要: `VHS_TEST_SLANGP=.../crt-royale.slangp cargo test -p rarvs-gui -- --ignored`
     #[test]
     #[ignore]
     fn crt_shader_renders_at_viewport_size() {
@@ -1212,7 +1212,7 @@ mod tests {
     }
 
     /// ウィンドウ (タイトルに日本語) を映像と音声ごと取り込んで録画できる。
-    /// 表示のある Windows と ffplay が必要: `cargo test -p rarvs window_recording -- --ignored --nocapture`
+    /// 表示のある Windows と ffplay が必要: `cargo test -p rarvs-gui window_recording -- --ignored --nocapture`
     #[cfg(windows)]
     #[test]
     #[ignore]
@@ -1336,6 +1336,6 @@ mod tests {
     #[test]
     fn params_json_accepts_pal() {
         let p: Params = serde_json::from_str(r#"{"standard":"pal"}"#).unwrap();
-        assert_eq!(p.standard, vhs_core::TvStandard::Pal);
+        assert_eq!(p.standard, rarvs_ntsc::TvStandard::Pal);
     }
 }

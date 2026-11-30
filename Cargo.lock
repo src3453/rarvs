@@ -2495,13 +2495,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "jtes"
-version = "0.1.0"
-dependencies = [
- "encoding_rs",
-]
-
-[[package]]
 name = "keyboard-types"
 version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2941,24 +2934,6 @@ name = "multiversion_no_op"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
-
-[[package]]
-name = "musers"
-version = "0.1.0"
-dependencies = [
- "image",
- "rayon",
-]
-
-[[package]]
-name = "musers-slang"
-version = "0.1.0"
-dependencies = [
- "bytemuck",
- "musers",
- "pollster",
- "wgpu",
-]
 
 [[package]]
 name = "naga"
@@ -3806,14 +3781,48 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ca45419789ae5a7899559e9512e58ca889e41f04f1f2445e9f4b290ceccd1d08"
 
 [[package]]
-name = "rarvs"
+name = "rarvs-cc"
+version = "0.1.0"
+dependencies = [
+ "rarvs-core",
+ "serde",
+]
+
+[[package]]
+name = "rarvs-core"
+version = "0.1.0"
+dependencies = [
+ "rayon",
+ "serde",
+]
+
+[[package]]
+name = "rarvs-dv"
+version = "0.1.0"
+dependencies = [
+ "rarvs-core",
+ "rayon",
+ "serde",
+]
+
+[[package]]
+name = "rarvs-ffi"
+version = "0.1.0"
+dependencies = [
+ "rarvs-ntsc",
+ "serde_json",
+]
+
+[[package]]
+name = "rarvs-gui"
 version = "0.1.0"
 dependencies = [
  "image",
  "librashader",
- "musers",
- "musers-slang",
  "pollster",
+ "rarvs-muse",
+ "rarvs-ntsc",
+ "rarvs-wvhs",
  "rayon",
  "serde",
  "serde_json",
@@ -3821,11 +3830,95 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-dialog",
  "tauri-plugin-opener",
- "vhs-core",
  "wgpu",
  "windows",
  "windows-core",
- "wvhs",
+]
+
+[[package]]
+name = "rarvs-jtes"
+version = "0.1.0"
+dependencies = [
+ "encoding_rs",
+]
+
+[[package]]
+name = "rarvs-magnetic-core"
+version = "0.1.0"
+dependencies = [
+ "rarvs-core",
+ "serde",
+]
+
+[[package]]
+name = "rarvs-muse"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "image",
+ "pollster",
+ "rayon",
+ "wgpu",
+]
+
+[[package]]
+name = "rarvs-ntsc"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "fontdue",
+ "image",
+ "pollster",
+ "rarvs-cc",
+ "rarvs-core",
+ "rarvs-dv",
+ "rarvs-jtes",
+ "rarvs-magnetic-core",
+ "rarvs-pal",
+ "rarvs-tape",
+ "rarvs-tubecam",
+ "rayon",
+ "serde",
+ "serde_json",
+ "wgpu",
+]
+
+[[package]]
+name = "rarvs-pal"
+version = "0.1.0"
+dependencies = [
+ "rarvs-core",
+]
+
+[[package]]
+name = "rarvs-tape"
+version = "0.1.0"
+dependencies = [
+ "rarvs-core",
+ "rarvs-magnetic-core",
+ "rayon",
+]
+
+[[package]]
+name = "rarvs-tubecam"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "rarvs-core",
+ "rayon",
+ "serde",
+ "wgpu",
+]
+
+[[package]]
+name = "rarvs-wvhs"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "rarvs-core",
+ "rarvs-magnetic-core",
+ "rarvs-tape",
+ "rayon",
 ]
 
 [[package]]
@@ -5526,37 +5619,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
-name = "vhs-core"
-version = "0.1.0"
-dependencies = [
- "fontdue",
- "image",
- "jtes",
- "rayon",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "vhs-ffi"
-version = "0.1.0"
-dependencies = [
- "serde_json",
- "vhs-core",
-]
-
-[[package]]
-name = "vhs-slang"
-version = "0.1.0"
-dependencies = [
- "bytemuck",
- "pollster",
- "serde_json",
- "vhs-core",
- "wgpu",
-]
-
-[[package]]
 name = "virtue"
 version = "0.0.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6313,15 +6375,6 @@ dependencies = [
  "windows-core",
  "windows-version",
  "x11-dl",
-]
-
-[[package]]
-name = "wvhs"
-version = "0.1.0"
-dependencies = [
- "image",
- "rayon",
- "vhs-core",
 ]
 
 [[package]]

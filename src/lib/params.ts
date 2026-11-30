@@ -1,5 +1,5 @@
-// vhs-core の Params と対応する型と、GUI 用のパラメータ定義。
-// Rust 側 (crates/vhs-core/src/params.rs) を変更したらここも合わせる。
+// rarvs-ntsc の Params と対応する型と、GUI 用のパラメータ定義。
+// Rust 側 (crates/rarvs-ntsc/src/params.rs) を変更したらここも合わせる。
 
 export type Standard = "ntsc" | "pal";
 export type TapeFormat = "vhs" | "svhs" | "beta" | "super_beta" | "video8" | "hi8" | "dv" | "digital8" | "custom";
@@ -1093,10 +1093,10 @@ export const groups: Group[] = [
 export const help: Record<string, string> = {
   // MUSE
   "muse.enabled":
-    "ITU-R BO.786 の MUSE 方式でエンコードし、伝送路を通してデコードする (crates/musers)。入力は処理格子 1122×1032 に合わせ、30 フレーム/s で処理する。" +
+    "ITU-R BO.786 の MUSE 方式でエンコードし、伝送路を通してデコードする (crates/rarvs-muse)。入力は処理格子 1122×1032 に合わせ、30 フレーム/s で処理する。" +
     "有効な間は VHS / NTSC の経路のパラメータは効かない (静止画の配置と書き出し時の音声は効く)。",
   "muse.gpu":
-    "エンコード → 伝送路 → デコードを GPU (crates/musers-slang の Slang シェーダー) で行う。結果は CPU 版とほぼ同じ (丸めの差だけ、8 ビットで 0.01 LSB 程度)。" +
+    "エンコード → 伝送路 → デコードを GPU (crates/rarvs-muse の Slang シェーダー) で行う。結果は CPU 版とほぼ同じ (丸めの差だけ、8 ビットで 0.01 LSB 程度)。" +
     "伝送路の雑音は乱数の作り方が違うので、CPU 版とは統計的にしか一致しない。使える GPU が無ければ CPU で処理する。",
   "muse.emphasis": "送出側で線形・非線形エンファシスを掛け、受信側で戻す。切ると伝送路の雑音がそのまま画に出る。",
   "muse.motion_vectors": "前フレームとの全探索で画面全体の動き (パン) を推定し、制御信号で送る。デコーダは静止部の補間でこれを使って動き補償する。切るとゼロを送る (ハイビジョン LD の実信号と同じ)。",
@@ -1111,7 +1111,7 @@ export const help: Record<string, string> = {
   "muse.channel_mhz": "伝送路の水平帯域。標本化周波数 16.2 MHz のナイキスト周波数 (8.1 MHz) 以下で設定する。狭くすると細部がぼけ、同期や制御信号にも影響する。",
   // W-VHS
   "wvhs.enabled":
-    "日本ビクターの W-VHS (1994) の HD モード (crates/wvhs)。ハイビジョンの Y, Pb, Pr をフィールド内の奇数・偶数ラインで Sub / Main の 2 チャンネルに分け、それぞれ NTSC と同じライン周波数の TCI 信号 (色差 256 → 輝度 768 の時間軸圧縮多重) にして 2 トラックへ同時に FM 記録する。色差は線順次 (Sub が Pb、Main が Pr)。",
+    "日本ビクターの W-VHS (1994) の HD モード (crates/rarvs-wvhs)。ハイビジョンの Y, Pb, Pr をフィールド内の奇数・偶数ラインで Sub / Main の 2 チャンネルに分け、それぞれ NTSC と同じライン周波数の TCI 信号 (色差 256 → 輝度 768 の時間軸圧縮多重) にして 2 トラックへ同時に FM 記録する。色差は線順次 (Sub が Pb、Main が Pr)。",
   "wvhs.rec_temporal": "記録時に 1 フレーム前との差 (逆残像) を足す。再生側のフレーム巡回型 NR と組で、静止部の雑音を約 5 dB 下げる。再生側と合わないと動く部分に逆残像や残像が出る。",
   "wvhs.play_temporal": "再生時のフレーム巡回型 NR。記録側のテンポラル・エンファシスを打ち消しながら雑音を下げる。",
   "wvhs.noise": "再生 RF のノイズ (搬送波振幅 1 に対する rms)。FM 復調後は高域ほど大きい雑音になる。",
@@ -1598,7 +1598,7 @@ export const help: Record<string, string> = {
 };
 
 // ---- 今の設定で効かないコントロールの判定 ----
-// パイプライン (crates/vhs-core/src/pipeline.rs ほか) の分岐に合わせる。向こうを変えたらここも直す。
+// パイプライン (crates/rarvs-ntsc/src/pipeline.rs ほか) の分岐に合わせる。向こうを変えたらここも直す。
 
 /** コンポジット信号 (エンコーダ → 受像機) を通すか */
 const composite = (p: Params) => p.encoder.enabled;
@@ -1908,7 +1908,7 @@ const formatSpecs: Record<Exclude<TapeFormat, "custom" | DigitalFormat>, FormatS
 export function formatDiff(format: TapeFormat, standard: Standard, full = true): DeepPartial<Params> {
   if (format === "custom") return { tape: { format } };
   if (isDigitalFormat(format)) {
-    // テレビ方式で変わる値はない (720×480 4:1:1 / 720×576 4:2:0 は vhs-core が方式から決める)
+    // テレビ方式で変わる値はない (720×480 4:1:1 / 720×576 4:2:0 は rarvs-ntsc が方式から決める)
     if (!full) return { tape: { format } };
     return { tape: { format }, output: { connection: "s_video" }, ...digitalSpecs[format] };
   }

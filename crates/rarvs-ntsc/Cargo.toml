@@ -1,0 +1,55 @@
+[package]
+name = "rarvs-ntsc"
+description = "NTSC composite + magnetic videotape signal simulator"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["gpu"]
+gpu = ["dep:wgpu", "dep:pollster", "dep:bytemuck", "rarvs-tubecam/gpu"]
+
+[[example]]
+name = "gpu_bench"
+required-features = ["gpu"]
+
+[[example]]
+name = "gpu_dump_camera_reference"
+required-features = ["gpu"]
+
+[[example]]
+name = "gpu_dump_reference"
+required-features = ["gpu"]
+
+[[example]]
+name = "gpu_replay"
+required-features = ["gpu"]
+
+[[test]]
+name = "gpu_camera"
+required-features = ["gpu"]
+
+[[test]]
+name = "gpu_compare"
+required-features = ["gpu"]
+
+[dependencies]
+rayon.workspace = true
+rarvs-core = { path = "../rarvs-core" }
+rarvs-cc = { path = "../rarvs-cc" }
+rarvs-dv = { path = "../rarvs-dv" }
+rarvs-magnetic-core = { path = "../rarvs-magnetic-core" }
+rarvs-pal = { path = "../rarvs-pal" }
+rarvs-tape = { path = "../rarvs-tape" }
+rarvs-tubecam = { path = "../rarvs-tubecam", default-features = false }
+serde.workspace = true
+fontdue = "0.9"
+rarvs-jtes = { path = "../rarvs-jtes" }
+image = { version = "0.25", default-features = false, features = ["png"] }
+wgpu = { version = "30", optional = true }
+pollster = { version = "0.4", optional = true }
+bytemuck = { version = "1", features = ["derive"], optional = true }
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "hdr", "exr"] }
+serde_json.workspace = true

@@ -1,0 +1,27 @@
+[package]
+name = "rarvs-muse"
+description = "MUSE (Multiple Sub-Nyquist Sampling Encoding) analog HDTV codec simulator (ITU-R BO.786)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["gpu"]
+gpu = ["dep:wgpu", "dep:pollster", "dep:bytemuck"]
+
+[[example]]
+name = "gpu_bench"
+required-features = ["gpu"]
+
+[[test]]
+name = "gpu_compare"
+required-features = ["gpu"]
+
+[dependencies]
+rayon.workspace = true
+wgpu = { version = "30", optional = true }
+pollster = { version = "0.4", optional = true }
+bytemuck = { version = "1", features = ["derive"], optional = true }
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }

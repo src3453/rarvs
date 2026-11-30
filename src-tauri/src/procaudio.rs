@@ -14,7 +14,7 @@ use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
-use vhs_core::audio::AudioProcessor;
+use rarvs_ntsc::audio::AudioProcessor;
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::Media::Audio::{
     AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
@@ -442,7 +442,7 @@ fn run(
 mod tests {
     use super::*;
 
-    /// 音を出しているプロセスが必要 (VHS_TEST_RAW=1 で音声処理を切る): `VHS_TEST_PID=1234 cargo test -p rarvs procaudio -- --ignored --nocapture`
+    /// 音を出しているプロセスが必要 (VHS_TEST_RAW=1 で音声処理を切る): `VHS_TEST_PID=1234 cargo test -p rarvs-gui procaudio -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn captures_process_audio() {
@@ -452,7 +452,7 @@ mod tests {
             .unwrap();
         let engine = crate::engine::Engine::start();
         if std::env::var_os("VHS_TEST_RAW").is_some() {
-            let mut p = vhs_core::Params::default();
+            let mut p = rarvs_ntsc::Params::default();
             p.audio.enabled = false;
             engine.set_params(p);
         }

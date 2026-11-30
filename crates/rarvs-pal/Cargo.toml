@@ -1,0 +1,9 @@
+[package]
+name = "rarvs-pal"
+description = "PAL-specific composite color processing for RARVS"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rarvs-core = { path = "../rarvs-core" }

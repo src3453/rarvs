@@ -7,7 +7,7 @@
 2. superchromat「Analog High Def VHS Video」(YouTube, HR-W5 の分解と RF・復調信号の観測)
 
 出典 1 は方式の骨格と主要な数値を示すが、TCI の区間の割り振り、FM の偏移の割り当て、
-垂直・テンポラル・エンファシスの特性は書いていない。それらは `crates/wvhs/src/format.rs` で「仮定」と明記する。
+垂直・テンポラル・エンファシスの特性は書いていない。それらは `crates/rarvs-wvhs/src/format.rs` で「仮定」と明記する。
 
 ## 信号経路 (HD モード)
 
@@ -28,11 +28,11 @@ R'G'B' → Y', Pb, Pr (SMPTE 240M)
 
 ### Phase 1: 往復 (実装済み)
 
-`crates/wvhs`。CPU、静止画・動画のフレーム単位。
+`crates/rarvs-wvhs`。CPU、静止画・動画のフレーム単位。
 
 - `format` — 論文の数値と仮定値
 - `encoder` / `decoder` — 上の経路のうち TBC と垂直エンファシスを除く全部
-- `tape` — vhs-core の `FmChannel` を 2 トラックぶん使う。トラックごとの復調利得・オフセット誤差、RF レベル
+- `tape` — `rarvs-tape` の `FmChannel` を 2 トラックぶん使う。トラックごとの復調利得・オフセット誤差、RF レベル
 - テスト (`tests/roundtrip.rs`): ベースバンド往復、雑音なし FM 往復 (輝度 PSNR 約 59 dB)、
   CAL によるチャンネル間誤差の補正、テンポラル・エンファシスの雑音低減 (約 4.4 dB。論文は 5 dB)
 - `examples/wvhs_render.rs` — 静止画 / テストパターンを通して PNG に書く
@@ -46,7 +46,7 @@ R'G'B' → Y', Pb, Pr (SMPTE 240M)
 
 ### Phase 2: W-VHS らしい劣化と GUI への組み込み (実装済み)
 
-信号 (`crates/wvhs`):
+信号 (`crates/rarvs-wvhs`):
 - 走行系 (`tape`): ワウ・ジッタ (ランダムウォーク) は 2 トラック共通、スキューとヘッドごとのジッタはトラックごと。
   ラインを丸ごと (同期ごと) ずらす
 - TBC (`decoder`): トラックごとに、ラインごとの水平同期の後縁を測って戻す。FM のクリックで誤らないよう、

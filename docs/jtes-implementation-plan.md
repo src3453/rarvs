@@ -2,7 +2,7 @@
 
 ## 目的
 
-日本のアナログテレビ文字多重放送（NHK・民放の「文字放送」、国際的には CCIR/ITU-R **Teletext System D**、通称 JTES）を、`vhs-core` の VBI 信号として**実際にデコード可能な形で**エンコードできるようにする。現状の NTSC 文字多重は NABTS 風の擬似乱数（`vbi.rs` の `render_teletext`）であり、中身に意味がない。
+日本のアナログテレビ文字多重放送（NHK・民放の「文字放送」、国際的には CCIR/ITU-R **Teletext System D**、通称 JTES）を、`rarvs-ntsc` の VBI 信号として**実際にデコード可能な形で**エンコードできるようにする。現状の NTSC 文字多重は NABTS 風の擬似乱数（`vbi.rs` の `render_teletext`）であり、中身に意味がない。
 
 段階は次の 3 つ。
 
@@ -255,16 +255,16 @@
 
 | 場所 | 現状 | 変更 |
 |---|---|---|
-| `crates/vhs-core/src/vbi.rs` `render_teletext` | NTSC は NABTS（ランイン + 0xE7 + 擬似乱数 33 バイト、10.5 µs 開始） | JTES のデータライン生成を追加。開始 56 Tc、ロールオフ 0.6 の整形 |
+| `crates/rarvs-ntsc/src/vbi.rs` `render_teletext` | NTSC は NABTS（ランイン + 0xE7 + 擬似乱数 33 バイト、10.5 µs 開始） | JTES のデータライン生成を追加。開始 56 Tc、ロールオフ 0.6 の整形 |
 | `vbi.rs` `service` | 文字多重は 10〜20 H / 273〜283 H の空きラインに先頭から割り当て | 実装済み: JTES は 14〜16・21 / 277〜279・284 H を n と n + 263 の対で割り当て、両方が空いている対だけ使う（`teletext_lines` は対の数）。ライン 21/284 は EIA-608 字幕・VITC と競合するので、それらが有効なら避ける（自動では切らない。日本の字幕を JTES で送るなら CC を切る） |
-| `crates/vhs-core/src/params.rs` `VbiParams` | `teletext: bool`、`teletext_lines` | `teletext_system`（`Nabts` / `Jtes`）と、送るページの内容（本文・色・付加音の MML 風テキスト・画像） |
-| `crates/vhs-core/src/decoder.rs` | ライン 21 の CC をスライスして `caption` で描画 | JTES スライサ + (272,190) 多数決復号 + 番組データ解析 + 画面描画 + 付加音 |
-| `crates/vhs-core/src/osd/`、`fonts/vcr-jp.ttf` | OSD 文字描画 | 248 × 204 の文字放送画面の描画に流用（JIS 第1水準の字形が必要） |
-| `crates/vhs-core/src/audio.rs` | テープ音声の劣化 | OPLL 出力のミックス先 |
+| `crates/rarvs-ntsc/src/params.rs` `VbiParams` | `teletext: bool`、`teletext_lines` | `teletext_system`（`Nabts` / `Jtes`）と、送るページの内容（本文・色・付加音の MML 風テキスト・画像） |
+| `crates/rarvs-ntsc/src/decoder.rs` | ライン 21 の CC をスライスして `rarvs-cc` で描画 | JTES スライサ + (272,190) 多数決復号 + 番組データ解析 + 画面描画 + 付加音 |
+| `crates/rarvs-ntsc/src/osd/`、`fonts/vcr-jp.ttf` | OSD 文字描画 | 248 × 204 の文字放送画面の描画に流用（JIS 第1水準の字形が必要） |
+| `crates/rarvs-ntsc/src/audio.rs` | テープ音声の劣化 | OPLL 出力のミックス先 |
 
 ## 実装ステップ
 
-**進捗**: 1・2 は独立クレート `crates/jtes`（vhs-core に依存しない）として実装済み。物理層は省令第77号（別図第三号の 50 % 点の定義、使用ラインの対）に合わせてある。`vbi.rs` は `VbiParams::teletext_system = Jtes` のとき、送出第1モードの空パケット（全 NUL、CI 巡回）を送る。データグループ層ができたら `vbi::jtes_packet` を差し替える。
+**進捗**: 1・2 は独立クレート `crates/rarvs-jtes`（rarvs-ntsc に依存しない）として実装済み。物理層は省令第77号（別図第三号の 50 % 点の定義、使用ラインの対）に合わせてある。`vbi.rs` は `VbiParams::teletext_system = Jtes` のとき、送出第1モードの空パケット（全 NUL、CI 巡回）を送る。データグループ層ができたら `vbi::jtes_packet` を差し替える。
 
 1. **データライン層**: `jtes` モジュールを新設。サービス識別、CI・フラグ、(272,190) 符号器（LFSR）、296 ビット → 波形（ロールオフ 0.6）。テスト: 符号語が G(X) で割り切れる、送出ビット順、波形の開始位置と振幅。
 2. **多数決論理復号器**: 受信側とテスト用。(273,191) 差集合巡回符号の直交チェック和で 8 ビット訂正。テスト: ランダムに ≤ 8 ビット反転して必ず復元。

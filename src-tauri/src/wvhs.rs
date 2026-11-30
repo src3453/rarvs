@@ -5,10 +5,10 @@
 //! MUSE も有効なら、MUSE の受信画を W-VHS で録って再生する ([`crate::muse::HdChain`])。
 
 use crate::muse::FORMAT;
-use vhs_core::params::WvhsParams;
-use wvhs::format::{DECODED_HEIGHT, DECODED_WIDTH, TCI_CLOCK_HZ};
-use wvhs::signal::{Picture, Resampler};
-use wvhs::{Decoder, DecoderConfig, Encoder, EncoderConfig, Tape, TapeConfig, TciField, TemporalEmphasis};
+use rarvs_ntsc::params::WvhsParams;
+use rarvs_wvhs::format::{DECODED_HEIGHT, DECODED_WIDTH, TCI_CLOCK_HZ};
+use rarvs_wvhs::signal::{Picture, Resampler};
+use rarvs_wvhs::{Decoder, DecoderConfig, Encoder, EncoderConfig, Tape, TapeConfig, TciField, TemporalEmphasis};
 
 /// 記録側・再生側を作り直す必要がある設定
 #[derive(Clone, Copy, PartialEq)]

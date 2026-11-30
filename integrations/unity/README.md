@@ -1,7 +1,7 @@
 # RARVS for Unity
 
 This package adds an asynchronous bridge from a Unity camera render target to
-the existing `vhs-ffi` processor. The included adapters target Unity 6 with URP
+the existing `rarvs-ffi` processor. The included adapters target Unity 6 with URP
 17+ or HDRP 17+. URP uses a Render Graph pass; HDRP uses a Custom Pass Volume.
 
 The Rust simulator runs on a worker thread. Unity reads back scene-linear
@@ -21,10 +21,10 @@ export are not covered by these adapters.
    targeting another platform, build the library from the repository root:
 
    ```powershell
-   cargo build -p vhs-ffi --release
+   cargo build -p rarvs-ffi --release
    ```
 
-   Replace `Runtime/Plugins/x86_64/vhs_ffi.dll` with the rebuilt Windows DLL.
+   Replace `Runtime/Plugins/x86_64/rarvs_ffi.dll` with the rebuilt Windows DLL.
 2. In Unity Package Manager, choose **Add package from disk** and select this
    folder's `package.json`.
 3. In the package's **Samples** section, import the URP or HDRP adapter you use.
@@ -77,7 +77,7 @@ Attach `VhsUnityEffect` to the camera.
 ## GPU composite backend (PoC)
 
 Set **Backend** on `VhsUnityEffect` to **Gpu Composite** to run compute
-shaders generated from `crates/vhs-slang` (Slang) instead of the native DLL.
+shaders generated from `crates/rarvs-ntsc` (Slang) instead of the native DLL.
 The kernels run in the same frame, with no `AsyncGPUReadback` or worker thread.
 Only the tube camera (when **Tube Camera** / `camera.enabled` is on) and the
 clean composite encode → receiver decode path are ported. The tape, RF, TBC, 3D
@@ -96,14 +96,14 @@ That raster stands for the whole camera frame, as in the native path, and the
 4:3 aperture is applied when presenting. The camera image is resampled with the
 same triangle filter as the native path, once per frame for both fields.
 
-On an RX 7600, the wgpu reference host in `crates/vhs-slang` measures about
+On an RX 7600, the wgpu reference host in `crates/rarvs-ntsc` measures about
 0.15 ms per NTSC field plus 0.24 ms per 1920×1080 RGBA32F camera image. Inside
 URP at 1280×720 and 60 fps, the `RARVS` render-graph pass takes about
 0.47 ms (D3D11) or 0.50 ms (Vulkan) of GPU time per frame, and 0.03–0.05 ms of
 CPU time.
 
 The generated `.compute` files are in `Runtime/Resources/RarvsComposite`.
-Regenerate them with `crates/vhs-slang/scripts/build-shaders.ps1`; do not edit
+Regenerate them with `crates/rarvs-ntsc/scripts/build-shaders.ps1`; do not edit
 them by hand. A batch-mode Unity 6000.6.10f1 run of these kernels matched the
 CPU simulator to 0.5 LSB on D3D11, D3D12, and Vulkan, with native-size and
 1920×1080 inputs.

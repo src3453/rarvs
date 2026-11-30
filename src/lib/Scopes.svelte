@@ -25,7 +25,7 @@
     } catch {}
   });
 
-  // ---- 信号レベル (vhs-core の timing.rs と同じ値) ----
+  // ---- 信号レベル (rarvs-ntsc の timing.rs と同じ値) ----
   // デコーダは Y = (IRE - 黒) / (白 - 黒) で RGB を作るので、その逆で IRE に戻す
   const LEVELS: Record<Standard, { black: number; white: number; sync: number }> = {
     ntsc: { black: 7.5, white: 100, sync: -40 },

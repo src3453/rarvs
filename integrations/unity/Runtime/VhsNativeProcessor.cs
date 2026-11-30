@@ -4,10 +4,10 @@ using System.Text;
 
 namespace Rarvs
 {
-    /// <summary>Thin managed wrapper around the stateful vhs-ffi C ABI.</summary>
+    /// <summary>Thin managed wrapper around the stateful rarvs-ffi C ABI.</summary>
     public sealed class VhsNativeProcessor : IDisposable
     {
-        private const string LibraryName = "vhs_ffi";
+        private const string LibraryName = "rarvs_ffi";
         private const int ErrorBufferSize = 1024;
         private IntPtr _handle;
 

@@ -1,0 +1,10 @@
+[package]
+name = "rarvs-core"
+description = "Shared DSP primitives for the RARVS signal and media crates"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rayon.workspace = true
+serde.workspace = true

@@ -9,13 +9,20 @@ NTSC-CRT などの既存プロジェクトは主に NTSC のエンコード/デ�
 ## 構成
 
 ```
-crates/vhs-core   信号処理ライブラリ (GUI 非依存)
-crates/musers     MUSE (アナログハイビジョン, ITU-R BO.786) のエンコーダ/デコーダ
-crates/musers-slang  MUSE 経路の GPU シェーダー (Slang → wgpu)
-crates/wvhs       W-VHS (家庭用ハイビジョン VTR) HD モードの記録・再生 (docs/wvhs-implementation-plan.md)
-crates/vhs-slang  コンポジット経路と撮像管カメラの GPU 試作
-crates/vhs-ffi    レンダーホスト向け C ABI
-src-tauri         Tauri バックエンド (入力・処理スレッド・録画)
+crates/rarvs-core          共通 DSP、SIMD、決定論的 RNG
+crates/rarvs-magnetic-core 磁性体モデル (tanh / Jiles–Atherton)
+crates/rarvs-tape          共通 FM チャネル、ヘッド損失、ドロップアウト
+crates/rarvs-ntsc          NTSC/PAL コンポジットと各種効果 (分割中、コンポジット GPU 含む)
+crates/rarvs-pal           PAL の色処理・バースト・アイデント・シェーダー (分割中)
+crates/rarvs-cc            EIA/CEA-608 字幕の符号化・受信・表示
+crates/rarvs-dv            DV / Digital8 の 25 Mbps 記録・再生モデル
+crates/rarvs-tubecam       撮像管カメラ CPU/GPU 経路
+crates/rarvs-muse          MUSE CPU/GPU 経路 (ITU-R BO.786, Slang → wgpu)
+crates/rarvs-wvhs          W-VHS HD モード (rarvs-core / magnetic-core / tape に依存)
+crates/rarvs-jtes          JTES 文字多重のデータ・符号・波形
+crates/rarvs-ffi           レンダーホスト向け C ABI
+src-tauri                  Tauri バックエンド (入力・処理スレッド・録画)
+                 Cargo package: rarvs-gui
 src               Svelte フロントエンド (プレビュー・パラメータ UI)
 integrations      Blender アドオン、Unity URP/HDRP パッケージ
 rarvs.py          旧実装 (参照用)
@@ -41,7 +48,7 @@ RGB 画像 ─ encoder ─▶ コンポジット信号 (4fsc, 910 サンプル/�
 - 時間軸誤差は同期信号とバーストを含むライン全体をずらす。補正は受像機側の AFC と
   バースト位相同期に任せるため、遅い変動は吸収され、速い変動は残る
 
-### テープモデル (`crates/vhs-core/src/tape/`)
+### テープモデル (`crates/rarvs-tape/` と `crates/rarvs-ntsc/src/tape/`)
 
 | 経路 | 現在のモデル |
 | --- | --- |
@@ -65,7 +72,7 @@ NTSC の忠実さだけでなく「実際に再生して取り込んだらどう
 
 ### DV (MiniDV / Digital8)
 
-テープ形式を DV / Digital8 にすると、アナログテープ経路の代わりに `crates/vhs-core/src/dv.rs` の簡易 DV 記録・再生モデルを使う。
+テープ形式を DV / Digital8 にすると、アナログテープ経路の代わりに `crates/rarvs-dv` の簡易 DV 記録・再生モデルを使う。
 25 Mbps を想定した YCbCr 標本化、DCT・量子化、セグメント単位の固定符号量、データ誤り・ECC・エラー修整を扱う。
 DV ビットストリームを生成する実装ではなく、規格の量子化表や符号化は傾向に合わせた近似。
 コンポジット経路を無効にすればデジタル出力、オンにすればデッキのアナログ出力経路を通せる。
@@ -90,7 +97,7 @@ QTGMC は **簡易版・未完成**。現状はブロック単位の動き補償
 
 ### MUSE (ハイビジョン)
 
-GUI の「MUSE (ハイビジョン)」で有効にすると、VHS / NTSC の経路の代わりに `crates/musers` の
+GUI の「MUSE (ハイビジョン)」で有効にすると、VHS / NTSC の経路の代わりに `crates/rarvs-muse` の
 MUSE エンコード → 伝送路 (帯域制限・白色雑音・利得誤差) → デコードを通す。Slang による GPU 経路を選べ、利用できない場合は CPU 経路に切り替わる。入力は処理格子 1122×1032 (16:9) に
 合わせ、30 フレーム/s で扱う。CPU 経路では処理が重いため、プレビューは別スレッドで
 処理して間のフレームを捨てる。GPU 経路の速度は GPU と設定による。動画の書き出しは全フレームを処理し、書き出し先を `.u16` にすると
@@ -98,7 +105,7 @@ MUSE 信号を museld の `muse-16` 形式で書き出す。MUSE のあいだは
 
 ### W-VHS (ハイビジョン VTR)
 
-GUI の「W-VHS (ハイビジョン VTR)」で有効にすると、`crates/wvhs` の W-VHS HD モード (ハイビジョンを
+GUI の「W-VHS (ハイビジョン VTR)」で有効にすると、`crates/rarvs-wvhs` の W-VHS HD モード (ハイビジョンを
 フィールドの奇数・偶数ラインで 2 チャンネルに分け、TCI 信号にして 2 トラックへ FM 記録) の記録 → テープ → 再生を通す。
 走行系 (ワウ・ジッタ・トラック間のスキュー)、トラックごとの TBC・CAL・ドロップアウト補償、ヘッドの目詰まり
 (片トラックが読めないと縦の解像度が半分になり、Pb か Pr が消える)、テンポラル・エンファシスを扱う。
@@ -121,7 +128,7 @@ npm run tauri dev
 ツールバーの「イマーシブ」か F11 で、UI を隠して映像だけを全画面に出し、デッキのメニュー表示で操作する。
 メニューはビデオデッキのキャラクタジェネレータのように再生出力 (コンポジット / S 映像) に重畳するので、
 RF・受像機・CRT シェーダーの劣化を映像と一緒に受ける (録画にも映る)。文字は内蔵の VCR-JP フォント
-(`crates/vhs-core/fonts/vcr-jp.ttf`、半角カナ対応) を SAA5050 風に斜めを補間して描く。
+(`crates/rarvs-ntsc/fonts/vcr-jp.ttf`、半角カナ対応) を SAA5050 風に斜めを補間して描く。
 
 | キー | メニューなし | メニュー中 |
 | --- | --- | --- |
@@ -137,20 +144,29 @@ RF・受像機・CRT シェーダーの劣化を映像と一緒に受ける (録
 ### 開発用
 
 ```powershell
-cargo test -p vhs-core --release
-cargo run -p vhs-core --release --example render -- --bench
-cargo run -p vhs-core --release --example render -- input.png out.png [params.json] [fields] [pan_px]
+cargo test -p rarvs-ntsc --release
+cargo run -p rarvs-ntsc --release --example render -- --bench
+cargo run -p rarvs-ntsc --release --example render -- input.png out.png [params.json] [fields] [pan_px]
+# サンプル済みベースバンド・コンポジット (NTSC/PAL) → PNG
+cargo run -p rarvs-ntsc --release --bin vhs-decode -- [--standard ntsc|pal] [--format s8|u8|s16le] [--upsample N | --sample-rate HZ] in.raw out.png
+# このリポジトリの信号生成器で作った信号をデコードして動作確認
+cargo run -p rarvs-ntsc --release --example composite_raw -- --fields 8 --format s8 --upsample 2 --pattern sample.raw
+cargo run -p rarvs-ntsc --release --bin vhs-decode -- --format s8 --upsample 2 sample.raw decoded.png
 # デッキのメニュー表示を重ねて確かめる (OSD マークアップ)
-$env:VHS_MENU = '<pos=40,40><bg=black>ﾒﾆｭｰ MENU</bg>'; cargo run -p vhs-core --release --example render -- --pattern out.png
+$env:VHS_MENU = '<pos=40,40><bg=black>ﾒﾆｭｰ MENU</bg>'; cargo run -p rarvs-ntsc --release --example render -- --pattern out.png
 # 音声だけ: f32le / 48 kHz / ステレオを標準入出力で
-ffmpeg -i in.mp4 -vn -ac 2 -ar 48000 -f f32le - | cargo run -p vhs-core --release --example audio -- [params.json] | ffmpeg -f f32le -ar 48000 -ac 2 -i - out.wav
+ffmpeg -i in.mp4 -vn -ac 2 -ar 48000 -f f32le - | cargo run -p rarvs-ntsc --release --example audio -- [params.json] | ffmpeg -f f32le -ar 48000 -ac 2 -i - out.wav
 ```
+
+`vhs-decode` はヘッダなしの PCM サンプル列を受け取り、受像機デコーダで復号した PNG を保存する。既定のサンプル形式は `s8`、入力レートは NTSC/PAL の 4fsc × 2 (NTSC 約 28.64 MS/s、PAL 約 35.47 MS/s)。別の入力レートは `--sample-rate` で Hz 指定し、`--ire-range LO:HI` で最小・最大コードに対応する IRE を指定する。入力の先頭はフィールド境界にそろえ、少なくとも 2 フィールドを含める。
+
+この CLI の入力は**復調済みベースバンド・コンポジット**であり、VHS の FM-RF キャプチャを直接復調するものではない。FM-RF には別途 RF フロントエンドが必要。`--sample-rate` を使う場合のリサンプリングは線形補間なので、高品質な異なるレート間変換には外部で適切に帯域制限してから入力する。
 
 ### GPU 経路とレンダーホスト連携
 
-`crates/vhs-slang` はクリーンなコンポジット符号化→受像機復号と撮像管カメラを GPU に移植した試作で、Unity の GPU Composite 経路では同一フレームに処理する。この経路はテープ、RF、TBC、3D comb、再生 NR、デインターレース、キャプチャ、OSD を処理しない。
+`crates/rarvs-ntsc` はクリーンなコンポジット符号化→受像機復号と撮像管カメラを GPU に移植した試作で、Unity の GPU Composite 経路では同一フレームに処理する。この経路はテープ、RF、TBC、3D comb、再生 NR、デインターレース、キャプチャ、OSD を処理しない。
 
-`vhs-ffi` はシーンリニアな `float32 RGBA` を受け取り、フレーム間のテープ状態を保持する。Blender アドオンは Render Result の処理と連番 EXR 出力に対応する。Unity パッケージには URP / HDRP 向けの非同期読み戻し経路があり、処理完了後のフレームを表示する。導入方法と制約は [docs/render-hosts.md](docs/render-hosts.md) と [integrations/unity/README.md](integrations/unity/README.md) を参照。
+`rarvs-ffi` はシーンリニアな `float32 RGBA` を受け取り、フレーム間のテープ状態を保持する。Blender アドオンは Render Result の処理と連番 EXR 出力に対応する。Unity パッケージには URP / HDRP 向けの非同期読み戻し経路があり、処理完了後のフレームを表示する。導入方法と制約は [docs/render-hosts.md](docs/render-hosts.md) と [integrations/unity/README.md](integrations/unity/README.md) を参照。
 
 ## 今後
 

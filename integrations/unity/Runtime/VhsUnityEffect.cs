@@ -19,7 +19,7 @@ namespace Rarvs
         /// <summary>Where the simulation runs.</summary>
         public enum ProcessingBackend
         {
-            /// <summary>Full simulator in vhs_ffi.dll on a worker thread (AsyncGPUReadback, frames of latency).</summary>
+            /// <summary>Full simulator in rarvs_ffi.dll on a worker thread (AsyncGPUReadback, frames of latency).</summary>
             NativeCpu,
             /// <summary>Slang-generated compute shaders, same frame, clean composite path only (PoC).</summary>
             GpuComposite

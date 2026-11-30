@@ -31,7 +31,7 @@ $env:VHS_URP_OUT = "$env:TEMP\vurp-out"; & "C:\Program Files\Unity\Hub\Editor\60
 ```
 
 ```powershell
-cargo run -p vhs-slang --example replay --release -- $env:TEMP\vurp-out\raw.bin 1280 720 (Get-Content $env:TEMP\vurp-out\fields.txt) $env:TEMP\vurp-out\wgpu_raster.bin
+cargo run -p rarvs-ntsc --example gpu_replay --release -- $env:TEMP\vurp-out\raw.bin 1280 720 (Get-Content $env:TEMP\vurp-out\fields.txt) $env:TEMP\vurp-out\wgpu_raster.bin
 ```
 
 ```powershell

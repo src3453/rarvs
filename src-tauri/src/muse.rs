@@ -1,25 +1,25 @@
 //! MUSE (アナログハイビジョン) の経路。エンコード → 伝送路 → デコードを通す。
 //!
-//! MUSE は 1 フレーム (2 フィールド) 単位で処理する。既定では GPU 版 (`musers-slang` の Slang シェーダー) で、
+//! MUSE は 1 フレーム (2 フィールド) 単位で処理する。既定では `rarvs-muse` crate 内の GPU 版を使い、
 //! 1 フレームが数 ms (読み戻し込み) で終わる。GPU が使えないか `MuseParams::gpu` が偽なら CPU 版
-//! (`musers`、rayon で並列化、1 フレーム 60〜90 ms) に戻る。
+//! (`rarvs-muse` の CPU 版、rayon で並列化、1 フレーム 60〜90 ms) に戻る。
 //! プレビューでは [`MuseWorker`] で別スレッドに回し、処理が追いつかないフレームは捨てる。
 //! 書き出しでは [`MuseChain`] を同期的に呼んで全フレームを処理する。
 
 use crate::ffmpeg::VideoFormat;
 use crate::still::Raster;
-use musers::decoder::{Decoder, DecoderConfig, DecoderMode};
-use musers::encoder::{Encoder, EncoderConfig, VectorMode};
-use musers::format::{DECODED_HEIGHT, DECODED_WIDTH};
-use musers::signal::{MuseFrame, Picture};
+use rarvs_muse::decoder::{Decoder, DecoderConfig, DecoderMode};
+use rarvs_muse::encoder::{Encoder, EncoderConfig, VectorMode};
+use rarvs_muse::format::{DECODED_HEIGHT, DECODED_WIDTH};
+use rarvs_muse::signal::{MuseFrame, Picture};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
-use vhs_core::params::{MuseDecoderMode, MuseParams, WvhsParams};
+use rarvs_ntsc::params::{MuseDecoderMode, MuseParams, WvhsParams};
 use crate::wvhs::{WvhsChain, picture_from_rgb8_into};
-use vhs_core::{LinearFrame, RgbFrame};
-use musers_slang::{GpuContext, GpuMuseChain, MuseInput, Transmission};
+use rarvs_ntsc::{LinearFrame, RgbFrame};
+use rarvs_muse::{GpuContext, GpuMuseChain, MuseInput, Transmission};
 
 /// MUSE のフレーム (処理格子 1122×1032、30 Hz、16:9)
 pub const FORMAT: VideoFormat = VideoFormat {
@@ -154,7 +154,7 @@ impl Key {
 }
 
 fn encoder_config(p: &MuseParams) -> EncoderConfig {
-    let control = musers::control::ControlWord {
+    let control = rarvs_muse::control::ControlWord {
         // 自動で決めないときは「完全静止」
         motion_info: if p.auto_motion_info { 0 } else { 1 },
         ..Default::default()
@@ -333,10 +333,10 @@ fn transmit(rng: &mut u64, frame: &mut MuseFrame, gain: f32, noise: f32, channel
     if gain == 1.0 && noise == 0.0 && channel_mhz == 0.0 {
         return;
     }
-    let gray = musers::format::level::GRAY;
-    for line in 0..musers::format::LINES_PER_FRAME as usize {
-        let start = line * musers::format::CLOCKS_PER_LINE as usize;
-        let samples = &mut frame.data[start..start + musers::format::CLOCKS_PER_LINE as usize];
+    let gray = rarvs_muse::format::level::GRAY;
+    for line in 0..rarvs_muse::format::LINES_PER_FRAME as usize {
+        let start = line * rarvs_muse::format::CLOCKS_PER_LINE as usize;
+        let samples = &mut frame.data[start..start + rarvs_muse::format::CLOCKS_PER_LINE as usize];
         for v in samples.iter_mut() {
             *v = gray + (*v - gray) * gain;
         }
@@ -397,7 +397,7 @@ pub struct HdChain {
     seed: u64,
     rgba: Vec<u8>,
     /// W-VHS の入力 (フレーム間で使い回す)
-    pic: wvhs::Picture,
+    pic: rarvs_wvhs::Picture,
     pub timings: MuseTimings,
 }
 
@@ -408,7 +408,7 @@ impl HdChain {
             wvhs: None,
             seed,
             rgba: Vec::new(),
-            pic: wvhs::Picture { width: 0, height: 0, data: Vec::new() },
+            pic: rarvs_wvhs::Picture { width: 0, height: 0, data: Vec::new() },
             timings: MuseTimings::default(),
         }
     }
@@ -459,7 +459,7 @@ impl HdChain {
                 MuseIn::Rgb(f) => picture_from_rgb8_into(&f.data, f.width, f.height, 3, &mut self.pic),
                 MuseIn::Linear(f) => {
                     let p = picture_from_linear(f);
-                    self.pic = wvhs::Picture { width: p.width, height: p.height, data: p.data };
+                    self.pic = rarvs_wvhs::Picture { width: p.width, height: p.height, data: p.data };
                 }
             }
         }

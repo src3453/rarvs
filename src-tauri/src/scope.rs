@@ -5,7 +5,7 @@
 
 use std::collections::VecDeque;
 use std::sync::Arc;
-use vhs_core::frame::Field;
+use rarvs_ntsc::frame::Field;
 
 /// 持っておくフィールド数 (表示の更新が遅いときに間のフィールドを取りこぼさないため)
 pub const RING_FIELDS: usize = 16;
@@ -145,7 +145,7 @@ mod tests {
 
     #[test]
     fn extracts_requested_lines_per_field() {
-        let s = &vhs_core::timing::NTSC;
+        let s = &rarvs_ntsc::timing::NTSC;
         let mut ring = ScopeRing::default();
         for i in 0..20u64 {
             let mut f = Field::new(s);
@@ -174,7 +174,7 @@ mod tests {
 
     #[test]
     fn line_lookup_wraps_into_next_frame() {
-        let s = &vhs_core::timing::NTSC;
+        let s = &rarvs_ntsc::timing::NTSC;
         let mut f = Field::new(s);
         f.set_index(1); // 第 2 フィールド: ライン 272〜525、続いて次のフレームの 1〜9
         let sf = ScopeField::from_field(1, &f);

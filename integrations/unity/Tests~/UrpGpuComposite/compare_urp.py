@@ -3,7 +3,7 @@
 usage: python compare_urp.py <VHS_URP_OUT folder>
 
 Expects raw.bin / gpu_raster.bin / presented.bin (+ .txt sizes) from VhsUrpTest and
-wgpu_raster.bin from `cargo run -p vhs-slang --example replay`. Prints the raster difference,
+wgpu_raster.bin from `cargo run -p rarvs-ntsc --example gpu_replay`. Prints the raster difference,
 the side-bar level and an orientation check, and writes PNGs (rows in texture memory order).
 """
 import sys, numpy as np, zlib, struct

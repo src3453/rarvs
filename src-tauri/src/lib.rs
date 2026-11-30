@@ -18,7 +18,7 @@ use serde::Deserialize;
 use std::path::PathBuf;
 use tauri::State;
 use tauri::ipc::Response;
-use vhs_core::Params;
+use rarvs_ntsc::Params;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
@@ -312,7 +312,7 @@ async fn load_preset(path: PathBuf) -> Result<Params, String> {
 /// フォントファイルを読めるか確かめ、フォント名を返す
 #[tauri::command]
 async fn check_font(path: String, index: u32) -> Result<String, String> {
-    vhs_core::osd::face::describe(&path, index)
+    rarvs_ntsc::osd::face::describe(&path, index)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

@@ -11,8 +11,8 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
-use vhs_core::RgbaFrame;
-use vhs_core::params::CrtParams;
+use rarvs_ntsc::RgbaFrame;
+use rarvs_ntsc::params::CrtParams;
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 

@@ -1,7 +1,7 @@
 # Render-host integration
 
-The first host bridge is a small C ABI in `vhs-ffi`. It accepts a scene-linear
-`float32 RGBA` frame, keeps a `vhs_core::Pipeline` alive between frames, and
+The first host bridge is a small C ABI in `rarvs-ffi`. It accepts a scene-linear
+`float32 RGBA` frame, keeps a `rarvs_ntsc::Pipeline` alive between frames, and
 returns a float buffer with the same dimensions. This is suitable for a
 Blender Python add-on using `ctypes`, and avoids converting the render result
 to an 8-bit file before it enters the VHS simulation.
@@ -9,10 +9,10 @@ to an 8-bit file before it enters the VHS simulation.
 ## Build
 
 ```powershell
-cargo build -p vhs-ffi --release
+cargo build -p rarvs-ffi --release
 ```
 
-On Windows the library is `target/release/vhs_ffi.dll`. Other platforms produce
+On Windows the library is `target/release/rarvs_ffi.dll`. Other platforms produce
 the matching shared-library extension for that platform.
 
 ## Frame contract
@@ -35,7 +35,7 @@ the matching shared-library extension for that platform.
   image back to the host frame dimensions.
 
 The exported functions and status values are declared in
-`crates/vhs-ffi/src/lib.rs`. `vhs_processor_new` accepts the same JSON `Params`
+`crates/rarvs-ffi/src/lib.rs`. `vhs_processor_new` accepts the same JSON `Params`
 shape used by the desktop app. `vhs_processor_process_rgba_f32` returns 0 on
 success and a negative status on invalid arguments or buffer sizes. Input and
 output must be separate buffers.
@@ -43,7 +43,7 @@ output must be separate buffers.
 ## Blender add-on
 
 The first Blender adapter is `integrations/blender/rarvs_render_pass.py`.
-1. Build the native library with `cargo build -p vhs-ffi --release`.
+1. Build the native library with `cargo build -p rarvs-ffi --release`.
 2. In Blender 4.2+, install the `.py` file from **Edit → Preferences →
    Get Extensions** using **Install Legacy Add-on** / **Install from Disk**,
    then enable the add-on.
@@ -79,9 +79,9 @@ and [asynchronous GPU readback](https://docs.unity3d.com/cn/6000.0/ScriptReferen
 
 ## GPU port (Slang, PoC)
 
-`crates/vhs-slang` ports the clean composite encode → decode path to Slang. It
+`crates/rarvs-ntsc` ports the clean composite encode → decode path to Slang. It
 generates WGSL for wgpu and HLSL for Unity / Unreal from one source. Its tests
-compare the GPU output against `vhs-core` (0.5 LSB maximum difference). The
+compare the GPU output against `rarvs-ntsc` (0.5 LSB maximum difference). The
 Unity package can use these kernels through the **Gpu Composite** backend. The
 crate README lists what is ported, the performance status, and how to
 regenerate the shaders.

@@ -12,7 +12,7 @@ export const scopeView = $state({
   count: 1,
 });
 
-/** vhs-core の timing.rs と同じ値 */
+/** rarvs-ntsc の timing.rs と同じ値 */
 const RASTER: Record<ScopeStandard, { total: number; fieldLines: number; activeFirst: [number, number]; field1Last: number }> = {
   ntsc: { total: 525, fieldLines: 240, activeFirst: [22, 285], field1Last: 263 },
   pal: { total: 625, fieldLines: 288, activeFirst: [23, 336], field1Last: 312 },

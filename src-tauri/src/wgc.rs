@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
-use vhs_core::RgbFrame;
+use rarvs_ntsc::RgbFrame;
 use windows::Foundation::TypedEventHandler;
 use windows::Graphics::Capture::{
     Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession,
@@ -478,7 +478,7 @@ mod tests {
     use std::time::Duration;
 
     /// 実在のウィンドウが必要:
-    /// `VHS_TEST_WINDOW=タイトル VHS_TEST_OUT=out.png cargo test -p rarvs wgc -- --ignored --nocapture`
+    /// `VHS_TEST_WINDOW=タイトル VHS_TEST_OUT=out.png cargo test -p rarvs-gui wgc -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn captures_window_by_title() {
@@ -490,7 +490,7 @@ mod tests {
         let title = std::env::var("VHS_TEST_WINDOW").expect("VHS_TEST_WINDOW");
         let h = resolve_window(&title, None).unwrap();
         println!("hwnd {h:#x} pid {}", window_pid(h));
-        let tv = vhs_core::Params::default().tv();
+        let tv = rarvs_ntsc::Params::default().tv();
         let stream = open_stream(h, (0, 0, 0, 0), ScalingMethod::Area, false, VideoFormat::of(tv)).unwrap();
         let t = Instant::now();
         let mut n = 0;

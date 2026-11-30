@@ -3,8 +3,8 @@
 
 use image::DynamicImage;
 use std::path::Path;
-use vhs_core::params::{ImageFit, ImageParams};
-use vhs_core::{LinearFrame, RgbFrame, Standard};
+use rarvs_ntsc::params::{ImageFit, ImageParams};
+use rarvs_ntsc::{LinearFrame, RgbFrame, Standard};
 
 /// 1 フィールドぶんの入力
 pub enum StillFrame<'a> {
@@ -378,7 +378,7 @@ mod tests {
         DynamicImage::ImageRgb8(img).save(&path).unwrap();
         let mut still = Still::load(&path).unwrap();
         let _ = std::fs::remove_file(&path);
-        let tv = &vhs_core::timing::NTSC_228;
+        let tv = &rarvs_ntsc::timing::NTSC_228;
         let (fw, _) = tv.image_size();
         for phase in 0..4u8 {
             let p = ImageParams {
@@ -432,7 +432,7 @@ mod tests {
         DynamicImage::ImageRgb32F(img).save(&path).unwrap();
         let mut still = Still::load(&path).unwrap();
         let _ = std::fs::remove_file(&path);
-        let tv = vhs_core::TvStandard::Ntsc.spec();
+        let tv = rarvs_ntsc::TvStandard::Ntsc.spec();
         let (fw, fh) = tv.image_size();
         let mut p = ImageParams {
             fit: ImageFit::Cover,

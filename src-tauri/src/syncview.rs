@@ -343,8 +343,8 @@ pub fn render(fields: &[Arc<ScopeField>], req: &SyncViewReq) -> Option<SyncImage
 mod tests {
     use super::*;
     use crate::scope::ScopeField;
-    use vhs_core::frame::Field;
-    use vhs_core::timing::{NTSC, PAL, Standard};
+    use rarvs_ntsc::frame::Field;
+    use rarvs_ntsc::timing::{NTSC, PAL, Standard};
 
     /// 同期パルスだけの信号を、ライン番号から作る (垂直同期のパルスの位置を見る)
     fn fields_with_sync(s: &'static Standard, n: usize) -> Vec<Arc<ScopeField>> {
@@ -442,19 +442,19 @@ mod tests {
     #[test]
     fn steady_lock_on_degraded_pipeline_output() {
         for pal in [false, true] {
-            let mut params = vhs_core::Params::default();
+            let mut params = rarvs_ntsc::Params::default();
             if pal {
-                params.standard = vhs_core::timing::TvStandard::Pal;
+                params.standard = rarvs_ntsc::timing::TvStandard::Pal;
             }
             params.signal.vertical_sync.attenuation_pct = 55.0;
             params.signal.vertical_sync.noise_ire = 8.0;
             params.signal.horizontal_sync.noise_ire = 8.0;
-            let mut p = vhs_core::pipeline::Pipeline::new(params);
+            let mut p = rarvs_ntsc::pipeline::Pipeline::new(params);
             let s = p.standard();
             let ls = s.line_samples as f64;
             let total = s.frame_total_lines as f64;
             let (w, h) = p.input_size();
-            let mut input = vhs_core::frame::RgbFrame::new(w, h);
+            let mut input = rarvs_ntsc::frame::RgbFrame::new(w, h);
             for (i, px) in input.data.chunks_mut(3).enumerate() {
                 px.fill(((i % w) * 255 / w) as u8);
             }

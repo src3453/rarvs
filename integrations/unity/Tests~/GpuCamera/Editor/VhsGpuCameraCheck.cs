@@ -8,7 +8,7 @@ using Rarvs;
 
 /// <summary>
 /// Compares VhsGpuCamera (and VhsGpuComposite with the camera enabled) against CPU reference data
-/// written by `cargo run -p vhs-slang --example dump_camera_reference --release -- <dir> [ntsc|pal]`.
+/// written by `cargo run -p rarvs-ntsc --example gpu_dump_camera_reference --release -- <dir> [ntsc|pal]`.
 /// Run from the editor with VhsGpuCameraCheck.Run(dir); it returns a report and logs it.
 /// </summary>
 public static class VhsGpuCameraCheck
@@ -32,7 +32,7 @@ public static class VhsGpuCameraCheck
         int n = w * h;
         report.AppendLine($"{info[3]} {w}x{h}, {fields} fields, seed {reference.seed}, on {SystemInfo.graphicsDeviceType} {SystemInfo.graphicsDeviceName}");
 
-        // 1. The C# port of the tube spread and the sensitivity / dark maps against vhs-core's TubeMaps
+        // 1. The C# port of the tube spread and the sensitivity / dark maps against rarvs-ntsc's TubeMaps
         VhsGpuCamera.Tube[] tubes = VhsGpuCamera.GenerateTubes(reference.camera, reference.seed);
         VhsGpuCamera.BuildMaps(reference.camera, reference.seed, tubes, w, h, out float[][] sens, out float[][] dark);
         float[] maps = ReadFloats(Path.Combine(dir, "maps.bin"));
@@ -43,7 +43,7 @@ public static class VhsGpuCameraCheck
                 mapMax = Math.Max(mapMax, Math.Abs(sens[c][i] - maps[c * n + i]));
                 mapMax = Math.Max(mapMax, Math.Abs(dark[c][i] - maps[(3 + c) * n + i]));
             }
-        report.AppendLine($"maps (C# port vs vhs-core): max abs diff {mapMax:G3}");
+        report.AppendLine($"maps (C# port vs rarvs-ntsc): max abs diff {mapMax:G3}");
 
         var scenes = new Texture2D[fields];
         for (int f = 0; f < fields; ++f)

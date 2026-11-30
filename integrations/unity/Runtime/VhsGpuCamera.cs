@@ -7,8 +7,8 @@ using UnityEngine.Rendering;
 namespace Rarvs
 {
     /// <summary>
-    /// GPU (compute shader) version of the tube camera (vhs-core camera.rs). The kernels are generated
-    /// from crates/vhs-slang/shaders/camera.slang by crates/vhs-slang/scripts/build-shaders.ps1.
+    /// GPU (compute shader) version of the tube camera (rarvs-ntsc camera.rs). The kernels are generated
+    /// from crates/rarvs-ntsc/shaders/camera.slang by crates/rarvs-ntsc/scripts/build-shaders.ps1.
     ///
     /// The input is RGBA float light. When it is scene-linear, light above white is passed through
     /// unclipped, which gives comet tails, burn-in and knee from HDR highlights. <see cref="Output"/>
@@ -16,7 +16,7 @@ namespace Rarvs
     /// meant to be the source of <see cref="VhsGpuComposite"/>.
     ///
     /// The per-tube spread and the sensitivity / dark-current maps (with blemishes) are made here on
-    /// the CPU with the same 64-bit RNG as vhs-core, so they match the native camera exactly.
+    /// the CPU with the same 64-bit RNG as rarvs-ntsc, so they match the native camera exactly.
     /// Preamp noise uses a GPU hash, so it matches the native camera only statistically.
     /// </summary>
     public sealed class VhsGpuCamera : IDisposable
@@ -54,7 +54,7 @@ namespace Rarvs
             public float black, burnRate, pad0, pad1;
         }
 
-        /// <summary>vhs-core camera::Tube (the per-tube spread).</summary>
+        /// <summary>rarvs-ntsc camera::Tube (the per-tube spread).</summary>
         public struct Tube
         {
             public float Gamma, Sens, CapLag, PhotoLag, Dark, Beam, Burn, Black, Dx, Dy, Scale, ShadeX, ShadeY;
@@ -175,7 +175,7 @@ namespace Rarvs
         /// <summary>Camera signal (active width × frame lines), RGBA float display values.</summary>
         public RenderTexture Output { get; }
 
-        /// <summary>The per-tube spread, the same values as vhs-core camera::TubeMaps.</summary>
+        /// <summary>The per-tube spread, the same values as rarvs-ntsc camera::TubeMaps.</summary>
         public Tube[] Tubes { get; private set; }
 
         /// <param name="settings">Camera parameters (the "camera" object of the core Params JSON).</param>
@@ -252,7 +252,7 @@ namespace Rarvs
             _opticsDirty = true;
         }
 
-        /// <summary>The parameters the maps depend on (vhs-core camera::MapKey).</summary>
+        /// <summary>The parameters the maps depend on (rarvs-ntsc camera::MapKey).</summary>
         private static bool MapsDiffer(Settings a, Settings b)
         {
             return a.shading != b.shading || a.aging != b.aging || a.mismatch != b.mismatch || a.dark_current != b.dark_current
@@ -277,7 +277,7 @@ namespace Rarvs
         }
 
         /// <summary>
-        /// Records one field (vhs-core CameraSim::process). Only this field's lines of <see cref="Output"/>
+        /// Records one field (rarvs-ntsc CameraSim::process). Only this field's lines of <see cref="Output"/>
         /// are written. Set <paramref name="sourceChanged"/> when <paramref name="source"/> holds a new
         /// image (the optics run only then). Call at most 8 times per command-buffer execution.
         /// </summary>
@@ -344,7 +344,7 @@ namespace Rarvs
         private static int CeilDiv(int a, int b) => (a + b - 1) / b;
 
         // ---------------------------------------------------------------------------------------
-        // Same formulas as vhs-core camera.rs (and vhs-slang src/camera.rs)
+        // Same formulas as rarvs-ntsc camera.rs and its colocated GPU implementation.
         // ---------------------------------------------------------------------------------------
 
         private static float Clamp01(float v) => Math.Min(Math.Max(v, 0f), 1f);
@@ -412,7 +412,7 @@ namespace Rarvs
             };
         }
 
-        /// <summary>vhs-core rng::Rng (SplitMix64).</summary>
+        /// <summary>rarvs-ntsc rng::Rng (SplitMix64).</summary>
         private struct Rng
         {
             private ulong _state;
@@ -444,7 +444,7 @@ namespace Rarvs
             public float Exponential(float mean) => -mean * MathF.Log(Math.Max(1f - Uniform(), 1e-7f));
         }
 
-        /// <summary>vhs-core camera::Tube::generate.</summary>
+        /// <summary>rarvs-ntsc camera::Tube::generate.</summary>
         public static Tube[] GenerateTubes(Settings p, ulong seed)
         {
             float a = Clamp01(p.aging);
@@ -478,7 +478,7 @@ namespace Rarvs
         /// <summary>Rust f32::signum (−0.0 is negative, +0.0 is positive).</summary>
         private static float Signum(float v) => float.IsNegative(v) ? -1f : 1f;
 
-        /// <summary>vhs-core CameraSim::build_maps: sensitivity (shading, blemishes) and dark current (tilt, white spots).</summary>
+        /// <summary>rarvs-ntsc CameraSim::build_maps: sensitivity (shading, blemishes) and dark current (tilt, white spots).</summary>
         public static void BuildMaps(Settings p, ulong seed, Tube[] tubes, int w, int h, out float[][] sens, out float[][] dark)
         {
             float a = Clamp01(p.aging);

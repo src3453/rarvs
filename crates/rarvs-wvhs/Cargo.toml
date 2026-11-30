@@ -1,0 +1,15 @@
+[package]
+name = "rarvs-wvhs"
+description = "W-VHS (JVC consumer Hi-Vision VCR) HD-mode TCI two-track recording simulator"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rayon.workspace = true
+rarvs-core = { path = "../rarvs-core" }
+rarvs-magnetic-core = { path = "../rarvs-magnetic-core" }
+rarvs-tape = { path = "../rarvs-tape" }
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }

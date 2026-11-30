@@ -1,6 +1,6 @@
-"""Blender post-render bridge for vhs-ffi.
+"""Blender post-render bridge for rarvs-ffi.
 
-Install this file as a Blender add-on, build `vhs-ffi`, then configure the
+Install this file as a Blender add-on, build `rarvs-ffi`, then configure the
 native library path in the Render properties panel.
 """
 
@@ -71,7 +71,7 @@ class _NativeProcessor:
     def __init__(self, scene):
         library_path = bpy.path.abspath(scene.rarvs_library_path)
         if not library_path or not os.path.isfile(library_path):
-            raise RuntimeError("Set the path to vhs_ffi.dll (or the platform library) first")
+            raise RuntimeError("Set the path to rarvs_ffi.dll (or the platform library) first")
 
         self.library = _configure_library(ctypes.CDLL(library_path))
         params_path = bpy.path.abspath(scene.rarvs_params_path) if scene.rarvs_params_path else ""
@@ -297,7 +297,7 @@ def register():
         bpy.utils.register_class(cls)
     bpy.types.Scene.rarvs_library_path = StringProperty(
         name="Native library",
-        description="Path to vhs_ffi.dll, libvhs_ffi.so, or libvhs_ffi.dylib",
+        description="Path to rarvs_ffi.dll, librarvs_ffi.so, or librarvs_ffi.dylib",
         subtype="FILE_PATH",
     )
     bpy.types.Scene.rarvs_params_path = StringProperty(

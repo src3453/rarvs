@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/jtes", "crates/musers", "crates/musers-slang", "crates/vhs-core", "crates/vhs-ffi", "crates/vhs-slang", "crates/wvhs", "src-tauri"]
+members = ["crates/rarvs-cc", "crates/rarvs-core", "crates/rarvs-dv", "crates/rarvs-ffi", "crates/rarvs-jtes", "crates/rarvs-magnetic-core", "crates/rarvs-muse", "crates/rarvs-pal", "crates/rarvs-tape", "crates/rarvs-ntsc", "crates/rarvs-tubecam", "crates/rarvs-wvhs", "src-tauri"]
 
 [workspace.package]
 version = "0.1.0"
@@ -13,11 +13,25 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 # 開発ビルド (`tauri dev`) でも信号処理は最適化しておく
-[profile.dev.package.musers]
+[profile.dev.package.rarvs-core]
 opt-level = 3
-[profile.dev.package.wvhs]
+[profile.dev.package.rarvs-magnetic-core]
 opt-level = 3
-[profile.dev.package.vhs-core]
+[profile.dev.package.rarvs-tape]
+opt-level = 3
+[profile.dev.package.rarvs-cc]
+opt-level = 3
+[profile.dev.package.rarvs-pal]
+opt-level = 3
+[profile.dev.package.rarvs-dv]
+opt-level = 3
+[profile.dev.package.rarvs-muse]
+opt-level = 3
+[profile.dev.package.rarvs-wvhs]
+opt-level = 3
+[profile.dev.package.rarvs-ntsc]
+opt-level = 3
+[profile.dev.package.rarvs-tubecam]
 opt-level = 3
 
 # CRT シェーダーのコンパイル (glslang → naga) と GPU ドライバ層も最適化しないと読み込みが遅い

@@ -8,8 +8,8 @@ namespace Rarvs
 {
     /// <summary>
     /// GPU (compute shader) version of the composite encode → receiver decode path (PoC).
-    /// The kernels are generated from crates/vhs-slang/shaders/composite.slang by
-    /// crates/vhs-slang/scripts/build-shaders.ps1. Only the clean composite path is ported,
+    /// The kernels are generated from crates/rarvs-ntsc/shaders/composite.slang by
+    /// crates/rarvs-ntsc/scripts/build-shaders.ps1. Only the clean composite path is ported,
     /// plus the tube camera (<see cref="VhsGpuCamera"/>) when "camera.enabled" is set:
     /// no tape, RF, TBC, noise reduction, 3D comb or capture stages.
     /// </summary>
@@ -235,7 +235,7 @@ namespace Rarvs
 
         /// <summary>
         /// Records encode/decode dispatches for the fields this host frame advances (same rational
-        /// clock as vhs-ffi). <paramref name="source"/> is the scene-linear camera color.
+        /// clock as rarvs-ffi). <paramref name="source"/> is the scene-linear camera color.
         /// </summary>
         public void Record(CommandBuffer cmd, Texture source)
         {

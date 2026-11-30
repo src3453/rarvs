@@ -1,0 +1,10 @@
+[package]
+name = "rarvs-magnetic-core"
+description = "Magnetic recording media transfer models for RARVS tape formats"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rarvs-core = { path = "../rarvs-core" }
+serde.workspace = true

@@ -1,7 +1,7 @@
 # Editor check for the GPU tube camera
 
 `Editor/VhsGpuCameraCheck.cs` compares `VhsGpuCamera` with the CPU camera
-(`vhs_core::camera::CameraSim`). It also compares `VhsGpuComposite` with
+(`rarvs_tubecam::camera::CameraSim`). It also compares `VhsGpuComposite` with
 `camera.enabled` against the CPU camera → encode → decode path. The input is a
 scene-linear float HDR image with a 6× white highlight moving across 6 fields.
 Preamp noise is off. The script checks:
@@ -14,11 +14,11 @@ Preamp noise is off. The script checks:
 ## Run
 
 ```powershell
-cargo run -p vhs-slang --example dump_camera_reference --release -- $env:TEMP\camref_ntsc ntsc
+cargo run -p rarvs-ntsc --example gpu_dump_camera_reference --release -- $env:TEMP\camref_ntsc ntsc
 ```
 
 ```powershell
-cargo run -p vhs-slang --example dump_camera_reference --release -- $env:TEMP\camref_pal pal
+cargo run -p rarvs-ntsc --example gpu_dump_camera_reference --release -- $env:TEMP\camref_pal pal
 ```
 
 Copy `Editor/VhsGpuCameraCheck.cs` into the `Assets/Editor` folder of a project

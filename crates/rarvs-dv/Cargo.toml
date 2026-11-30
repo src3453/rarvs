@@ -1,0 +1,11 @@
+[package]
+name = "rarvs-dv"
+description = "DV / Digital8 25 Mbps frame codec simulation"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rarvs-core = { path = "../rarvs-core" }
+rayon.workspace = true
+serde.workspace = true
