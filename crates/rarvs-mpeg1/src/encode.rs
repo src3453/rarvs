@@ -116,7 +116,7 @@ impl Encoder {
                 } else {
                     target
                 };
-                if anchor.bits as f32 > type_target * 1.6 && anchor.q < 31 {
+                if anchor.bits as f32 > type_target * 1.6 && anchor.q + 2 <= 31 {
                     let q2 = ((anchor.bits as f32 / type_target).sqrt() * anchor.q as f32)
                         .round()
                         .clamp((anchor.q + 2) as f32, 31.0) as u32;
@@ -931,5 +931,45 @@ fn store_block(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 低ビットレートで q が 30 まで上がった再符号化では、下限 (q+2) が 31 を
+    /// 超えて `clamp(32.0, 31.0)` が panic していた。
+    #[test]
+    fn reencode_near_max_q_stays_in_range() {
+        let format = CodecFormat {
+            width: 352,
+            height: 288,
+            frame_rate: 25,
+            frame_rate_num: 25,
+            frame_rate_den: 1,
+            pal: true,
+        };
+        let mut src = Yuv420::new(352, 288);
+        let mut rng = 0x2545_f491u32;
+        for v in src
+            .y
+            .iter_mut()
+            .chain(src.cb.iter_mut())
+            .chain(src.cr.iter_mut())
+        {
+            rng = rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            *v = (rng >> 24) as u8;
+        }
+        let p = EncodeParams {
+            bitrate_kbps: 200.0,
+            ..EncodeParams::default()
+        };
+        let mut enc = Encoder::new(format);
+        enc.q_i = 30.0;
+        enc.q_p = 30.0;
+        let out = enc.push(&src, &p);
+        assert!(!out.is_empty());
+        assert!(out.iter().all(|f| (1..=31).contains(&f.q)));
     }
 }
