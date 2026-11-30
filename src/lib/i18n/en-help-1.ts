@@ -24,7 +24,7 @@ export const help1: Record<string, string> = {
   "dvd.output":
     "Connection from player to receiver. Composite incurs Y/C separation cross-color; S-Video passes Y/C separated; component passes the color difference as-is. Direct (HDMI) bypasses analog encoding and applies only DAC and chroma interpolation.",
   "dvd.bitrate_kbps":
-    "Target video bitrate. DVD-Video's cap is 9.8 Mbps. Lower values coarsen quantization and increase block and mosquito noise. MPEG-1 mode is limited to 1.856 Mbps.",
+    "Target video bitrate. The range is 200 kbps to 9.8 Mbps. Lower values coarsen quantization and increase block and mosquito noise. MPEG-1 mode is limited to 1.856 Mbps.",
   "dvd.gop_frames": "I-frame interval. Longer GOPs use fewer bits but spread errors and scene changes further; quality pulses periodically at I-frames.",
   "dvd.motion_search": "Motion search range [px] for P / B frames. Wider tracks faster pans but costs bits and time. 0 disables motion compensation.",
   "dvd.b_frames": "Number of B frames between anchors (I/P). More B frames save bits but add reorder delay and B-specific artifacts.",
