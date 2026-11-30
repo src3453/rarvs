@@ -1,18 +1,20 @@
 <script lang="ts">
   import {
     applyMacro,
-    applyPatch,
-    canConnect,
-    connect,
+    chainSignals,
     isAntennaUsed,
     isCameraUsed,
     isDeckUsed,
     macroBase,
     macroValues,
-    readPatch,
+    rfStages,
+    setRfStage,
+    setTape,
     simplePresets,
+    useSimplePath,
     type MacroId,
-    type PortId,
+    type RfStage,
+    type Signal,
   } from "#lib/simple.ts";
   import { isDigitalFormat, type Connection, type Params, type Standard, type TapeFormat } from "#lib/params.ts";
   import { pOption, pPreset, t } from "#lib/i18n.svelte.ts";
@@ -37,127 +39,32 @@
     onApplyPreset: (name: string) => void;
   } = $props();
 
-  let patch = $derived(readPatch(params));
-  /** つまみの基準値 (既定値 + 方式 + フォーマット)。つまみを動かしても変わらない */
+  /** 代替経路 (MUSE / W-VHS / DVD / LD / VCD) が有効な間は経路をいじらせない */
+  let altPaths = $derived(params.muse.enabled || params.wvhs.enabled || params.dvd.enabled || params.ld.enabled || params.vcd.enabled);
+  let stages = $derived(rfStages(params));
+  /** 4 本の接続 (入力→放送, 放送→デッキ, デッキ→放送, 放送→テレビ) の信号 */
+  let signals = $derived(chainSignals(params));
   let base = $derived(macroBase(defaults, params));
   let values = $derived(macroValues(params, base));
 
-  // ---- ケーブル ----
-  let patchEl = $state<HTMLDivElement>();
-  let portPos = $state<Record<string, { x: number; y: number }>>({});
-  let pending = $state<PortId | null>(null);
-  let drag = $state<{ from: PortId; x: number; y: number; moved: boolean } | null>(null);
-  /** ドラッグの直後に発火するクリックを 1 回だけ捨てる */
-  let suppressClick = false;
-
-  function measure() {
-    if (!patchEl) return;
-    const r = patchEl.getBoundingClientRect();
-    const next: Record<string, { x: number; y: number }> = {};
-    for (const el of patchEl.querySelectorAll<HTMLElement>("[data-port]")) {
-      const b = el.getBoundingClientRect();
-      next[el.dataset.port ?? ""] = { x: b.left - r.left + b.width / 2, y: b.top - r.top + b.height / 2 };
-    }
-    portPos = next;
-  }
-
-  $effect(() => {
-    if (!patchEl) return;
-    measure();
-    const ro = new ResizeObserver(() => measure());
-    ro.observe(patchEl);
-    return () => ro.disconnect();
-  });
-
-  type Cable = { from: PortId; to: PortId; kind: string };
-
-  let cables = $derived.by<Cable[]>(() => {
-    const out: Cable[] = [];
-    if (params.tape.enabled)
-      out.push({
-        from: patch.deckIn === "antenna" ? "antenna.out" : "camera.out",
-        to: "deck.in",
-        kind: patch.deckIn === "antenna" ? "rf" : "composite",
-      });
-    if (patch.tvIn === "deck") out.push({ from: "deck.out", to: "tv.in", kind: params.output.connection });
-    else
-      out.push({
-        from: patch.tvIn === "camera" ? "camera.out" : "antenna.out",
-        to: "tv.in",
-        kind: patch.tvIn === "camera" ? "composite" : "rf",
-      });
-    return out;
-  });
-
-  const CABLE_COLORS: Record<string, string> = {
+  const COLORS: Record<Signal, string> = {
     composite: "#e8c545",
     s_video: "#58c4e8",
     component: "#e86a6a",
     direct: "#a0e070",
     rf: "#b8bcc8",
   };
+  const CONNECTION_JA: Record<Connection, string> = {
+    composite: "コンポジット (映像端子)",
+    s_video: "S 映像 (Y/C 分離)",
+    component: "コンポーネント (Y, Pb, Pr)",
+    direct: "ダイレクト (デジタル / HDMI)",
+  };
 
-  function cablePath(a: { x: number; y: number }, b: { x: number; y: number }) {
-    const mid = (a.x + b.x) / 2;
-    return `M ${a.x} ${a.y} C ${mid} ${a.y}, ${mid} ${b.y}, ${b.x} ${b.y}`;
-  }
-
-  const hasCable = (id: PortId) => cables.some((c) => c.from === id || c.to === id);
-
-  // ---- 接続操作 ----
-  function patchPoint(e: PointerEvent) {
-    const r = patchEl?.getBoundingClientRect();
-    return r ? { x: e.clientX - r.left, y: e.clientY - r.top } : { x: 0, y: 0 };
-  }
-
-  function portUnder(e: PointerEvent): PortId | null {
-    const el = document.elementFromPoint(e.clientX, e.clientY);
-    const hit = el instanceof Element ? el.closest<HTMLElement>("[data-port]") : null;
-    const id = hit?.dataset.port as PortId | undefined;
-    return id?.endsWith(".in") ? id : null;
-  }
-
-  function onPortDown(e: PointerEvent, id: PortId) {
-    if (patch.alt || !id.endsWith(".out")) return;
-    drag = { from: id, ...patchPoint(e), moved: false };
-  }
-
-  function onPointerMove(e: PointerEvent) {
-    if (!drag) return;
-    const p = patchPoint(e);
-    if (!drag.moved && Math.hypot(p.x - drag.x, p.y - drag.y) < 4) return;
-    drag = { ...drag, x: p.x, y: p.y, moved: true };
-    if (pending !== drag.from) pending = drag.from;
-  }
-
-  function onPointerUp(e: PointerEvent) {
-    if (!drag) return;
-    const { from, moved } = drag;
-    drag = null;
-    if (!moved) return; // クリックとして扱う
-    pending = null;
-    suppressClick = true;
-    setTimeout(() => (suppressClick = false), 0);
-    const to = portUnder(e);
-    if (to) connect(params, from, to);
-  }
-
-  function onOutClick(id: PortId) {
-    if (suppressClick) {
-      suppressClick = false;
-      return;
-    }
-    if (patch.alt) return;
-    pending = pending === id ? null : id;
-  }
-
-  function onInClick(id: PortId) {
-    if (suppressClick) {
-      suppressClick = false;
-      return;
-    }
-    if (patch.alt || !pending) return;
-    if (connect(params, pending, id)) pending = null;
+  function signalLabel(s: Signal) {
+    if (s === "rf") return t("simple.link.rf", "RF (放送波)");
+    if (s === "composite") return t("simple.link.composite", "コンポジット");
+    return pOption("output.connection", s, CONNECTION_JA[s]);
   }
 
   const altNames = $derived(
@@ -180,7 +87,7 @@
     { id: "noise", label: "simple.macro.noise", ja: "ノイズ", title: "simple.macro.noise.title", titleJa: "テープと同期信号の雑音をまとめて増やす" },
     { id: "fade", label: "simple.macro.fade", ja: "色あせ", title: "simple.macro.fade.title", titleJa: "色信号の振幅・低域変換レベル・受像機の色の濃さをまとめて下げる" },
   ];
-  /** デッキ以外のモジュール (接続されていない機器は出さない) */
+  /** デッキ以外のモジュール (経路に入っている機器だけ出す) */
   const EXTRA_MODULES: ModuleSpec[] = [
     {
       heading: "simple.camera",
@@ -231,10 +138,10 @@
     { value: "hi8", ja: "Hi8" },
   ];
   const CONNECTIONS: { value: Connection; ja: string }[] = [
-    { value: "composite", ja: "コンポジット (映像端子)" },
-    { value: "s_video", ja: "S 映像 (Y/C 分離)" },
-    { value: "component", ja: "コンポーネント (Y, Pb, Pr)" },
-    { value: "direct", ja: "ダイレクト (デジタル / HDMI)" },
+    { value: "composite", ja: CONNECTION_JA.composite },
+    { value: "s_video", ja: CONNECTION_JA.s_video },
+    { value: "component", ja: CONNECTION_JA.component },
+    { value: "direct", ja: CONNECTION_JA.direct },
   ];
   const MAGNETIC: { value: Params["tape"]["magnetic_model"]; ja: string }[] = [
     { value: "tanh", ja: "tanh 飽和" },
@@ -253,20 +160,18 @@
 
   const knobTitle = (k: Knob) => `${t(k.title, k.titleJa)}\n${t("simple.macro.reset", "ダブルクリックで標準")}`;
 
-  /** つまみを動かす。カメラの古さを上げたら撮像管を自動で有効にする */
-  function onKnob(id: MacroId, e: Event) {
-    const v = Number((e.target as HTMLInputElement).value);
-    applyMacro(params, base, id, v);
-    if (id === "camera_age" && v > 0) params.camera.enabled = true;
+  function toggleRf(stage: RfStage, e: Event) {
+    setRfStage(params, stage, (e.target as HTMLInputElement).checked);
   }
 </script>
-
-<svelte:window onpointermove={onPointerMove} onpointerup={onPointerUp} onkeydown={(e) => e.key === "Escape" && ((pending = null), (drag = null))} />
 
 <header class="head">
   <h2>{t("simple.title", "かんたん接続")}</h2>
   <p class="hint">
-    {t("simple.note", "出力→入力の順にクリックするか、ケーブルをドラッグして繋ぎ変えます。接続はすぐにプレビューへ反映されます。")}
+    {t(
+      "simple.note",
+      "上から下へ 1 本の経路です。映像を作るのは入力 (カメラ) だけで、放送とデッキは途中に入れたり外したりできます。",
+    )}
   </p>
 </header>
 
@@ -277,105 +182,99 @@
   {/each}
 </div>
 
-{#if patch.alt}
+{#if altPaths}
   <div class="banner" role="status">
     <p>
       {t("simple.alt", "別の経路（{names}）が有効です。ここで接続を変えるとシンプルなアナログ経路に切り替わります。", {
         names: altNames,
       })}
     </p>
-    <button
-      onclick={() =>
-        applyPatch(params, { tvIn: "deck", deckIn: "camera", cable: params.output.connection, alt: true })}
-      >
-      {t("simple.alt.apply", "シンプル接続にする")}
-    </button>
+    <button onclick={() => useSimplePath(params)}>{t("simple.alt.apply", "シンプル接続にする")}</button>
   </div>
 {/if}
 
-<div class="patch" class:locked={patch.alt} bind:this={patchEl}>
-  <div class="device camera">
-    <h3>{t("simple.camera", "カメラ")}</h3>
-    <svg class="art" viewBox="0 0 120 80" aria-hidden="true">
-      <rect x="6" y="28" width="78" height="34" rx="5" fill="var(--panel)" stroke="var(--muted)" stroke-width="1.2" />
-      <rect x="16" y="16" width="26" height="13" rx="3" fill="var(--panel)" stroke="var(--muted)" stroke-width="1.2" />
-      <circle cx="30" cy="45" r="12" fill="var(--bg)" stroke="var(--muted)" stroke-width="1.2" />
-      <circle cx="30" cy="45" r="5.5" fill="none" stroke="var(--accent)" stroke-width="1.4" />
-      <rect x="52" y="35" width="26" height="9" rx="2" fill="var(--bg)" stroke="var(--muted)" stroke-width="1" />
-      <circle cx="92" cy="45" r="10" fill="var(--panel)" stroke="var(--muted)" stroke-width="1.2" />
-      <circle cx="92" cy="45" r="4" fill="var(--bg)" stroke="var(--muted)" stroke-width="1" />
-      <rect x="42" y="20" width="4" height="8" rx="1" fill="var(--muted)" />
-    </svg>
-    <p class="src">
-      {source ? t("simple.camera.source", "入力: {source}", { source }) : t("simple.camera.none", "映像入力なし")}
-    </p>
-    <div class="btns">
-      <button onclick={onPickFile}>{t("simple.camera.file", "映像ファイル…")}</button>
-      <button onclick={onOpenCamera}>{t("simple.camera.live", "ライブカメラ…")}</button>
+{#snippet link(sig: Signal)}
+  <div class="link">
+    <span class="wire" style:background={COLORS[sig]}></span>
+    <span class="tag">{signalLabel(sig)}</span>
+  </div>
+{/snippet}
+
+<div class="chain" class:locked={altPaths}>
+  <section class="node input">
+    <h3>{t("simple.input", "入力")}</h3>
+    <div class="row">
+      <svg class="art" viewBox="0 0 120 80" aria-hidden="true">
+        <rect x="6" y="28" width="78" height="34" rx="5" fill="var(--panel)" stroke="var(--muted)" stroke-width="1.2" />
+        <rect x="16" y="16" width="26" height="13" rx="3" fill="var(--panel)" stroke="var(--muted)" stroke-width="1.2" />
+        <circle cx="30" cy="45" r="12" fill="var(--bg)" stroke="var(--muted)" stroke-width="1.2" />
+        <circle cx="30" cy="45" r="5.5" fill="none" stroke="var(--accent)" stroke-width="1.4" />
+        <rect x="52" y="35" width="26" height="9" rx="2" fill="var(--bg)" stroke="var(--muted)" stroke-width="1" />
+        <circle cx="92" cy="45" r="10" fill="var(--panel)" stroke="var(--muted)" stroke-width="1.2" />
+        <circle cx="92" cy="45" r="4" fill="var(--bg)" stroke="var(--muted)" stroke-width="1" />
+        <rect x="42" y="20" width="4" height="8" rx="1" fill="var(--muted)" />
+      </svg>
+      <div class="body">
+        <p class="src">
+          {source ? t("simple.camera.source", "入力: {source}", { source }) : t("simple.camera.none", "映像入力なし")}
+        </p>
+        <div class="btns">
+          <button onclick={onPickFile}>{t("simple.camera.file", "映像ファイル…")}</button>
+          <button onclick={onOpenCamera}>{t("simple.camera.live", "ライブカメラ…")}</button>
+        </div>
+        <label class="check">
+          <input type="checkbox" bind:checked={params.camera.enabled} />
+          {t("simple.camera.tube", "撮像管を通す")}
+        </label>
+      </div>
+    </div>
+  </section>
+
+  {@render link(signals[0])}
+
+  <section class="node rf" class:off={!stages.before}>
+    <div class="node-head">
+      <svg class="art mini" viewBox="0 0 40 40" aria-hidden="true">
+        <line x1="20" y1="10" x2="20" y2="34" stroke="var(--muted)" stroke-width="2" />
+        <line x1="8" y1="34" x2="32" y2="34" stroke="var(--muted)" stroke-width="2" />
+        <line x1="11" y1="12" x2="29" y2="12" stroke="var(--muted)" stroke-width="1.6" />
+        <line x1="8" y1="18" x2="32" y2="18" stroke="var(--accent)" stroke-width="1.6" />
+        <line x1="5" y1="24" x2="35" y2="24" stroke="var(--accent)" stroke-width="1.6" />
+        <path d="M20 34 C 24 38, 30 38, 34 35" fill="none" stroke="var(--muted)" stroke-width="1.4" stroke-dasharray="3 2" />
+      </svg>
+      <h3>{t("simple.rf.before", "放送 (送信所)")}</h3>
     </div>
     <label class="check">
-      <input type="checkbox" bind:checked={params.camera.enabled} />
-      {t("simple.camera.tube", "撮像管を通す")}
+      <input type="checkbox" checked={stages.before} onchange={(e) => toggleRf("before", e)} />
+      {t("simple.rf.before.toggle", "放送波に載せる")}
     </label>
-    <button
-      class="port out"
-      class:pending={pending === "camera.out"}
-      class:live={hasCable("camera.out")}
-      data-port="camera.out"
-      aria-label={`${t("simple.camera", "カメラ")} ${t("simple.port.out", "出力")}`}
-      style="right:-13px; top:50%; transform:translateY(-50%)"
-      onclick={() => onOutClick("camera.out")}
-      onpointerdown={(e) => onPortDown(e, "camera.out")}
-    >
-      {t("simple.port.out", "出力")}
-    </button>
-  </div>
+    <p class="note">
+      {t("simple.rf.before.note", "受信アンテナの劣化 (スノー・ゴースト・妨害) を録画前の信号に掛けます。")}
+    </p>
+  </section>
 
-  <div class="device antenna">
-    <h3>{t("simple.antenna", "アンテナ")}</h3>
-    <svg class="art" viewBox="0 0 120 80" aria-hidden="true">
-      <line x1="60" y1="16" x2="60" y2="66" stroke="var(--muted)" stroke-width="2.4" />
-      <line x1="36" y1="66" x2="84" y2="66" stroke="var(--muted)" stroke-width="2.4" />
-      <line x1="42" y1="18" x2="78" y2="18" stroke="var(--muted)" stroke-width="2" />
-      <line x1="36" y1="27" x2="84" y2="27" stroke="var(--muted)" stroke-width="2" />
-      <line x1="30" y1="36" x2="90" y2="36" stroke="var(--accent)" stroke-width="2" />
-      <line x1="24" y1="45" x2="96" y2="45" stroke="var(--accent)" stroke-width="2" />
-      <path d="M60 66 C 60 72, 68 74, 74 71" fill="none" stroke="var(--muted)" stroke-width="1.6" stroke-dasharray="3 2.5" />
-      <circle cx="76" cy="70" r="3" fill="var(--bg)" stroke="var(--muted)" stroke-width="1.2" />
-    </svg>
-    <button
-      class="port out"
-      class:pending={pending === "antenna.out"}
-      class:live={hasCable("antenna.out")}
-      data-port="antenna.out"
-      aria-label={`${t("simple.antenna", "アンテナ")} ${t("simple.port.out", "出力")}`}
-      style="left:50%; bottom:-13px; transform:translateX(-50%)"
-      onclick={() => onOutClick("antenna.out")}
-      onpointerdown={(e) => onPortDown(e, "antenna.out")}
-    >
-      {t("simple.port.out", "出力")}
-    </button>
-  </div>
+  {@render link(signals[1])}
 
-  <div class="device deck">
-    <h3>{t("simple.deck", "デッキ")}</h3>
-    <svg class="art wide" viewBox="0 0 160 62" aria-hidden="true">
-      <rect x="4" y="6" width="152" height="46" rx="5" fill="var(--panel)" stroke="var(--muted)" stroke-width="1.2" />
-      <rect x="12" y="14" width="58" height="11" rx="2" fill="var(--bg)" stroke="var(--muted)" stroke-width="1" />
-      <rect x="76" y="14" width="62" height="11" rx="2" fill="none" stroke="var(--accent)" stroke-width="1.2" />
-      <text x="81" y="22.5" font-size="8" font-family="monospace" fill="var(--accent)">PLAY</text>
-      <g stroke="var(--muted)" stroke-width="1.2" fill="none">
-        <circle cx="18" cy="38" r="4" />
-        <rect x="30" y="35" width="7" height="7" rx="1" />
-        <rect x="42" y="35" width="7" height="7" rx="1" />
-        <path d="M56 35 l7 3.5 -7 3.5 z" />
-      </g>
-      <g stroke="var(--muted)" stroke-width="1.4" fill="none">
-        <circle cx="126" cy="38" r="3.2" />
-        <circle cx="136" cy="38" r="3.2" />
-        <circle cx="146" cy="38" r="3.2" />
-      </g>
-    </svg>
+  <section class="node deck" class:off={!params.tape.enabled}>
+    <div class="node-head">
+      <svg class="art mini wide" viewBox="0 0 80 40" aria-hidden="true">
+        <rect x="2" y="8" width="76" height="26" rx="4" fill="var(--panel)" stroke="var(--muted)" stroke-width="1.2" />
+        <rect x="8" y="13" width="28" height="6" rx="1.5" fill="var(--bg)" stroke="var(--muted)" stroke-width="1" />
+        <rect x="42" y="13" width="28" height="6" rx="1.5" fill="none" stroke="var(--accent)" stroke-width="1.2" />
+        <g stroke="var(--muted)" stroke-width="1.1" fill="none">
+          <circle cx="12" cy="27" r="2.6" />
+          <rect x="20" y="24.5" width="5" height="5" rx="1" />
+          <path d="M30 24.5 l5 2.5 -5 2.5 z" />
+          <circle cx="64" cy="27" r="2.2" />
+          <circle cx="70" cy="27" r="2.2" />
+        </g>
+      </svg>
+      <h3>{t("simple.deck", "デッキ")}</h3>
+    </div>
+    <label class="check">
+      <input type="checkbox" checked={params.tape.enabled} onchange={(e) => setTape(params, (e.target as HTMLInputElement).checked)} />
+      {t("simple.deck.toggle", "テープを通す")}
+    </label>
     <label class="field">
       {t("simple.deck.format", "フォーマット")}
       <select value={params.tape.format} onchange={(e) => onSetFormat((e.target as HTMLSelectElement).value as TapeFormat)}>
@@ -392,51 +291,49 @@
     {#if isDigitalFormat(params.tape.format)}
       <p class="note">{t("simple.deck.digital", "DV は詳細モードで設定します")}</p>
     {/if}
-    <button
-      class="port in"
-      class:ok={pending !== null && canConnect(pending, "deck.in")}
-      class:bad={pending !== null && !canConnect(pending, "deck.in")}
-      class:live={hasCable("deck.in")}
-      data-port="deck.in"
-      aria-label={`${t("simple.deck", "デッキ")} ${t("simple.port.in", "入力")}`}
-      style="left:50%; top:-13px; transform:translateX(-50%)"
-      onclick={() => onInClick("deck.in")}
-    >
-      {t("simple.port.in", "入力")}
-    </button>
-    <button
-      class="port out"
-      class:pending={pending === "deck.out"}
-      class:live={hasCable("deck.out")}
-      data-port="deck.out"
-      aria-label={`${t("simple.deck", "デッキ")} ${t("simple.port.out", "出力")}`}
-      style="left:50%; bottom:-13px; transform:translateX(-50%)"
-      onclick={() => onOutClick("deck.out")}
-      onpointerdown={(e) => onPortDown(e, "deck.out")}
-    >
-      {t("simple.port.out", "出力")}
-    </button>
-  </div>
+  </section>
 
-  <div class="device tv">
-    <h3>{t("simple.tv", "テレビ")}</h3>
-    <svg class="art wide" viewBox="0 0 160 62" aria-hidden="true">
-      <defs>
-        <pattern id="tv-scan" width="4" height="2" patternUnits="userSpaceOnUse">
-          <rect width="4" height="1" fill="var(--muted)" opacity="0.15" />
-        </pattern>
-      </defs>
-      <rect x="4" y="4" width="118" height="54" rx="7" fill="var(--panel)" stroke="var(--muted)" stroke-width="1.2" />
-      <rect x="11" y="10" width="98" height="42" rx="4" fill="var(--bg)" stroke="var(--muted)" stroke-width="1" />
-      <rect x="11" y="10" width="98" height="42" rx="4" fill="url(#tv-scan)" />
-      <circle cx="137" cy="18" r="6" fill="var(--panel)" stroke="var(--accent)" stroke-width="1.2" />
-      <circle cx="137" cy="37" r="6" fill="var(--panel)" stroke="var(--muted)" stroke-width="1.2" />
-      <g stroke="var(--muted)" stroke-width="1" opacity="0.8">
-        <line x1="132" y1="50" x2="152" y2="50" />
-        <line x1="132" y1="53" x2="152" y2="53" />
-        <line x1="132" y1="56" x2="152" y2="56" />
-      </g>
-    </svg>
+  {@render link(signals[2])}
+
+  <section class="node rf" class:off={!stages.after}>
+    <div class="node-head">
+      <svg class="art mini" viewBox="0 0 40 40" aria-hidden="true">
+        <line x1="20" y1="10" x2="20" y2="34" stroke="var(--muted)" stroke-width="2" />
+        <line x1="8" y1="34" x2="32" y2="34" stroke="var(--muted)" stroke-width="2" />
+        <line x1="11" y1="12" x2="29" y2="12" stroke="var(--muted)" stroke-width="1.6" />
+        <line x1="8" y1="18" x2="32" y2="18" stroke="var(--accent)" stroke-width="1.6" />
+        <line x1="5" y1="24" x2="35" y2="24" stroke="var(--accent)" stroke-width="1.6" />
+        <path d="M20 34 C 24 38, 30 38, 34 35" fill="none" stroke="var(--muted)" stroke-width="1.4" stroke-dasharray="3 2" />
+      </svg>
+      <h3>{t("simple.rf.after", "RF (デッキ→テレビ)")}</h3>
+    </div>
+    <label class="check">
+      <input type="checkbox" checked={stages.after} onchange={(e) => toggleRf("after", e)} />
+      {t("simple.rf.after.toggle", "RF ケーブルで送る")}
+    </label>
+    <p class="note">
+      {t("simple.rf.after.note", "デッキの出力を RF 変調してテレビのアンテナ入力へ送ります (ケーブル種別はコンポジット固定)。")}
+    </p>
+  </section>
+
+  {@render link(signals[3])}
+
+  <section class="node tv">
+    <div class="node-head">
+      <svg class="art mini wide" viewBox="0 0 80 40" aria-hidden="true">
+        <rect x="2" y="2" width="58" height="36" rx="5" fill="var(--panel)" stroke="var(--muted)" stroke-width="1.2" />
+        <rect x="7" y="7" width="48" height="26" rx="3" fill="var(--bg)" stroke="var(--muted)" stroke-width="1" />
+        <g stroke="var(--muted)" stroke-width="0.8" opacity="0.35">
+          <line x1="7" y1="12" x2="55" y2="12" />
+          <line x1="7" y1="17" x2="55" y2="17" />
+          <line x1="7" y1="22" x2="55" y2="22" />
+          <line x1="7" y1="27" x2="55" y2="27" />
+        </g>
+        <circle cx="68" cy="12" r="4" fill="var(--panel)" stroke="var(--accent)" stroke-width="1.1" />
+        <circle cx="68" cy="26" r="4" fill="var(--panel)" stroke="var(--muted)" stroke-width="1.1" />
+      </svg>
+      <h3>{t("simple.tv", "テレビ")}</h3>
+    </div>
     <label class="field">
       {t("simple.tv.system", "方式")}
       <select value={params.standard} onchange={(e) => onSetStandard((e.target as HTMLSelectElement).value as Standard)}>
@@ -444,7 +341,7 @@
         <option value="pal">PAL-B/G (625 / 50 Hz)</option>
       </select>
     </label>
-    {#if patch.tvIn === "deck"}
+    {#if params.tape.enabled && !stages.after}
       <label class="field">
         {t("simple.tv.cable", "ケーブル")}
         <select
@@ -456,43 +353,12 @@
           {/each}
         </select>
       </label>
+    {:else if stages.after}
+      <p class="note">{t("simple.tv.rfNote", "RF 接続ではコンポジット固定です。")}</p>
     {:else}
-      <p class="note">{t("simple.tv.compositeOnly", "この接続はコンポジット固定です")}</p>
+      <p class="note">{t("simple.tv.noDeck", "デッキを通さない経路はコンポジット固定です。")}</p>
     {/if}
-    <button
-      class="port in"
-      class:ok={pending !== null && canConnect(pending, "tv.in")}
-      class:bad={pending !== null && !canConnect(pending, "tv.in")}
-      class:live={hasCable("tv.in")}
-      data-port="tv.in"
-      aria-label={`${t("simple.tv", "テレビ")} ${t("simple.port.in", "入力")}`}
-      style="left:50%; top:-13px; transform:translateX(-50%)"
-      onclick={() => onInClick("tv.in")}
-    >
-      {t("simple.port.in", "入力")}
-    </button>
-  </div>
-
-  <svg class="cables" aria-hidden="true">
-    {#each cables as c (c.from + c.to)}
-      {@const a = portPos[c.from]}
-      {@const b = portPos[c.to]}
-      {#if a && b}
-        <path class="edge" d={cablePath(a, b)} />
-        <path
-          d={cablePath(a, b)}
-          stroke={CABLE_COLORS[c.kind] ?? "#b8bcc8"}
-          stroke-width={c.kind === "rf" ? 6 : 5}
-          stroke-linecap="round"
-          fill="none"
-        />
-      {/if}
-    {/each}
-    {#if drag?.moved}
-      {@const from = portPos[drag.from]}
-      {#if from}<path class="ghost" d={cablePath(from, { x: drag.x, y: drag.y })} />{/if}
-    {/if}
-  </svg>
+  </section>
 </div>
 
 {#snippet knob(k: Knob)}
@@ -503,9 +369,9 @@
       min="0"
       max="100"
       step="1"
-      disabled={patch.alt}
+      disabled={altPaths}
       value={Math.round(values[k.id])}
-      oninput={(e) => onKnob(k.id, e)}
+      oninput={(e) => applyMacro(params, base, k.id, Number((e.target as HTMLInputElement).value))}
       ondblclick={() => applyMacro(params, base, k.id, 0)}
     />
     <span class="kval">{Math.round(values[k.id])}</span>
@@ -518,7 +384,7 @@
     {#if isDigitalFormat(params.tape.format)}
       <p class="note">{t("simple.deck.digital", "DV は詳細モードで設定します")}</p>
     {:else}
-      <div class="knobs" class:locked={patch.alt}>
+      <div class="knobs" class:locked={altPaths}>
         {#each DECK_KNOBS as k (k.id)}{@render knob(k)}{/each}
       </div>
       <details class="acc">
@@ -583,7 +449,7 @@
   {#if !m.show || m.show(params)}
     <section class="module">
       <h3>{t(m.heading, m.ja)}</h3>
-      <div class="knobs" class:one={m.knobs.length === 1} class:locked={patch.alt}>
+      <div class="knobs" class:one={m.knobs.length === 1} class:locked={altPaths}>
         {#each m.knobs as k (k.id)}{@render knob(k)}{/each}
       </div>
     </section>
@@ -630,57 +496,74 @@
     font-size: 11.5px;
     line-height: 1.5;
   }
-  .patch {
-    position: relative;
-    user-select: none;
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 62px 26px;
-    padding: 14px;
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    background: #12141a;
-    margin-bottom: 10px;
-  }
   .locked {
     opacity: 0.45;
     pointer-events: none;
   }
-  .device {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 5px;
-    padding: 6px 8px 8px;
+  /* 入力 → 放送 → デッキ → 放送 → テレビ の 1 本の経路 */
+  .chain {
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: #12141a;
+    padding: 8px 10px;
+    margin-bottom: 10px;
+  }
+  .node {
     border: 1px solid var(--line);
     border-radius: 8px;
     background: #191b21;
+    padding: 6px 8px 8px;
   }
-  .device.deck,
-  .device.tv {
-    grid-column: 1 / -1;
+  /* 経路から外れている区間。切り替えのチェックボックスは触れるように薄くしない */
+  .node.off {
+    border-style: dashed;
+    background: #14161b;
   }
-  .device h3 {
-    margin: 0;
+  .node.off > :not(.check) {
+    opacity: 0.45;
+  }
+  .node h3 {
+    margin: 0 0 4px;
     font-size: 11.5px;
     font-weight: 600;
     color: var(--text);
-    align-self: flex-start;
+  }
+  .node-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .node-head h3 {
+    margin: 0;
+  }
+  .row {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+  }
+  .body {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    flex: 1;
   }
   .art {
-    width: 100%;
-    max-width: 132px;
+    width: 84px;
+    max-width: 40%;
     height: auto;
+    flex: none;
   }
-  .art.wide {
-    max-width: 186px;
+  .art.mini {
+    width: 34px;
+  }
+  .art.mini.wide {
+    width: 58px;
   }
   .src {
     margin: 0;
     color: var(--muted);
     font-size: 10.5px;
-    text-align: center;
     word-break: break-all;
   }
   .btns {
@@ -695,7 +578,7 @@
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    color: var(--muted);
+    color: var(--text);
     font-size: 11.5px;
   }
   .field {
@@ -704,77 +587,38 @@
     gap: 6px;
     font-size: 11.5px;
     color: var(--muted);
-    align-self: stretch;
     justify-content: space-between;
   }
   .field select {
     min-width: 0;
     flex: 1;
-    max-width: 200px;
+    max-width: 210px;
     padding: 3px 6px;
   }
   .note {
-    margin: 0;
+    margin: 2px 0 0;
     color: var(--muted);
-    font-size: 11px;
+    font-size: 10.5px;
     line-height: 1.5;
   }
-  .port {
-    position: absolute;
-    z-index: 2;
-    width: 22px;
-    height: 22px;
-    padding: 0;
-    display: grid;
-    place-items: center;
-    border-radius: 50%;
-    border: 1px solid #585e6c;
-    background: #2a2d36;
-    color: var(--muted);
-    font-size: 8.5px;
-    line-height: 1;
-    cursor: grab;
-    touch-action: none;
+  /* ノード間の接続 (1 本の線 + 信号の種類) */
+  .link {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 24px;
+    padding-left: 18px;
   }
-  .port.in {
-    cursor: default;
-  }
-  .port.live {
-    border-color: var(--accent);
-    color: var(--text);
-  }
-  .port.pending {
-    border-color: var(--accent);
-    color: var(--accent);
-    box-shadow: 0 0 0 3px rgba(90, 169, 255, 0.25);
-  }
-  .port.ok {
-    border-color: var(--accent);
-    color: var(--accent);
-  }
-  .port.bad {
-    cursor: not-allowed;
-  }
-  .cables {
-    position: absolute;
-    inset: 0;
-    width: 100%;
+  .wire {
+    width: 5px;
     height: 100%;
-    overflow: visible;
-    pointer-events: none;
-    z-index: 1;
+    border-radius: 3px;
+    box-shadow: 0 0 0 1px #0b0d12;
   }
-  .cables .edge {
-    fill: none;
-    stroke: var(--bg);
-    stroke-width: 8;
-    stroke-linecap: round;
-  }
-  .cables .ghost {
-    fill: none;
-    stroke: var(--muted);
-    stroke-width: 3;
-    stroke-dasharray: 6 5;
+  .tag {
+    color: var(--muted);
+    font-size: 10px;
+    letter-spacing: 0.02em;
   }
   .module {
     border-top: 1px solid var(--line);

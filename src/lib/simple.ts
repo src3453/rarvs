@@ -1,40 +1,45 @@
-// かんたんモード (接続パッチベイ) の純関数。
-// 接続の真理値表とつまみの式をここだけに置き、Svelte には依存しない。
-// params は共有の $state を直接書き換える (モード固有のコピーは持たない)。
+// かんたんモード (接続ビュー) の純関数。
+//
+// エンジンの経路は 1 本だけで、区間はこの順に並ぶ (rarvs-ntsc pipeline.rs):
+//
+//   入力 (カメラ / ファイル) → [放送 RF: 録画前] → [テープ] → [放送 RF: デッキ→テレビ] → 受像機
+//
+// アンテナは映像の発生源ではなく、RF 区間 (変調・伝送・受信) を表す。映像を作るのは
+// カメラ (camera.enabled) か入力ファイル/テストパターンだけ。放送とデッキは経路に入れたり外したりできる:
+//   デッキ: tape.enabled
+//   放送:   rf.enabled + rf.placement (before_tape / after_tape / both)
 
-import { isDigitalFormat, retarget, type Connection, type Params, type Standard, type TapeFormat } from "./params.ts";
+import { isDigitalFormat, retarget, type Params, type Standard, type TapeFormat } from "./params.ts";
 
-// ---- 接続 ----
+/** 経路上の信号 (ケーブルの色) */
+export type Signal = "composite" | "s_video" | "component" | "direct" | "rf";
 
-export type TvSource = "camera" | "deck" | "antenna";
-export type DeckSource = "camera" | "antenna";
+/** 放送 (RF) 区間の位置 */
+export type RfStage = "before" | "after";
 
-/** パッチベイの接続。cable はテレビへの接続がデッキのときだけ意味を持つ */
-export type Patch = { tvIn: TvSource; deckIn: DeckSource; cable: Connection; alt: boolean };
-
-export type PortId = "camera.out" | "antenna.out" | "deck.out" | "deck.in" | "tv.in";
-
-/** 出力ポート → 差せる入力ポート */
-const LINKS: Record<string, readonly PortId[]> = {
-  "camera.out": ["deck.in", "tv.in"],
-  "antenna.out": ["deck.in", "tv.in"],
-  "deck.out": ["tv.in"],
-};
-
-export function canConnect(from: PortId, to: PortId): boolean {
-  return LINKS[from]?.includes(to) ?? false;
+/** 放送を経路のどこに入れているか */
+export function rfStages(p: Params): { before: boolean; after: boolean } {
+  return {
+    before: p.rf.enabled && p.rf.placement !== "after_tape",
+    after: p.rf.enabled && p.rf.placement !== "before_tape",
+  };
 }
 
-/** params から接続を読み直す (エンジン側の信号の流れに合わせた推論) */
-export function readPatch(p: Params): Patch {
-  const alt = p.muse.enabled || p.wvhs.enabled || p.dvd.enabled || p.ld.enabled || p.vcd.enabled;
-  const rfAfter = p.rf.enabled && p.rf.placement !== "before_tape";
-  return {
-    tvIn: p.tape.enabled ? (rfAfter ? "antenna" : "deck") : rfAfter ? "antenna" : "camera",
-    deckIn: p.rf.enabled && p.rf.placement !== "after_tape" ? "antenna" : "camera",
-    cable: p.output.connection,
-    alt,
-  };
+/** 放送区間を入れる/外す */
+export function setRfStage(p: Params, stage: RfStage, on: boolean): void {
+  const stages = rfStages(p);
+  if (stage === "before") stages.before = on;
+  else stages.after = on;
+  p.rf.enabled = stages.before || stages.after;
+  p.rf.placement = stages.before && stages.after ? "both" : stages.before ? "before_tape" : "after_tape";
+  // 放送に載せるにはコンポジット信号が要る (DV / Digital8 の取り込み設定は壊さない)
+  if (on && !isDigitalFormat(p.tape.format)) p.encoder.enabled = true;
+}
+
+/** デッキを経路に入れる/外す */
+export function setTape(p: Params, on: boolean): void {
+  p.tape.enabled = on;
+  if (on && !isDigitalFormat(p.tape.format)) p.encoder.enabled = true;
 }
 
 /** 代替経路 (MUSE / W-VHS / DVD / LD / VCD) を解除する */
@@ -46,59 +51,38 @@ export function disableAltPaths(p: Params): void {
   p.vcd.enabled = false;
 }
 
-/**
- * 信号フラグだけを書く。camera.enabled・tape.format・output.connection・モデル系には触らない。
- * cable はユーザーがテレビのセレクトを変えたときだけ params.output.connection へ直接書く
- * (tvIn が deck でない間はエンジンが composite を使うため、値はそのまま保持して戻したときに復元する)。
- */
-export function applyPatch(p: Params, patch: Patch): void {
-  if (patch.alt) disableAltPaths(p);
-  if (patch.tvIn === "deck") {
-    p.tape.enabled = true;
-    if (patch.deckIn === "antenna") {
-      p.rf.enabled = true;
-      p.rf.placement = "before_tape";
-    } else {
-      p.rf.enabled = false;
-    }
-  } else if (patch.tvIn === "antenna") {
-    p.tape.enabled = false;
-    p.rf.enabled = true;
-    p.rf.placement = "after_tape";
-  } else {
-    p.tape.enabled = false;
-    p.rf.enabled = false;
-  }
-  // アナログの受像機はコンポジット信号で受ける。DV / Digital8 の取り込み設定は壊さない
+/** 代替経路をやめて、入力 → デッキ → テレビ のシンプルな経路にする */
+export function useSimplePath(p: Params): void {
+  disableAltPaths(p);
+  p.rf.enabled = false;
+  p.tape.enabled = true;
   if (!isDigitalFormat(p.tape.format)) p.encoder.enabled = true;
 }
 
-/** from → to を差し替える。差せない組み合わせなら false */
-export function connect(p: Params, from: PortId, to: PortId): boolean {
-  if (!canConnect(from, to)) return false;
-  const next: Patch = { ...readPatch(p) };
-  if (to === "deck.in") {
-    next.tvIn = "deck";
-    next.deckIn = from === "antenna.out" ? "antenna" : "camera";
-  } else if (to === "tv.in") {
-    next.tvIn = from === "deck.out" ? "deck" : from === "antenna.out" ? "antenna" : "camera";
-  }
-  applyPatch(p, next);
-  return true;
+/**
+ * 4 本の接続 (入力→放送, 放送→デッキ, デッキ→放送, 放送→テレビ) の信号。
+ * 区間の信号はエンジンと同じ順で決まる: 放送前なら RF、テープを通せば出力の接続種別、
+ * 放送後なら RF。
+ */
+export function chainSignals(p: Params): [Signal, Signal, Signal, Signal] {
+  const stages = rfStages(p);
+  const base: Signal = "composite";
+  const intoTape: Signal = stages.before ? "rf" : base;
+  const outOfTape: Signal = p.tape.enabled ? p.output.connection : intoTape;
+  return [base, intoTape, outOfTape, stages.after ? "rf" : outOfTape];
 }
 
+/** 経路に入っている機器 (モジュールを出す条件) */
 export function isDeckUsed(p: Params): boolean {
-  return p.tape.enabled || readPatch(p).tvIn === "deck";
+  return p.tape.enabled;
 }
 
 export function isCameraUsed(p: Params): boolean {
-  const patch = readPatch(p);
-  return p.camera.enabled || patch.tvIn === "camera" || (p.tape.enabled && patch.deckIn === "camera");
+  return p.camera.enabled;
 }
 
 export function isAntennaUsed(p: Params): boolean {
-  const patch = readPatch(p);
-  return patch.tvIn === "antenna" || (p.tape.enabled && patch.deckIn === "antenna");
+  return p.rf.enabled;
 }
 
 // ---- つまみ (マクロ) ----
@@ -240,7 +224,7 @@ export function setStandard(snap: Params, standard: Standard): Params {
 }
 
 // ---- かんたんモード用のプリセット ----
-// 詳細モードのプリセットのうち、カメラ・デッキ・テレビ・アンテナ (+ 音声・取り込み) で完結するもの。
+// 詳細モードのプリセットのうち、カメラ・デッキ・テレビ・放送 (+ 音声・取り込み) で完結するもの。
 // 名前は params.ts の presets の名前そのもの (対訳も pPreset() で引き継ぐ)。
 export const simplePresets: string[] = [
   // テープ系
