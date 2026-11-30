@@ -18,6 +18,7 @@ mod player;
 pub use params::DvdVideoParams;
 
 use mpeg2::{CodecFormat, Decoder, Encoder, Yuv420};
+use rarvs_composite::params::DecoderParams;
 use rarvs_core::rng::Rng;
 use rarvs_core::video::VideoFrame;
 use rayon::prelude::*;
@@ -107,6 +108,8 @@ pub struct DvdSim {
     pictures: u64,
     last_frame: Option<u64>,
     connection: Option<(DvdOutput, player::Connection)>,
+    /// 受像機 (NTSC/PAL デコーダ) の設定。GUI の NTSC デコーダ設定をそのまま使う
+    receiver: DecoderParams,
     #[cfg(feature = "gpu")]
     gpu: Option<gpu::GpuDvd>,
     pub stats: DvdStats,
@@ -130,6 +133,7 @@ impl DvdSim {
             pictures: 0,
             last_frame: None,
             connection: None,
+            receiver: DecoderParams::default(),
             #[cfg(feature = "gpu")]
             gpu: None,
             stats: DvdStats::default(),
@@ -142,6 +146,14 @@ impl DvdSim {
     pub fn with_gpu(mut self, ctx: &rarvs_composite::GpuContext) -> Self {
         self.gpu = Some(gpu::GpuDvd::new(ctx, self.format, self.codec));
         self
+    }
+
+    /// 受像機 (NTSC/PAL デコーダ) の設定を反映する。アナログ接続
+    /// (コンポジット / S 映像 / コンポーネント) の復調に使う。
+    pub fn set_decoder_params(&mut self, dec: &DecoderParams) {
+        if self.receiver != *dec {
+            self.receiver = dec.clone();
+        }
     }
 
     /// GPU の経路を使っているか。
@@ -308,7 +320,7 @@ impl DvdSim {
         let mut analog = VideoFrame::new(cw, ch);
         player::resample_h(&self.player_out, cw, &mut analog);
         let (_, conn) = self.connection.as_mut().unwrap();
-        let rgba = conn.process(&analog, parity, index, output, seed);
+        let rgba = conn.process(&analog, parity, index, output, &self.receiver, seed);
         player::rgba_to_video(rgba, &mut analog);
         player::resample_h(&analog, self.format.active_width, &mut self.out);
         &self.out
@@ -559,6 +571,38 @@ mod tests {
         assert!(kinds.contains(&mpeg2::PictureKind::B));
         assert!(kinds.contains(&mpeg2::PictureKind::P));
         assert!(kinds.contains(&mpeg2::PictureKind::I));
+    }
+
+    #[test]
+    fn composite_uses_receiver_decoder_params() {
+        let f = DvdFormat {
+            active_width: 754,
+            frame_lines: 480,
+            field_rate: 59.94,
+            pal: false,
+        };
+        let p = DvdVideoParams::default();
+        let src = scene(754, 480, 0);
+        let mut notch = DvdSim::new(f);
+        let mut comb = DvdSim::new(f);
+        comb.set_decoder_params(&rarvs_composite::params::DecoderParams {
+            yc_separation: rarvs_composite::params::YcSeparation::Comb,
+            ..Default::default()
+        });
+        let mut a = Vec::new();
+        let mut b = Vec::new();
+        for i in 0..4u64 {
+            let parity = (i & 1) as u8;
+            a = notch
+                .process(&src, parity, i / 2, &p, 7, DvdOutput::Composite)
+                .data
+                .clone();
+            b = comb
+                .process(&src, parity, i / 2, &p, 7, DvdOutput::Composite)
+                .data
+                .clone();
+        }
+        assert_ne!(a, b, "受像機の Y/C 分離設定が出力に反映されていない");
     }
 
     #[test]

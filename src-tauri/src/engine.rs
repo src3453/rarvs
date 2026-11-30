@@ -667,6 +667,7 @@ fn export_dvd(
     {
         sim = sim.with_gpu(gpu);
     }
+    sim.set_decoder_params(&params.decoder);
     let mut rgba = RgbaFrame::new(w, h);
     let mut input = rarvs_ntsc::VideoFrame::new(w, h);
     let mut n = 0u64;
@@ -1246,6 +1247,8 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                 }
                 sim
             });
+            // 受像機の NTSC/PAL デコーダ設定 (Y/C 分離など) をそのまま使う
+            sim.set_decoder_params(&p.decoder);
             let parity = (dvd_field & 1) as u8;
             let frame_no = dvd_field / 2;
             dvd_field += 1;

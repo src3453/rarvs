@@ -119,7 +119,6 @@ pub(crate) struct Connection {
     component: ComponentOut,
     rgba: RgbaFrame,
     enc: EncoderParams,
-    dec: DecoderParams,
     signal: SignalParams,
     vbi: VbiParams,
 }
@@ -135,7 +134,6 @@ impl Connection {
             component: ComponentOut::default(),
             rgba: RgbaFrame::new(width, height),
             enc: EncoderParams::default(),
-            dec: DecoderParams::default(),
             signal: SignalParams::default(),
             vbi: VbiParams {
                 enabled: false,
@@ -158,6 +156,7 @@ impl Connection {
         parity: u8,
         index: u64,
         mode: DvdOutput,
+        dec: &DecoderParams,
         seed: u64,
     ) -> &RgbaFrame {
         assert_eq!((rgb.width, rgb.height), (self.rgba.width, self.rgba.height));
@@ -178,7 +177,7 @@ impl Connection {
         }
         let _shown = self
             .decoder
-            .decode_field(&self.field, &self.dec, false, &mut self.rgba);
+            .decode_field(&self.field, dec, false, &mut self.rgba);
         &self.rgba
     }
 }
