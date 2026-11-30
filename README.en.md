@@ -94,6 +94,8 @@ composite encoding and receiver, so dot crawl, cross-color and Y/C separation di
 The connection path keeps per-field state (horizontal AFC, burst PLL, Y/C separation).
 Enabling "DVD-Video" in the GUI routes the currently open input (test pattern, image, video) through this path,
 and the player output can be composite / S-Video / component / direct. Recording and export use the same path.
+The disc aspect can be 4:3 or 16:9 (anamorphic). To reproduce letterboxing of a 16:9 disc on a 4:3 TV,
+set the output's Final screen aspect to 4:3 and Conversion to Keep aspect.
 It encodes an I/P/B video ES including B frames and field motion compensation, with code-order reordering. VOB/IFO navigation and audio are not implemented (video ES and connection path only).
 Per-field processing time depends heavily on CPU parallelism. With 16 threads, Direct is about 5 ms / Composite about 9 ms;
 with one thread it takes 20–30 ms. There is also a path that does heavy per-pixel work (RGB→YUV, player output, P-frame motion search)
@@ -123,6 +125,15 @@ Vertical sync emulation is incomplete. The current `Field` holds only active vid
 vertical sync pulse train (including equalizing pulses and serrations) as a signal. The "signal impairments"
 vertical sync jitter approximates vertical picture shift, while level attenuation and noise approximate lock loss simply.
 It does not reproduce vertical sync waveforms or real vertical lock behavior.
+
+### Screen aspect (4:3 / 16:9)
+
+Every path's final picture can be converted to 4:3 or 16:9 with the output's Final screen aspect.
+Stretch (anamorphic) widens a 4:3 picture like a 4:3 source on a 16:9 TV; Keep aspect preserves the shape
+and fills the remainder with black (letterbox for 16:9 on 4:3, pillarbox for 4:3 on 16:9).
+The reverse (16:9 to 4:3) uses the same setting. For a 16:9 DVD, set the disc aspect to 16:9 so the
+conversion input is 16:9. Preview, recording and export share the conversion, and export passes the
+resulting aspect to ffmpeg's `aspect`.
 
 ### Deinterlacing
 

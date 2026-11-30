@@ -295,6 +295,10 @@ export type Params = {
     };
     connection: Connection;
     direct_sampling: "444" | "422";
+    /** 最終画面の縦横比 (経路の縦横比 / 4:3 / 16:9) */
+    screen_aspect: "native" | "four_three" | "sixteen_nine";
+    /** 4:3 / 16:9 への変換方法 (引き伸ばし / 縦横比を保ってレターボックス) */
+    aspect_mode: "stretch" | "fit";
   };
   osd: {
     enabled: boolean;
@@ -350,6 +354,8 @@ export type Params = {
     enabled: boolean;
     /** 映像コーデック (mpeg1 は 352×240/288) */
     video: "mpeg2" | "mpeg1";
+    /** ディスクの画面の縦横比 (16:9 はアナモルフィック記録) */
+    aspect: "four_three" | "sixteen_nine";
     output: Connection;
     bitrate_kbps: number;
     gop_frames: number;
@@ -549,6 +555,13 @@ export const groups: Group[] = [
       "(動き探索は B / フィールドとも CPU の並列探索)。",
     controls: [
       b("dvd.enabled", "DVD-Video の経路を通す"),
+      {
+        kind: "select", path: "dvd.aspect", label: "ディスクの画面比",
+        options: [
+          { value: "four_three", label: "4:3" },
+          { value: "sixteen_nine", label: "16:9 (アナモルフィック)" },
+        ],
+      },
       {
         kind: "select", path: "dvd.video", label: "映像コーデック",
         options: [
@@ -1241,6 +1254,27 @@ export const groups: Group[] = [
     ],
   },
   {
+    title: "出力 (画面の縦横比)",
+    note: "すべての経路の最終映像を 4:3 / 16:9 にして表示します。引き伸ばしはアナモルフィック (4:3 素材を 16:9 テレビで広げる)、縦横比を保つは余白を黒くします (16:9 素材を 4:3 テレビで見たときのレターボックス、4:3 素材を 16:9 で見たときのピラーボックス)。DVD-Video の 16:9 ディスクは「ディスクの画面比」を 16:9 にして、ここで 4:3 + 縦横比を保つを選ぶとレターボックスになります。",
+    controls: [
+      {
+        kind: "select", path: "output.screen_aspect", label: "最終画面の縦横比",
+        options: [
+          { value: "native", label: "経路のまま (4:3 / 16:9)" },
+          { value: "four_three", label: "4:3" },
+          { value: "sixteen_nine", label: "16:9" },
+        ],
+      },
+      {
+        kind: "select", path: "output.aspect_mode", label: "変換方法",
+        options: [
+          { value: "stretch", label: "引き伸ばす (アナモルフィック)" },
+          { value: "fit", label: "縦横比を保つ (レターボックス / ピラーボックス)" },
+        ],
+      },
+    ],
+  },
+  {
     title: "キャプチャ (デジタル化)",
     note: "受像した映像をキャプチャ機器で取り込み MPEG 系で圧縮したときの見た目。ビットレートは 29.97 fps 換算。",
     controls: [
@@ -1331,6 +1365,10 @@ export const help: Record<string, string> = {
     "DVD-Video の経路を通す。入力映像を実際の MPEG-2 / MPEG-1 エレメンタリストリームとして符号化し、" +
     "ディスクの傷・読み取り誤り (PI/PO の ECC) を経て復号し、プレイヤーの映像出力を受像機へつなぐ。" +
     "MUSE / W-VHS / Video CD が有効なときはそちらが優先。音声と VOB/IFO のナビゲーションは未実装。",
+  "dvd.aspect":
+    "ディスクに記録された画面の縦横比。16:9 は横に圧縮したアナモルフィック記録で、" +
+    "16:9 テレビでは横に引き伸ばして表示する。4:3 テレビでは、出力の「最終画面の縦横比」を 4:3・" +
+    "「変換方法」を縦横比を保つにすると、上下に黒帯の入ったレターボックスになる。",
   "dvd.video":
     "映像コーデック。MPEG-2 は 720×480/576 (Main Profile @ Main Level)。" +
     "MPEG-1 は DVD-Video の MPEG-1 モードで 352×240/288、4:3、ビットレート上限 1.856 Mbps。" +
@@ -1809,6 +1847,14 @@ export const help: Record<string, string> = {
     "テープを通さないとき・テープの後に RF でつなぐときはコンポジットになる。",
   "output.direct_sampling":
     "ダイレクト接続の色差の標本化。4:2:2 は色差を水平に 2 画素で 1 つに間引くので、色の細かい縦縞がにじむ。",
+  "output.screen_aspect":
+    "最終的な表示の縦横比。経路のままでは VHS / NTSC・VCD・LD は 4:3、MUSE / W-VHS は 16:9、" +
+    "DVD-Video は「ディスクの画面比」の 4:3 / 16:9 になる。4:3 / 16:9 を選ぶと、その縦横比の正方画素へ変換する。" +
+    "16:9 を選ぶと 4:3 の画面を横に引き伸ばした状態 (アナモルフィック) になり、4:3 を選ぶと 16:9 の画面を 4:3 に戻せる。",
+  "output.aspect_mode":
+    "引き伸ばす: 画面いっぱいに横 (または縦) へ引き伸ばす。アナモルフィック記録を 16:9 テレビで見たときと同じ。" +
+    "縦横比を保つ: 元の縦横比を保って収め、余った部分を黒くする。16:9 素材を 4:3 で見ると上下に黒帯 (レターボックス)、" +
+    "4:3 素材を 16:9 で見ると左右に黒帯 (ピラーボックス) が入る。",
   "decoder.color_killer": "カラーバーストが弱いとき色を消して白黒表示にする。",
   "decoder.h_pll": "水平同期 (AFC) の追従の速さ。0 = 追従しない、1 = 即時追従。小さいと時間軸の揺れがそのまま見える。",
   "decoder.contrast": "受像機のコントラスト (映像の振幅倍率)。",
@@ -1972,6 +2018,9 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
   "wvhs.": (p) => p.wvhs.enabled,
   "wvhs.play_temporal": (p) => p.wvhs.enabled,
   "wvhs.tbc_range_us": (p) => p.wvhs.tbc,
+
+  // 最終画面の縦横比
+  "output.aspect_mode": (p) => p.output.screen_aspect !== "native",
 
   // 入力の画質調整
   "input.": (p) => p.input.enabled,
@@ -2160,7 +2209,13 @@ const ignoreGroup = new Set([
 
 /** ハイビジョン (MUSE / W-VHS) の経路を通しているときにも効くパラメータ */
 const museRelevant = (path: string) =>
-  path.startsWith("muse.") || path.startsWith("wvhs.") || path.startsWith("input.") || path.startsWith("image.") || path.startsWith("audio.");
+  path.startsWith("muse.") ||
+  path.startsWith("wvhs.") ||
+  path.startsWith("input.") ||
+  path.startsWith("image.") ||
+  path.startsWith("audio.") ||
+  path === "output.screen_aspect" ||
+  path === "output.aspect_mode";
 
 /** 今の設定でそのコントロールが効くか */
 export function isActive(p: Params, path: string): boolean {

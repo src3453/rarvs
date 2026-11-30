@@ -17,7 +17,7 @@ pub mod params;
 mod player;
 
 pub use codec::{Decoder, DvdVideoCodec, Encoder};
-pub use params::DvdVideoParams;
+pub use params::{DvdAspect, DvdVideoParams};
 
 use mpeg2::{CodecFormat, Yuv420};
 use rarvs_composite::params::DecoderParams;
@@ -44,7 +44,7 @@ impl DvdFormat {
         self.field_rate / 2.0
     }
 
-    fn codec(self, video: DvdVideoCodec) -> CodecFormat {
+    fn codec(self, video: DvdVideoCodec, aspect: DvdAspect) -> CodecFormat {
         let (num, den) = if self.pal { (25, 1) } else { (30000, 1001) };
         let (width, height) = match video {
             DvdVideoCodec::Mpeg2 => (720, self.frame_lines),
@@ -57,6 +57,7 @@ impl DvdFormat {
             frame_rate_num: num,
             frame_rate_den: den,
             pal: self.pal,
+            aspect: aspect.ratio(),
         }
     }
 }
@@ -98,6 +99,7 @@ pub struct DvdSim {
     format: DvdFormat,
     codec: CodecFormat,
     video: DvdVideoCodec,
+    aspect: DvdAspect,
     encoder: Encoder,
     decoder: Decoder,
     weave: VideoFrame,
@@ -125,11 +127,13 @@ pub struct DvdSim {
 impl DvdSim {
     pub fn new(format: DvdFormat) -> Self {
         let video = DvdVideoCodec::Mpeg2;
-        let codec = format.codec(video);
+        let aspect = DvdAspect::FourThree;
+        let codec = format.codec(video, aspect);
         Self {
             format,
             codec,
             video,
+            aspect,
             encoder: Encoder::new(codec, video),
             decoder: Decoder::new(codec, video),
             weave: VideoFrame::new(format.active_width, format.frame_lines),
@@ -190,6 +194,7 @@ impl DvdSim {
         output: DvdOutput,
     ) -> &VideoFrame {
         self.select_codec(p.video);
+        self.select_aspect(p.aspect);
         let (aw, h) = self.format.image_size();
         assert_eq!((input.width, input.height), (aw, h));
         if self.has_weave {
@@ -351,9 +356,22 @@ impl DvdSim {
             return;
         }
         self.video = video;
-        self.codec = self.format.codec(video);
-        self.encoder = Encoder::new(self.codec, video);
-        self.decoder = Decoder::new(self.codec, video);
+        self.rebuild();
+    }
+
+    /// ディスクの画面比が変わったら sequence header を作り直す。
+    fn select_aspect(&mut self, aspect: DvdAspect) {
+        if self.aspect == aspect {
+            return;
+        }
+        self.aspect = aspect;
+        self.rebuild();
+    }
+
+    fn rebuild(&mut self) {
+        self.codec = self.format.codec(self.video, self.aspect);
+        self.encoder = Encoder::new(self.codec, self.video);
+        self.decoder = Decoder::new(self.codec, self.video);
         self.display.clear();
         self.last_yuv = None;
         self.last_frame = None;
@@ -583,6 +601,31 @@ mod tests {
         }
     }
 
+    /// 16:9 ディスクの sequence header は aspect_ratio_information = 3 (16:9) になる。
+    #[test]
+    fn disc_aspect_is_written_in_sequence_header() {
+        let f = DvdFormat {
+            active_width: 754,
+            frame_lines: 480,
+            field_rate: 59.94,
+            pal: false,
+        };
+        for (aspect, code) in [(DvdAspect::FourThree, 2u8), (DvdAspect::SixteenNine, 3)] {
+            let codec = f.codec(DvdVideoCodec::Mpeg2, aspect);
+            let mut enc = mpeg2::Encoder::new(codec);
+            let p = mpeg2::EncodeParams::from(&DvdVideoParams::default());
+            let src = video_to_yuv(&scene(754, 480, 0), 754, codec);
+            let out = enc.push(&src, &p).remove(0);
+            let pos = out
+                .data
+                .windows(4)
+                .position(|w| w == [0, 0, 1, 0xB3])
+                .expect("sequence header");
+            // width 12 bit, height 12 bit の後ろの 4 bit
+            assert_eq!(out.data[pos + 7] >> 4, code, "{aspect:?}");
+        }
+    }
+
     #[test]
     fn b_frames_and_field_motion_roundtrip() {
         let codec = DvdFormat {
@@ -591,7 +634,7 @@ mod tests {
             field_rate: 59.94,
             pal: false,
         }
-        .codec(DvdVideoCodec::Mpeg2);
+        .codec(DvdVideoCodec::Mpeg2, DvdAspect::FourThree);
         let p = mpeg2::EncodeParams::from(&b_field_params());
         let mut enc = mpeg2::Encoder::new(codec);
         let mut dec = mpeg2::Decoder::new(codec);

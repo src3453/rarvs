@@ -17,6 +17,8 @@ export const help1: Record<string, string> = {
   "muse.channel_mhz": "Horizontal channel bandwidth. Set it at or below the Nyquist frequency of the 16.2 MHz sampling rate (8.1 MHz). Narrower blurs detail and affects sync and control signals.",
   "dvd.enabled":
     "Uses the DVD-Video path: the input video is encoded as a real MPEG-2 / MPEG-1 elementary stream, passes disc scratches and read errors (PI/PO ECC), is decoded and fed to the receiver through the player output. MUSE / W-VHS / Video CD take precedence. Audio and VOB/IFO navigation are not implemented.",
+  "dvd.aspect":
+    "Aspect ratio recorded on the disc. 16:9 is anamorphic (squeezed horizontally) and is stretched back on a 16:9 TV. On a 4:3 TV, set the output's Final screen aspect to 4:3 and Conversion to Keep aspect for letterboxing with black bars above and below.",
   "dvd.video":
     "Video codec. MPEG-2 is 720×480/576 (Main Profile @ Main Level). MPEG-1 is DVD-Video's MPEG-1 mode at 352×240/288, 4:3, with a 1.856 Mbps bitrate cap. MPEG-1 uses no field motion compensation or GPU pixel processing; it uses half-pixel frame motion compensation.",
   "dvd.output":

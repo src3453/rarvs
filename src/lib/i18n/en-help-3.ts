@@ -46,6 +46,10 @@ export const help3: Record<string, string> = {
   "output.connection":
     "Player-to-receiver connection. S-Video sends Y and C separately, avoiding the receiver's Y/C separation dot crawl and cross-color. Component demodulates color in the deck and sends Y and color difference (Pb = B-Y, Pr = R-Y); the receiver's subcarrier sync is bypassed, so hue wobble, ACC, color killer and hue control do not apply. Direct (digital / HDMI) samples in the deck and sends digital, bypassing receiver sharpening, gamma and oscillator wobble (it does not carry captions/teletext). DV outputs its digital video as-is. Without tape, or when connected over RF after tape, it becomes composite.",
   "output.direct_sampling": "Direct-connection chroma sampling. 4:2:2 halves horizontal chroma resolution, smearing fine vertical color stripes.",
+  "output.screen_aspect":
+    "Final display aspect. Native path uses 4:3 for VHS / NTSC, VCD and LD, 16:9 for MUSE / W-VHS, and the DVD disc aspect (4:3 / 16:9) for DVD-Video. Choosing 4:3 or 16:9 converts to a square-pixel frame of that aspect. 16:9 stretches a 4:3 picture horizontally (anamorphic); 4:3 narrows a 16:9 picture back to 4:3.",
+  "output.aspect_mode":
+    "Stretch: fill the whole target aspect by scaling horizontally (or vertically), like an anamorphic recording on a 16:9 TV. Keep aspect: preserve the source shape and fill the remainder with black (letterbox for 16:9 on 4:3, pillarbox for 4:3 on 16:9).",
   "output.deinterlace":
     "Weave interleaves with the previous field. Bob duplicates the current field's lines. Blending averages adjacent lines. Motion-adaptive Blending weaves still areas and averages moving ones. Yadif (Yadifmod2) is a native implementation using per-field still detection and edge-directed interpolation. QTGMC is an unfinished lightweight prototype: only block motion compensation and edge-directed interpolation; the full QTGMC pipeline, high-precision multi-stage motion estimation, temporal denoising and source matching are not implemented.",
   "output.deinterlace_params.weave_temporal_weight_pct":

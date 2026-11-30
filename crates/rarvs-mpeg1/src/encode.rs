@@ -374,7 +374,7 @@ fn write_sequence(bw: &mut BitWriter, f: CodecFormat, p: &EncodeParams) {
     bw.start_code(0xB3);
     bw.put(12, f.width as u32);
     bw.put(12, f.height as u32);
-    bw.put(4, 2); // 4:3
+    bw.put(4, if f.aspect == (16, 9) { 3 } else { 2 }); // 3 = 16:9, 2 = 4:3
     bw.put(4, f.frame_rate_code() as u32);
     bw.put(18, bit_rate);
     bw.put(1, 1); // marker
@@ -931,6 +931,7 @@ mod tests {
             frame_rate_num: 25,
             frame_rate_den: 1,
             pal: true,
+            aspect: (4, 3),
         };
         let mut src = Yuv420::new(352, 288);
         let mut rng = 0x2545_f491u32;

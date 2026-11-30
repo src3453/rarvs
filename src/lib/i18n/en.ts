@@ -46,6 +46,7 @@ const groups: Record<string, string> = {
   "受像機 (デコーダ)": "Receiver (Decoder)",
   "受像機: 発振器 (クロック)": "Receiver: Oscillators (Clock)",
   "出力 (インターレース解除)": "Output (Deinterlacing)",
+  "出力 (画面の縦横比)": "Output (Screen Aspect)",
   "キャプチャ (デジタル化)": "Capture (Digitization)",
   "音声 (書き出し時)": "Audio (on Export)",
 };
@@ -55,6 +56,8 @@ const notes: Record<string, string> = {
     "Changing the system changes the image size (NTSC 754×480 / PAL 922×576) and the field rate. Recording stops if it is running.",
   "MUSE (ハイビジョン)":
     "When enabled, the VHS / NTSC path (camera, tape, receiver, CRT and so on) is replaced by a MUSE (1125/60, 16:9) encode → channel → decode. On the GPU it runs at 30 frames/s; on the CPU a frame takes around 0.1 s, so the preview drops frames (export processes every frame). Exporting to .u16 writes the MUSE signal in museld's muse-16 format.",
+  "出力 (画面の縦横比)":
+    "Sets the final screen aspect for every path to 4:3 or 16:9. Stretch widens (or narrows) anamorphically, like a 4:3 picture on a 16:9 TV; Keep aspect preserves the shape and fills the rest with black (letterbox for 16:9 on 4:3, pillarbox for 4:3 on 16:9). For a 16:9 DVD, set the disc aspect to 16:9 and choose 4:3 + Keep aspect here to reproduce letterboxing on a 4:3 TV.",
   "W-VHS (ハイビジョン VTR)":
     "When enabled, the VHS / NTSC path is replaced by W-VHS HD mode: record HDTV as two-track TCI signals (time-compressed multiplex of 256 chroma → 768 luma) with FM, then play it back. With MUSE also enabled, the MUSE picture is recorded and played back on W-VHS. Tens of milliseconds per frame on the CPU.",
   "DVD-Video":
@@ -466,6 +469,7 @@ const labels: Record<string, string> = {
   "audio.codec_kbps": "AAC bitrate",
   standard: "System",
   "muse.decoder_mode": "Decoder",
+  "dvd.aspect": "Disc aspect ratio",
   "dvd.video": "Video codec",
   "dvd.output": "Player video output",
   "image.fit": "Fit",
@@ -477,6 +481,8 @@ const labels: Record<string, string> = {
   "tape.luma_model": "Luma FM model",
   "output.connection": "Receiver connection",
   "output.direct_sampling": "Direct: chroma sampling",
+  "output.screen_aspect": "Final screen aspect",
+  "output.aspect_mode": "Conversion",
   "tape.magnetic_model": "Magnetic model",
   "tape.magnetic_media": "Tape type",
   "tape.ja_solver": "J-A solver",
@@ -562,6 +568,19 @@ const options: Record<string, Record<string, string>> = {
   "tape.luma_model": {
     fm: "Compute FM (modulate, channel, demodulate)",
     simple: "Simple (added noise, probabilistic bearding)",
+  },
+  "dvd.aspect": {
+    four_three: "4:3",
+    sixteen_nine: "16:9 (anamorphic)",
+  },
+  "output.screen_aspect": {
+    native: "Native path (4:3 / 16:9)",
+    four_three: "4:3",
+    sixteen_nine: "16:9",
+  },
+  "output.aspect_mode": {
+    stretch: "Stretch (anamorphic)",
+    fit: "Keep aspect (letterbox / pillarbox)",
   },
   "output.connection": {
     composite: "Composite (video jack)",

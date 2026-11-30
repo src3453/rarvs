@@ -1,6 +1,26 @@
 use crate::{DvdOutput, DvdVideoCodec};
 use serde::{Deserialize, Serialize};
 
+/// ディスクの画面の縦横比 (MPEG の sequence header の aspect_ratio_information に相当)。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DvdAspect {
+    /// 4:3 (通常の DVD)
+    #[default]
+    FourThree,
+    /// 16:9 アナモルフィック (横に圧縮して記録し、16:9 テレビで引き伸ばす)
+    SixteenNine,
+}
+
+impl DvdAspect {
+    pub const fn ratio(self) -> (u32, u32) {
+        match self {
+            Self::FourThree => (4, 3),
+            Self::SixteenNine => (16, 9),
+        }
+    }
+}
+
 /// DVD-Video の記録 (MPEG-2) と再生 (ディスクの読み取り・デコード・プレイヤー出力)。
 ///
 /// ビットレート・GOP・量子化は実際の MPEG-2 ビットストリームに反映される。
@@ -14,6 +34,8 @@ pub struct DvdVideoParams {
     pub output: DvdOutput,
     /// 映像コーデック。MPEG-1 は 352×240/288 (DVD-Video の MPEG-1 モード)
     pub video: DvdVideoCodec,
+    /// ディスクの画面の縦横比。16:9 はアナモルフィック記録で、表示側で引き伸ばす
+    pub aspect: DvdAspect,
     /// 映像の目標ビットレート [kbps]。DVD-Video の上限は 9800
     pub bitrate_kbps: f32,
     /// GOP 長 [フレーム] (I フレームの間隔)。DVD-Video は 15 前後が普通
@@ -69,6 +91,7 @@ impl Default for DvdVideoParams {
             enabled: false,
             output: DvdOutput::Composite,
             video: DvdVideoCodec::Mpeg2,
+            aspect: DvdAspect::FourThree,
             bitrate_kbps: 6000.0,
             gop_frames: 15,
             motion_search: 12,

@@ -4,15 +4,20 @@
 use serde::{Deserialize, Serialize};
 
 pub use crate::timing::TvStandard;
-pub use rarvs_composite::params::{ChromaDemod, ChromaSampling, ClockParams, DecoderParams, EncoderParams, OsdMode, OsdParams, ReceiverClocks, SignalElementParams, SignalParams, TeletextSystem, VbiParams, WhitePoint, YcSeparation, DEFAULT_JTES_PAGES};
+pub use rarvs_composite::params::{
+    ChromaDemod, ChromaSampling, ClockParams, DEFAULT_JTES_PAGES, DecoderParams, EncoderParams,
+    OsdMode, OsdParams, ReceiverClocks, SignalElementParams, SignalParams, TeletextSystem,
+    VbiParams, WhitePoint, YcSeparation,
+};
+pub use rarvs_core::aspect::{AspectMode, ScreenAspect};
 pub use rarvs_core::config::Setup;
 pub use rarvs_fx::params::{
-    AgcMode, AudioMode, AudioParams, CaptureLevels, CaptureParams, ChromaSubsampling, Deinterlace, DeinterlaceParams, RfParams,
-    RfPlacement, TbcParams,
+    AgcMode, AudioMode, AudioParams, CaptureLevels, CaptureParams, ChromaSubsampling, Deinterlace,
+    DeinterlaceParams, RfParams, RfPlacement, TbcParams,
 };
+pub use rarvs_ld::LdParams;
 pub use rarvs_magnetic_core::{JaSolver, MagneticMedia, MagneticModel};
 pub use rarvs_vcd::{DiscParams as VcdDiscParams, VcdParams};
-pub use rarvs_ld::LdParams;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -90,8 +95,6 @@ impl Params {
     }
 }
 
-
-
 /// 入力映像の画質調整。昔のビデオカメラの甘いレンズ・強い輪郭強調・色の癖などを作る。
 /// 値はガンマ補正済み (表示用) の映像に対するもの。モデルの詳細は `adjust` モジュールを参照。
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -148,7 +151,6 @@ impl Default for InputParams {
 }
 
 pub use rarvs_tubecam::CameraParams;
-
 
 /// FM の RF で Jiles-Atherton の記録を計算するオーバーサンプリング倍率。
 /// 磁化の高調波が折り返して輝度に乗るので、倍率が高いほど正確で遅い
@@ -401,9 +403,6 @@ impl Default for TransportParams {
     }
 }
 
-
-
-
 /// 再生機 → 受像機の接続
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -429,7 +428,6 @@ impl Connection {
     }
 }
 
-
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct OutputParams {
@@ -439,8 +437,11 @@ pub struct OutputParams {
     pub connection: Connection,
     /// ダイレクト接続の色差の標本化
     pub direct_sampling: ChromaSampling,
+    /// 最終画面の縦横比。経路の出力 (4:3 / 16:9) を 4:3 / 16:9 へ変換する
+    pub screen_aspect: ScreenAspect,
+    /// 4:3 / 16:9 への変換方法 (引き伸ばし / 縦横比を保ってレターボックス)
+    pub aspect_mode: AspectMode,
 }
-
 
 /// MUSE デコーダの種類
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -589,7 +590,12 @@ pub struct CrtParams {
 
 impl Default for CrtParams {
     fn default() -> Self {
-        Self { enabled: false, preset: String::new(), height: 1080, params: Default::default() }
+        Self {
+            enabled: false,
+            preset: String::new(),
+            height: 1080,
+            params: Default::default(),
+        }
     }
 }
 
@@ -635,12 +641,18 @@ pub struct ImageParams {
 
 impl Default for ImageParams {
     fn default() -> Self {
-        Self { fit: ImageFit::Stretch, zoom: 1.0, pan_x: 0.0, pan_y: 0.0, speed_x: 0.0, speed_y: 0.0, exposure_ev: 0.0, pixel_phase: 0 }
+        Self {
+            fit: ImageFit::Stretch,
+            zoom: 1.0,
+            pan_x: 0.0,
+            pan_y: 0.0,
+            speed_x: 0.0,
+            speed_y: 0.0,
+            exposure_ev: 0.0,
+            pixel_phase: 0,
+        }
     }
 }
-
-
-
 
 #[cfg(test)]
 mod tests {
@@ -656,5 +668,20 @@ mod tests {
         let back: Params = serde_json::from_str(&json).unwrap();
         assert_eq!(back.ld, p.ld);
         assert!(json.contains("\"ld\""));
+    }
+
+    #[test]
+    fn output_aspect_and_dvd_aspect_survive_serde() {
+        let mut p = Params::default();
+        p.output.screen_aspect = ScreenAspect::SixteenNine;
+        p.output.aspect_mode = AspectMode::Fit;
+        p.dvd.aspect = rarvs_dvdvideo::DvdAspect::SixteenNine;
+        let json = serde_json::to_string(&p).unwrap();
+        let back: Params = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.output.screen_aspect, ScreenAspect::SixteenNine);
+        assert_eq!(back.output.aspect_mode, AspectMode::Fit);
+        assert_eq!(back.dvd.aspect, rarvs_dvdvideo::DvdAspect::SixteenNine);
+        assert!(json.contains("\"screen_aspect\":\"sixteen_nine\""));
+        assert!(json.contains("\"aspect_mode\":\"fit\""));
     }
 }

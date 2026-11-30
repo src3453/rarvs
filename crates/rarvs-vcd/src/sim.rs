@@ -58,6 +58,7 @@ impl VcdFormat {
             frame_rate_num: num,
             frame_rate_den: den,
             pal: self.pal,
+            aspect: (4, 3),
         }
     }
 }

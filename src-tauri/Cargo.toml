@@ -14,6 +14,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+rarvs-core = { path = "../crates/rarvs-core" }
 rarvs-ntsc = { path = "../crates/rarvs-ntsc" }
 rarvs-composite = { path = "../crates/rarvs-composite" }
 rarvs-fx = { path = "../crates/rarvs-fx" }

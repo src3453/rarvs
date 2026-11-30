@@ -485,6 +485,7 @@ mod tests {
             frame_rate_num: 30000,
             frame_rate_den: 1001,
             pal: false,
+            aspect: (4, 3),
         }
     }
 

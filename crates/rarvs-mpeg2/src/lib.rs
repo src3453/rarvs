@@ -158,6 +158,8 @@ pub struct CodecFormat {
     pub frame_rate_num: u32,
     pub frame_rate_den: u32,
     pub pal: bool,
+    /// 表示の縦横比 (横, 縦)。sequence header の aspect_ratio_information に書く
+    pub aspect: (u32, u32),
 }
 
 impl CodecFormat {

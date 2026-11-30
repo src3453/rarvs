@@ -19,6 +19,7 @@ fn main() {
         frame_rate_num: 30000,
         frame_rate_den: 1001,
         pal: false,
+        aspect: (4, 3),
     };
     let mut enc = Encoder::new(f);
     let mut dec = Decoder::new(f);

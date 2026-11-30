@@ -1,5 +1,6 @@
 //! Shared DSP primitives used by the format and media crates.
 
+pub mod aspect;
 pub mod config;
 pub mod dct;
 pub mod filter;

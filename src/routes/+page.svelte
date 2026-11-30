@@ -516,20 +516,23 @@
       while (alive) {
         try {
           const buf = await invoke<ArrayBuffer>("get_frame", { after: lastId });
-          if (buf.byteLength > 16) {
+          if (buf.byteLength > 24) {
             const view = new DataView(buf);
             lastId = Number(view.getBigUint64(0, true));
             const w = view.getUint32(8, true);
             const h = view.getUint32(12, true);
+            const aw = view.getUint32(16, true);
+            const ah = view.getUint32(20, true);
             if (canvas.width !== w || canvas.height !== h) {
               canvas.width = w;
               canvas.height = h;
-              screenAspect = w === 1122 && h === 1032 ? "16 / 9" : "4 / 3";
             }
-            const px = new Uint8ClampedArray(buf, 16, w * h * 4);
+            // 表示の縦横比はバックエンドが決める (16:9 の DVD・4:3 のレターボックスなど)
+            screenAspect = aw > 0 && ah > 0 ? `${aw} / ${ah}` : "4 / 3";
+            const px = new Uint8ClampedArray(buf, 24, w * h * 4);
             ctx.putImageData(new ImageData(px, w, h), 0, 0);
             // CRT シェーダーを掛けたときは元の画像が後ろに付いている。スコープは元の画像で見る
-            const rawAt = 16 + w * h * 4;
+            const rawAt = 24 + w * h * 4;
             if (buf.byteLength > rawAt + 8) {
               const rw = view.getUint32(rawAt, true);
               const rh = view.getUint32(rawAt + 4, true);

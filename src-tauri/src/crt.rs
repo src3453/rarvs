@@ -7,12 +7,12 @@ use librashader::presets::{ShaderFeatures, ShaderPreset, ShaderPresetPack};
 use librashader::runtime::wgpu::error::FilterChainError;
 use librashader::runtime::wgpu::{FilterChain, WgpuOutputView};
 use librashader::runtime::{FilterChainParameters, Size, Viewport};
+use rarvs_ntsc::RgbaFrame;
+use rarvs_ntsc::params::CrtParams;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
-use rarvs_ntsc::RgbaFrame;
-use rarvs_ntsc::params::CrtParams;
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
@@ -188,10 +188,13 @@ impl Crt {
         }
     }
 
-    /// 高さ `height` のときの出力の (幅, 高さ)。4:3 の正方画素で、エンコーダのため偶数にそろえる
-    pub fn output_size(height: u32) -> (u32, u32) {
+    /// 高さ `height`・表示縦横比 `aspect` のときの出力の (幅, 高さ)。
+    /// 正方画素で、エンコーダのため偶数にそろえる
+    pub fn output_size(height: u32, aspect: (u32, u32)) -> (u32, u32) {
         let h = height.clamp(240, 4320) & !1;
-        ((h * 4 / 3 + 1) & !1, h)
+        let (aw, ah) = (aspect.0.max(1) as u64, aspect.1.max(1) as u64);
+        let w = (h as u64 * aw + ah / 2) / ah;
+        (((w as u32) + 1) & !1, h)
     }
 
     /// `p` の設定で今シェーダーが掛かる状態か
@@ -302,18 +305,19 @@ impl Crt {
         }
     }
 
-    /// `frame` にシェーダーを掛け、高さ `height` (幅は 4:3) の RGBA を返す。
+    /// `frame` にシェーダーを掛け、高さ `height`・表示縦横比 `aspect` の RGBA を返す。
     /// CRT が無効・読み込み中・エラーのときは None (呼び出し側は元の画像を使う)
     pub fn process(
         &mut self,
         p: &CrtParams,
         frame: &RgbaFrame,
         height: u32,
+        aspect: (u32, u32),
     ) -> Option<(u32, u32, &[u8])> {
         if !self.sync(p) {
             return None;
         }
-        match self.render(p, frame, height) {
+        match self.render(p, frame, height, aspect) {
             Ok(()) => {
                 let t = self.target.as_ref().unwrap();
                 Some((t.w, t.h, &self.out))
@@ -326,7 +330,13 @@ impl Crt {
         }
     }
 
-    fn render(&mut self, p: &CrtParams, frame: &RgbaFrame, height: u32) -> Result<(), String> {
+    fn render(
+        &mut self,
+        p: &CrtParams,
+        frame: &RgbaFrame,
+        height: u32,
+        aspect: (u32, u32),
+    ) -> Result<(), String> {
         let g = gpu()?;
         let loaded = self.loaded.as_mut().unwrap();
 
@@ -375,7 +385,7 @@ impl Crt {
             input.size(),
         );
 
-        let (ow, oh) = Self::output_size(height);
+        let (ow, oh) = Self::output_size(height, aspect);
         if self.target.as_ref().is_none_or(|t| t.w != ow || t.h != oh) {
             let texture = g.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("crt-output"),

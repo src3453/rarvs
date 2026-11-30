@@ -9,13 +9,14 @@ use crate::muse::{HdChain, MuseChain, MuseIn, MuseOwnedIn, MuseTimings, MuseWork
 use crate::scope::{ScopeField, ScopeRing};
 use crate::still::{Raster, Still, StillFrame};
 use rarvs_composite::rawout::{RawChannel, RawOptions, RawWriter, SampleFormat, describe};
+use rarvs_core::aspect;
 use rarvs_dvdvideo::{DvdFormat, DvdSim};
-use rarvs_vcd::{VcdFormat, VcdSim};
-use rarvs_ld::{LdFormat, LdSim};
 use rarvs_fx::audio::AudioProcessor;
+use rarvs_ld::{LdFormat, LdSim};
 use rarvs_ntsc::adjust::InputAdjust;
 use rarvs_ntsc::params::InputParams;
 use rarvs_ntsc::{Params, Pipeline, RgbFrame, RgbaFrame, Standard};
+use rarvs_vcd::{VcdFormat, VcdSim};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -203,6 +204,35 @@ fn video_format(tv: &Standard, muse: bool) -> VideoFormat {
     }
 }
 
+/// 録画・書き出しの形式。最終画面の縦横比 ([`OutputParams::screen_aspect`]) を反映する。
+fn output_format(base: VideoFormat, source_aspect: (u32, u32), p: &Params) -> VideoFormat {
+    let target = p.output.screen_aspect.ratio().unwrap_or(source_aspect);
+    let mut fmt = base;
+    if let Some((w, h)) = aspect::converted_size(
+        base.size.0,
+        base.size.1,
+        source_aspect,
+        p.output.screen_aspect,
+    ) {
+        fmt.size = (w, h);
+    }
+    fmt.aspect = target;
+    fmt
+}
+
+/// 今の経路の出力の表示縦横比 (ピクセルの縦横比ではなく、画面としての縦横比)。
+fn source_aspect(p: &Params) -> (u32, u32) {
+    if p.hd() {
+        aspect::SIXTEEN_NINE
+    } else if p.ld.enabled {
+        aspect::FOUR_THREE
+    } else if p.dvd.enabled {
+        p.dvd.aspect.ratio()
+    } else {
+        aspect::FOUR_THREE
+    }
+}
+
 /// 静止画を置く画面
 fn raster(tv: &Standard, muse: bool) -> Raster {
     if muse {
@@ -212,7 +242,9 @@ fn raster(tv: &Standard, muse: bool) -> Raster {
     }
 }
 
-/// フロントエンドへ渡すフレーム。先頭 16 バイトがヘッダ (id: u64, w: u32, h: u32)、以降 RGBA。
+/// フロントエンドへ渡すフレーム。先頭 24 バイトがヘッダ
+/// (id: u64, w: u32, h: u32, aspect_w: u32, aspect_h: u32)、以降 RGBA。
+/// `aspect_w / aspect_h` は表示の縦横比 (画素の縦横比ではない)。
 /// CRT シェーダーを掛けたときは、その後ろに元の画像 (w: u32, h: u32, RGBA) が続く (スコープ用)。
 pub struct FrameSlot {
     pub id: u64,
@@ -593,15 +625,18 @@ fn export(
     if params.vcd.enabled {
         return export_vcd(app, stream, output, audio, params, total, cancel);
     }
+    let out_fmt = output_format(fmt, aspect::FOUR_THREE, &params);
     let mut crt = Crt::new(false);
     let square = if crt.prepare(&params.crt)? {
-        Some(Crt::output_size(params.crt.height))
+        Some(Crt::output_size(params.crt.height, out_fmt.aspect))
     } else {
         None
     };
-    let rec = Recorder::start(output, audio, fmt, square)?;
+    let rec = Recorder::start(output, audio, out_fmt, square)?;
     let crt_params = params.crt.clone();
+    let output_params = params.output.clone();
     let mut pipeline = Pipeline::new(params);
+    let mut aspect_rgba = RgbaFrame::new(0, 0);
     let mut done = 0u64;
     for frame in stream.rx.iter() {
         if cancel.load(Ordering::Relaxed) {
@@ -610,7 +645,15 @@ fn export(
             return Err("キャンセルしました".into());
         }
         let out = pipeline.process_field(&frame);
-        let data = match crt.process(&crt_params, out, crt_params.height) {
+        let conv = aspect::convert(
+            out,
+            aspect::FOUR_THREE,
+            output_params.screen_aspect,
+            output_params.aspect_mode,
+            &mut aspect_rgba,
+        );
+        let out = conv.frame(out, &aspect_rgba);
+        let data = match crt.process(&crt_params, out, crt_params.height, conv.aspect) {
             Some((_, _, px)) => px,
             None if square.is_some() => {
                 return Err(crt
@@ -652,13 +695,14 @@ fn export_vcd(
     cancel: &AtomicBool,
 ) -> Result<(), String> {
     let tv = params.tv();
+    let out_fmt = output_format(VideoFormat::of(tv), aspect::FOUR_THREE, &params);
     let mut crt = Crt::new(false);
     let square = if crt.prepare(&params.crt)? {
-        Some(Crt::output_size(params.crt.height))
+        Some(Crt::output_size(params.crt.height, out_fmt.aspect))
     } else {
         None
     };
-    let rec = Recorder::start(output, audio, VideoFormat::of(tv), square)?;
+    let rec = Recorder::start(output, audio, out_fmt, square)?;
     let crt_params = params.crt.clone();
     let (w, h) = tv.image_size();
     let fmt = VcdFormat {
@@ -670,6 +714,7 @@ fn export_vcd(
     };
     let mut sim = VcdSim::new(fmt);
     let mut rgba = RgbaFrame::new(w, h);
+    let mut aspect_rgba = RgbaFrame::new(0, 0);
     let mut input = rarvs_ntsc::VideoFrame::new(w, h);
     let mut n = 0u64;
     for frame in stream.rx.iter() {
@@ -684,7 +729,15 @@ fn export_vcd(
         n += 1;
         let out = sim.process(&input, parity, frame_no, &params.vcd, params.seed);
         video_to_rgba(out, &mut rgba);
-        let data = match crt.process(&crt_params, &rgba, crt_params.height) {
+        let conv = aspect::convert(
+            &rgba,
+            aspect::FOUR_THREE,
+            params.output.screen_aspect,
+            params.output.aspect_mode,
+            &mut aspect_rgba,
+        );
+        let out = conv.frame(&rgba, &aspect_rgba);
+        let data = match crt.process(&crt_params, out, crt_params.height, conv.aspect) {
             Some((_, _, px)) => px,
             None if square.is_some() => {
                 return Err(crt
@@ -693,7 +746,7 @@ fn export_vcd(
                     .clone()
                     .unwrap_or_else(|| "CRT シェーダーが使えません".into()));
             }
-            None => &rgba.data,
+            None => &out.data,
         };
         if !rec.push(data) {
             return Err("エンコーダへの書き込みに失敗しました".into());
@@ -725,13 +778,14 @@ fn export_ld(
     cancel: &AtomicBool,
 ) -> Result<(), String> {
     let tv = params.tv();
+    let out_fmt = output_format(VideoFormat::of(tv), aspect::FOUR_THREE, &params);
     let mut crt = Crt::new(false);
     let square = if crt.prepare(&params.crt)? {
-        Some(Crt::output_size(params.crt.height))
+        Some(Crt::output_size(params.crt.height, out_fmt.aspect))
     } else {
         None
     };
-    let rec = Recorder::start(output, audio, VideoFormat::of(tv), square)?;
+    let rec = Recorder::start(output, audio, out_fmt, square)?;
     let crt_params = params.crt.clone();
     let (w, h) = tv.image_size();
     let fmt = LdFormat {
@@ -744,6 +798,7 @@ fn export_ld(
     let mut sim = LdSim::new(fmt);
     sim.set_decoder_params(&params.decoder);
     let mut rgba = RgbaFrame::new(w, h);
+    let mut aspect_rgba = RgbaFrame::new(0, 0);
     let mut input = rarvs_ntsc::VideoFrame::new(w, h);
     let mut n = 0u64;
     for frame in stream.rx.iter() {
@@ -758,7 +813,15 @@ fn export_ld(
         n += 1;
         let out = sim.process(&input, parity, frame_no, &params.ld, params.seed);
         video_to_rgba(out, &mut rgba);
-        let data = match crt.process(&crt_params, &rgba, crt_params.height) {
+        let conv = aspect::convert(
+            &rgba,
+            aspect::FOUR_THREE,
+            params.output.screen_aspect,
+            params.output.aspect_mode,
+            &mut aspect_rgba,
+        );
+        let out = conv.frame(&rgba, &aspect_rgba);
+        let data = match crt.process(&crt_params, out, crt_params.height, conv.aspect) {
             Some((_, _, px)) => px,
             None if square.is_some() => {
                 return Err(crt
@@ -767,7 +830,7 @@ fn export_ld(
                     .clone()
                     .unwrap_or_else(|| "CRT シェーダーが使えません".into()));
             }
-            None => &rgba.data,
+            None => &out.data,
         };
         if !rec.push(data) {
             return Err("エンコーダへの書き込みに失敗しました".into());
@@ -809,13 +872,14 @@ fn export_dvd(
     cancel: &AtomicBool,
 ) -> Result<(), String> {
     let tv = params.tv();
+    let out_fmt = output_format(VideoFormat::of(tv), params.dvd.aspect.ratio(), &params);
     let mut crt = Crt::new(false);
     let square = if crt.prepare(&params.crt)? {
-        Some(Crt::output_size(params.crt.height))
+        Some(Crt::output_size(params.crt.height, out_fmt.aspect))
     } else {
         None
     };
-    let rec = Recorder::start(output, audio, VideoFormat::of(tv), square)?;
+    let rec = Recorder::start(output, audio, out_fmt, square)?;
     let crt_params = params.crt.clone();
     let (w, h) = tv.image_size();
     let fmt = DvdFormat {
@@ -832,6 +896,7 @@ fn export_dvd(
     }
     sim.set_decoder_params(&params.decoder);
     let mut rgba = RgbaFrame::new(w, h);
+    let mut aspect_rgba = RgbaFrame::new(0, 0);
     let mut input = rarvs_ntsc::VideoFrame::new(w, h);
     let mut n = 0u64;
     for frame in stream.rx.iter() {
@@ -853,7 +918,15 @@ fn export_dvd(
             params.dvd.output,
         );
         video_to_rgba(out, &mut rgba);
-        let data = match crt.process(&crt_params, &rgba, crt_params.height) {
+        let conv = aspect::convert(
+            &rgba,
+            params.dvd.aspect.ratio(),
+            params.output.screen_aspect,
+            params.output.aspect_mode,
+            &mut aspect_rgba,
+        );
+        let out = conv.frame(&rgba, &aspect_rgba);
+        let data = match crt.process(&crt_params, out, crt_params.height, conv.aspect) {
             Some((_, _, px)) => px,
             None if square.is_some() => {
                 return Err(crt
@@ -862,7 +935,7 @@ fn export_dvd(
                     .clone()
                     .unwrap_or_else(|| "CRT シェーダーが使えません".into()));
             }
-            None => &rgba.data,
+            None => &out.data,
         };
         if !rec.push(data) {
             return Err("エンコーダへの書き込みに失敗しました".into());
@@ -894,7 +967,9 @@ fn export_raw(
 ) -> Result<(), String> {
     use std::io::Write;
     if params.dvd.enabled || params.vcd.enabled || params.ld.enabled {
-        return Err("DVD-Video / Video CD / LaserDisc では raw コンポジット出力に対応していません".into());
+        return Err(
+            "DVD-Video / Video CD / LaserDisc では raw コンポジット出力に対応していません".into(),
+        );
     }
     if !params.encoder.enabled {
         return Err("エンコーダが無効なのでコンポジット信号がありません".into());
@@ -978,15 +1053,32 @@ fn export_muse(
     total: Option<u64>,
     cancel: &AtomicBool,
 ) -> Result<(), String> {
-    let rec = Recorder::start(output, audio, crate::muse::FORMAT, None)?;
+    let (mw, mh) = crate::muse::FORMAT.size;
+    let out_fmt = output_format(crate::muse::FORMAT, aspect::SIXTEEN_NINE, &params);
+    let rec = Recorder::start(output, audio, out_fmt, None)?;
     let mut chain = HdChain::new(params.seed);
     let mut adjust = InputAdjust::default();
     let mut rgba = Vec::new();
+    let mut aspect_rgba = RgbaFrame::new(0, 0);
     let mut push = |chain: &mut HdChain, frame: &RgbFrame| -> Result<(), String> {
         let input = adjust_hd_input(&mut adjust, MuseIn::Rgb(frame), &params.input);
         if chain.process(input.as_in(), &params.muse, &params.wvhs) {
             chain.read_rgba(&mut rgba);
-            if !rec.push(&rgba) {
+            let conv = aspect::convert_raw(
+                &rgba,
+                mw,
+                mh,
+                aspect::SIXTEEN_NINE,
+                params.output.screen_aspect,
+                params.output.aspect_mode,
+                &mut aspect_rgba,
+            );
+            let data = if conv.converted {
+                &aspect_rgba.data
+            } else {
+                &rgba
+            };
+            if !rec.push(data) {
                 return Err("エンコーダへの書き込みに失敗しました".into());
             }
         }
@@ -1148,6 +1240,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
     let mut muse_worker: Option<MuseWorker> = None;
     // 最後に復号した MUSE のフレーム (RGBA)。復号が入力より遅いので、届くまでこれを出し続ける
     let mut muse_rgba: Vec<u8> = Vec::new();
+    let mut aspect_rgba = RgbaFrame::new(0, 0);
     let mut muse_timings = MuseTimings::default();
     let mut muse_gpu = false;
     let mut muse_count = 0u32;
@@ -1192,9 +1285,10 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                     }
                     // CRT シェーダーが効いていればその出力 (正方画素) を録画する
                     // (MUSE では CRT シェーダーを掛けない)
+                    let p = pipeline.params();
+                    let fmt = output_format(video_format(tv, muse_on), source_aspect(p), p);
                     let square = (!muse_on && crt.active(&crt_params))
-                        .then(|| Crt::output_size(crt_params.height));
-                    let fmt = video_format(tv, muse_on);
+                        .then(|| Crt::output_size(crt_params.height, fmt.aspect));
                     let r = Recording::start(path, fmt, square, audio.as_ref(), pipeline.params())
                         .map(|r| {
                             shared.stats.lock().unwrap().recording = Some(r.display_path());
@@ -1368,18 +1462,38 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             }
             let fresh = worker.latest.lock().unwrap().take();
             if let Some(o) = fresh {
-                muse_rgba = o.rgba;
+                let p = pipeline.params();
+                let (rw, rh) = crate::muse::FORMAT.size;
+                let conv = aspect::convert_raw(
+                    &o.rgba,
+                    rw,
+                    rh,
+                    aspect::SIXTEEN_NINE,
+                    p.output.screen_aspect,
+                    p.output.aspect_mode,
+                    &mut aspect_rgba,
+                );
+                let (w, h) = if conv.converted {
+                    let dims = (aspect_rgba.width, aspect_rgba.height);
+                    muse_rgba = std::mem::take(&mut aspect_rgba.data);
+                    aspect_rgba = RgbaFrame::new(0, 0);
+                    dims
+                } else {
+                    muse_rgba = o.rgba;
+                    (rw, rh)
+                };
                 muse_timings = o.timings;
                 muse_gpu = o.gpu;
                 muse_count += 1;
                 frame_id += 1;
-                let (w, h) = crate::muse::FORMAT.size;
                 let mut slot = shared.frame.lock().unwrap();
                 slot.id = frame_id;
                 slot.bytes.clear();
                 slot.bytes.extend_from_slice(&frame_id.to_le_bytes());
                 slot.bytes.extend_from_slice(&(w as u32).to_le_bytes());
                 slot.bytes.extend_from_slice(&(h as u32).to_le_bytes());
+                slot.bytes.extend_from_slice(&conv.aspect.0.to_le_bytes());
+                slot.bytes.extend_from_slice(&conv.aspect.1.to_le_bytes());
                 slot.bytes.extend_from_slice(&muse_rgba);
             }
             // 録画は入力の周波数で、最後に復号したフレームを繰り返して書く
@@ -1424,6 +1538,9 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
         let ld = ld_on && !muse_on;
         let dvd = dvd_on && !muse_on && !ld;
         let vcd = vcd_on && !muse_on && !ld && !dvd;
+        // 経路の縦横比と最終画面の設定は、`process_field` の可変借用より前に控える
+        let output_params = pipeline.params().output.clone();
+        let dvd_aspect = pipeline.params().dvd.aspect;
         let out: &RgbaFrame = if ld {
             let p = pipeline.params();
             let owned: RgbFrame;
@@ -1541,6 +1658,24 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             }
         };
 
+        // ---- 最終画面の縦横比 ----
+        // すべての経路 (VHS / NTSC・MUSE・W-VHS・LD・DVD・VCD) の出力を、
+        // 4:3 / 16:9 へ引き伸ばすか、縦横比を保ってレターボックスにする。
+        let src_aspect = if dvd {
+            dvd_aspect.ratio()
+        } else {
+            aspect::FOUR_THREE
+        };
+        let conv = aspect::convert(
+            out,
+            src_aspect,
+            output_params.screen_aspect,
+            output_params.aspect_mode,
+            &mut aspect_rgba,
+        );
+        let out = conv.frame(out, &aspect_rgba);
+        let screen_aspect = conv.aspect;
+
         // ---- ブラウン管 ----
         if shared.crt_reload.swap(false, Ordering::AcqRel) {
             crt.reload();
@@ -1553,7 +1688,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             None => crt_params.height,
         };
         let t = Instant::now();
-        let shown = crt.process(&crt_params, out, height);
+        let shown = crt.process(&crt_params, out, height, screen_aspect);
         let crt_time = t.elapsed();
         let (dw, dh, dpx) = shown.unwrap_or((out.width as u32, out.height as u32, &out.data));
 
@@ -1565,6 +1700,8 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             slot.bytes.extend_from_slice(&frame_id.to_le_bytes());
             slot.bytes.extend_from_slice(&dw.to_le_bytes());
             slot.bytes.extend_from_slice(&dh.to_le_bytes());
+            slot.bytes.extend_from_slice(&screen_aspect.0.to_le_bytes());
+            slot.bytes.extend_from_slice(&screen_aspect.1.to_le_bytes());
             slot.bytes.extend_from_slice(dpx);
             if shown.is_some() {
                 slot.bytes
@@ -1623,7 +1760,10 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                 st.ld_label = if matches!(p.ld.disc.disc_type, rarvs_ld::LdDiscType::Cav) {
                     format!("CAV #{}", ld_stats.cav_picture)
                 } else {
-                    format!("CLV {}:{:02}:{:02}", ld_stats.clv_hours, ld_stats.clv_minutes, ld_stats.clv_seconds)
+                    format!(
+                        "CLV {}:{:02}:{:02}",
+                        ld_stats.clv_hours, ld_stats.clv_minutes, ld_stats.clv_seconds
+                    )
                 };
                 st.ld_dropouts = ld_stats.dropouts;
             }
@@ -1687,7 +1827,7 @@ mod tests {
         while Instant::now() < deadline {
             {
                 let slot = engine.shared.frame.lock().unwrap();
-                if slot.bytes.len() >= 16 {
+                if slot.bytes.len() >= 24 {
                     let w = u32::from_le_bytes(slot.bytes[8..12].try_into().unwrap());
                     let h = u32::from_le_bytes(slot.bytes[12..16].try_into().unwrap());
                     got = (w, h);
@@ -1716,6 +1856,70 @@ mod tests {
         p.standard = rarvs_ntsc::TvStandard::Ntsc;
         engine.set_params(p);
         assert_eq!(wait_size(&engine, (754, 480)), (754, 480));
+    }
+
+    fn frame_aspect(engine: &Engine) -> (u32, u32) {
+        let slot = engine.shared.frame.lock().unwrap();
+        (
+            u32::from_le_bytes(slot.bytes[16..20].try_into().unwrap()),
+            u32::from_le_bytes(slot.bytes[20..24].try_into().unwrap()),
+        )
+    }
+
+    /// 4:3 の全経路を 16:9 へ引き伸ばすと 854×480 になり、表示の縦横比も 16:9 になる。
+    #[test]
+    fn switching_screen_aspect_stretches_to_16_9() {
+        let engine = Engine::start();
+        assert_eq!(wait_size(&engine, (754, 480)), (754, 480));
+        assert_eq!(frame_aspect(&engine), (4, 3));
+
+        let mut p = Params::default();
+        p.output.screen_aspect = rarvs_ntsc::params::ScreenAspect::SixteenNine;
+        engine.set_params(p.clone());
+        assert_eq!(wait_size(&engine, (854, 480)), (854, 480));
+        assert_eq!(frame_aspect(&engine), (16, 9));
+
+        p.output.screen_aspect = rarvs_ntsc::params::ScreenAspect::Native;
+        engine.set_params(p);
+        assert_eq!(wait_size(&engine, (754, 480)), (754, 480));
+        assert_eq!(frame_aspect(&engine), (4, 3));
+    }
+
+    /// 16:9 の DVD を 4:3・縦横比を保つで見ると、上下に黒帯の入った 640×480 になる
+    /// (4:3 テレビでのレターボックス)。
+    #[test]
+    fn dvd_16_9_letterboxes_on_4_3() {
+        let engine = Engine::start();
+        assert_eq!(wait_size(&engine, (754, 480)), (754, 480));
+
+        let mut p = Params::default();
+        p.dvd.enabled = true;
+        p.dvd.bitrate_kbps = 3000.0;
+        p.dvd.aspect = rarvs_dvdvideo::DvdAspect::SixteenNine;
+        p.output.screen_aspect = rarvs_ntsc::params::ScreenAspect::FourThree;
+        p.output.aspect_mode = rarvs_ntsc::params::AspectMode::Fit;
+        engine.set_params(p);
+        assert_eq!(wait_size(&engine, (640, 480)), (640, 480));
+        assert_eq!(frame_aspect(&engine), (4, 3));
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut content = false;
+        while Instant::now() < deadline {
+            let slot = engine.shared.frame.lock().unwrap();
+            if slot.bytes.len() >= 24 + 640 * 480 * 4 {
+                let rows = |y0: usize, y1: usize| &slot.bytes[24 + y0 * 640 * 4..24 + y1 * 640 * 4];
+                let top = rows(0, 20).iter().all(|&b| b == 0 || b == 255);
+                let middle = rows(220, 260).iter().any(|&b| b > 32);
+                if top && middle {
+                    content = true;
+                    break;
+                }
+            }
+            drop(slot);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(content, "letterbox did not render");
+        assert_eq!(engine.shared.stats.lock().unwrap().error, None);
     }
 
     /// DVD-Video を有効にすると MPEG-2 の経路に切り替わり、プレビューが 754×480 のまま更新される。
@@ -1870,9 +2074,9 @@ mod tests {
         assert_eq!(wait_size(&engine, (1200, 900)), (1200, 900));
         {
             let slot = engine.shared.frame.lock().unwrap();
-            assert_eq!(slot.bytes.len(), 16 + 1200 * 900 * 4 + 8 + 754 * 480 * 4);
+            assert_eq!(slot.bytes.len(), 24 + 1200 * 900 * 4 + 8 + 754 * 480 * 4);
             // 真っ黒ではない
-            let mean = slot.bytes[16..16 + 1200 * 900 * 4]
+            let mean = slot.bytes[24..24 + 1200 * 900 * 4]
                 .iter()
                 .map(|&b| b as u64)
                 .sum::<u64>()
@@ -1978,7 +2182,7 @@ mod tests {
         // 真っ黒ではない (カラーバーが通っている)
         {
             let slot = engine.shared.frame.lock().unwrap();
-            let px = &slot.bytes[16..];
+            let px = &slot.bytes[24..];
             let mean = px.iter().map(|&b| b as u64).sum::<u64>() / px.len() as u64;
             assert!(mean > 60, "mean {mean}");
         }
@@ -2004,7 +2208,7 @@ mod tests {
         }
         {
             let slot = engine.shared.frame.lock().unwrap();
-            let px = &slot.bytes[16..];
+            let px = &slot.bytes[24..];
             let mean = px.iter().map(|&b| b as u64).sum::<u64>() / px.len() as u64;
             assert!(mean > 60, "mean {mean}");
         }
