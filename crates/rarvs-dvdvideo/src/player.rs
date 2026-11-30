@@ -25,6 +25,7 @@ pub fn write(
     let cw = yuv.cw();
     let ch = yuv.ch();
     let scale = w as f32 / dst_w as f32;
+    let vscale = h as f32 / out.height as f32;
     let dac_step = if mode == DvdOutput::Direct {
         1.0
     } else {
@@ -41,7 +42,8 @@ pub fn write(
         .for_each(|(y, row)| {
             for x in 0..dst_w {
                 let sx = ((x as f32 + 0.5) * scale - 0.5).clamp(0.0, w as f32 - 1.0);
-                let yy = bilinear(&yuv.y, w, h, sx, y as f32) * dac_step;
+                let sy = ((y as f32 + 0.5) * vscale - 0.5).clamp(0.0, h as f32 - 1.0);
+                let yy = bilinear(&yuv.y, w, h, sx, sy) * dac_step;
                 let yy = (yy / dac_step).round() * dac_step;
                 let cx = if p.chroma_interpolation {
                     (sx - 0.5) * 0.5
@@ -49,9 +51,9 @@ pub fn write(
                     (sx * 0.5).floor()
                 };
                 let cy = if p.chroma_interpolation {
-                    (y as f32 - 0.5) * 0.5
+                    (sy - 0.5) * 0.5
                 } else {
-                    (y / 2) as f32
+                    (sy * 0.5).floor()
                 };
                 let cb = if p.chroma_interpolation {
                     bilinear(&yuv.cb, cw, ch, cx, cy)

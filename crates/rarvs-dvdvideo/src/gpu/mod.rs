@@ -592,9 +592,9 @@ mod tests {
         let mut host = GpuDvd::new(&gpu, format(), codec());
         let (_w, h) = (codec().width, codec().height);
         let mut enc = Encoder::new(codec());
-        let p = DvdVideoParams {
+        let p = crate::mpeg2::EncodeParams {
             motion_search: 12,
-            ..DvdVideoParams::default()
+            ..Default::default()
         };
         let first = crate::video_to_yuv(&scene(754, h, 0), 754, codec());
         enc.push(&first, &p);

@@ -1,0 +1,10 @@
+[package]
+name = "rarvs-mpeg2"
+description = "MPEG-2 (ISO/IEC 13818-2) video encoder and decoder with frame/field motion compensation"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rarvs-core = { path = "../rarvs-core" }
+rayon.workspace = true

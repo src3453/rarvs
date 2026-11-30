@@ -1,0 +1,11 @@
+[package]
+name = "rarvs-mpeg1"
+description = "MPEG-1 (ISO/IEC 11172-2) video encoder and decoder for Video CD"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rarvs-core = { path = "../rarvs-core" }
+rarvs-mpeg2 = { path = "../rarvs-mpeg2" }
+rayon.workspace = true

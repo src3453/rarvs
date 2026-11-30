@@ -1,10 +1,9 @@
 //! MPEG-2 (ISO/IEC 13818-2) の I/P/B フレーム符号化と復号。
 //! 動き補償はフレーム予測とフィールド予測 (インターレース) の両方に対応する。
 //!
-//! DVD-Video の映像は MPEG-2 Main Profile @ Main Level、4:2:0、720×480/576。
-//! ここでは実際のエレメンタリストリームを組み立て、同じものを復号する。
+//! Main Profile @ Main Level、4:2:0 のエレメンタリストリームを組み立て、同じものを復号する。
 //! 画質に効く仕組み (DCT・量子化マトリクス・レート制御・動き補償・スライス) は
-//! ビットストリームの構文にそのまま載るので、ディスクの誤りも本物の崩れ方をする。
+//! ビットストリームの構文にそのまま載る。
 
 pub mod bits;
 pub mod decode;
@@ -14,6 +13,36 @@ pub mod vlc;
 
 pub use decode::{DecodeStats, DecodedFrame, Decoder};
 pub use encode::{EncodedFrame, Encoder, MotionVector};
+
+/// 符号化の制御パラメータ。コンテナ (DVD / VCD など) の仕様値をここへ落とす。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EncodeParams {
+    /// 映像の目標ビットレート [kbps]
+    pub bitrate_kbps: f32,
+    /// GOP 長 [フレーム] (I フレームの間隔)
+    pub gop_frames: u32,
+    /// P フレームの動き探索範囲 [画素]
+    pub motion_search: u32,
+    /// アンカーフレーム間に挟む B フレームの枚数 (0 = I/P のみ)
+    pub b_frames: u32,
+    /// フィールド動き補償 (インターレースのフィールド単位の動き)
+    pub field_motion: bool,
+    /// レート制御の追従 (0 = 遅い、1 = 速い)
+    pub rate_control: f32,
+}
+
+impl Default for EncodeParams {
+    fn default() -> Self {
+        Self {
+            bitrate_kbps: 6000.0,
+            gop_frames: 15,
+            motion_search: 12,
+            b_frames: 0,
+            field_motion: false,
+            rate_control: 0.5,
+        }
+    }
+}
 
 /// ピクチャの種類。B は前後のアンカー (I/P) を参照する。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

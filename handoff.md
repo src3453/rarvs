@@ -19,7 +19,10 @@
 | `rarvs-pal` | PAL の GPU シェーダー (`shaders/pal.slang`) と PAL 向け再エクスポート | `rarvs-composite` に依存。PAL の CPU 色処理は親の共有コーデックが使うため `rarvs-composite` 側 |
 | `rarvs-tubecam` | 撮像管カメラ CPU/GPU | 実装済み |
 | `rarvs-dv` | DV / Digital8 25 Mbps モデル | 実装済み |
-| `rarvs-dvdvideo` | DVD-Video の MPEG-2 符号化・復号、ディスク誤り、プレイヤー接続 (Composite / S-Video / Component / Direct) | 実装済み。`rarvs-composite` に依存 |
+| `rarvs-mpeg2` | MPEG-2 の I/P/B 符号化・復号 (フレーム/フィールド動き補償) | 実装済み。`rarvs-core` に依存 |
+| `rarvs-mpeg1` | MPEG-1 の I/P/B 符号化・復号 (半画素フレーム動き補償) | 実装済み。`rarvs-mpeg2` の共通 VLC と型を利用 |
+| `rarvs-vcd` | Video CD 2.0 の MPEG-1 System 多重化、XA Form 2 セクター、ディスク誤り、プレイヤー出力 | 実装済み。`rarvs-mpeg1` に依存。音声は透過 |
+| `rarvs-dvdvideo` | DVD-Video の MPEG-2/MPEG-1 符号化・復号、ディスク誤り、プレイヤー接続 (Composite / S-Video / Component / Direct) | 実装済み。`rarvs-composite` / `rarvs-mpeg2` / `rarvs-mpeg1` に依存 |
 | `rarvs-fx` | RF / TBC / デジタルキャプチャ / インターレース解除 / 音声 | 実装済み。`Field` を `rarvs-composite` から使う |
 | `rarvs-magnetic-core` | tanh / Jiles–Atherton、媒体モデル | 実装済み |
 | `rarvs-tape` | `FmChannel`、ヘッド損失、ドロップアウト | 実装済み |
@@ -38,7 +41,10 @@ rarvs-core
   ├── rarvs-cc
   ├── rarvs-jtes
   ├── rarvs-dv
-  ├── rarvs-dvdvideo ── rarvs-composite
+  ├── rarvs-mpeg2
+  │     └── rarvs-mpeg1
+  ├── rarvs-dvdvideo ── rarvs-composite, rarvs-mpeg2, rarvs-mpeg1
+  ├── rarvs-vcd ── rarvs-mpeg1
   ├── rarvs-tubecam
   ├── rarvs-composite ── rarvs-cc, rarvs-jtes
   │     ├── rarvs-ntsc ── rarvs-tape ── rarvs-magnetic-core

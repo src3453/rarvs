@@ -5,8 +5,7 @@
 //! ffmpeg -f mpegvideo -i .tmp/dvd_test.m2v -f null -
 //! ```
 
-use rarvs_dvdvideo::DvdVideoParams;
-use rarvs_dvdvideo::mpeg2::{CodecFormat, Decoder, Encoder, Yuv420};
+use rarvs_dvdvideo::mpeg2::{CodecFormat, Decoder, EncodeParams, Encoder, Yuv420};
 
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -23,13 +22,13 @@ fn main() {
     };
     let mut enc = Encoder::new(f);
     let mut dec = Decoder::new(f);
-    let p = DvdVideoParams {
+    let p = EncodeParams {
         bitrate_kbps: 8000.0,
         gop_frames: 9,
         motion_search: 12,
         b_frames,
         field_motion,
-        ..DvdVideoParams::default()
+        ..Default::default()
     };
     eprintln!("b_frames={b_frames} field_motion={field_motion}");
     let mut stream = Vec::new();

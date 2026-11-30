@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/rarvs-cc", "crates/rarvs-composite", "crates/rarvs-core", "crates/rarvs-dv", "crates/rarvs-dvdvideo", "crates/rarvs-ffi", "crates/rarvs-fx", "crates/rarvs-jtes", "crates/rarvs-magnetic-core", "crates/rarvs-muse", "crates/rarvs-pal", "crates/rarvs-tape", "crates/rarvs-ntsc", "crates/rarvs-tubecam", "crates/rarvs-wvhs", "src-tauri"]
+members = ["crates/rarvs-cc", "crates/rarvs-composite", "crates/rarvs-core", "crates/rarvs-dv", "crates/rarvs-dvdvideo", "crates/rarvs-ffi", "crates/rarvs-fx", "crates/rarvs-jtes", "crates/rarvs-magnetic-core", "crates/rarvs-mpeg1", "crates/rarvs-mpeg2", "crates/rarvs-muse", "crates/rarvs-pal", "crates/rarvs-tape", "crates/rarvs-ntsc", "crates/rarvs-tubecam", "crates/rarvs-vcd", "crates/rarvs-wvhs", "src-tauri"]
 
 [workspace.package]
 version = "0.1.0"
@@ -28,6 +28,12 @@ opt-level = 3
 [profile.dev.package.rarvs-dv]
 opt-level = 3
 [profile.dev.package.rarvs-dvdvideo]
+opt-level = 3
+[profile.dev.package.rarvs-mpeg1]
+opt-level = 3
+[profile.dev.package.rarvs-mpeg2]
+opt-level = 3
+[profile.dev.package.rarvs-vcd]
 opt-level = 3
 [profile.dev.package.rarvs-fx]
 opt-level = 3

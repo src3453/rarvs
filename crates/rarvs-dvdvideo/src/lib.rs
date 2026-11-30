@@ -11,13 +11,15 @@
 pub mod disc;
 #[cfg(feature = "gpu")]
 pub mod gpu;
-pub mod mpeg2;
+pub use rarvs_mpeg2 as mpeg2;
+pub mod codec;
 pub mod params;
 mod player;
 
+pub use codec::{Decoder, DvdVideoCodec, Encoder};
 pub use params::DvdVideoParams;
 
-use mpeg2::{CodecFormat, Decoder, Encoder, Yuv420};
+use mpeg2::{CodecFormat, Yuv420};
 use rarvs_composite::params::DecoderParams;
 use rarvs_core::rng::Rng;
 use rarvs_core::video::VideoFrame;
@@ -42,11 +44,15 @@ impl DvdFormat {
         self.field_rate / 2.0
     }
 
-    fn codec(self) -> CodecFormat {
+    fn codec(self, video: DvdVideoCodec) -> CodecFormat {
         let (num, den) = if self.pal { (25, 1) } else { (30000, 1001) };
+        let (width, height) = match video {
+            DvdVideoCodec::Mpeg2 => (720, self.frame_lines),
+            DvdVideoCodec::Mpeg1 => (352, self.frame_lines / 2),
+        };
         CodecFormat {
-            width: 720,
-            height: self.frame_lines,
+            width,
+            height,
             frame_rate: if self.pal { 25 } else { 30 },
             frame_rate_num: num,
             frame_rate_den: den,
@@ -91,6 +97,7 @@ pub struct DvdStats {
 pub struct DvdSim {
     format: DvdFormat,
     codec: CodecFormat,
+    video: DvdVideoCodec,
     encoder: Encoder,
     decoder: Decoder,
     weave: VideoFrame,
@@ -117,12 +124,14 @@ pub struct DvdSim {
 
 impl DvdSim {
     pub fn new(format: DvdFormat) -> Self {
-        let codec = format.codec();
+        let video = DvdVideoCodec::Mpeg2;
+        let codec = format.codec(video);
         Self {
             format,
             codec,
-            encoder: Encoder::new(codec),
-            decoder: Decoder::new(codec),
+            video,
+            encoder: Encoder::new(codec, video),
+            decoder: Decoder::new(codec, video),
             weave: VideoFrame::new(format.active_width, format.frame_lines),
             has_weave: false,
             player_out: VideoFrame::new(format.active_width, format.frame_lines),
@@ -144,7 +153,9 @@ impl DvdSim {
     /// アナログ接続 (コンポジット / S 映像 / コンポーネント) は CPU のまま。
     #[cfg(feature = "gpu")]
     pub fn with_gpu(mut self, ctx: &rarvs_composite::GpuContext) -> Self {
-        self.gpu = Some(gpu::GpuDvd::new(ctx, self.format, self.codec));
+        if self.video == DvdVideoCodec::Mpeg2 {
+            self.gpu = Some(gpu::GpuDvd::new(ctx, self.format, self.codec));
+        }
         self
     }
 
@@ -160,7 +171,7 @@ impl DvdSim {
     pub fn on_gpu(&self) -> bool {
         #[cfg(feature = "gpu")]
         {
-            self.gpu.is_some()
+            self.video == DvdVideoCodec::Mpeg2 && self.gpu.is_some()
         }
         #[cfg(not(feature = "gpu"))]
         {
@@ -178,6 +189,7 @@ impl DvdSim {
         seed: u64,
         output: DvdOutput,
     ) -> &VideoFrame {
+        self.select_codec(p.video);
         let (aw, h) = self.format.image_size();
         assert_eq!((input.width, input.height), (aw, h));
         if self.has_weave {
@@ -195,8 +207,8 @@ impl DvdSim {
         if encode_now {
             #[cfg(feature = "gpu")]
             let src = match &mut self.gpu {
-                Some(g) => g.rgb_to_yuv(&self.weave),
-                None => video_to_yuv(&self.weave, self.format.active_width, self.codec),
+                Some(g) if self.video == DvdVideoCodec::Mpeg2 => g.rgb_to_yuv(&self.weave),
+                _ => video_to_yuv(&self.weave, self.format.active_width, self.codec),
             };
             #[cfg(not(feature = "gpu"))]
             let src = video_to_yuv(&self.weave, self.format.active_width, self.codec);
@@ -205,7 +217,8 @@ impl DvdSim {
             #[cfg(feature = "gpu")]
             let vectors = {
                 let kind = self.encoder.next_kind(p);
-                if self.gpu.is_some()
+                if self.encoder.is_mpeg2()
+                    && self.gpu.is_some()
                     && kind == mpeg2::PictureKind::P
                     && !p.field_motion
                     && let Some(reference) = self.encoder.reference()
@@ -238,7 +251,7 @@ impl DvdSim {
                 read_errors += disc::apply(&mut encoded.data, p, &mut rng, fps);
                 let decoded = self.decoder.decode(&encoded.data, p.concealment);
                 let (yuv, l, e) = match decoded {
-                    Some(d) => (d.yuv, d.stats.concealed_mbs, d.stats.errors),
+                    Some(d) => (d.yuv, d.concealed_mbs, d.errors),
                     None => {
                         let yuv = self
                             .last_yuv
@@ -287,8 +300,10 @@ impl DvdSim {
             let yuv = self.last_yuv.as_ref().unwrap();
             #[cfg(feature = "gpu")]
             match &mut self.gpu {
-                Some(g) => g.yuv_to_rgb(yuv, &mut self.player_out, p, output),
-                None => player::write(
+                Some(g) if self.video == DvdVideoCodec::Mpeg2 => {
+                    g.yuv_to_rgb(yuv, &mut self.player_out, p, output)
+                }
+                _ => player::write(
                     yuv,
                     &mut self.player_out,
                     self.format.active_width,
@@ -329,35 +344,60 @@ impl DvdSim {
     pub fn stats(&self) -> DvdStats {
         self.stats
     }
+
+    /// パラメータの映像コーデックが変わったら符号化・復号の状態を作り直す。
+    fn select_codec(&mut self, video: DvdVideoCodec) {
+        if self.video == video {
+            return;
+        }
+        self.video = video;
+        self.codec = self.format.codec(video);
+        self.encoder = Encoder::new(self.codec, video);
+        self.decoder = Decoder::new(self.codec, video);
+        self.display.clear();
+        self.last_yuv = None;
+        self.last_frame = None;
+        self.player_key = None;
+        self.stats = DvdStats::default();
+    }
 }
 
 const STREAM_DVD: u64 = 0x4456_4456_4944_454f;
 
-/// 720×480/576 の YCbCr (4:2:0) を作る。入力は 0..1 の RGB。
+/// 入力 RGB (active_width × frame_lines) をコーデックの YCbCr 4:2:0 にする。
+/// MPEG-2 は 720×480/576 のまま、MPEG-1 は 352×240/288 へ縮小する。
 fn video_to_yuv(input: &VideoFrame, aw: usize, f: CodecFormat) -> Yuv420 {
     let w = f.width;
     let h = f.height;
+    let ah = input.height;
     let mut yuv = Yuv420::new(w, h);
     let mut u = vec![0f32; w * h];
     let mut v = vec![0f32; w * h];
-    let scale = aw as f32 / w as f32;
+    let sx = aw as f32 / w as f32;
+    let sy = ah as f32 / h as f32;
     yuv.y
         .par_chunks_mut(w)
         .zip(u.par_chunks_mut(w))
         .zip(v.par_chunks_mut(w))
         .enumerate()
         .for_each(|(y, ((yr, ur), vr))| {
+            let fy = ((y as f32 + 0.5) * sy - 0.5).clamp(0.0, (ah - 1) as f32);
+            let y0 = fy as usize;
+            let y1 = (y0 + 1).min(ah - 1);
+            let ty = fy - y0 as f32;
             for x in 0..w {
-                let fx = ((x as f32 + 0.5) * scale - 0.5).clamp(0.0, aw as f32 - 1.0);
+                let fx = ((x as f32 + 0.5) * sx - 0.5).clamp(0.0, (aw - 1) as f32);
                 let x0 = fx as usize;
                 let x1 = (x0 + 1).min(aw - 1);
-                let t = fx - x0 as f32;
-                let row = y * aw * 3;
+                let tx = fx - x0 as f32;
                 let mut rgb = [0f32; 3];
                 for (c, o) in rgb.iter_mut().enumerate() {
-                    let a = input.data[row + x0 * 3 + c];
-                    let b = input.data[row + x1 * 3 + c];
-                    *o = a + (b - a) * t;
+                    let get = |px: usize, py: usize| input.data[(py * aw + px) * 3 + c];
+                    let a = get(x0, y0);
+                    let b = get(x1, y0);
+                    let cc = get(x0, y1);
+                    let d = get(x1, y1);
+                    *o = (a + (b - a) * tx) * (1.0 - ty) + (cc + (d - cc) * tx) * ty;
                 }
                 let [r, g, b] = rgb;
                 let yy = 0.299 * r + 0.587 * g + 0.114 * b;
@@ -551,10 +591,10 @@ mod tests {
             field_rate: 59.94,
             pal: false,
         }
-        .codec();
-        let p = b_field_params();
-        let mut enc = Encoder::new(codec);
-        let mut dec = Decoder::new(codec);
+        .codec(DvdVideoCodec::Mpeg2);
+        let p = mpeg2::EncodeParams::from(&b_field_params());
+        let mut enc = mpeg2::Encoder::new(codec);
+        let mut dec = mpeg2::Decoder::new(codec);
         let mut kinds = Vec::new();
         for i in 0..12 {
             let src = video_to_yuv(&scene(754, 480, i * 3), 754, codec);
@@ -625,6 +665,38 @@ mod tests {
             );
         }
         assert!(outputs.iter().any(|o| *o != outputs[0]));
+        assert!(sim.stats().bits > 0);
+        assert_eq!(sim.stats().decode_errors, 0);
+    }
+
+    #[test]
+    fn mpeg1_dvd_runs() {
+        let f = DvdFormat {
+            active_width: 754,
+            frame_lines: 480,
+            field_rate: 59.94,
+            pal: false,
+        };
+        let mut sim = DvdSim::new(f);
+        let p = DvdVideoParams {
+            video: DvdVideoCodec::Mpeg1,
+            bitrate_kbps: 1856.0,
+            b_frames: 2,
+            gop_frames: 15,
+            ..DvdVideoParams::default()
+        };
+        let src = scene(754, 480, 3);
+        let mut outputs = Vec::new();
+        for i in 0..10u64 {
+            outputs.push(
+                sim.process(&src, (i & 1) as u8, i / 2, &p, 9, DvdOutput::Direct)
+                    .data
+                    .clone(),
+            );
+        }
+        assert_eq!(outputs[0].len(), 754 * 480 * 3);
+        assert!(outputs.iter().any(|o| *o != outputs[0]));
+        assert!(outputs[0].iter().any(|v| (*v - 0.5).abs() > 0.1));
         assert!(sim.stats().bits > 0);
         assert_eq!(sim.stats().decode_errors, 0);
     }

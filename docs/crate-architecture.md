@@ -18,7 +18,10 @@
 | `rarvs-pal` | PAL GPU shader module (`shaders/pal.slang`) and PAL-facing re-exports | Implemented in `crates/rarvs-pal`; depends on `rarvs-composite`. PAL CPU color math lives in the parent because the shared encoder/receiver calls it |
 | `rarvs-tubecam` | Tube-camera CPU model and matching GPU implementation | Implemented in `crates/rarvs-tubecam` |
 | `rarvs-dv` | DV/Digital8 frame codec model | Implemented in `crates/rarvs-dv`; the `rarvs-ntsc` pipeline calls it |
-| `rarvs-dvdvideo` | DVD-Video MPEG-2 encoder/decoder, disc error model, and player output connection | Implemented in `crates/rarvs-dvdvideo`; depends on `rarvs-composite` for the composite/S-Video/component path. Optional GPU path (`gpu` feature) covers RGB→YUV, player output, and motion search |
+| `rarvs-mpeg2` | MPEG-2 (ISO/IEC 13818-2) I/P/B video encoder and decoder with frame/field motion compensation | Implemented in `crates/rarvs-mpeg2`; shared by DVD-Video |
+| `rarvs-mpeg1` | MPEG-1 (ISO/IEC 11172-2) I/P/B video encoder and decoder with half-pel frame motion compensation | Implemented in `crates/rarvs-mpeg1`; shared by Video CD and DVD-Video MPEG-1 |
+| `rarvs-dvdvideo` | DVD-Video MPEG-2/MPEG-1 encoder/decoder, disc error model, and player output connection | Implemented in `crates/rarvs-dvdvideo`; depends on `rarvs-mpeg2`/`rarvs-mpeg1` and `rarvs-composite` for the composite/S-Video/component path. Optional GPU path (`gpu` feature) covers RGB→YUV, player output, and MPEG-2 motion search |
+| `rarvs-vcd` | Video CD 2.0: MPEG-1 system stream muxing, CD-ROM XA Form 2 sectors, disc errors, and player output | Implemented in `crates/rarvs-vcd`; depends on `rarvs-mpeg1` and `rarvs-core`. Audio is pass-through (no MPEG audio encoder) |
 | `rarvs-fx` | Optional RF, TBC, capture, deinterlace, and audio effects | Implemented in `crates/rarvs-fx`; depends on `rarvs-composite` for `Field` |
 | `rarvs-magnetic-core` | Magnetic material transfer models, including tanh and Jiles–Atherton models | Implemented in `crates/rarvs-magnetic-core` |
 | `rarvs-tape` | Format-neutral FM recording/channel, head-spacing loss, and dropout primitives | Implemented in `crates/rarvs-tape` |
@@ -39,7 +42,10 @@ rarvs-core
   ├── rarvs-cc
   ├── rarvs-jtes
   ├── rarvs-dv
-  ├── rarvs-dvdvideo ── rarvs-composite
+  ├── rarvs-mpeg2
+  │     └── rarvs-mpeg1
+  ├── rarvs-dvdvideo ── rarvs-composite, rarvs-mpeg2, rarvs-mpeg1
+  ├── rarvs-vcd ── rarvs-mpeg1 (and rarvs-mpeg2 for shared types)
   ├── rarvs-tubecam
   ├── rarvs-composite ── rarvs-cc
   │        └──────────── rarvs-jtes

@@ -3827,6 +3827,8 @@ dependencies = [
  "bytemuck",
  "rarvs-composite",
  "rarvs-core",
+ "rarvs-mpeg1",
+ "rarvs-mpeg2",
  "rayon",
  "serde",
  "wgpu",
@@ -3893,6 +3895,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "rarvs-mpeg1"
+version = "0.1.0"
+dependencies = [
+ "rarvs-core",
+ "rarvs-mpeg2",
+ "rayon",
+]
+
+[[package]]
+name = "rarvs-mpeg2"
+version = "0.1.0"
+dependencies = [
+ "rarvs-core",
+ "rayon",
+]
+
+[[package]]
 name = "rarvs-muse"
 version = "0.1.0"
 dependencies = [
@@ -3948,6 +3967,18 @@ dependencies = [
  "rayon",
  "serde",
  "wgpu",
+]
+
+[[package]]
+name = "rarvs-vcd"
+version = "0.1.0"
+dependencies = [
+ "rarvs-core",
+ "rarvs-mpeg1",
+ "rarvs-mpeg2",
+ "rayon",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

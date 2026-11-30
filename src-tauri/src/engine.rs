@@ -953,6 +953,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
     let mut dvd_coding = (
         pipeline.params().dvd.b_frames,
         pipeline.params().dvd.field_motion,
+        pipeline.params().dvd.video,
     );
     let mut dvd_sim: Option<DvdSim> = None;
     let mut dvd_rgba = RgbaFrame::new(0, 0);
@@ -1041,7 +1042,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             let new_muse = p.hd();
             let new_dvd = p.dvd.enabled;
             let new_dvd_gpu = new_dvd && p.dvd.gpu && dvd_gpu().is_some();
-            let new_dvd_coding = (p.dvd.b_frames, p.dvd.field_motion);
+            let new_dvd_coding = (p.dvd.b_frames, p.dvd.field_motion, p.dvd.video);
             pipeline.set_params(p);
             if new_dvd != dvd_on || new_dvd_gpu != dvd_gpu_on || new_dvd_coding != dvd_coding {
                 dvd_on = new_dvd;

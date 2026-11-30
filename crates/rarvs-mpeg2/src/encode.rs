@@ -3,10 +3,9 @@
 use super::bits::BitWriter;
 use super::vlc::*;
 use super::{
-    CodecFormat, INTRA_MATRIX, NON_INTRA_MATRIX, PictureKind, PredMode, Yuv420, average_pred,
-    pred_mb,
+    CodecFormat, EncodeParams, INTRA_MATRIX, NON_INTRA_MATRIX, PictureKind, PredMode, Yuv420,
+    average_pred, pred_mb,
 };
-use crate::params::DvdVideoParams;
 use rarvs_core::dct::{ZIGZAG, fdct, idct};
 use rayon::prelude::*;
 use std::collections::VecDeque;
@@ -91,7 +90,7 @@ impl Encoder {
     }
 
     /// 次に符号化するピクチャの種類。B のときは入力がバッファされる。
-    pub fn next_kind(&self, p: &DvdVideoParams) -> PictureKind {
+    pub fn next_kind(&self, p: &EncodeParams) -> PictureKind {
         let gop = p.gop_frames.max(1);
         let pos = self.gop_pos % gop;
         let b = p.b_frames.min(3);
@@ -105,7 +104,7 @@ impl Encoder {
     }
 
     /// 次に符号化するフレームが I フレームになるか (GOP の先頭か、参照が無い)。
-    pub fn next_intra(&self, p: &DvdVideoParams) -> bool {
+    pub fn next_intra(&self, p: &EncodeParams) -> bool {
         self.prev.is_none() || self.next_kind(p) == PictureKind::I
     }
 
@@ -115,7 +114,7 @@ impl Encoder {
     }
 
     /// 表示順の 1 フレームを符号化する。B をバッファしたときは空を返す。
-    pub fn push(&mut self, src: &Yuv420, p: &DvdVideoParams) -> Vec<EncodedFrame> {
+    pub fn push(&mut self, src: &Yuv420, p: &EncodeParams) -> Vec<EncodedFrame> {
         self.push_with_vectors(src, p, None)
     }
 
@@ -124,7 +123,7 @@ impl Encoder {
     pub fn push_with_vectors(
         &mut self,
         src: &Yuv420,
-        p: &DvdVideoParams,
+        p: &EncodeParams,
         vectors: Option<&[MotionVector]>,
     ) -> Vec<EncodedFrame> {
         match self.next_kind(p) {
@@ -199,12 +198,12 @@ impl Encoder {
         }
     }
 
-    fn advance(&mut self, p: &DvdVideoParams) {
+    fn advance(&mut self, p: &EncodeParams) {
         self.gop_pos = (self.gop_pos + 1) % p.gop_frames.max(1);
         self.temporal = (self.temporal + 1) % 1024;
     }
 
-    fn update_rate(&mut self, bits: u64, type_target: f32, kind: PictureKind, p: &DvdVideoParams) {
+    fn update_rate(&mut self, bits: u64, type_target: f32, kind: PictureKind, p: &EncodeParams) {
         let ratio = (bits as f32 / type_target.max(1.0)).max(0.05);
         let k = 0.05 + 0.45 * p.rate_control.clamp(0.0, 1.0);
         let f = ratio.powf(k).clamp(0.5, 2.0);
@@ -224,7 +223,7 @@ impl Encoder {
         kind: PictureKind,
         forward: Option<&Yuv420>,
         backward: Option<&Yuv420>,
-        p: &DvdVideoParams,
+        p: &EncodeParams,
         vectors: Option<&[MotionVector]>,
     ) -> Vec<MbMotion> {
         let (mbw, mbh) = (self.format.mb_width(), self.format.mb_height());
@@ -281,7 +280,7 @@ impl Encoder {
         src: &Yuv420,
         kind: PictureKind,
         forward: Option<&Yuv420>,
-        p: &DvdVideoParams,
+        p: &EncodeParams,
         motions: &[MbMotion],
     ) -> EncodedFrame {
         let intra = kind == PictureKind::I;
@@ -300,7 +299,7 @@ impl Encoder {
         backward: Option<&Yuv420>,
         temporal: u32,
         q: u32,
-        p: &DvdVideoParams,
+        p: &EncodeParams,
         motions: &[MbMotion],
     ) -> EncodedFrame {
         let f = self.format;
@@ -471,7 +470,7 @@ fn write_addr(bw: &mut BitWriter, incr: u32) {
     write_addr_incr(bw, incr);
 }
 
-fn write_sequence(bw: &mut BitWriter, f: CodecFormat, p: &DvdVideoParams) {
+fn write_sequence(bw: &mut BitWriter, f: CodecFormat, p: &EncodeParams) {
     let bit_rate = ((p.bitrate_kbps.max(200.0) * 1000.0 / 400.0).round() as u32).clamp(1, 0x3FFFF);
     bw.start_code(0xB3);
     bw.put(12, f.width as u32);

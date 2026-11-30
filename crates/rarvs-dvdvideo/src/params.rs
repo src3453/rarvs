@@ -1,4 +1,4 @@
-use crate::DvdOutput;
+use crate::{DvdOutput, DvdVideoCodec};
 use serde::{Deserialize, Serialize};
 
 /// DVD-Video の記録 (MPEG-2) と再生 (ディスクの読み取り・デコード・プレイヤー出力)。
@@ -12,6 +12,8 @@ pub struct DvdVideoParams {
     pub enabled: bool,
     /// プレイヤーから受像機への接続
     pub output: DvdOutput,
+    /// 映像コーデック。MPEG-1 は 352×240/288 (DVD-Video の MPEG-1 モード)
+    pub video: DvdVideoCodec,
     /// 映像の目標ビットレート [kbps]。DVD-Video の上限は 9800
     pub bitrate_kbps: f32,
     /// GOP 長 [フレーム] (I フレームの間隔)。DVD-Video は 15 前後が普通
@@ -48,11 +50,25 @@ pub struct DvdVideoParams {
     pub gpu: bool,
 }
 
+impl From<&DvdVideoParams> for rarvs_mpeg2::EncodeParams {
+    fn from(p: &DvdVideoParams) -> Self {
+        Self {
+            bitrate_kbps: p.bitrate_kbps,
+            gop_frames: p.gop_frames,
+            motion_search: p.motion_search,
+            b_frames: p.b_frames,
+            field_motion: p.field_motion,
+            rate_control: p.rate_control,
+        }
+    }
+}
+
 impl Default for DvdVideoParams {
     fn default() -> Self {
         Self {
             enabled: false,
             output: DvdOutput::Composite,
+            video: DvdVideoCodec::Mpeg2,
             bitrate_kbps: 6000.0,
             gop_frames: 15,
             motion_search: 12,

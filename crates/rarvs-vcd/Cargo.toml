@@ -1,0 +1,16 @@
+[package]
+name = "rarvs-vcd"
+description = "Video CD 2.0 simulation: MPEG-1 system stream muxing, CD-ROM XA sectors, disc errors, and player output"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rarvs-core = { path = "../rarvs-core" }
+rarvs-mpeg1 = { path = "../rarvs-mpeg1" }
+rarvs-mpeg2 = { path = "../rarvs-mpeg2" }
+rayon.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
