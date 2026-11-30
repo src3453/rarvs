@@ -8,7 +8,7 @@ namespace Rarvs
 {
     /// <summary>
     /// GPU (compute shader) version of the tube camera (rarvs-ntsc camera.rs). The kernels are generated
-    /// from crates/rarvs-ntsc/shaders/camera.slang by crates/rarvs-ntsc/scripts/build-shaders.ps1.
+    /// from crates/rarvs-tubecam/shaders/camera.slang by crates/rarvs-tubecam/scripts/build-shaders.ps1.
     ///
     /// The input is RGBA float light. When it is scene-linear, light above white is passed through
     /// unclipped, which gives comet tails, burn-in and knee from HDR highlights. <see cref="Output"/>

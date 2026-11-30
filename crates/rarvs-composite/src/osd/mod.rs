@@ -278,7 +278,7 @@ impl Osd {
                     Some(burst_phase(field.chroma_line(l).unwrap_or(line), sync_offset(line), s))
                 })
                 .collect();
-            rarvs_pal::ident(&mus, s.line_phase_step() as f32 * std::f32::consts::FRAC_PI_2)
+            crate::pal::ident(&mus, s.line_phase_step() as f32 * std::f32::consts::FRAC_PI_2)
         } else {
             1.0
         };
@@ -289,14 +289,14 @@ impl Osd {
             }
             let (line, mut c_line) = field.lines_mut(field.active_index(l));
             let d = sync_offset(line);
-            let sv = if pal { s0 * rarvs_pal::switch(l as u64) } else { s0 };
+            let sv = if pal { s0 * crate::pal::switch(l as u64) } else { s0 };
             // バーストの位相 μ から副搬送波位相 φ へ (PAL は μ = φ - 45°·sV)
             let burst_src: &[f32] = match &c_line {
                 Some(c) => c,
                 None => line,
             };
             let mu = burst_phase(burst_src, d, s);
-            let psi = if pal { rarvs_pal::burst_phase(mu, sv) } else { mu };
+            let psi = if pal { crate::pal::burst_phase(mu, sv) } else { mu };
             let src = &self.overlay[row * w..(row + 1) * w];
             for x in 0..w {
                 // 文字発生器の立ち上がり (≒100 ns) を 3 タップで近似

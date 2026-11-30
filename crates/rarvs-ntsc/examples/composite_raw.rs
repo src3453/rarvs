@@ -15,7 +15,7 @@
 use std::fs::File;
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
-use rarvs_ntsc::rawout::{RawChannel, RawOptions, RawWriter, SampleFormat, describe};
+use rarvs_composite::rawout::{RawChannel, RawOptions, RawWriter, SampleFormat, describe};
 use rarvs_ntsc::{Params, Pipeline, RgbFrame};
 
 fn usage() -> ! {
@@ -64,7 +64,7 @@ fn main() {
     }
     let std = params.tv();
     let frame = if input == "--pattern" {
-        rarvs_ntsc::pattern::color_bars(std)
+        rarvs_composite::pattern::color_bars(std)
     } else {
         let (w, h) = std.image_size();
         let img = image::open(&input).expect("open image").to_rgb8();

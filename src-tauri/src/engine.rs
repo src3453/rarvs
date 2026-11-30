@@ -18,7 +18,7 @@ use tauri::{AppHandle, Emitter};
 use rarvs_fx::audio::AudioProcessor;
 use rarvs_ntsc::adjust::InputAdjust;
 use rarvs_ntsc::params::InputParams;
-use rarvs_ntsc::rawout::{RawChannel, RawOptions, RawWriter, SampleFormat, describe};
+use rarvs_composite::rawout::{RawChannel, RawOptions, RawWriter, SampleFormat, describe};
 use rarvs_ntsc::{Params, Pipeline, RgbFrame, Standard};
 
 /// VHS パイプラインの先頭と同じ入力画質調整を HD 経路にも適用する。
@@ -255,7 +255,7 @@ pub struct Engine {
 
 enum Source {
     Still(RgbFrame),
-    YiqPattern(rarvs_ntsc::frame::YiqFrame),
+    YiqPattern(rarvs_composite::frame::YiqFrame),
     /// 画像ファイル (配置・パンはフィールドごとに `params.image` で決める)
     Image(Box<Still>),
     Stream(FrameStream),
@@ -264,7 +264,7 @@ enum Source {
 enum EngineInput<'a> {
     Rgb(&'a RgbFrame),
     Linear(&'a rarvs_ntsc::LinearFrame),
-    Yiq(&'a rarvs_ntsc::frame::YiqFrame),
+    Yiq(&'a rarvs_composite::frame::YiqFrame),
 }
 
 fn source_name(spec: &SourceSpec) -> String {
@@ -319,18 +319,18 @@ fn open_audio(_: &SourceSpec, _: &Arc<Shared>) -> Option<LiveAudio> {
 /// 入力を開く。画像サイズ・フィールド周波数はテレビ方式 `tv` (MUSE ならそのフレーム) に合わせる
 fn open_source(spec: &SourceSpec, tv: &'static Standard, muse: bool) -> Result<Source, String> {
     Ok(match spec {
-        SourceSpec::Pattern => Source::Still(rarvs_ntsc::pattern::color_bars(tv)),
+        SourceSpec::Pattern => Source::Still(rarvs_composite::pattern::color_bars(tv)),
         // コンポジット信号で作るカラーバーは MUSE では使えないので RGB のカラーバーにする
         SourceSpec::SmpteBars | SourceSpec::EbuBars if muse => {
-            Source::Still(rarvs_ntsc::pattern::color_bars(tv))
+            Source::Still(rarvs_composite::pattern::color_bars(tv))
         }
-        SourceSpec::SmpteBars => Source::YiqPattern(rarvs_ntsc::pattern::color_bar_signal(
+        SourceSpec::SmpteBars => Source::YiqPattern(rarvs_composite::pattern::color_bar_signal(
             tv,
-            rarvs_ntsc::pattern::ColorBarStandard::Smpte,
+            rarvs_composite::pattern::ColorBarStandard::Smpte,
         )),
-        SourceSpec::EbuBars => Source::YiqPattern(rarvs_ntsc::pattern::color_bar_signal(
+        SourceSpec::EbuBars => Source::YiqPattern(rarvs_composite::pattern::color_bar_signal(
             tv,
-            rarvs_ntsc::pattern::ColorBarStandard::Ebu,
+            rarvs_composite::pattern::ColorBarStandard::Ebu,
         )),
         SourceSpec::Image(p) => Source::Image(Box::new(Still::load(p)?)),
         SourceSpec::Stream(s) => {
@@ -804,7 +804,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
     let mut muse_count = 0u32;
     // 方式が変わったときに開き直すため、今の入力の指定を覚えておく
     let mut spec = SourceSpec::Pattern;
-    let mut source = Source::Still(rarvs_ntsc::pattern::color_bars(tv));
+    let mut source = Source::Still(rarvs_composite::pattern::color_bars(tv));
     shared.stats.lock().unwrap().source = source_name(&SourceSpec::Pattern);
     let mut recorder: Option<Recording> = None;
     let mut audio: Option<LiveAudio> = None;
@@ -823,7 +823,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             match cmd {
                 Cmd::Open(new_spec, reply) => {
                     // 先に古いソースを閉じる (同じカメラを開き直す場合のため)
-                    source = Source::Still(rarvs_ntsc::pattern::color_bars(tv));
+                    source = Source::Still(rarvs_composite::pattern::color_bars(tv));
                     spec = SourceSpec::Pattern;
                     // 録画中に音声の取り込みを差し替えられないので、音声付きの録画は止める
                     stop_audio(&mut audio, &mut recorder, &shared);
@@ -896,7 +896,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                 drop(st);
                 // 画像は方式に合わせて毎フィールド配置し直すので開き直さなくてよい
                 if !matches!(source, Source::Image(_)) {
-                    source = Source::Still(rarvs_ntsc::pattern::color_bars(tv));
+                    source = Source::Still(rarvs_composite::pattern::color_bars(tv));
                     audio = None;
                     match open_source(&spec, tv, muse_on) {
                         Ok(s) => {
@@ -955,7 +955,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                     st.source = source_name(&SourceSpec::Pattern);
                     drop(st);
                     stop_audio(&mut audio, &mut recorder, &shared);
-                    source = Source::Still(rarvs_ntsc::pattern::color_bars(tv));
+                    source = Source::Still(rarvs_composite::pattern::color_bars(tv));
                     spec = SourceSpec::Pattern;
                     continue;
                 }

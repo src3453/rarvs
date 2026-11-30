@@ -5,10 +5,10 @@
 
 use std::path::PathBuf;
 use rarvs_ntsc::Params;
-use rarvs_ntsc::decoder::Decoder;
-use rarvs_ntsc::frame::{Field, RgbaFrame};
-use rarvs_ntsc::params::TvStandard;
-use rarvs_ntsc::timing::Standard;
+use rarvs_composite::decoder::Decoder;
+use rarvs_composite::frame::{Field, RgbaFrame};
+use rarvs_composite::TvStandard;
+use rarvs_composite::timing::Standard;
 
 #[derive(Clone, Copy)]
 enum Format {

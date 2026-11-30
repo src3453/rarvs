@@ -15,6 +15,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 rarvs-ntsc = { path = "../crates/rarvs-ntsc" }
+rarvs-composite = { path = "../crates/rarvs-composite" }
 rarvs-fx = { path = "../crates/rarvs-fx" }
 rarvs-muse = { path = "../crates/rarvs-muse" }
 # W-VHS (家庭用ハイビジョン VTR)

@@ -1,8 +1,8 @@
 //! 画像バッファとコンポジット信号のフィールドバッファ。
 //!
-//! [`Field`] は `rarvs-core` が所有する (RF・TBC などの効果クレートが共有するため)。
+//! [`Field`] はこのクレートが所有し、RF・TBC などの効果クレートが共有する。
 
-pub use rarvs_core::field::Field;
+pub use crate::field::Field;
 pub use rarvs_core::video::{LinearFrame, RgbFrame, RgbaFrame, VideoFrame, sanitize};
 
 /// コンポジットエンコーダへ直接渡す YIQ テスト信号。Y/I/Q は白レベルを 1 とする。

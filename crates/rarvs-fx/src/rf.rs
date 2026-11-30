@@ -10,7 +10,7 @@
 //!   雑音・妨害は受信機の入口で一定なので、弱電界で AGC が利得を上げるほど相対的に増える
 
 use rarvs_core::filter::Cascade;
-use rarvs_core::field::Field;
+use rarvs_composite::field::Field;
 use crate::params::{AgcMode, RfParams};
 use rarvs_core::rng::Rng;
 use rarvs_core::timing::Standard;

@@ -636,7 +636,7 @@ mod tests {
                 let mut c = vec![0f32; s.line_samples];
                 assert!(render_line(s, &info, &p, 0, &mut y, &mut c));
                 // 送出側の輝度帯域 (4.2 MHz の 4 次バターワース) を通す
-                let mut lp = crate::filter::Cascade::butter_lowpass_at(4, 4.2e6, s.fs);
+                let mut lp = rarvs_core::filter::Cascade::butter_lowpass_at(4, 4.2e6, s.fs);
                 lp.process_slice(&mut y);
                 let (packet, corrected) = slice_jtes(s, &y).unwrap_or_else(|| panic!("{:?} line {n}", s.kind));
                 assert_eq!(packet, jtes_packet(s, &info, &p));

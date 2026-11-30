@@ -1,0 +1,21 @@
+[package]
+name = "rarvs-composite"
+description = "Shared composite (NTSC/PAL) signal types, codec, OSD, and GPU host for RARVS"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["gpu"]
+gpu = ["dep:wgpu", "dep:pollster", "dep:bytemuck"]
+
+[dependencies]
+rayon.workspace = true
+rarvs-core = { path = "../rarvs-core" }
+rarvs-cc = { path = "../rarvs-cc" }
+rarvs-jtes = { path = "../rarvs-jtes" }
+serde.workspace = true
+fontdue = "0.9"
+wgpu = { version = "30", optional = true }
+pollster = { version = "0.4", optional = true }
+bytemuck = { version = "1", features = ["derive"], optional = true }

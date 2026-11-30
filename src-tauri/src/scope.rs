@@ -5,7 +5,7 @@
 
 use std::collections::VecDeque;
 use std::sync::Arc;
-use rarvs_ntsc::frame::Field;
+use rarvs_composite::frame::Field;
 
 /// 持っておくフィールド数 (表示の更新が遅いときに間のフィールドを取りこぼさないため)
 pub const RING_FIELDS: usize = 16;

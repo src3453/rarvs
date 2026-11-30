@@ -21,7 +21,7 @@
 //!   ([`crate::params::ReceiverClocks`])
 //! - 字幕デコーダ: 垂直同期から数えたライン 21 のクローズドキャプションを解読する ([`crate::vbi`])
 
-use crate::filter::{Biquad, Cascade, fractional_shift};
+use rarvs_core::filter::{Biquad, Cascade, fractional_shift};
 use crate::frame::{Field, RgbaFrame};
 use crate::nr::NoiseReduction;
 use crate::params::{ChromaDemod, DecoderParams, YcSeparation};
@@ -29,9 +29,9 @@ use crate::raster;
 use crate::timing::*;
 use rarvs_cc::CaptionDecoder;
 use rarvs_core::sync::find_sync_edge;
-use rarvs_pal::{Ident, PB_PER_U, PR_PER_V};
+use crate::pal::{Ident, PB_PER_U, PR_PER_V};
 use crate::clock::{CLOCK_CHROMA, CLOCK_HORIZONTAL, CLOCK_VERTICAL, ClockSim};
-use crate::simd::{self, F32x8, LANES, x8_kernel};
+use rarvs_core::simd::{self, F32x8, LANES, x8_kernel};
 use crate::vbi;
 use rayon::prelude::*;
 use std::collections::VecDeque;
@@ -336,12 +336,12 @@ impl Decoder {
         // 受像機の輝度ハイシェルフ (輪郭補正)。Y/C 分離のあとに掛ける
         let y_shelf = Biquad::high_shelf_at(p.luma_shelf_mhz.clamp(0.01, 0.45 * s.fs * 1e-6) * 1e6, p.luma_shelf_db, s.fs);
         // くし形の相手: 副搬送波が 180° ずれたライン (NTSC は 1H、PAL は V の符号も揃う 2H 前)
-        let comb_lag: u64 = if pal { rarvs_pal::COMB_LAG_LINES } else { 1 };
+        let comb_lag: u64 = if pal { crate::pal::COMB_LAG_LINES } else { 1 };
         let use_3d = p.yc_separation == YcSeparation::Comb3d && !separate;
         let use_comb = p.yc_separation == YcSeparation::Comb;
         // フレームくし形の相手: 副搬送波が 180° ずれた同じ位置のライン
         // (NTSC は 1 フレーム = 525 ライン前、PAL は 2 フレーム = 1250 ライン前で V の符号も揃う)
-        let frame_lag = s.frame_total_lines as u64 * if pal { rarvs_pal::FRAME_LAG_FRAMES } else { 1 };
+        let frame_lag = s.frame_total_lines as u64 * if pal { crate::pal::FRAME_LAG_FRAMES } else { 1 };
         if use_3d {
             let cap = frame_lag as usize + s.raster_lines;
             if self.frame_mem.cap != cap {
@@ -387,7 +387,7 @@ impl Decoder {
                     YcLine::Notch
                 }
             };
-            let x8 = crate::simd::x8();
+            let x8 = rarvs_core::simd::x8();
             self.chunk_luma[..n_new * ls]
                 .par_chunks_mut(LANES * ls)
                 .zip(self.chunk_chroma[..n_new * ls].par_chunks_mut(LANES * ls))
@@ -534,7 +534,7 @@ impl Decoder {
         let (lead_a, lead_b) = (lead(&c_lp_a), lead(&c_lp_b));
         let (chroma, line_refs) = (&self.chroma, &self.line_refs);
         let geom = DetGeom { ls, active_start, active_end, lead_a, lead_b };
-        let det_x8 = crate::simd::x8();
+        let det_x8 = rarvs_core::simd::x8();
         if component {
             // コンポーネント: a = Pr、b = Pb の有効映像の部分をそのまま取る
             let chroma_r = &self.chroma_r;
@@ -615,7 +615,7 @@ impl Decoder {
                 } else if pal {
                     let (v, u) = (da[x] * sv * gain, db[x] * gain);
                     let (v, u) = match prev {
-                        Some((pa, pb, pvg, pug)) => rarvs_pal::delay_line(v, u, pa[x] * pvg, pb[x] * pug),
+                        Some((pa, pb, pvg, pug)) => crate::pal::delay_line(v, u, pa[x] * pvg, pb[x] * pug),
                         None => (v, u),
                     };
                     self.nr_u[i] = u;
@@ -658,7 +658,7 @@ impl Decoder {
             matrix,
             exp: rx_gamma.then_some(rx_exp),
         };
-        let rgb_x8 = crate::simd::x8();
+        let rgb_x8 = rarvs_core::simd::x8();
         out.data.par_chunks_mut(row_bytes).enumerate().for_each(|(row, dst)| {
             if row % 2 != parity {
                 return;
@@ -818,7 +818,7 @@ impl Decoder {
             let mu = b.zi.atan2(b.zr) - FRAC_PI_2;
             let sv = if pal { self.pal_ident.update(sl, mu, valid, step) } else { 1.0 };
             // バーストから測った副搬送波位相
-            let measured = if pal { rarvs_pal::burst_phase(mu, sv) } else { mu };
+            let measured = if pal { crate::pal::burst_phase(mu, sv) } else { mu };
             let phase = match self.pll_prev {
                 None => measured,
                 Some(ph) => {
@@ -1200,7 +1200,7 @@ fn rgb_row_impl(cv: &RgbConv, y: &[f32], u: &[f32], v: &[f32], dst: &mut [u8]) {
     }
     let [mr, mg, mb] = cv.matrix;
     let ntsc = |yy: f32, u: f32, v: f32| (yy + mr[0] * u + mr[1] * v, yy + mg[0] * u + mg[1] * v, yy + mb[0] * u + mb[1] * v);
-    let pal = |yy: f32, u: f32, v: f32| rarvs_pal::rgb_from_uv(yy, u, v);
+    let pal = |yy: f32, u: f32, v: f32| crate::pal::rgb_from_uv(yy, u, v);
     match (cv.pal, cv.exp) {
         (false, None) => run(y, u, v, dst, cv, ntsc),
         (true, None) => run(y, u, v, dst, cv, pal),

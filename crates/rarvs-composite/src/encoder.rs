@@ -8,11 +8,11 @@
 //! - PAL: U/V をそのまま同じ帯域で載せ、V の符号をラインごとに反転する (PAL スイッチ)。
 //!   バーストも V 成分ごと反転するので、-U 軸から ±45° (135° / 225°) に振れる (スウィンギングバースト)
 
-use crate::filter::Cascade;
+use rarvs_core::filter::Cascade;
 use crate::frame::{Field, VideoFrame, YiqFrame};
 use crate::params::{EncoderParams, SignalParams, VbiParams};
 use crate::raster;
-use crate::rng::Rng;
+use rarvs_core::rng::Rng;
 use crate::timing::*;
 use crate::vbi;
 use rayon::prelude::*;
@@ -173,7 +173,7 @@ fn encode(
         let sl = s.stream_line(l, frame_no, parity);
         let info = raster::line_info(s, sl);
         let base = s.line_phase_base_at(sl);
-        let sv = rarvs_pal::switch(sl);
+        let sv = crate::pal::switch(sl);
         // 映像の入るラインなら、このフィールドの何行目の画像か
         let image_line = info.image_row.filter(|r| r % 2 == parity as usize).map(|r| r / 2);
         let video = info.video_span(s);
@@ -234,7 +234,7 @@ fn encode(
             };
             let y = lv.black + span * (0.299 * r + 0.587 * g + 0.114 * b);
             Some(if pal {
-                let (u, v) = rarvs_pal::uv_from_rgb(span, r, g, b);
+                let (u, v) = crate::pal::uv_from_rgb(span, r, g, b);
                 [y, sv * v, u]
             } else {
                 [y, span * (0.5959 * r - 0.2746 * g - 0.3213 * b), span * (0.2115 * r - 0.5227 * g + 0.3112 * b)]
@@ -289,14 +289,14 @@ fn encode(
                 if clean_burst {
                     if pal {
                         // -U 軸から V 側へ ±45°
-                        c += burst_half * rarvs_pal::burst_wave(sv, k);
+                        c += burst_half * crate::pal::burst_wave(sv, k);
                     } else {
                         c -= burst_amp * SIN4[k];
                     }
                 } else {
                     let (burst_i, burst_q) = if pal {
                         // -U 軸から V 側へ ±45°
-                        rarvs_pal::burst_components(burst_half, sv)
+                        crate::pal::burst_components(burst_half, sv)
                     } else {
                         (0.0, -burst_amp)
                     };

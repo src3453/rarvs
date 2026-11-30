@@ -3,13 +3,13 @@
 use crate::adjust::InputAdjust;
 use rarvs_tubecam::camera::{CameraInput, CameraSim};
 use rarvs_fx::capture::{CaptureSim, CodecStats};
-use crate::component::ComponentOut;
-use crate::decoder::Decoder;
+use rarvs_composite::component::ComponentOut;
+use rarvs_composite::decoder::Decoder;
 use rarvs_fx::deinterlace::Deinterlacer;
 use rarvs_dv::{DvFormat, DvSim, DvStats};
-use crate::encoder::{encode_field_full, encode_field_full_yiq, encode_field_yc_with_signal};
-use crate::frame::{Field, LinearFrame, RgbFrame, RgbaFrame, VideoFrame, YiqFrame};
-use crate::osd::Osd;
+use rarvs_composite::encoder::{encode_field_full, encode_field_full_yiq, encode_field_yc_with_signal};
+use rarvs_composite::frame::{Field, LinearFrame, RgbFrame, RgbaFrame, VideoFrame, YiqFrame};
+use rarvs_composite::osd::Osd;
 use crate::params::{Connection, DecoderParams, OsdMode, OsdParams, Params};
 use rarvs_fx::rf::RfSim;
 use crate::tape::TapeSim;
@@ -337,16 +337,16 @@ impl Pipeline {
                 &mut self.output,
             );
             if connection == Connection::Direct {
-                crate::component::subsample_rows(&mut self.output, shown_parity, p.output.direct_sampling);
+                rarvs_composite::component::subsample_rows(&mut self.output, shown_parity, p.output.direct_sampling);
             }
-            if let Some(m) = crate::whitepoint::display_matrix(p.encoder.white_point, p.decoder.white_point) {
-                crate::whitepoint::apply_rows(&mut self.output, shown_parity, &m);
+            if let Some(m) = rarvs_composite::whitepoint::display_matrix(p.encoder.white_point, p.decoder.white_point) {
+                rarvs_composite::whitepoint::apply_rows(&mut self.output, shown_parity, &m);
             }
         } else {
             // コンポジットを通さない: 映像をデジタルのまま出す (DV なら FireWire 取り込み・HDMI 出力)
             write_field(input, self.field.parity, &mut self.output);
             if p.encoder.enabled && connection == Connection::Direct {
-                crate::component::subsample_rows(&mut self.output, self.field.parity, p.output.direct_sampling);
+                rarvs_composite::component::subsample_rows(&mut self.output, self.field.parity, p.output.direct_sampling);
             }
         }
         self.deinterlacer.process_field(

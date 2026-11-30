@@ -8,7 +8,7 @@
 //! 乱数は通算ライン番号と発振器ごとの番号から派生させるので、同じ信号を通せば同じ揺れになる。
 
 use crate::params::ClockParams;
-use crate::rng::Rng;
+use rarvs_core::rng::Rng;
 
 /// 発振器を区別する乱数ストリームの番号
 pub(crate) const CLOCK_CHROMA: u64 = 1;

@@ -7,3 +7,4 @@ license.workspace = true
 
 [dependencies]
 rarvs-core = { path = "../rarvs-core" }
+rarvs-composite = { path = "../rarvs-composite" }

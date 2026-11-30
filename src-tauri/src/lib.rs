@@ -312,7 +312,7 @@ async fn load_preset(path: PathBuf) -> Result<Params, String> {
 /// フォントファイルを読めるか確かめ、フォント名を返す
 #[tauri::command]
 async fn check_font(path: String, index: u32) -> Result<String, String> {
-    rarvs_ntsc::osd::face::describe(&path, index)
+    rarvs_composite::osd::face::describe(&path, index)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

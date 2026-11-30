@@ -9,11 +9,12 @@ NTSC-CRT などの既存プロジェクトは主に NTSC のエンコード/デ�
 ## 構成
 
 ```
-crates/rarvs-core          共通 DSP、SIMD、決定論的 RNG、画像・Field バッファ
+crates/rarvs-core          共通 DSP、SIMD、決定論的 RNG、画像バッファ
 crates/rarvs-magnetic-core 磁性体モデル (tanh / Jiles–Atherton)
 crates/rarvs-tape          共通 FM チャネル、ヘッド損失、ドロップアウト
-crates/rarvs-ntsc          NTSC/PAL コンポジット符号化・受信とパイプライン (分割中、コンポジット GPU 含む)
-crates/rarvs-pal           PAL の色処理・バースト・アイデント・シェーダー (分割中)
+crates/rarvs-composite     NTSC/PAL コンポジット符号化・受信・OSD・GPU (ntsc / pal の親クレート)
+crates/rarvs-ntsc          NTSC/VHS テープ経路とパイプライン (コンポジット本体は rarvs-composite)
+crates/rarvs-pal           PAL の GPU シェーダーヘルパー (CPU 色処理は rarvs-composite)
 crates/rarvs-fx            RF / TBC / キャプチャ / インターレース解除 / 音声の効果
 crates/rarvs-cc            EIA/CEA-608 字幕の符号化・受信・表示
 crates/rarvs-dv            DV / Digital8 の 25 Mbps 記録・再生モデル
@@ -129,7 +130,7 @@ npm run tauri dev
 ツールバーの「イマーシブ」か F11 で、UI を隠して映像だけを全画面に出し、デッキのメニュー表示で操作する。
 メニューはビデオデッキのキャラクタジェネレータのように再生出力 (コンポジット / S 映像) に重畳するので、
 RF・受像機・CRT シェーダーの劣化を映像と一緒に受ける (録画にも映る)。文字は内蔵の VCR-JP フォント
-(`crates/rarvs-ntsc/fonts/vcr-jp.ttf`、半角カナ対応) を SAA5050 風に斜めを補間して描く。
+(`crates/rarvs-composite/fonts/vcr-jp.ttf`、半角カナ対応) を SAA5050 風に斜めを補間して描く。
 
 | キー | メニューなし | メニュー中 |
 | --- | --- | --- |
@@ -165,7 +166,7 @@ ffmpeg -i in.mp4 -vn -ac 2 -ar 48000 -f f32le - | cargo run -p rarvs-ntsc --rele
 
 ### GPU 経路とレンダーホスト連携
 
-`crates/rarvs-ntsc` はクリーンなコンポジット符号化→受像機復号と撮像管カメラを GPU に移植した試作で、Unity の GPU Composite 経路では同一フレームに処理する。この経路はテープ、RF、TBC、3D comb、再生 NR、デインターレース、キャプチャ、OSD を処理しない。
+`crates/rarvs-composite` はクリーンなコンポジット符号化→受像機復号と撮像管カメラを GPU に移植した試作で、Unity の GPU Composite 経路では同一フレームに処理する。この経路はテープ、RF、TBC、3D comb、再生 NR、デインターレース、キャプチャ、OSD を処理しない。
 
 `rarvs-ffi` はシーンリニアな `float32 RGBA` を受け取り、フレーム間のテープ状態を保持する。Blender アドオンは Render Result の処理と連番 EXR 出力に対応する。Unity パッケージには URP / HDRP 向けの非同期読み戻し経路があり、処理完了後のフレームを表示する。導入方法と制約は [docs/render-hosts.md](docs/render-hosts.md) と [integrations/unity/README.md](integrations/unity/README.md) を参照。
 

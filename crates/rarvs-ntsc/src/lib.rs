@@ -10,22 +10,12 @@
 //! GUI や入出力には依存しない純粋なライブラリ。
 
 pub mod adjust;
-pub mod component;
-mod clock;
-pub mod decoder;
-pub mod encoder;
-pub use rarvs_core::{filter, rng, simd};
-pub mod frame;
-#[cfg(feature = "gpu")]
-pub mod gpu;
-pub mod osd;
 pub mod params;
-pub mod pattern;
 pub mod pipeline;
-mod nr;
-pub mod rawout;
+#[cfg(test)]
+mod rawout_tests;
 pub mod tape;
-pub mod teletext;
+pub use rarvs_core::{filter, rng, simd};
 /// `timing` と `raster` は `rarvs-core` から再エクスポート
 pub mod timing {
     pub use rarvs_core::timing::*;
@@ -33,19 +23,17 @@ pub mod timing {
 pub mod raster {
     pub use rarvs_core::raster::*;
 }
-pub mod vbi;
-pub mod whitepoint;
 
+pub use rarvs_composite::frame::{Field, YiqFrame};
 pub use rarvs_core::video::{LinearFrame, RgbFrame, RgbaFrame, VideoFrame};
 pub use params::Params;
 pub use pipeline::{Pipeline, StageTimings};
 pub use timing::{Standard, TvStandard};
-#[cfg(feature = "gpu")]
-pub use gpu::{CompositeParams, GpuComposite, GpuContext};
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rarvs_composite::{component, decoder, encoder, frame};
 
     fn flat(r: u8, g: u8, b: u8) -> RgbFrame {
         let (w, h) = timing::NTSC.image_size();

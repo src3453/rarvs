@@ -103,7 +103,7 @@ URP at 1280×720 and 60 fps, the `RARVS` render-graph pass takes about
 CPU time.
 
 The generated `.compute` files are in `Runtime/Resources/RarvsComposite`.
-Regenerate them with `crates/rarvs-ntsc/scripts/build-shaders.ps1`; do not edit
+Regenerate them with `crates/rarvs-composite/scripts/build-shaders.ps1`; do not edit
 them by hand. A batch-mode Unity 6000.6.10f1 run of these kernels matched the
 CPU simulator to 0.5 LSB on D3D11, D3D12, and Vulkan, with native-size and
 1920×1080 inputs.

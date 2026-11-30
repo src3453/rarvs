@@ -14,8 +14,8 @@ use std::time::Instant;
 
 use rarvs_ntsc::params::{DecoderParams, EncoderParams};
 use rarvs_ntsc::TvStandard;
-use rarvs_ntsc::gpu::reference::{cpu_decode, test_pattern};
-use rarvs_ntsc::{CompositeParams, GpuComposite, GpuContext};
+use rarvs_composite::gpu::reference::{cpu_decode, test_pattern};
+use rarvs_composite::{CompositeParams, GpuComposite, GpuContext};
 
 const FIELDS: usize = 240;
 

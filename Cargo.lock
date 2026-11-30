@@ -3789,6 +3789,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "rarvs-composite"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "fontdue",
+ "pollster",
+ "rarvs-cc",
+ "rarvs-core",
+ "rarvs-jtes",
+ "rayon",
+ "serde",
+ "wgpu",
+]
+
+[[package]]
 name = "rarvs-core"
 version = "0.1.0"
 dependencies = [
@@ -3817,6 +3832,7 @@ dependencies = [
 name = "rarvs-fx"
 version = "0.1.0"
 dependencies = [
+ "rarvs-composite",
  "rarvs-core",
  "rarvs-magnetic-core",
  "rarvs-tape",
@@ -3831,6 +3847,7 @@ dependencies = [
  "image",
  "librashader",
  "pollster",
+ "rarvs-composite",
  "rarvs-fx",
  "rarvs-muse",
  "rarvs-ntsc",
@@ -3878,28 +3895,24 @@ name = "rarvs-ntsc"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
- "fontdue",
  "image",
- "pollster",
- "rarvs-cc",
+ "rarvs-composite",
  "rarvs-core",
  "rarvs-dv",
  "rarvs-fx",
- "rarvs-jtes",
  "rarvs-magnetic-core",
- "rarvs-pal",
  "rarvs-tape",
  "rarvs-tubecam",
  "rayon",
  "serde",
  "serde_json",
- "wgpu",
 ]
 
 [[package]]
 name = "rarvs-pal"
 version = "0.1.0"
 dependencies = [
+ "rarvs-composite",
  "rarvs-core",
 ]
 

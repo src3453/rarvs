@@ -6,11 +6,11 @@
 //! - ダイレクト (デジタル / HDMI): コンポーネントと同じ信号をデッキの中で標本化し、色差を間引いて
 //!   ([`ChromaSampling`]) 送る。受像機側は RGB に戻すだけ
 
-use crate::filter::Cascade;
+use rarvs_core::filter::Cascade;
 use crate::frame::{Field, RgbaFrame};
 use crate::params::ChromaSampling;
 use crate::timing::*;
-use rarvs_pal::{Ident, PB_PER_U, PR_PER_V};
+use crate::pal::{Ident, PB_PER_U, PR_PER_V};
 use rayon::prelude::*;
 
 /// デッキの色復調後の色差ローパス [MHz] (コンポーネント出力の色差帯域)
@@ -90,8 +90,8 @@ impl ComponentOut {
             let mu = zi.atan2(zr) - FRAC_PI_2;
             let sv = if pal { self.pal_ident.update(sl, mu, valid, step) } else { 1.0 };
             let phase = match (valid, self.pll_prev) {
-                (true, _) => if pal { rarvs_pal::burst_phase(mu, sv) } else { mu },
-                (false, Some(ph)) => rarvs_pal::wrap_phase(ph + step),
+                (true, _) => if pal { crate::pal::burst_phase(mu, sv) } else { mu },
+                (false, Some(ph)) => crate::pal::wrap_phase(ph + step),
                 (false, None) => 0.0,
             };
             self.pll_prev = Some(phase);

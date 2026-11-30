@@ -11,7 +11,7 @@
 //! 処理はガンマ補正済み (表示用, ≒ 1/2.2) の値で行う。HDR (シーンリニア) の入力は
 //! 一度 1/2.2 でエンコードして調整し、元のリニアに戻す (白を超える値は保つ)。
 
-use crate::frame::{LinearFrame, RgbFrame, sanitize};
+use rarvs_core::video::{LinearFrame, RgbFrame, sanitize};
 use crate::params::InputParams;
 use rayon::prelude::*;
 

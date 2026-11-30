@@ -4,7 +4,8 @@
 //! 意図して出力を変えたときは `target/golden/` を消して作り直す。
 
 use std::path::PathBuf;
-use rarvs_ntsc::{Params, Pipeline, pattern};
+use rarvs_ntsc::{Params, Pipeline};
+use rarvs_composite::pattern;
 
 fn golden_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/golden")

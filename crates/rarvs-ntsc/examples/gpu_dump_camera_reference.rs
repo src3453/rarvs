@@ -12,9 +12,9 @@
 use std::path::PathBuf;
 
 use rarvs_tubecam::camera::{CameraInput, CameraSim, TubeMaps};
-use rarvs_ntsc::decoder::Decoder;
-use rarvs_ntsc::encoder::encode_field;
-use rarvs_ntsc::frame::{Field, LinearFrame, RgbaFrame};
+use rarvs_composite::decoder::Decoder;
+use rarvs_composite::encoder::encode_field;
+use rarvs_composite::frame::{Field, LinearFrame, RgbaFrame};
 use rarvs_ntsc::params::Params;
 use rarvs_tubecam::CameraParams;
 use rarvs_ntsc::TvStandard;

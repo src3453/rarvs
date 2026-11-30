@@ -5,12 +5,12 @@
 //! 一致を見るテストでは切り、統計だけを別のテストで比べる。GPU が無い環境ではスキップする。
 
 use rarvs_tubecam::camera::{CameraInput, CameraSim};
-use rarvs_ntsc::decoder::Decoder;
-use rarvs_ntsc::encoder::encode_field;
-use rarvs_ntsc::frame::{Field, LinearFrame, RgbaFrame};
+use rarvs_composite::decoder::Decoder;
+use rarvs_composite::encoder::encode_field;
+use rarvs_composite::frame::{Field, LinearFrame, RgbaFrame};
 use rarvs_ntsc::params::{CameraParams, DecoderParams, EncoderParams};
 use rarvs_ntsc::TvStandard;
-use rarvs_ntsc::{CompositeParams, GpuComposite, GpuContext};
+use rarvs_composite::{CompositeParams, GpuComposite, GpuContext};
 use rarvs_tubecam::gpu::GpuCamera;
 
 const SEED: u64 = 0x1234_5678_9ABC_DEF0;

@@ -10,10 +10,10 @@
 
 use std::path::PathBuf;
 
-use rarvs_ntsc::frame::{LinearFrame, VideoFrame};
+use rarvs_composite::frame::{LinearFrame, VideoFrame};
 use rarvs_ntsc::params::{DecoderParams, EncoderParams};
 use rarvs_ntsc::TvStandard;
-use rarvs_ntsc::gpu::reference::{cpu_decode, test_pattern};
+use rarvs_composite::gpu::reference::{cpu_decode, test_pattern};
 
 const FIELDS: usize = 4;
 

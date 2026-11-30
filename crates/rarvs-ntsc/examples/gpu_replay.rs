@@ -8,7 +8,7 @@
 
 use rarvs_ntsc::params::{DecoderParams, EncoderParams};
 use rarvs_ntsc::TvStandard;
-use rarvs_ntsc::{CompositeParams, GpuComposite, GpuContext};
+use rarvs_composite::{CompositeParams, GpuComposite, GpuContext};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();

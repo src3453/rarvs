@@ -8,8 +8,8 @@ namespace Rarvs
 {
     /// <summary>
     /// GPU (compute shader) version of the composite encode → receiver decode path (PoC).
-    /// The kernels are generated from crates/rarvs-ntsc/shaders/composite.slang by
-    /// crates/rarvs-ntsc/scripts/build-shaders.ps1. Only the clean composite path is ported,
+    /// The kernels are generated from crates/rarvs-composite/shaders/composite.slang by
+    /// crates/rarvs-composite/scripts/build-shaders.ps1. Only the clean composite path is ported,
     /// plus the tube camera (<see cref="VhsGpuCamera"/>) when "camera.enabled" is set:
     /// no tape, RF, TBC, noise reduction, 3D comb or capture stages.
     /// </summary>

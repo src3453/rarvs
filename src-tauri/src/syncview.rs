@@ -343,7 +343,7 @@ pub fn render(fields: &[Arc<ScopeField>], req: &SyncViewReq) -> Option<SyncImage
 mod tests {
     use super::*;
     use crate::scope::ScopeField;
-    use rarvs_ntsc::frame::Field;
+    use rarvs_composite::frame::Field;
     use rarvs_ntsc::timing::{NTSC, PAL, Standard};
 
     /// 同期パルスだけの信号を、ライン番号から作る (垂直同期のパルスの位置を見る)
@@ -454,7 +454,7 @@ mod tests {
             let ls = s.line_samples as f64;
             let total = s.frame_total_lines as f64;
             let (w, h) = p.input_size();
-            let mut input = rarvs_ntsc::frame::RgbFrame::new(w, h);
+            let mut input = rarvs_composite::frame::RgbFrame::new(w, h);
             for (i, px) in input.data.chunks_mut(3).enumerate() {
                 px.fill(((i % w) * 255 / w) as u8);
             }

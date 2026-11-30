@@ -54,7 +54,7 @@ fn load_input(path: &str, std: &Standard) -> Input {
 }
 
 fn test_pattern(std: &Standard) -> RgbFrame {
-    rarvs_ntsc::pattern::color_bars(std)
+    rarvs_composite::pattern::color_bars(std)
 }
 
 fn main() {

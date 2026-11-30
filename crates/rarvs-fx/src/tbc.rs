@@ -15,7 +15,7 @@
 //! 同期・ブランキングは作り直すので、TBC が誤ったずれは受像機の AFC ではもう直らない。
 
 use rarvs_core::filter::fractional_shift;
-use rarvs_core::field::Field;
+use rarvs_composite::field::Field;
 use crate::params::TbcParams;
 use rarvs_core::raster;
 use rarvs_core::rng::Rng;

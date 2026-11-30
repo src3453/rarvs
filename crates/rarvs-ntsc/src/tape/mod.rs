@@ -22,7 +22,7 @@ pub use rarvs_tape::tape::{fm, head};
 pub use rarvs_magnetic_core::magnetic;
 
 use crate::filter::{Biquad, Cascade, fractional_shift};
-use crate::frame::Field;
+use rarvs_composite::frame::Field;
 use crate::params::{LumaModel, TapeParams, TransportParams};
 use fm::{FmChannel, FmConfig};
 use crate::rng::Rng;

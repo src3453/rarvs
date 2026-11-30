@@ -4,11 +4,11 @@
 //! GPU の sin/cos・FMA の差で係数や IIR の結果がわずかにずれるので、完全一致ではなく誤差の上限で判定する。
 //! GPU が無い環境ではスキップする。
 
-use rarvs_ntsc::frame::{LinearFrame, VideoFrame};
+use rarvs_composite::frame::{LinearFrame, VideoFrame};
 use rarvs_ntsc::params::{DecoderParams, EncoderParams, YcSeparation};
 use rarvs_ntsc::TvStandard;
-use rarvs_ntsc::gpu::reference::{cpu_decode, test_pattern};
-use rarvs_ntsc::{CompositeParams, GpuComposite, GpuContext};
+use rarvs_composite::gpu::reference::{cpu_decode, test_pattern};
+use rarvs_composite::{CompositeParams, GpuComposite, GpuContext};
 
 struct Case {
     standard: TvStandard,

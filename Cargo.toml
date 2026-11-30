@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/rarvs-cc", "crates/rarvs-core", "crates/rarvs-dv", "crates/rarvs-ffi", "crates/rarvs-fx", "crates/rarvs-jtes", "crates/rarvs-magnetic-core", "crates/rarvs-muse", "crates/rarvs-pal", "crates/rarvs-tape", "crates/rarvs-ntsc", "crates/rarvs-tubecam", "crates/rarvs-wvhs", "src-tauri"]
+members = ["crates/rarvs-cc", "crates/rarvs-composite", "crates/rarvs-core", "crates/rarvs-dv", "crates/rarvs-ffi", "crates/rarvs-fx", "crates/rarvs-jtes", "crates/rarvs-magnetic-core", "crates/rarvs-muse", "crates/rarvs-pal", "crates/rarvs-tape", "crates/rarvs-ntsc", "crates/rarvs-tubecam", "crates/rarvs-wvhs", "src-tauri"]
 
 [workspace.package]
 version = "0.1.0"
@@ -14,6 +14,8 @@ serde_json = "1"
 
 # 開発ビルド (`tauri dev`) でも信号処理は最適化しておく
 [profile.dev.package.rarvs-core]
+opt-level = 3
+[profile.dev.package.rarvs-composite]
 opt-level = 3
 [profile.dev.package.rarvs-magnetic-core]
 opt-level = 3
