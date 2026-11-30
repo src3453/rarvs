@@ -2,6 +2,7 @@
   // 映像波形 (IRE 目盛り) とベクトルスコープ。プレビューと同じ RGBA フレームから描く。
   // 格納中は計算しない。
 
+  import { locale, t } from "#lib/i18n.svelte.ts";
   type Standard = "ntsc" | "pal";
   let { standard = "ntsc" as Standard, open = false } = $props();
 
@@ -243,9 +244,9 @@
       ctx.textAlign = "right";
       ctx.fillText(label, w - 4, y - 7);
     };
-    mark(lv.white, `白 ${lv.white} IRE`, "rgba(255,255,255,0.55)");
-    if (lv.black !== 0) mark(lv.black, `セットアップ ${lv.black} IRE`, "rgba(120,200,255,0.75)");
-    else mark(0, "黒 0 IRE", "rgba(120,200,255,0.75)");
+    mark(lv.white, t("scopes.white", "白 {ire} IRE", { ire: lv.white }), "rgba(255,255,255,0.55)");
+    if (lv.black !== 0) mark(lv.black, t("scopes.setup", "セットアップ {ire} IRE", { ire: lv.black }), "rgba(120,200,255,0.75)");
+    else mark(0, t("scopes.black", "黒 0 IRE"), "rgba(120,200,255,0.75)");
 
     // 単位と方式
     ctx.textAlign = "left";
@@ -253,7 +254,7 @@
     ctx.fillText("IRE", 4, 9);
     ctx.fillStyle = "rgba(255,255,255,0.45)";
     const mv = standard === "ntsc" ? "1 IRE ≈ 7.14 mV" : "1 IRE = 7 mV";
-    ctx.fillText(`${standard.toUpperCase()} · 同期 ${lv.sync.toFixed(1)} IRE · ${mv}`, x0 + 12, h - 9);
+    ctx.fillText(`${standard.toUpperCase()} · ${t("scopes.sync", "同期 {ire} IRE", { ire: lv.sync.toFixed(1) })} · ${mv}`, x0 + 12, h - 9);
 
     // パレードの区切り
     if (mode === "parade") {
@@ -355,7 +356,7 @@
     }
     ctx.textAlign = "left";
     ctx.fillStyle = "rgba(255,255,255,0.45)";
-    ctx.fillText("□75% ○100%", 4, h - 9);
+    ctx.fillText(t("scopes.legend", "□75% ○100%"), 4, h - 9);
   }
 
   function drawGrids() {
@@ -367,7 +368,9 @@
   $effect(() => {
     void standard;
     void mode;
+    void locale();
     if (!open || !waveGrid || !vecGrid) return;
+    drawGrids();
     const ro = new ResizeObserver(drawGrids);
     ro.observe(waveGrid);
     ro.observe(vecGrid);
@@ -378,12 +381,12 @@
 <section class="scopes" class:open hidden={!open}>
   <header>
     {#if open}
-      <select bind:value={mode} title="波形の表示">
-        <option value="luma">輝度 (Y)</option>
-        <option value="parade">RGB パレード</option>
+      <select bind:value={mode} title={t("scopes.mode.title", "波形の表示")}>
+        <option value="luma">{t("scopes.luma", "輝度 (Y)")}</option>
+        <option value="parade">{t("scopes.parade", "RGB パレード")}</option>
       </select>
-      <label class="gain" title="輝度 (ダブルクリックで既定値)">
-        明るさ
+      <label class="gain" title={t("scopes.gain.title", "輝度 (ダブルクリックで既定値)")}>
+        {t("scopes.gain", "明るさ")}
         <input
           type="range"
           min="-2"

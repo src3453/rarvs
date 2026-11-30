@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="RARVS is a Rust video simulator that models the recording and playback path of magnetic tape and video signals.">
+  <meta name="theme-color" content="#090d20">
+  <title>RARVS | Roughly Accurate Retro Video Simulator</title>
+  <link rel="alternate" hreflang="ja" href="../">
+  <link rel="alternate" hreflang="en" href="./">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100,400;100,500;125,300&display=swap"
+    rel="stylesheet">
+  <link rel="stylesheet" href="../main.css">
+</head>
+
+<body>
+  <header class="masthead">
+    <a class="wordmark" href="#top" aria-label="RARVS home">RARVS</a>
+    <nav aria-label="Page sections">
+      <a href="#samples">Samples</a>
+      <a href="#formats">Formats</a>
+      <a href="#pipeline">Pipeline</a>
+      <a href="#limits">Status</a>
+      <a href="#integrations">Integrations</a>
+      <a class="lang-switch" href="../" hreflang="ja" lang="ja">日本語</a>
+    </nav>
+    <a class="nav-download" href="https://github.com/src3453/rarvs/releases/tag/nightly">Latest build</a>
+  </header>
+
+  <main id="top">
+    <section class="hero" aria-labelledby="hero-title">
+      <video class="hero-backdrop" autoplay muted loop playsinline preload="metadata" poster="../media/vhs-poster.webp"
+        aria-hidden="true" tabindex="-1">
+        <source src="../media/vhs-capture.mp4" type="video/mp4">
+      </video>
+      <div class="hero-inner container">
+        <div class="hero-copy">
+          <p class="project-name">Roughly Accurate Retro Video Simulator</p>
+          <h1 id="hero-title">Genuine analog video,<br>not an imitation.</h1>
+          <p class="lead">From recording onto magnetic tape through playback, reception and capture. RARVS accurately simulates the path a video signal travels, in Rust and in real time.</p>
+          <div class="hero-actions">
+            <a class="button button-primary" href="https://github.com/src3453/rarvs/releases/tag/nightly">Get the latest build</a>
+            <a class="text-link" href="https://github.com/src3453/rarvs">View the source</a>
+          </div>
+          <p class="release-note">For Windows, Linux and macOS. Nightly builds are automated.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="samples-section" id="samples" aria-labelledby="samples-title">
+      <div class="container">
+        <div class="section-head">
+          <h2 id="samples-title">Sample gallery</h2>
+        </div>
+        <div class="sample-grid">
+          <figure class="sample">
+            <div class="sample-image"><img src="../media/capture-ui.webp" width="1915" height="1026"
+                alt="The RARVS interface showing a color test pattern and an oscilloscope" loading="lazy"></div>
+            <figcaption><strong>Checking the NTSC signal and waveform</strong><span>Interface and oscilloscope</span></figcaption>
+          </figure>
+          <figure class="sample">
+            <div class="sample-image"><img src="../media/capture-vhs.webp" width="1919" height="1079"
+                alt="A test pattern with VHS noise and scanline disturbances" loading="lazy"></div>
+            <figcaption><strong>Example of a degraded VHS tape</strong><span>A processed test pattern</span></figcaption>
+          </figure>
+          <figure class="sample">
+            <div class="sample-image"><img src="../media/capture-8088mph.webp" width="1915" height="1031"
+                alt="The 8088 MPH title screen processed by RARVS" loading="lazy"></div>
+            <figcaption><strong>NTSC artifact-color output</strong><span>Source: 8088 MPH Title by Desire/CRTC/Hornet</span>
+            </figcaption>
+          </figure>
+        </div>
+        <p class="development-note">All images are work-in-progress screens and output examples (including screenshots from older versions). The UI and reproduction quality may change.</p>
+      </div>
+    </section>
+
+    <section class="formats-section" id="formats" aria-labelledby="formats-title">
+      <div class="container">
+        <div class="section-head">
+          <h2 id="formats-title">From analog to DV</h2>
+          <p>For each format, the available paths and the simulation's approximations are listed.</p>
+        </div>
+        <dl class="format-list">
+          <div class="format-row">
+            <dt>VHS / NTSC and PAL</dt>
+            <dd><span class="status status-done">Implemented</span><span>Processes the path through magnetic recording, playback, RF, reception and capture. Also supports VBI captions and teletext.</span></dd>
+          </div>
+          <div class="format-row">
+            <dt>S-VHS</dt>
+            <dd><span
+                class="status status-limited">Characteristic profile</span><span>Selects high-coercivity cobalt magnetic-medium parameters. It is not a full reproduction of S-VHS equipment.</span>
+            </dd>
+          </div>
+          <div class="format-row">
+            <dt>DV / Digital8</dt>
+            <dd><span class="status status-limited">Simplified model</span><span>Models 25 Mbps sampling and DCT compression, per-segment bit budgets, data errors, ECC and concealment. It does not generate a DV bitstream.</span></dd>
+          </div>
+          <div class="format-row">
+            <dt>MUSE / W-VHS</dt>
+            <dd><span class="status status-proto">Implemented</span><span>Supports MUSE transmission and reception, and W-VHS HD-mode recording and playback. MUSE can use a GPU path; enabling both records the MUSE received picture onto W-VHS.</span></dd>
+          </div>
+        </dl>
+        <p class="format-footnote">Beta, SuperBeta, Video8 and Hi8 tape settings are also available. Rather than reproducing each format's full equipment, they are approximated with a shared model and selectable parameters.</p>
+      </div>
+    </section>
+
+    <section class="pipeline-section container" id="pipeline" aria-labelledby="pipeline-title">
+      <div class="section-head">
+        <h2 id="pipeline-title">The processing pipeline a picture travels</h2>
+        <p>The input video is converted to a signal, recorded to and played back from tape, then decoded by the receiver.</p>
+      </div>
+      <figure class="pipeline-figure" aria-labelledby="pipeline-caption">
+        <pre class="mermaid">flowchart LR
+          input["Video input&lt;br/&gt;image, video, camera"] --&gt; encode["Encode&lt;br/&gt;turn video into a signal"]
+          encode --&gt; tape["Tape&lt;br/&gt;FM modulation, record, playback"]
+          tape --&gt; decode["Decode&lt;br/&gt;restore video at the receiver"]
+          decode --&gt; output["Output&lt;br/&gt;preview and export"]</pre>
+        <figcaption id="pipeline-caption">The basic VHS / NTSC and PAL path. RF transmission can be added before recording, after playback, or both. Capture compression and CRT shaders are used on the output side as needed.</figcaption>
+      </figure>
+      <p class="pipeline-note"><strong>Format differences:</strong> MUSE passes through transmission and reception, DV through digital recording and playback, and W-VHS through HD signal recording and playback, so some stages differ from the basic VHS path.</p>
+    </section>
+
+    <section class="model-section container" id="limits" aria-labelledby="model-title">
+      <div class="section-head">
+        <h2 id="model-title">Tune the causes of degradation</h2>
+        <p>Instead of simply overlaying noise on the picture, the signal is processed stage by stage along the path.</p>
+      </div>
+      <div class="model-grid">
+        <article>
+          <h3>Magnetic medium and media</h3>
+          <p>Configure FM luma, color-under chroma, saturation, hiss, dropouts, creases and head clogs. The Jiles–Atherton model is limited and experimental.</p>
+        </article>
+        <article>
+          <h3>Transport and reception</h3>
+          <p>After jitter, wow and flutter, skew, tracking error, high-frequency noise and ghosts, the signal is decoded by the receiver, including automatic frequency control and color separation. Camera-tube lag and burn-in are also configurable.</p>
+        </article>
+        <article>
+          <h3>Audio and capture</h3>
+          <p>Linear and Hi-Fi audio degradation, ADC, chroma subsampling, MPEG-2-style compression and dropped frames are available on the capture path too.</p>
+        </article>
+      </div>
+      <p class="limitation-note">
+        <strong>Current limitations:</strong> Vertical blanking waveforms and real-set vertical locking are not implemented. QTGMC is a simplified version using block motion compensation and edge interpolation. DV models image-quality factors and does not generate a standard bitstream.</p>
+    </section>
+
+    <section class="live-section" aria-labelledby="live-title">
+      <div class="container live-layout">
+        <div>
+          <h2 id="live-title">Try it with a camera</h2>
+          <p>Input from DirectShow cameras, the OBS virtual camera, videos or still images. Live preview, recording and offline export with audio are supported.</p>
+        </div>
+        <div class="live-details">
+          <p><strong>Rust</strong><span>Parts of the signal processing are optimized with SIMD instructions</span></p>
+          <p><strong>Signal processing</strong><span>MUSE can use GPU processing and falls back to the CPU when unavailable. The Unity GPU Composite handles the camera-tube camera and the clean composite path.</span></p>
+          <p><strong>About speed</strong><span>Processing speed depends on settings and the computer. If MUSE live preview cannot keep up with the input, intermediate frames are dropped.</span></p>
+        </div>
+      </div>
+    </section>
+
+    <section class="integrations-section container" id="integrations" aria-labelledby="integrations-title">
+      <div class="section-head">
+        <h2 id="integrations-title">Integration with production tools</h2>
+        <p>In addition to the standalone app, integration packages are available for use in rendering workflows.</p>
+      </div>
+      <div class="integration-list">
+        <p><span class="status status-done">Available</span><strong>Unity</strong><span>Packages for URP and HDRP are provided. The standard path uses asynchronous GPU readback and displays frames after processing completes. GPU Composite runs a limited set of stages within the same frame.</span></p>
+        <p><span class="status status-done">Available</span><strong>Blender</strong><span>An add-on supports Render Result processing and numbered EXR output. It is not a live compositor node during rendering.</span></p>
+        <p><span
+            class="status status-planned">Planned</span><strong>OpenFX</strong><span>Support is planned. No plugin is publicly available at this time.</span>
+        </p>
+      </div>
+    </section>
+
+    <section class="download-section" aria-labelledby="download-title">
+      <div class="container download-layout">
+        <div>
+          <h2 id="download-title">Get the latest build</h2>
+          <p>Choose an available artifact from the nightly release. Because builds are automated, check the source code for what changed.</p>
+        </div>
+        <a class="button button-primary" href="https://github.com/src3453/rarvs/releases/tag/nightly">Open GitHub
+          Releases</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer container">
+    <span>RARVS · Roughly Accurate Retro Video Simulator © 2026-present src3453.</span>
+    <a href="https://github.com/src3453/rarvs">Source code and details</a>
+    <a class="lang-switch" href="../" hreflang="ja" lang="ja">日本語</a>
+  </footer>
+  <script>
+    const heroVideo = document.querySelector(".hero-backdrop");
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const syncHeroMotion = () => {
+      if (reduceMotion.matches) heroVideo.pause();
+      else heroVideo.play().catch(() => { });
+    };
+    reduceMotion.addEventListener("change", syncHeroMotion);
+    syncHeroMotion();
+  </script>
+  <script type="module">
+    import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+    mermaid.initialize({
+      startOnLoad: true,
+      theme: "base",
+      themeVariables: {
+        background: "transparent",
+        primaryColor: "#172238",
+        primaryTextColor: "#f2f5ff",
+        primaryBorderColor: "#73c9ed",
+        lineColor: "#9aaac8",
+        fontFamily: "Mona Sans, system-ui, sans-serif",
+      },
+      flowchart: { htmlLabels: true, curve: "linear" },
+    });
+  </script>
+</body>
+
+</html>

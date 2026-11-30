@@ -5,6 +5,7 @@
   import { onMount, untrack } from "svelte";
   import { parseQuery, search, segments, type SearchResult } from "#lib/search.ts";
   import { groups, help, getPath, setPath, isActive, presets, applyDiff, retarget, type Params } from "#lib/params.ts";
+  import { i18n, pGroupNote, pGroupTitle, pHelp, pLabel, pOption, pPreset, pUnit, t } from "#lib/i18n.svelte.ts";
   import Scopes from "#lib/Scopes.svelte";
   import Oscilloscope from "#lib/Oscilloscope.svelte";
   import SyncView from "#lib/SyncView.svelte";
@@ -67,9 +68,9 @@
   let windowCropHeight = $state(720);
   let windowScaling = $state("area");
   const PATTERNS = [
-    { kind: "pattern", label: "診断パターン" },
-    { kind: "smpte", label: "SMPTE カラーバー" },
-    { kind: "ebu", label: "EBU カラーバー" },
+    { kind: "pattern", key: "pattern.diagnostic", ja: "診断パターン" },
+    { kind: "smpte", key: "pattern.smpte", ja: "SMPTE カラーバー" },
+    { kind: "ebu", key: "pattern.ebu", ja: "EBU カラーバー" },
   ];
   const SCALINGS = [
     { value: "nearest", label: "Nearest" },
@@ -88,11 +89,11 @@
   let scopes: Scopes | undefined = $state();
   // 画面の下のパネル (タブで 1 つだけ開く。開いているタブを押すと閉じる)
   type PanelTab = "scopes" | "osc" | "sync";
-  const PANEL_TABS: { id: PanelTab; label: string; title: string }[] = [
-    { id: "scopes", label: "スコープ", title: "映像波形とベクトルスコープ" },
-    { id: "osc", label: "オシロスコープ", title: "コンポジット信号をライン番号で選んで波形で見る" },
-    { id: "sync", label: "生信号", title: "コンポジット信号をデコードせずに白黒の画像で見る (帰線区間・同期も含めて全部。垂直同期で揃える)" },
-  ];
+  const PANEL_TABS = [
+    { id: "scopes", label: "panels.scopes", ja: "スコープ", title: "panels.scopes.title", titleJa: "映像波形とベクトルスコープ" },
+    { id: "osc", label: "panels.osc", ja: "オシロスコープ", title: "panels.osc.title", titleJa: "コンポジット信号をライン番号で選んで波形で見る" },
+    { id: "sync", label: "panels.sync", ja: "生信号", title: "panels.sync.title", titleJa: "コンポジット信号をデコードせずに白黒の画像で見る (帰線区間・同期も含めて全部。垂直同期で揃える)" },
+  ] as const;
   const PANEL_KEY = "vhs-panel-tab";
   let panelTab = $state<PanelTab | null>(
     (() => {
@@ -127,7 +128,7 @@
   let searchOpen = $state<Record<string, boolean>>({});
 
   const optionLabels = (c: (typeof groups)[number]["controls"][number]) =>
-    c.kind === "select" ? c.options.map((o) => o.label) : [];
+    c.kind === "select" ? c.options.map((o) => pOption(c.path, o.value, o.label)) : [];
 
   /** グループごとの一致 (path → 結果) */
   let groupHits = $derived.by(() =>
@@ -136,9 +137,9 @@
       if (!searching) return hits;
       for (const c of g.controls) {
         const r = search(tokens, {
-          label: c.label,
-          keys: [g.title, c.path],
-          text: [help[c.path] ?? "", ...optionLabels(c)],
+          label: pLabel(c.path, c.label),
+          keys: [pGroupTitle(g.title), c.path],
+          text: [pHelp(c.path, help[c.path] ?? ""), ...optionLabels(c)],
         });
         if (r) hits.set(c.path, r);
       }
@@ -147,24 +148,24 @@
   );
 
   // CRT セクションの固定の行
-  const CRT_TITLE = "ブラウン管 (CRT シェーダー)";
+  const crtTitle = () => t("crt.title", "ブラウン管 (CRT シェーダー)");
   const CRT_ROWS = [
-    { key: "enabled", label: "シェーダーを掛ける", text: "retroarch slang slangp" },
-    { key: "preset", label: "プリセット", text: "slangp crt-royale" },
-    { key: "height", label: "録画・書き出しの高さ", text: "解像度" },
+    { key: "enabled", label: "crt.enable", ja: "シェーダーを掛ける", text: "retroarch slang slangp" },
+    { key: "preset", label: "crt.preset", ja: "プリセット", text: "slangp crt-royale" },
+    { key: "height", label: "crt.height", ja: "録画・書き出しの高さ", text: "解像度" },
   ];
   let crtHits = $derived.by(() => {
     const rows = new Map<string, SearchResult>();
     const ps = new Map<string, SearchResult>();
     if (!searching) return { rows, params: ps };
     for (const r of CRT_ROWS) {
-      const h = search(tokens, { label: r.label, keys: [CRT_TITLE], text: [r.text] });
+      const h = search(tokens, { label: t(r.label, r.ja), keys: [crtTitle()], text: [r.text] });
       if (h) rows.set(r.key, h);
     }
     const shader = crtInfo && params && crtInfo.preset === params.crt.preset ? crtInfo.params : [];
     for (const p of shader) {
       if (p.min === p.max) continue;
-      const h = search(tokens, { label: p.description, keys: ["シェーダーパラメータ", p.id] });
+      const h = search(tokens, { label: p.description, keys: [t("crt.params", "シェーダーパラメータ"), p.id] });
       if (h) ps.set(p.id, h);
     }
     return { rows, params: ps };
@@ -215,13 +216,14 @@
   let fieldBudgetMs = $derived(stats?.muse ? 1000 / 30 : 1000 / FIELD_RATES[params?.standard ?? "ntsc"]);
   let performanceSegments = $derived.by((): PerformanceSegment[] => {
     if (!stats) return [];
+    const codec = params?.dvd.video === "mpeg1" ? "MPEG-1" : "MPEG-2";
     return [
-      { key: "camera", label: "入力・カメラ", ms: stats.camera_ms },
-      { key: "encode", label: stats.dvd ? `DVD (${params?.dvd.video === "mpeg1" ? "MPEG-1" : "MPEG-2"} → 接続)` : stats.vcd ? "Video CD (MPEG-1)" : "エンコード", ms: stats.encode_ms },
-      { key: "tape", label: "テープ", ms: stats.tape_ms },
+      { key: "camera", label: t("perf.camera", "入力・カメラ"), ms: stats.camera_ms },
+      { key: "encode", label: stats.dvd ? t("perf.encode.dvd", "DVD ({codec} → 接続)", { codec }) : stats.vcd ? t("perf.encode.vcd", "Video CD (MPEG-1)") : t("perf.encode", "エンコード"), ms: stats.encode_ms },
+      { key: "tape", label: t("perf.tape", "テープ"), ms: stats.tape_ms },
       { key: "rf", label: "RF", ms: stats.rf_ms },
-      { key: "decode", label: "デコード", ms: stats.decode_ms },
-      { key: "capture", label: "キャプチャ", ms: stats.capture_ms },
+      { key: "decode", label: t("perf.decode", "デコード"), ms: stats.decode_ms },
+      { key: "capture", label: t("perf.capture", "キャプチャ"), ms: stats.capture_ms },
       { key: "crt", label: "CRT", ms: stats.crt_ms },
     ].filter((segment) => Number.isFinite(segment.ms) && segment.ms > 0);
   });
@@ -271,11 +273,11 @@
 
   function openWindow(title = windowTitle, hwnd = windowHwnd) {
     if (!title) {
-      message = "キャプチャするウィンドウを選んでください";
+      message = t("error.windowRequired", "キャプチャするウィンドウを選んでください");
       return;
     }
     if (windowCrop && (windowCropX < 0 || windowCropY < 0 || windowCropWidth < 1 || windowCropHeight < 1)) {
-      message = "クロップ位置は 0 以上、幅と高さは 1 以上にしてください";
+      message = t("error.crop", "クロップ位置は 0 以上、幅と高さは 1 以上にしてください");
       return;
     }
     windowTitle = title;
@@ -306,8 +308,8 @@
   async function openFile() {
     const path = await open({
       filters: [
-        { name: "動画・画像", extensions: [...VIDEO_EXTS, ...IMAGE_EXTS] },
-        { name: "すべて", extensions: ["*"] },
+        { name: t("dialog.videoImage", "動画・画像"), extensions: [...VIDEO_EXTS, ...IMAGE_EXTS] },
+        { name: t("dialog.all", "すべて"), extensions: ["*"] },
       ],
     });
     if (typeof path === "string") run(() => invoke("open_source", { req: { kind: "file", path } }));
@@ -318,12 +320,12 @@
       run(() => invoke("stop_recording"));
       return;
     }
-    const path = await save({ defaultPath: "vhs_capture.mp4", filters: [{ name: "MP4", extensions: ["mp4"] }] });
+    const path = await save({ defaultPath: "vhs_capture.mp4", filters: [{ name: t("dialog.mp4", "MP4"), extensions: ["mp4"] }] });
     if (path) run(() => invoke("start_recording", { path }));
   }
 
   async function startExport() {
-    const input = await open({ filters: [{ name: "動画", extensions: VIDEO_EXTS }] });
+    const input = await open({ filters: [{ name: t("dialog.video", "動画"), extensions: VIDEO_EXTS }] });
     if (typeof input !== "string") return;
     const muse = !!params?.muse.enabled;
     const wvhs = !!params?.wvhs.enabled;
@@ -332,19 +334,19 @@
     const output = await save({
       defaultPath: input.replace(/\.[^.\\/]+$/, "") + (muse ? "_muse.mp4" : wvhs ? "_wvhs.mp4" : dvd ? (params?.dvd.video === "mpeg1" ? "_dvd-mpeg1.mp4" : "_dvd.mp4") : vcd ? "_vcd.mp4" : "_vhs.mp4"),
       filters: wvhs && !muse
-        ? [{ name: "MP4", extensions: ["mp4"] }]
+        ? [{ name: t("dialog.mp4", "MP4"), extensions: ["mp4"] }]
         : muse
         ? [
-            { name: "MP4", extensions: ["mp4"] },
+            { name: t("dialog.mp4", "MP4"), extensions: ["mp4"] },
             // MUSE 信号 (museld の muse-16 形式: u16 LE、1 フレーム 1125 ライン × 480 サンプル)
-            { name: "MUSE 信号 (museld muse-16)", extensions: ["u16"] },
+            { name: t("dialog.museSignal", "MUSE 信号 (museld muse-16)"), extensions: ["u16"] },
           ]
         : [
-            { name: "MP4", extensions: ["mp4"] },
+            { name: t("dialog.mp4", "MP4"), extensions: ["mp4"] },
             // コンポジット信号の raw サンプル列 (FL2000 + osmo-fl2k などで実機のテレビへ)
-            { name: "コンポジット raw (fl2k_file 用 符号付き 8 bit)", extensions: ["s8"] },
-            { name: "コンポジット raw (符号なし 8 bit)", extensions: ["u8"] },
-            { name: "コンポジット raw (16 bit, 4fsc)", extensions: ["s16"] },
+            { name: t("dialog.rawS8", "コンポジット raw (fl2k_file 用 符号付き 8 bit)"), extensions: ["s8"] },
+            { name: t("dialog.rawU8", "コンポジット raw (符号なし 8 bit)"), extensions: ["u8"] },
+            { name: t("dialog.rawS16", "コンポジット raw (16 bit, 4fsc)"), extensions: ["s16"] },
           ],
     });
     if (!output) return;
@@ -353,12 +355,12 @@
   }
 
   async function savePreset() {
-    const path = await save({ defaultPath: "preset.json", filters: [{ name: "JSON", extensions: ["json"] }] });
+    const path = await save({ defaultPath: "preset.json", filters: [{ name: t("dialog.json", "JSON"), extensions: ["json"] }] });
     if (path && params) run(() => invoke("save_preset", { path, params: $state.snapshot(params) }));
   }
 
   async function loadPreset() {
-    const path = await open({ filters: [{ name: "JSON", extensions: ["json"] }] });
+    const path = await open({ filters: [{ name: t("dialog.json", "JSON"), extensions: ["json"] }] });
     if (typeof path === "string") {
       run(async () => {
         params = await invoke<Params>("load_preset", { path });
@@ -372,8 +374,8 @@
     const file = await open({
       defaultPath: cur ? cur.replace(/[\\/][^\\/]*$/, "") : undefined,
       filters: [
-        { name: "slang プリセット", extensions: ["slangp"] },
-        { name: "すべて", extensions: ["*"] },
+        { name: t("dialog.slang", "slang プリセット"), extensions: ["slangp"] },
+        { name: t("dialog.all", "すべて"), extensions: ["*"] },
       ],
     });
     if (typeof file === "string") {
@@ -431,8 +433,8 @@
   async function pickFont(path: string) {
     const file = await open({
       filters: [
-        { name: "フォント", extensions: ["ttf", "otf", "ttc", "otc"] },
-        { name: "すべて", extensions: ["*"] },
+        { name: t("dialog.font", "フォント"), extensions: ["ttf", "otf", "ttc", "otc"] },
+        { name: t("dialog.all", "すべて"), extensions: ["*"] },
       ],
     });
     if (typeof file === "string" && params) setPath(params, path, file);
@@ -449,8 +451,8 @@
     }
     let stale = false;
     invoke<string>("check_font", { path: font, index })
-      .then((name) => !stale && (fontStatus = { text: `読み込み OK: ${name}`, error: false }))
-      .catch((e) => !stale && (fontStatus = { text: `${e} (内蔵フォントで表示中)`, error: true }));
+      .then((name) => !stale && (fontStatus = { text: t("font.ok", "読み込み OK: {name}", { name }), error: false }))
+      .catch((e) => !stale && (fontStatus = { text: t("font.fallback", "{error} (内蔵フォントで表示中)", { error: String(e) }), error: true }));
     return () => {
       stale = true;
     };
@@ -557,7 +559,7 @@
     const unlisten = listen<ExportProgress>("export-progress", (e) => {
       exporting = e.payload;
       if (e.payload.finished) {
-        message = e.payload.error ? `書き出し失敗: ${e.payload.error}` : "書き出しが完了しました";
+        message = e.payload.error ? t("error.exportFailed", "書き出し失敗: {error}", { error: e.payload.error }) : t("error.exportDone", "書き出しが完了しました");
         exporting = null;
       }
     });
@@ -615,39 +617,39 @@
 <main class:immersive>
   <section class="stage">
     <div class="toolbar">
-      <Menu label="テストパターン" title="テストパターンを表示する">
+      <Menu label={t("toolbar.pattern", "テストパターン")} title={t("toolbar.pattern.title", "テストパターンを表示する")}>
         {#snippet children(close)}
           {#each PATTERNS as p (p.kind)}
-            <button class="item" onclick={() => { close(); openPattern(p.kind); }}>{p.label}</button>
+            <button class="item" onclick={() => { close(); openPattern(p.kind); }}>{t(p.key, p.ja)}</button>
           {/each}
         {/snippet}
       </Menu>
-      <Menu label="カメラ" title="カメラ (DirectShow デバイス) を開く">
+      <Menu label={t("toolbar.camera", "カメラ")} title={t("toolbar.camera.title", "カメラ (DirectShow デバイス) を開く")}>
         {#snippet children(close)}
           <div class="head">
-            カメラ
-            <button class="small" onclick={() => run(refreshCameras)} title="カメラ一覧を更新">⟳</button>
+            {t("camera.heading", "カメラ")}
+            <button class="small" onclick={() => run(refreshCameras)} title={t("camera.refresh", "カメラ一覧を更新")}>⟳</button>
           </div>
           <div class="list">
             {#each cameras as c (c)}
               <button class="item" class:current={c === camera} title={c} onclick={() => { camera = c; close(); openCamera(); }}>{c}</button>
             {:else}
-              <div class="empty">カメラが見つかりません</div>
+              <div class="empty">{t("camera.empty", "カメラが見つかりません")}</div>
             {/each}
           </div>
           <div class="sep"></div>
-          <label class="field">補間方式
-            <select bind:value={cameraScaling} title="カメラのスケーリング方式">
+          <label class="field">{t("camera.interpolation", "補間方式")}
+            <select bind:value={cameraScaling} title={t("camera.interpolation.title", "カメラのスケーリング方式")}>
               {#each SCALINGS as m (m.value)}<option value={m.value}>{m.label}</option>{/each}
             </select>
           </label>
         {/snippet}
       </Menu>
-      <Menu label="ウィンドウ" title="ウィンドウをキャプチャする" onopen={refreshWindows}>
+      <Menu label={t("toolbar.window", "ウィンドウ")} title={t("toolbar.window.title", "ウィンドウをキャプチャする")} onopen={refreshWindows}>
         {#snippet children(close)}
           <div class="head">
-            {windowsLoading ? "ウィンドウを探しています…" : "ウィンドウ"}
-            <button class="small" onclick={refreshWindows} title="ウィンドウ一覧を更新">⟳</button>
+            {windowsLoading ? t("window.searching", "ウィンドウを探しています…") : t("window.heading", "ウィンドウ")}
+            <button class="small" onclick={refreshWindows} title={t("window.refresh", "ウィンドウ一覧を更新")}>⟳</button>
           </div>
           <div class="list">
             {#each windows as w, i (i)}
@@ -655,46 +657,57 @@
                 <span class="title">{w.title}</span><span class="sub">{w.width}×{w.height}</span>
               </button>
             {:else}
-              {#if !windowsLoading}<div class="empty">キャプチャできるウィンドウがありません</div>{/if}
+              {#if !windowsLoading}<div class="empty">{t("window.empty", "キャプチャできるウィンドウがありません")}</div>{/if}
             {/each}
           </div>
           <div class="sep"></div>
-          <label class="field" title="ウィンドウのアプリ (と子プロセス) の音声を取り込み、テープの音声処理に通して録画にも入れる">
-            <input type="checkbox" bind:checked={windowAudio} /> 音声も取り込む
+          <label class="field" title={t("window.audio.title", "ウィンドウのアプリ (と子プロセス) の音声を取り込み、テープの音声処理に通して録画にも入れる")}>
+            <input type="checkbox" bind:checked={windowAudio} /> {t("window.audio", "音声も取り込む")}
           </label>
           {#if windowAudio}
-            <label class="field" title="処理した音声を既定の出力デバイスで鳴らす。元の音と重なるときは、アプリの出力先を別のデバイスにするか、こちらを切る">
-              <input type="checkbox" bind:checked={windowMonitor} /> 処理した音をスピーカーで鳴らす
+            <label class="field" title={t("window.monitor.title", "処理した音声を既定の出力デバイスで鳴らす。元の音と重なるときは、アプリの出力先を別のデバイスにするか、こちらを切る")}>
+              <input type="checkbox" bind:checked={windowMonitor} /> {t("window.monitor", "処理した音をスピーカーで鳴らす")}
             </label>
           {/if}
-          <label class="field"><input type="checkbox" bind:checked={windowCrop} /> 範囲を切り抜く</label>
+          <label class="field"><input type="checkbox" bind:checked={windowCrop} /> {t("window.crop", "範囲を切り抜く")}</label>
           {#if windowCrop}
             <div class="field crop">
-              <label>X <input class="crop-num" type="number" min="0" bind:value={windowCropX} /></label>
-              <label>Y <input class="crop-num" type="number" min="0" bind:value={windowCropY} /></label>
-              <label>幅 <input class="crop-num" type="number" min="1" bind:value={windowCropWidth} /></label>
-              <label>高さ <input class="crop-num" type="number" min="1" bind:value={windowCropHeight} /></label>
+              <label>{t("window.cropX", "X")} <input class="crop-num" type="number" min="0" bind:value={windowCropX} /></label>
+              <label>{t("window.cropY", "Y")} <input class="crop-num" type="number" min="0" bind:value={windowCropY} /></label>
+              <label>{t("window.cropWidth", "幅")} <input class="crop-num" type="number" min="1" bind:value={windowCropWidth} /></label>
+              <label>{t("window.cropHeight", "高さ")} <input class="crop-num" type="number" min="1" bind:value={windowCropHeight} /></label>
             </div>
           {/if}
-          <label class="field">補間方式
-            <select bind:value={windowScaling} title="ウィンドウキャプチャのスケーリング方式">
+          <label class="field">{t("window.interpolation", "補間方式")}
+            <select bind:value={windowScaling} title={t("window.interpolation.title", "ウィンドウキャプチャのスケーリング方式")}>
               {#each SCALINGS as m (m.value)}<option value={m.value}>{m.label}</option>{/each}
             </select>
           </label>
           {#if windowTitle}
-            <button class="item" onclick={() => { close(); openWindow(); }} title="今の設定で開き直す">
-              「{windowTitle}」を開き直す
+            <button class="item" onclick={() => { close(); openWindow(); }} title={t("window.reopen.title", "今の設定で開き直す")}>
+              {t("window.reopen", "「{title}」を開き直す", { title: windowTitle })}
             </button>
           {/if}
         {/snippet}
       </Menu>
-      <button onclick={openFile}>ファイルを開く…</button>
+      <button onclick={openFile}>{t("toolbar.openFile", "ファイルを開く…")}</button>
       <span class="spacer"></span>
+      <label class="lang" title={t("language.title", "表示言語。最初は OS の言語に合わせる")}>
+        <select
+          value={i18n.preference}
+          onchange={(e) => i18n.setPreference((e.target as HTMLSelectElement).value as "auto" | "ja" | "en")}
+          aria-label={t("language.label", "言語")}
+        >
+          <option value="auto">{t("language.auto", "自動 (OS)")}</option>
+          <option value="ja">日本語</option>
+          <option value="en">English</option>
+        </select>
+      </label>
       <button class:rec={!!stats?.recording} onclick={toggleRecording}>
-        {stats?.recording ? "■ 録画停止" : "● 録画"}
+        {stats?.recording ? t("toolbar.stop", "■ 録画停止") : t("toolbar.record", "● 録画")}
       </button>
-      <button onclick={startExport} disabled={!!exporting}>動画を書き出し…</button>
-      <button onclick={() => setImmersive(true)} title="UI を隠して全画面にし、デッキのメニュー表示 (OSD) で操作する (F11)">イマーシブ</button>
+      <button onclick={startExport} disabled={!!exporting}>{t("toolbar.export", "動画を書き出し…")}</button>
+      <button onclick={() => setImmersive(true)} title={t("toolbar.immersive.title", "UI を隠して全画面にし、デッキのメニュー表示 (OSD) で操作する (F11)")}>{t("toolbar.immersive", "イマーシブ")}</button>
     </div>
 
     <div class="screen">
@@ -704,17 +717,17 @@
 
     <div class="panels">
       <div class="tabs" role="tablist">
-        {#each PANEL_TABS as t (t.id)}
+        {#each PANEL_TABS as tab (tab.id)}
           <button
             role="tab"
-            class:on={panelTab === t.id}
-            aria-selected={panelTab === t.id}
-            title={t.title}
-            onclick={() => (panelTab = panelTab === t.id ? null : t.id)}>{t.label}</button
+            class:on={panelTab === tab.id}
+            aria-selected={panelTab === tab.id}
+            title={t(tab.title, tab.titleJa)}
+            onclick={() => (panelTab = panelTab === tab.id ? null : tab.id)}>{t(tab.label, tab.ja)}</button
           >
         {/each}
         {#if panelTab}
-          <button class="tab-close" onclick={() => (panelTab = null)} title="パネルを閉じる">▾</button>
+          <button class="tab-close" onclick={() => (panelTab = null)} title={t("panel.close", "パネルを閉じる")}>▾</button>
         {/if}
       </div>
       <Scopes bind:this={scopes} standard={params?.standard ?? "ntsc"} open={panelTab === "scopes"} />
@@ -726,20 +739,20 @@
       <span>{stats?.source ?? "…"}</span>
       {#if stats}
         {#if stats.muse}
-          <span title="入力のフレーム数と、ハイビジョンの経路で処理できたフレーム数 (処理が追いつかないと入力より少ない)">
-            {[params?.muse.enabled ? `MUSE (${stats.muse_gpu ? "GPU" : "CPU"})` : "", params?.wvhs.enabled ? "W-VHS" : "", params?.dvd.enabled ? (params?.dvd.video === "mpeg1" ? "DVD-Video (MPEG-1)" : "DVD-Video (MPEG-2)") : "", params?.vcd.enabled ? "Video CD" : ""]
+          <span title={t("status.switch.title", "入力のフレーム数と、ハイビジョンの経路で処理できたフレーム数 (処理が追いつかないと入力より少ない)")}>
+            {[params?.muse.enabled ? t("status.muse", "MUSE ({gpu})", { gpu: stats.muse_gpu ? "GPU" : "CPU" }) : "", params?.wvhs.enabled ? t("status.wvhs", "W-VHS") : "", params?.dvd.enabled ? t("status.dvd", "DVD-Video ({codec})", { codec: params?.dvd.video === "mpeg1" ? "MPEG-1" : "MPEG-2" }) : "", params?.vcd.enabled ? t("status.vcd", "Video CD") : ""]
               .filter(Boolean)
               .join(" → ")}
-            {stats.muse_fps.toFixed(1)} / {stats.fields_per_sec.toFixed(1)} frames/s
+            {stats.muse_fps.toFixed(1)} / {stats.fields_per_sec.toFixed(1)} {t("status.frames", "frames/s")}
           </span>
         {:else}
-          {#if stats.dvd}<span title={`${params?.dvd.video === "mpeg1" ? "MPEG-1" : "MPEG-2"} の符号化 → ディスク → 復号 → プレイヤー接続`}>DVD-Video ({params?.dvd.video === "mpeg1" ? "MPEG-1" : "MPEG-2"}{stats.dvd_gpu ? " / GPU" : ""})</span>{/if}
-          {#if stats.vcd}<span title="MPEG-1 の符号化 → System 多重化 → CD-ROM XA セクター → 復号">Video CD (MPEG-1)</span>{/if}
-          <span>{stats.fields_per_sec.toFixed(1)} fields/s</span>
+          {#if stats.dvd}<span title={t("status.dvd.title", "{codec} の符号化 → ディスク → 復号 → プレイヤー接続", { codec: params?.dvd.video === "mpeg1" ? "MPEG-1" : "MPEG-2" })}>DVD-Video ({params?.dvd.video === "mpeg1" ? "MPEG-1" : "MPEG-2"}{stats.dvd_gpu ? " / GPU" : ""})</span>{/if}
+          {#if stats.vcd}<span title={t("status.vcd.title", "MPEG-1 の符号化 → System 多重化 → CD-ROM XA セクター → 復号")}>Video CD (MPEG-1)</span>{/if}
+          <span>{stats.fields_per_sec.toFixed(1)} {t("status.fields", "fields/s")}</span>
         {/if}
         <div class="perf-display">
           <span class="perf-summary">
-            処理 {(stats.camera_ms + stats.encode_ms + stats.tape_ms + stats.rf_ms + stats.decode_ms + stats.capture_ms).toFixed(2)} ms
+            {t("status.processing", "処理 {ms} ms", { ms: (stats.camera_ms + stats.encode_ms + stats.tape_ms + stats.rf_ms + stats.decode_ms + stats.capture_ms).toFixed(2) })}
             ({stats.camera_ms > 0.01 ? `cam ${stats.camera_ms.toFixed(2)} / ` : ""}{stats.dvd ? "dvd" : stats.vcd ? "vcd" : "enc"} {stats.encode_ms.toFixed(2)} / tape {stats.tape_ms.toFixed(2)}{stats.rf_ms > 0.01
               ? ` / rf ${stats.rf_ms.toFixed(2)}`
               : ""} / dec {stats.decode_ms.toFixed(2)}{stats.capture_ms > 0.01 ? ` / cap ${stats.capture_ms.toFixed(2)}` : ""}{stats.crt_ms > 0.01
@@ -748,9 +761,9 @@
           </span>
           <div
             class="perf-chart"
-            title={`各区間は1フィールドの処理時間。上限は方式から換算した1フィールド分 (${fieldBudgetMs.toFixed(2)} ms)。`}
+            title={t("status.perf.title", "各区間は1フィールドの処理時間。上限は方式から換算した1フィールド分 ({ms} ms)。", { ms: fieldBudgetMs.toFixed(2) })}
             role="img"
-            aria-label={`1フィールドの処理時間 ${performanceTotalMs.toFixed(2)} ミリ秒、上限 ${fieldBudgetMs.toFixed(2)} ミリ秒`}
+            aria-label={t("status.perf.aria", "1フィールドの処理時間 {ms} ms、上限 {budget} ms", { ms: performanceTotalMs.toFixed(2), budget: fieldBudgetMs.toFixed(2) })}
           >
             <div class="perf-track" class:over-budget={performanceOverBudget}>
               {#each performanceSegments as segment (segment.key)}
@@ -768,19 +781,19 @@
           </div>
         </div>
         {#if stats.codec_q != null && stats.codec_kbit != null}
-          <span title="キャプチャ圧縮の量子化スケールと直前フレームの符号量">
-            q {stats.codec_q.toFixed(1)} · {stats.codec_kbit.toFixed(0)} kbit/frame
+          <span title={t("status.codec.title", "キャプチャ圧縮の量子化スケールと直前フレームの符号量")}>
+            {t("status.codec", "q {q} · {kbit} kbit/frame", { q: stats.codec_q.toFixed(1), kbit: stats.codec_kbit.toFixed(0) })}
           </span>
         {/if}
-        {#if stats.recording}<span class="rec-label">録画中: {stats.recording}</span>{/if}
+        {#if stats.recording}<span class="rec-label">{t("status.recording", "録画中: {path}", { path: stats.recording })}</span>{/if}
         {#if stats.error}<span class="err">{stats.error}</span>{/if}
       {/if}
       {#if exporting}
         <span>
-          書き出し中 {exporting.done}{exporting.total ? ` / ${exporting.total}` : ""} fields
+          {t("status.exporting", "書き出し中 {done}{total} fields", { done: exporting.done, total: exporting.total ? t("status.exporting.total", " / {total}", { total: exporting.total }) : "" })}
           {#if exporting.total}({((exporting.done / exporting.total) * 100).toFixed(0)}%){/if}
         </span>
-        <button class="small" onclick={() => invoke("cancel_export")}>中止</button>
+        <button class="small" onclick={() => invoke("cancel_export")}>{t("status.cancel", "中止")}</button>
       {/if}
       {#if message}<span class="err">{message}</span>{/if}
     </div>
@@ -796,27 +809,27 @@
           sel.selectedIndex = 0;
         }}
       >
-        <option value="" disabled selected>プリセット…</option>
-        {#each presets as p, i}<option value={i}>{p.name}</option>{/each}
+        <option value="" disabled selected>{t("preset.placeholder", "プリセット…")}</option>
+        {#each presets as p, i}<option value={i}>{pPreset(p.name)}</option>{/each}
       </select>
-      <button onclick={loadPreset}>読込</button>
-      <button onclick={savePreset}>保存</button>
+      <button onclick={loadPreset}>{t("preset.load", "読込")}</button>
+      <button onclick={savePreset}>{t("preset.save", "保存")}</button>
     </div>
     {#if params}
       <div class="search">
         <input
           type="search"
-          placeholder="パラメータを検索 (Ctrl+F)"
+          placeholder={t("search.placeholder", "パラメータを検索 (Ctrl+F)")}
           bind:this={searchBox}
           bind:value={paramQuery}
           oninput={onSearchInput}
           onkeydown={onSearchKey}
-          title="名前・説明・パスで曖昧検索。空白区切りで AND。Enter で最初の一致へ、Esc で消去"
+          title={t("search.title", "名前・説明・パスで曖昧検索。空白区切りで AND。Enter で最初の一致へ、Esc で消去")}
         />
-        {#if searching}<span class="count" class:none={matchCount === 0}>{matchCount} 件</span>{/if}
+        {#if searching}<span class="count" class:none={matchCount === 0}>{t("search.count", "{n} 件", { n: matchCount })}</span>{/if}
       </div>
       <div class="seed">
-        <label for="seed">シード</label>
+        <label for="seed">{t("seed.label", "シード")}</label>
         <input id="seed" type="number" bind:value={params.seed} />
         <button onclick={newSeed}>🎲</button>
       </div>
@@ -827,16 +840,16 @@
           ontoggle={(e) => onToggle(`g${gi}`, e)}
           class:nomatch={searching && hits.size === 0}
         >
-          <summary>{g.title}{#if searching && hits.size > 0}<span class="hits">{hits.size}</span>{/if}</summary>
-          {#if g.note && !(searching && hits.size > 0)}<p class="note">{g.note}</p>{/if}
+          <summary>{pGroupTitle(g.title)}{#if searching && hits.size > 0}<span class="hits">{hits.size}</span>{/if}</summary>
+          {#if g.note && !(searching && hits.size > 0)}<p class="note">{pGroupNote(g.title)}</p>{/if}
           {#each g.controls as c}
             {@const off = !isActive(params, c.path)}
             {@const hit = hits.get(c.path)}
             {#if shown(hits, c.path)}
             <div class="ctl" class:hit>
             {#if c.kind === "range"}
-              <label class="row" class:off title={help[c.path]}>
-                <span class="name">{@render label(c.label, hit)}</span>
+              <label class="row" class:off title={pHelp(c.path, help[c.path] ?? "")}>
+                <span class="name">{@render label(pLabel(c.path, c.label), hit)}</span>
                 <input
                   type="range"
                   disabled={off}
@@ -846,23 +859,23 @@
                   value={getPath(params, c.path)}
                   oninput={(e) => setPath(params, c.path, Number((e.target as HTMLInputElement).value))}
                   ondblclick={() => defaults && setPath(params, c.path, getPath(defaults, c.path))}
-                  title={`${help[c.path] ?? ""}\n(ダブルクリックで既定値)`.trim()}
+                  title={`${pHelp(c.path, help[c.path] ?? "")}\n${t("defaults.dblclick", "(ダブルクリックで既定値)")}`.trim()}
                 />
-                <span class="val">{fmt(getPath(params, c.path), c.step)}{c.unit ? ` ${c.unit}` : ""}</span>
+                <span class="val">{fmt(getPath(params, c.path), c.step)}{c.unit ? ` ${pUnit(c.unit)}` : ""}</span>
               </label>
             {:else if c.kind === "bool"}
-              <label class="row check" class:off title={help[c.path]}>
+              <label class="row check" class:off title={pHelp(c.path, help[c.path] ?? "")}>
                 <input
                   type="checkbox"
                   disabled={off}
                   checked={getPath(params, c.path)}
                   onchange={(e) => setPath(params, c.path, (e.target as HTMLInputElement).checked)}
                 />
-                <span>{@render label(c.label, hit)}</span>
+                <span>{@render label(pLabel(c.path, c.label), hit)}</span>
               </label>
             {:else if c.kind === "text"}
-              <label class="row" class:off title={help[c.path]}>
-                <span class="name">{@render label(c.label, hit)}</span>
+              <label class="row" class:off title={pHelp(c.path, help[c.path] ?? "")}>
+                <span class="name">{@render label(pLabel(c.path, c.label), hit)}</span>
                 <input
                   class="wide"
                   type="text"
@@ -873,26 +886,26 @@
                 />
               </label>
             {:else if c.kind === "font"}
-              <div class="row" class:off title={help[c.path]}>
-                <span class="name">{@render label(c.label, hit)}</span>
+              <div class="row" class:off title={pHelp(c.path, help[c.path] ?? "")}>
+                <span class="name">{@render label(pLabel(c.path, c.label), hit)}</span>
                 <input
                   type="text"
                   disabled={off}
-                  placeholder="内蔵 VCR-JP ドットフォント"
+                  placeholder={t("font.placeholder", "内蔵 VCR-JP ドットフォント")}
                   value={getPath(params, c.path)}
                   onchange={(e) => setPath(params, c.path, (e.target as HTMLInputElement).value.trim())}
                 />
                 <span class="btns">
-                  <button class="small" disabled={off} onclick={() => pickFont(c.path)} title="フォントファイルを選ぶ">…</button>
-                  <button class="small" disabled={off} onclick={() => setPath(params, c.path, "")} title="内蔵 VCR-JP フォントに戻す">内蔵</button>
+                  <button class="small" disabled={off} onclick={() => pickFont(c.path)} title={t("font.pick", "フォントファイルを選ぶ")}>…</button>
+                  <button class="small" disabled={off} onclick={() => setPath(params, c.path, "")} title={t("font.internal.title", "内蔵 VCR-JP フォントに戻す")}>{t("font.internal", "内蔵")}</button>
                 </span>
               </div>
               {#if fontStatus && !off}
                 <p class="note" class:err={fontStatus.error}>{fontStatus.text}</p>
               {/if}
             {:else if c.kind === "markup"}
-              <label class="stack" class:off title={help[c.path]}>
-                <span class="name">{@render label(c.label, hit)}</span>
+              <label class="stack" class:off title={pHelp(c.path, help[c.path] ?? "")}>
+                <span class="name">{@render label(pLabel(c.path, c.label), hit)}</span>
                 <textarea
                   rows="6"
                   disabled={off}
@@ -902,18 +915,18 @@
                   ondblclick={(e) => {
                     if (e.altKey && defaults) setPath(params, c.path, getPath(defaults, c.path));
                   }}
-                  title={`${help[c.path] ?? ""}\n(Alt+ダブルクリックで既定の内容に戻す)`.trim()}
+                  title={`${pHelp(c.path, help[c.path] ?? "")}\n${t("crt.markup.tooltip", "(Alt+ダブルクリックで既定の内容に戻す)")}`.trim()}
                 ></textarea>
               </label>
             {:else}
-              <label class="row" class:off title={help[c.path]}>
-                <span class="name">{@render label(c.label, hit)}</span>
+              <label class="row" class:off title={pHelp(c.path, help[c.path] ?? "")}>
+                <span class="name">{@render label(pLabel(c.path, c.label), hit)}</span>
                 <select
                   disabled={off}
                   value={getPath(params, c.path)}
                   onchange={(e) => setControl(c.path, (e.target as HTMLSelectElement).value)}
                 >
-                  {#each c.options as o}<option value={o.value}>{o.label}</option>{/each}
+                  {#each c.options as o}<option value={o.value}>{pOption(c.path, o.value, o.label)}</option>{/each}
                 </select>
               </label>
             {/if}
@@ -929,61 +942,60 @@
         ontoggle={(e) => onToggle("crt", e)}
         class:nomatch={searching && crtMatch === 0}
       >
-        <summary>{CRT_TITLE}{#if searching && crtMatch > 0}<span class="hits">{crtMatch}</span>{/if}</summary>
+        <summary>{crtTitle()}{#if searching && crtMatch > 0}<span class="hits">{crtMatch}</span>{/if}</summary>
         <p class="note" class:hidden={searching && crtMatch > 0}>
-          RetroArch の slang シェーダープリセット (.slangp) を最終出力に掛ける (例: RetroArch の
-          shaders/shaders_slang/crt/crt-royale.slangp)。プレビューは画面の画素数、録画・書き出しは下の高さで描く。
+          {t("crt.note", "RetroArch の slang シェーダープリセット (.slangp) を最終出力に掛ける (例: RetroArch の shaders/shaders_slang/crt/crt-royale.slangp)。プレビューは画面の画素数、録画・書き出しは下の高さで描く。")}
         </p>
         <label class="row check" class:hit={crtHits.rows.has("enabled")}>
           <input type="checkbox" bind:checked={params.crt.enabled} />
-          <span>{@render label("シェーダーを掛ける", crtHits.rows.get("enabled"))}</span>
+          <span>{@render label(t("crt.enable", "シェーダーを掛ける"), crtHits.rows.get("enabled"))}</span>
         </label>
         <div class="row" class:hit={crtHits.rows.has("preset")}>
-          <span class="name">{@render label("プリセット", crtHits.rows.get("preset"))}</span>
+          <span class="name">{@render label(t("crt.preset", "プリセット"), crtHits.rows.get("preset"))}</span>
           <input
             type="text"
-            placeholder="未選択"
+            placeholder={t("crt.noPreset", "未選択")}
             value={params.crt.preset}
             onchange={(e) => params && (params.crt.preset = (e.target as HTMLInputElement).value.trim())}
             title={params.crt.preset}
           />
           <span class="btns">
-            <button class="small" onclick={pickCrtPreset} title=".slangp を選ぶ">…</button>
-            <button class="small" onclick={() => invoke("reload_crt")} title="シェーダーを読み直す">⟳</button>
+            <button class="small" onclick={pickCrtPreset} title={t("crt.pick", ".slangp を選ぶ")}>…</button>
+            <button class="small" onclick={() => invoke("reload_crt")} title={t("crt.reload", "シェーダーを読み直す")}>⟳</button>
           </span>
         </div>
         <label class="row" class:off={!params.crt.enabled} class:hit={crtHits.rows.has("height")}>
-          <span class="name">{@render label("録画・書き出しの高さ", crtHits.rows.get("height"))}</span>
+          <span class="name">{@render label(t("crt.height", "録画・書き出しの高さ"), crtHits.rows.get("height"))}</span>
           <select bind:value={params.crt.height} disabled={!params.crt.enabled}>
             {#each CRT_HEIGHTS as h}<option value={h}>{Math.round((h * 4) / 3)}×{h}</option>{/each}
           </select>
         </label>
         {#if params.crt.enabled && params.crt.preset && crtInfo && crtInfo.preset === params.crt.preset}
           {#if crtInfo.loading}
-            <p class="note">シェーダーを読み込み中…</p>
+            <p class="note">{t("crt.loading", "シェーダーを読み込み中…")}</p>
           {:else if crtInfo.error}
             <p class="note err">{crtInfo.error}</p>
           {:else}
-            <p class="note">GPU: {crtInfo.gpu ?? "?"} · パラメータ {crtInfo.params.filter((p) => p.min !== p.max).length} 個</p>
+            <p class="note">{t("crt.gpu", "GPU: {gpu} · パラメータ {n} 個", { gpu: crtInfo.gpu ?? "?", n: crtInfo.params.filter((p) => p.min !== p.max).length })}</p>
           {/if}
         {/if}
         {#if crtVisible.length > 0 || crtFilter}
           <details open={isOpen("crt-params", crtHits.params.size > 0)} ontoggle={(e) => onToggle("crt-params", e)}>
-            <summary>シェーダーパラメータ{#if searching && crtHits.params.size > 0}<span class="hits">{crtHits.params.size}</span>{/if}</summary>
+            <summary>{t("crt.params", "シェーダーパラメータ")}{#if searching && crtHits.params.size > 0}<span class="hits">{crtHits.params.size}</span>{/if}</summary>
             <div class="crt-tools">
-              <input type="search" placeholder="絞り込み" bind:value={crtFilter} />
+              <input type="search" placeholder={t("crt.filter", "絞り込み")} bind:value={crtFilter} />
               <button
                 class="small"
                 onclick={() => params && (params.crt.params = {})}
                 disabled={Object.keys(params.crt.params).length === 0}
-                title="すべてプリセットの値に戻す">既定に戻す</button
+                title={t("crt.reset", "すべてプリセットの値に戻す")}>{t("crt.reset", "既定に戻す")}</button
               >
             </div>
             {#each crtVisible as p (p.id)}
               {#if p.min === p.max}
                 <p class="crt-head">{p.description}</p>
               {:else}
-                <label class="row" class:off={!params.crt.enabled} class:hit={crtHits.params.has(p.id)} title={`${p.id}\n(ダブルクリックでプリセットの値)`}>
+                <label class="row" class:off={!params.crt.enabled} class:hit={crtHits.params.has(p.id)} title={`${p.id}\n${t("defaults.dblclick", "(ダブルクリックで既定値)")}`}>
                   <span class="name" class:changed={p.id in params.crt.params}>{@render label(p.description, crtHits.params.get(p.id))}</span>
                   <input
                     type="range"

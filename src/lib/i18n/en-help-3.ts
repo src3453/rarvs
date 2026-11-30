@@ -1,0 +1,130 @@
+// 英語のヘルプ (3/3): 受像機クロック・テープのフォーマット・出力・DV・キャプチャ・音声
+export const help3: Record<string, string> = {
+  "decoder.clocks.chroma.offset_ppm":
+    "Free-running frequency offset of the receiver's color subcarrier oscillator (crystal VCXO). With PLL response below 1 a steady phase error remains: NTSC shows an overall hue shift (the kind fixed with the tint control), PAL shows reduced saturation. 0 is an ideal oscillator. 14 ppm ≈ 50 Hz (NTSC).",
+  "decoder.clocks.chroma.drift_ppm": "Slow, random frequency change of the subcarrier oscillator from temperature and so on (rms). With finite PLL response the hue wanders slowly.",
+  "decoder.clocks.chroma.wow_ppm": "Slow periodic frequency wobble of the subcarrier oscillator; hue drifts back and forth.",
+  "decoder.clocks.chroma.wow_hz": "Subcarrier wow period. 0.1 Hz cycles hue about every 10 seconds.",
+  "decoder.clocks.chroma.flutter_hz": "Subcarrier flutter period. Near mains ripple (50/60 Hz and harmonics) it becomes horizontal hue bands.",
+  "decoder.clocks.chroma.flutter_ppm": "Fast periodic frequency wobble of the subcarrier oscillator (mains ripple, vibration). Hue jitters finely; at some frequencies it becomes horizontal bands.",
+  "decoder.clocks.chroma.jitter_ns": "Line-by-line wobble of the subcarrier reference phase (rms). 1 ns ≈ 1.3° (NTSC), giving line-level hue grain.",
+  "decoder.clocks.horizontal.offset_ppm":
+    "Free-running frequency offset of the horizontal oscillator. With finite AFC response the whole picture shifts horizontally (≈ offset × 1 line × (1 − response) / response); beyond pull-in range it loses sync and tears diagonally.",
+  "decoder.clocks.horizontal.drift_ppm": "Slow random frequency change of the horizontal oscillator (rms); horizontal position wanders slowly.",
+  "decoder.clocks.horizontal.wow_ppm": "Slow periodic frequency wobble of the horizontal oscillator; the picture sways left and right.",
+  "decoder.clocks.horizontal.wow_hz": "Horizontal wow period. 0.1 Hz sways the picture once each way about every 10 seconds.",
+  "decoder.clocks.horizontal.flutter_hz": "Horizontal flutter period. Near mains ripple, vertical lines ripple finely.",
+  "decoder.clocks.horizontal.flutter_ppm": "Fast periodic frequency wobble of the horizontal oscillator (mains ripple etc.); vertical lines ripple.",
+  "decoder.clocks.horizontal.jitter_ns": "Line-by-line timing wobble of the horizontal oscillator (rms). 1 sample ≈ 70 ns (NTSC), making vertical edges jagged.",
+  "decoder.clocks.vertical.offset_ppm":
+    "Vertical oscillator frequency offset (added to the vertical-hold free-running period). Inside the sync window it pulls in; outside, the picture rolls vertically.",
+  "decoder.clocks.vertical.drift_ppm": "Slow random frequency change of the vertical oscillator (rms). Near the window edge it occasionally loses sync and rolls.",
+  "decoder.clocks.vertical.wow_ppm": "Slow periodic frequency wobble of the vertical oscillator.",
+  "decoder.clocks.vertical.wow_hz": "Vertical wow period; changes how fast the picture rolls when out of sync.",
+  "decoder.clocks.vertical.flutter_hz": "Vertical flutter period; while free-running the picture trembles vertically.",
+  "decoder.clocks.vertical.flutter_ppm": "Fast periodic frequency wobble of the vertical oscillator.",
+  "decoder.clocks.vertical.jitter_ns": "Trigger-time wobble while the vertical oscillator free-runs (rms). 1 line ≈ 63.6 µs. Makes the rolling picture tremble vertically.",
+  "decoder.clocks.chroma.drift_time_s": "Drift correlation time; over longer times it moves to another frequency.",
+  "decoder.clocks.horizontal.drift_time_s": "Drift correlation time; over longer times it moves to another frequency.",
+  "decoder.clocks.vertical.drift_time_s": "Drift correlation time; over longer times it moves to another frequency.",
+  "decoder.pal_delay_line": "PAL's 1H delay line (PAL-D). Off gives simple PAL, where phase error appears as alternating-line hue shift (Hanover bars).",
+  "tape.format":
+    "Tape format. VHS / Beta / Video8 share the same scheme (FM luma + color-under chroma) with different carrier frequencies and bandwidths. S-VHS / Hi8 raise the carrier and widen luma bandwidth for higher quality, usually connected over S-Video. DV (MiniDV) / Digital8 are digital and use the “DV” settings instead of analog tape processing.",
+  "tape.luma_model":
+    "Compute FM: frequency-modulates luma, passes the head/tape channel and noise, and demodulates from zero-crossing intervals. Bearding, snow and RF-level drops emerge naturally (heavy). Simple: approximates with bandwidth limiting and added noise (light).",
+  "tape.fm_sync_mhz": "Carrier frequency recording the sync tip. VHS 3.4 MHz, Hi8 5.7 MHz and so on.",
+  "tape.fm_white_mhz": "Carrier frequency recording white peak. The difference from sync tip is the deviation.",
+  "tape.fm_channel_mhz":
+    "Playback channel (head, tape, playback amp) bandwidth. Narrow weakens the carrier at white edges; zero crossings are missed and a black streak appears to the right of white (bearding). A proxy for head wear.",
+  "tape.writing_speed_mps":
+    "Relative video-head-to-tape speed. Determined by format and TV system (VHS NTSC ≈ 5.8 m/s, PAL ≈ 4.85, Beta ≈ 6.9 / 5.8, 8mm ≈ 3.75 / 3.1). Recording wavelength is speed / frequency, so slower formats lose more to the same contamination.",
+  "tape.head_spacing_um":
+    "Extra head-to-tape spacing the playback EQ does not expect (head dirt, tape lift, wear). Loss is 54.6 × spacing / wavelength [dB], falling much more for the high white carrier (VHS 0.5 µm ≈ 21 dB at white). Noise does not drop, so S/N falls and whites show noise/snow first. Color-under noise also rises slightly.",
+  "tape.fm_noise": "Playback RF noise (relative to carrier). Higher adds black-and-white grain and degrades sharply with tracking error.",
+  "tape.color_under_khz": "Color-under chroma frequency. VHS 629 kHz, Beta 688 kHz, 8mm 743 kHz (NTSC).",
+  "tape.color_under_level": "Color-under chroma recording level (relative to the FM carrier). Higher puts moiré on luma in saturated colors.",
+  "output.connection":
+    "Player-to-receiver connection. S-Video sends Y and C separately, avoiding the receiver's Y/C separation dot crawl and cross-color. Component demodulates color in the deck and sends Y and color difference (Pb = B-Y, Pr = R-Y); the receiver's subcarrier sync is bypassed, so hue wobble, ACC, color killer and hue control do not apply. Direct (digital / HDMI) samples in the deck and sends digital, bypassing receiver sharpening, gamma and oscillator wobble (it does not carry captions/teletext). DV outputs its digital video as-is. Without tape, or when connected over RF after tape, it becomes composite.",
+  "output.direct_sampling": "Direct-connection chroma sampling. 4:2:2 halves horizontal chroma resolution, smearing fine vertical color stripes.",
+  "output.deinterlace":
+    "Weave interleaves with the previous field. Bob duplicates the current field's lines. Blending averages adjacent lines. Motion-adaptive Blending weaves still areas and averages moving ones. Yadif (Yadifmod2) is a native implementation using per-field still detection and edge-directed interpolation. QTGMC is an unfinished lightweight prototype: only block motion compensation and edge-directed interpolation; the full QTGMC pipeline, high-precision multi-stage motion estimation, temporal denoising and source matching are not implemented.",
+  "output.deinterlace_params.weave_temporal_weight_pct":
+    "Weight of the previous field. 100% is normal Weave. Lower mixes in spatial interpolation from the current field, weakening combing.",
+  "output.deinterlace_params.bob_blend_pct":
+    "How far Bob's missing lines move from nearest-neighbor to the average of the lines above and below. 0% duplicates, 100% linearly interpolates.",
+  "output.deinterlace_params.blend_strength_pct":
+    "Blending interpolation amount. 0% is nearest-neighbor like Bob; 100% averages adjacent current-field lines.",
+  "output.deinterlace_params.motion_adaptive_threshold":
+    "Difference from the field two frames back above which a pixel counts as moving. Smaller increases motion detection and reduces trails but adds spatial interpolation.",
+  "output.deinterlace_params.motion_adaptive_blend_pct":
+    "Spatial interpolation amount in areas judged moving. 0% nearest-neighbor, 100% average of lines above and below. Still areas use the previous field.",
+  "output.deinterlace_params.yadif_motion_threshold":
+    "Difference from the field two frames back at or below this is treated as still. Smaller suppresses temporal trails; larger uses the previous field over more area.",
+  "output.deinterlace_params.yadif_search_radius":
+    "Horizontal range searched in the lines above and below to fill a missing line. Larger follows diagonal edges better.",
+  "output.deinterlace_params.yadif_temporal_weight_pct":
+    "Previous-field blend in areas judged still. 0% spatial only, 100% uses the previous field as-is.",
+  "output.deinterlace_params.qtgmc_block_size":
+    "Block width for QTGMC-style motion estimation; height is half the width. Larger suits smooth regions, smaller follows local motion better.",
+  "output.deinterlace_params.qtgmc_search_radius":
+    "Search range for block motion estimation. Horizontal is in pixels, vertical in field lines. Larger tracks bigger motion but costs more.",
+  "output.deinterlace_params.qtgmc_temporal_weight_pct":
+    "Blend of the motion-compensated previous field. Lower reduces temporal trails; higher reduces flicker and noise in still areas.",
+  "output.deinterlace_params.qtgmc_sharpness_pct":
+    "Edge enhancement added after edge-directed interpolation. Higher brings out detail but also ringing and noise.",
+  "encoder.enabled":
+    "Off skips generating the NTSC / PAL signal and passes video digitally. For trying just the camera tube, OSD, DV or capture. With DV it gives the same path as FireWire (i.LINK) capture.",
+  "dv.bitrate_scale":
+    "Multiplier for the bit budget of one segment (5 macroblocks). 1 is the standard 25 Mbps. Lower makes block and mosquito noise stand out in detailed or noisy areas.",
+  "dv.dct_248":
+    "For blocks where the top and bottom lines (different fields) disagree strongly, transforms into field sums and differences. Off encodes moving areas as 8×8 with interlaced combing and looks coarser.",
+  "dv.noise_rate":
+    "Frequency of burst noise corrupting tape data. Byte errors hit macroblocks consecutive in read order. What ECC cannot correct is concealed, or missed and decoded corrupted (stripes, grids, color-shifted blocks).",
+  "dv.noise_length": "Mean length of one burst (number of macroblocks). Long bursts cross tracks and scatter across the picture.",
+  "dv.noise_density":
+    "Probability that a byte is corrupted within a burst. ECC corrects up to 4 bytes per macroblock (77 bytes).",
+  "dv.ecc": "Error correction (inner Reed–Solomon). Off decodes every error corrupted (like playing a broken file).",
+  "dv.ecc_miss": "Probability of missing an uncorrectable error. Detected errors are filled from the previous frame.",
+  "dv.concealment":
+    "Fills unreadable blocks from the same position in the previous frame. On moving video this leaves mosaic-like trails. Off shows corrupted blocks in random colors.",
+  "dv.error_rate": "Probability of a read error per macroblock (detected and concealed) [1/frame].",
+  "dv.burst_rate": "Frequency of spans unreadable at segment granularity (dropouts) from tape scratches and so on.",
+  "dv.burst_length": "Mean length of one dropout [segments]. Long ones span multiple tracks, freezing a wide area on the previous frame.",
+  "dv.head_clog_rate":
+    "Head clogs. One head freezes every other track (blocks scattered across the picture); both freeze the whole frame on the previous one.",
+  "dv.head_clog_frames": "Mean length of one clog [frames]. Longer makes concealment trails last longer.",
+  "capture.enabled": "Models capturing the received picture with a capture device, digitized and compressed.",
+  "capture.levels": "Video-range (16-235) vs full-range handling. Getting it wrong raises and dulls blacks (raised black) or crushes blacks and clips whites.",
+  "capture.chroma_subsampling": "Chroma subsampling. 4:2:0 loses resolution both ways; 4:1:1 mostly horizontally.",
+  "capture.adc_bits": "ADC quantization bits. Fewer adds banding to gradients.",
+  "capture.codec": "Applies MPEG-2-style DCT block compression, producing block and mosquito noise.",
+  "capture.bitrate_kbps": "Target bitrate (normalized to 29.97 fps). Lower increases block noise.",
+  "capture.gop": "I-frame interval. Long GOPs make quality pulse periodically at I-frames.",
+  "capture.motion_search": "Motion-compensation search range. 0 disables motion compensation (moving parts break up easily).",
+  "capture.rate_control": "Rate-control response. Higher makes quality “breathe” per scene.",
+  "capture.frame_drop_rate": "Probability of a dropped frame (repeating the previous one).",
+  "audio.enabled": "Applies degradation to the audio track on export.",
+  "audio.mode":
+    "Linear: fixed-head normal audio. Mono, narrowband, with hiss and wow/flutter.\nHi-Fi: rotating-head FM audio. Stereo and wideband, but with head-switch buzz.",
+  "audio.low_cut_hz": "Linear-track low cutoff. Higher thins the bass.",
+  "audio.high_cut_hz": "Linear-track record/playback amp high cutoff. Tape speed and head losses apply separately.",
+  "audio.tape_speed":
+    "Linear-track tape speed (relative to SP: standard 1, 3× mode (EP) 0.333, LP 0.5). SP is 33.35 mm/s (NTSC), 23.39 mm/s (PAL). Playback EQ stays set for SP, so slower speeds shorten wavelength and make spacing and gap losses muffle the highs.",
+  "audio.head_gap_um": "Audio head gap length. Output vanishes when wavelength equals the gap (speed / gap; ≈ 11 kHz at 3× mode with 1 µm). No effect at SP standard.",
+  "audio.head_spacing_um": "Extra audio head-to-tape spacing (head dirt, tape wear); highs fall exponentially.",
+  "audio.drive_db": "Recording level. Higher distorts through tape saturation.",
+  "audio.hiss_db": "Amount of tape hiss.",
+  "audio.wow_pct": "Pitch wobble from slow speed variation.",
+  "audio.flutter_pct": "Roughness and tremble from fast speed variation.",
+  "audio.dropout_rate": "Frequency of dropouts where sound briefly muffles and thins (per second).",
+  "audio.bias_level":
+    "AC bias field for the linear track (multiple of coercivity Hc, when the magnetic model is J-A). Around 2 records almost linearly. Too little distorts quiet sounds in a dead zone (crossover distortion) and compresses loud ones early; too much loses sensitivity (compensated by recording level).",
+  "audio.hifi_buzz": "Amount of Hi-Fi head-switch buzz; increases with tracking error.",
+  "audio.hum_db": "Amount of mains hum (ground-loop boom).",
+  "audio.hum_hz": "Mains frequency: 50 Hz in eastern Japan, 60 Hz in western Japan and North America.",
+  "audio.agc": "Strength of automatic recording level. Causes volume pumping and noise rising in silence.",
+  "audio.sample_rate_hz": "Capture ADC sampling rate. Lower muffles highs.",
+  "audio.bits": "Capture ADC quantization bits. Fewer increases quantization noise.",
+  "audio.mono": "Sum audio to mono.",
+  "audio.codec_kbps": "AAC bitrate on export. Lower increases compression noise.",
+};

@@ -6,6 +6,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { onDestroy, untrack } from "svelte";
   import { CrtBeam } from "#lib/crtBeam.ts";
+  import { locale, t } from "#lib/i18n.svelte.ts";
   import { scopeView } from "#lib/scopeView.svelte.ts";
 
   type Standard = "ntsc" | "pal";
@@ -416,26 +417,26 @@
   // ---- 目盛り ----
   function lineLabel(std: Standard, n: number): string {
     if (std === "ntsc") {
-      if ((n >= 1 && n <= 3) || (n >= 7 && n <= 9) || (n >= 264 && n <= 265) || (n >= 270 && n <= 272)) return "等化パルス";
-      if ((n >= 4 && n <= 6) || (n >= 266 && n <= 269)) return "垂直同期";
-      if (n === 21 || n === 284) return "字幕 (EIA-608)";
-      if (n === 17 || n === 280) return "VITS 合成試験信号";
-      if (n === 18 || n === 281) return "VITS マルチバースト";
+      if ((n >= 1 && n <= 3) || (n >= 7 && n <= 9) || (n >= 264 && n <= 265) || (n >= 270 && n <= 272)) return t("osc.eqPulse", "等化パルス");
+      if ((n >= 4 && n <= 6) || (n >= 266 && n <= 269)) return t("osc.vsync", "垂直同期");
+      if (n === 21 || n === 284) return t("osc.captionLine", "字幕 (EIA-608)");
+      if (n === 17 || n === 280) return t("osc.vitsComposite", "VITS 合成試験信号");
+      if (n === 18 || n === 281) return t("osc.vitsMultiburst", "VITS マルチバースト");
       if ([14, 16, 277, 279].includes(n)) return "VITC";
       if (n === 20 || n === 283) return "CGMS-A";
       if ((n >= 10 && n <= 20) || (n >= 273 && n <= 283)) return "VBI";
-      if (n === 263) return "半ライン | 等化";
-      return n <= 263 ? "第 1 フィールド" : "第 2 フィールド";
+      if (n === 263) return t("osc.halfEq", "半ライン | 等化");
+      return n <= 263 ? t("osc.field1", "第 1 フィールド") : t("osc.field2", "第 2 フィールド");
     }
-    if ((n >= 1 && n <= 3) || (n >= 313 && n <= 315)) return "垂直同期";
-    if ((n >= 4 && n <= 5) || (n >= 311 && n <= 312) || (n >= 316 && n <= 318) || n >= 624) return "等化パルス";
-    if (n === 23) return "WSS | 半ライン";
-    if (n === 17 || n === 330) return "ITS 合成試験信号";
-    if (n === 18 || n === 331) return "ITS マルチバースト";
+    if ((n >= 1 && n <= 3) || (n >= 313 && n <= 315)) return t("osc.vsync", "垂直同期");
+    if ((n >= 4 && n <= 5) || (n >= 311 && n <= 312) || (n >= 316 && n <= 318) || n >= 624) return t("osc.eqPulse", "等化パルス");
+    if (n === 23) return t("osc.wssHalf", "WSS | 半ライン");
+    if (n === 17 || n === 330) return t("osc.itsComposite", "ITS 合成試験信号");
+    if (n === 18 || n === 331) return t("osc.itsMultiburst", "ITS マルチバースト");
     if ([19, 21, 332, 334].includes(n)) return "VITC";
-    if ((n >= 6 && n <= 22) || (n >= 319 && n <= 335)) return "VBI (テレテキスト)";
-    if (n === 623) return "半ライン | 等化";
-    return n <= 312 ? "第 1 フィールド" : "第 2 フィールド";
+    if ((n >= 6 && n <= 22) || (n >= 319 && n <= 335)) return t("osc.vbiTeletext", "VBI (テレテキスト)");
+    if (n === 623) return t("osc.halfEq", "半ライン | 等化");
+    return n <= 312 ? t("osc.field1", "第 1 フィールド") : t("osc.field2", "第 2 フィールド");
   }
 
   function fitGrid(c: HTMLCanvasElement) {
@@ -479,13 +480,13 @@
     const pal = standard === "pal";
     const levels: [number, string, string][] = pal
       ? [
-          [100, "白 100 (700 mV)", "rgba(255,255,255,0.5)"],
-          [-300 / 7, "同期 -300 mV", "rgba(255,140,140,0.6)"],
+          [100, t("osc.white700", "白 100 (700 mV)"), "rgba(255,255,255,0.5)"],
+          [-300 / 7, t("osc.syncM300", "同期 -300 mV"), "rgba(255,140,140,0.6)"],
         ]
       : [
-          [100, "白 100 IRE", "rgba(255,255,255,0.5)"],
-          [7.5, "セットアップ 7.5", "rgba(120,200,255,0.7)"],
-          [-40, "同期 -40 IRE", "rgba(255,140,140,0.6)"],
+          [100, t("osc.white100", "白 100 IRE"), "rgba(255,255,255,0.5)"],
+          [7.5, t("osc.setup7_5", "セットアップ 7.5"), "rgba(120,200,255,0.7)"],
+          [-40, t("osc.sync40", "同期 -40 IRE"), "rgba(255,140,140,0.6)"],
         ];
     for (const [ire, label, color] of levels) {
       const y = Math.round(yOf(ire, h)) + 0.5;
@@ -570,7 +571,7 @@
       }
       ctx.textAlign = "left";
       ctx.fillStyle = "rgba(255,255,255,0.45)";
-      ctx.fillText("ライン", 2, h - 3);
+      ctx.fillText(t("osc.lineAxis", "ライン"), 2, h - 3);
     }
   }
 
@@ -580,6 +581,7 @@
     void span;
     void line;
     void filter;
+    void locale();
     if (!open || !gridCanvas) return;
     drawGrid();
     const ro = new ResizeObserver(() => {
@@ -612,8 +614,8 @@
     const d = lineCache.get(num);
     const v = d ? filtered(d, Math.floor(k)) : NaN;
     readout =
-      `ライン ${num} · ${((k / lastFs) * 1e6).toFixed(2)} µs · カーソル ${ire.toFixed(1)} IRE` +
-      (Number.isFinite(v) ? ` · 信号 ${v.toFixed(1)} IRE` : "");
+      t("osc.readout", "ライン {n} · {us} µs · カーソル {ire} IRE", { n: num, us: ((k / lastFs) * 1e6).toFixed(2), ire: ire.toFixed(1) }) +
+      (Number.isFinite(v) ? t("osc.readout.signal", " · 信号 {ire} IRE", { ire: v.toFixed(1) }) : "");
   }
   function onWheel(e: WheelEvent) {
     e.preventDefault();
@@ -624,9 +626,9 @@
 <section class="osc" class:open hidden={!open}>
   <header>
     {#if open}
-      <label title="表示を始めるライン番号 (ホイールでも変えられる。Shift で 10 ライン)">
-        ライン
-        <button class="step" onclick={() => setLine(line - 1)} aria-label="前のライン">◀</button>
+      <label title={t("osc.line.title", "表示を始めるライン番号 (ホイールでも変えられる。Shift で 10 ライン)")}>
+        {t("osc.line", "ライン")}
+        <button class="step" onclick={() => setLine(line - 1)} aria-label={t("osc.prevLine", "前のライン")}>◀</button>
         <input
           type="number"
           min="1"
@@ -634,41 +636,41 @@
           value={line}
           onchange={(e) => setLine(Number((e.target as HTMLInputElement).value))}
         />
-        <button class="step" onclick={() => setLine(line + 1)} aria-label="次のライン">▶</button>
+        <button class="step" onclick={() => setLine(line + 1)} aria-label={t("osc.nextLine", "次のライン")}>▶</button>
       </label>
       <span class="what">{lineLabel(standard, line)}</span>
-      <select bind:value={span} title="表示するライン数">
+      <select bind:value={span} title={t("osc.span.title", "表示するライン数")}>
         <option value="1">1H</option>
         <option value="2">2H</option>
         <option value="3">3H</option>
         <option value="9">9H</option>
-        <option value="22">22H (帰線区間)</option>
-        <option value="v">1V (フィールド)</option>
+        <option value="22">{t("osc.span.blanking", "22H (帰線区間)")}</option>
+        <option value="v">{t("osc.span.field", "1V (フィールド)")}</option>
       </select>
-      <select bind:value={filter} title="波形モニタのフィルタ">
+      <select bind:value={filter} title={t("osc.filter.title", "波形モニタのフィルタ")}>
         <option value="flat">FLAT</option>
-        <option value="lpass">LPASS (輝度)</option>
+        <option value="lpass">{t("osc.filter.lpass", "LPASS (輝度)")}</option>
         <option value="chroma">CHROMA (+50 IRE)</option>
       </select>
-      <span class="seg" role="group" aria-label="表示方式">
-        <button class:on={mode === "analog"} onclick={() => (mode = "analog")} title="CRT のビームを再現 (残光・輝度・フォーカス)">アナログ</button>
-        <button class:on={mode === "dso"} onclick={() => (mode = "dso")} title="デジタルオシロ風。最新のフィールドを細い線で描く (CRT エミュレーションなし)">DSO</button>
+      <span class="seg" role="group" aria-label={t("osc.displayMode", "表示方式")}>
+        <button class:on={mode === "analog"} onclick={() => (mode = "analog")} title={t("osc.analog.title", "CRT のビームを再現 (残光・輝度・フォーカス)")}>{t("osc.analog", "アナログ")}</button>
+        <button class:on={mode === "dso"} onclick={() => (mode = "dso")} title={t("osc.dso.title", "デジタルオシロ風。最新のフィールドを細い線で描く (CRT エミュレーションなし)")}>DSO</button>
       </span>
       {#if mode === "analog"}
-      <label title="蛍光面の残光 (見た目の明るさが 1/10 に落ちるまでの時間)">
-        残光
+      <label title={t("osc.persistence.title", "蛍光面の残光 (見た目の明るさが 1/10 に落ちるまでの時間)")}>
+        {t("osc.persistence", "残光")}
         <select bind:value={persistence}>
-          <option value={0}>なし</option>
+          <option value={0}>{t("osc.none", "なし")}</option>
           <option value={0.05}>0.05 s</option>
           <option value={0.2}>0.2 s</option>
           <option value={0.5}>0.5 s</option>
           <option value={1}>1 s</option>
           <option value={3}>3 s</option>
-          <option value={-1}>無限</option>
+          <option value={-1}>{t("osc.infinite", "無限")}</option>
         </select>
       </label>
-      <label title="表示の更新の速さ。残光があれば間のフィールドもすべて積み重ねる">
-        更新
+      <label title={t("osc.update.title", "表示の更新の速さ。残光があれば間のフィールドもすべて積み重ねる")}>
+        {t("osc.update", "更新")}
         <select bind:value={fps}>
           <option value={5}>5 fps</option>
           <option value={10}>10 fps</option>
@@ -678,8 +680,8 @@
           <option value={60}>60 fps</option>
         </select>
       </label>
-      <label class="slider" title="ビームの明るさ (ダブルクリックで既定値)">
-        輝度
+      <label class="slider" title={t("osc.intensity.title", "ビームの明るさ (ダブルクリックで既定値)")}>
+        {t("osc.intensity", "輝度")}
         <input
           type="range"
           min="-3"
@@ -690,8 +692,8 @@
           ondblclick={() => (intensity = 1)}
         />
       </label>
-      <label class="slider" title="ビームの太さ (ダブルクリックで既定値)">
-        フォーカス
+      <label class="slider" title={t("osc.focus.title", "ビームの太さ (ダブルクリックで既定値)")}>
+        {t("osc.focus", "フォーカス")}
         <input
           type="range"
           min="0.5"
@@ -702,8 +704,8 @@
         />
       </label>
       {:else}
-      <label class="slider" title="線の太さ (ダブルクリックで既定値)">
-        線幅
+      <label class="slider" title={t("osc.lineWidth.title", "線の太さ (ダブルクリックで既定値)")}>
+        {t("osc.lineWidth", "線幅")}
         <input
           type="range"
           min="0.5"
@@ -717,13 +719,13 @@
       </label>
       {/if}
       <span class="presets">
-        <button onclick={() => { setLine(standard === "ntsc" ? 1 : 309); span = "22"; }} title="垂直帰線区間">V 帰線</button>
+        <button onclick={() => { setLine(standard === "ntsc" ? 1 : 309); span = "22"; }} title={t("osc.vblank.title", "垂直帰線区間")}>{t("osc.vblank", "V 帰線")}</button>
         {#if standard === "ntsc"}
-          <button onclick={() => { setLine(21); span = "1"; }} title="ライン 21 の字幕">字幕</button>
+          <button onclick={() => { setLine(21); span = "1"; }} title={t("osc.captions.title", "ライン 21 の字幕")}>{t("osc.captions", "字幕")}</button>
         {/if}
-        <button onclick={() => { setLine(17); span = "2"; }} title="挿入試験信号">VITS</button>
-        <button onclick={clearScreen} title="表示を消す">消去</button>
-        <button class:on={overlay} onclick={() => (overlay = !overlay)} title="見ているラインをデコード画面に重ねて表示する">画面に表示</button>
+        <button onclick={() => { setLine(17); span = "2"; }} title={t("osc.vits.title", "挿入試験信号")}>{t("osc.vits", "VITS")}</button>
+        <button onclick={clearScreen} title={t("osc.clear.title", "表示を消す")}>{t("osc.clear", "消去")}</button>
+        <button class:on={overlay} onclick={() => (overlay = !overlay)} title={t("osc.onPicture.title", "見ているラインをデコード画面に重ねて表示する")}>{t("osc.onPicture", "画面に表示")}</button>
       </span>
     {/if}
   </header>
@@ -737,9 +739,9 @@
         <canvas class="dso" bind:this={dsoCanvas}></canvas>
       {/if}
       {#if glError}
-        <div class="wait">ビームを描けません: {glError}</div>
+        <div class="wait">{t("osc.beamError", "ビームを描けません: {error}", { error: glError })}</div>
       {:else if !hasSignal}
-        <div class="wait">信号を待っています… (コンポジット信号を通しているときだけ表示)</div>
+        <div class="wait">{t("osc.waiting", "信号を待っています… (コンポジット信号を通しているときだけ表示)")}</div>
       {/if}
       {#if readout}<div class="readout">{readout}</div>{/if}
     </div>

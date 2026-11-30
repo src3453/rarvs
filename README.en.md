@@ -1,0 +1,197 @@
+# RARVS (Roughly Accurate Retro Video Simulator)
+
+[日本語](README.md) | English
+
+A tool that simulates magnetic tape (VHS) recording and playback to degrade video.
+It is a rewrite of the old Python version (`rarvs.py`) in Rust + Tauri.
+
+Projects such as NTSC-CRT mainly handle NTSC encoding/decoding and CRT display.
+This project focuses on physically modeling the **magnetic tape recording and playback path** that sits between them.
+
+## Layout
+
+```
+crates/rarvs-core          Shared DSP, SIMD, deterministic RNG, image buffers
+crates/rarvs-magnetic-core Magnetic media models (tanh / Jiles–Atherton)
+crates/rarvs-tape          Shared FM channel, head loss, dropouts
+crates/rarvs-composite     NTSC/PAL composite encoding, reception, OSD, GPU (parent of ntsc / pal)
+crates/rarvs-ntsc          NTSC/VHS tape path and pipeline (the composite itself lives in rarvs-composite)
+crates/rarvs-pal           PAL GPU shader helpers (CPU color processing lives in rarvs-composite)
+crates/rarvs-fx            RF / TBC / capture / deinterlacing / audio effects
+crates/rarvs-cc            EIA/CEA-608 caption encoding, reception and display
+crates/rarvs-dv            DV / Digital8 25 Mbps recording and playback model
+crates/rarvs-dvdvideo      DVD-Video MPEG-2 recording/playback and player connections
+crates/rarvs-tubecam       Camera-tube camera CPU/GPU paths
+crates/rarvs-muse          MUSE CPU/GPU paths (ITU-R BO.786, Slang → wgpu)
+crates/rarvs-wvhs          W-VHS HD mode (depends on rarvs-core / magnetic-core / tape)
+crates/rarvs-jtes          JTES teletext data, codes and waveforms
+crates/rarvs-ffi           C ABI for render hosts
+src-tauri                  Tauri backend (input, processing thread, recording)
+                           Cargo package: rarvs-gui
+src                        Svelte frontend (preview and parameter UI)
+integrations               Blender add-on, Unity URP/HDRP packages
+rarvs.py                   Old implementation (for reference)
+```
+
+### Signal flow
+
+```
+RGB image ─ encoder ─▶ composite signal (4fsc, 910 samples/line, IRE)
+          ─ rf ──────▶ broadcast reception (RF before recording)              *optional
+          ─ tape ────▶ record/playback path → media defects → transport (time-base error)
+          ─ rf ──────▶ RF connection (snow, ghosts, beat interference)         *optional
+                       (rf.placement: after_tape / before_tape / both)
+          ─ decoder ─▶ receiver (horizontal AFC, Y/C separation, burst synchronous detection) ─▶ RGBA
+          ─ capture ─▶ ADC → chroma subsampling → DCT compression (MPEG-2 style)  *optional ─▶ RGBA
+
+Audio (on export) ─ audio ─▶ tape audio track → player / capture device ─▶ AAC
+```
+
+- The VHS/NTSC path processes one input frame as one field (59.94 Hz) and outputs 754×480 (displayed at 4:3). MUSE/W-VHS use 1122×1032 at 16:9; DV is processed per frame.
+- All signals are handled as one-dimensional composite signals. Dot crawl and cross-color are not per-pixel effects; they emerge from the decoder's Y/C separation.
+- Time-base error shifts the whole line, including sync and burst. Correction is left to the receiver's AFC and burst phase lock, so slow variations are absorbed and fast ones remain.
+
+### Tape model (`crates/rarvs-tape/` and `crates/rarvs-ntsc/src/tape/`)
+
+| Path | Current model |
+| --- | --- |
+| Luma (FM) | Y/C separation → bandwidth limit → emphasis → white clip → FM recording (tanh or JA PoC magnetic media) → playback bandwidth/noise → demodulation |
+| Chroma (color-under) | Processed equivalently as a complex envelope: narrowbanding → magnetic saturation → AM/phase noise → Y/C delay |
+| Magnetic media | tanh / linear. Jiles–Atherton applies only to FM luma RF, initialized per line and processed at 4× as a PoC |
+| Media | Dropouts (with/without DOC), creases (streaming band noise), head clogs (brief snow) |
+| Transport | Jitter, wow/flutter, skew, head switching, tracking error (noise bar), vertical jitter |
+
+### Playback and viewing-environment model
+
+This stage goes beyond NTSC fidelity to model what it actually looks and sounds like when played back and captured.
+
+| Stage | Model |
+| --- | --- |
+| RF connection (`rf.rs`) | Kept as composite: tuner-bandwidth white noise (also on sync), reflection ghosts, beat interference, 920 kHz beat with the sound carrier |
+| Capture (`capture/`) | BT.601 conversion and level mismatches (raised/crushed black), ADC bits, 4:2:0 / 4:1:1 / 4:2:2 subsampling (color bleed on interlaced material), 8×8 DCT + MPEG-2 quantization matrices, motion-compensated P frames (closed loop), GOP, rate control driven by bit estimation (noise consumes bits and quality breathes), dropped frames |
+| Audio (`audio.rs`) | Linear: mono, band-limited, head bump, magnetic saturation, wow/flutter (modulated delay line), hiss, dropouts. Hi-Fi: stereo, compander-driven noise pumping, 59.94 Hz head-switch buzz (worse with tracking error). Peripherals: mains hum, AGC pumping, ADC sample rate/bits, AAC bitrate |
+
+The receiver's sync separator integrates and then slices like a real set, so horizontal sync is maintained even with some snow.
+
+### DV (MiniDV / Digital8)
+
+Selecting DV / Digital8 as the tape format uses a simplified DV recording/playback model in `crates/rarvs-dv` instead of the analog tape path.
+It handles YCbCr sampling assuming 25 Mbps, DCT and quantization, a fixed bit budget per segment, data errors, ECC and concealment.
+It does not generate a DV bitstream; the quantization tables and encoding approximate the standard's tendencies.
+Disabling the composite path gives digital output; enabling it passes through the deck's analog output path.
+
+### DVD-Video
+
+`crates/rarvs-dvdvideo` treats DVD-Video as an **actual MPEG-2 elementary stream**.
+It includes I/P frames, 4:2:0, 720×480 / 720×576, quantization matrices, motion compensation, GOP and rate control;
+the emitted `.m2v` can be decoded directly by ffmpeg. Disc scratches and read errors are applied to the bitstream,
+and the decoder resynchronizes slices and conceals per macroblock.
+
+The player output is selected with `DvdOutput`. `Direct` (HDMI) takes decoded YCbCr through the DAC and chroma upsampling
+and returns it as-is. `Composite` / `SVideo` / `Component` pass the player's RGB output through `rarvs-composite`'s
+composite encoding and receiver, so dot crawl, cross-color and Y/C separation differences appear directly.
+The connection path keeps per-field state (horizontal AFC, burst PLL, Y/C separation).
+Enabling "DVD-Video" in the GUI routes the currently open input (test pattern, image, video) through this path,
+and the player output can be composite / S-Video / component / direct. Recording and export use the same path.
+It encodes an I/P/B video ES including B frames and field motion compensation, with code-order reordering. VOB/IFO navigation and audio are not implemented (video ES and connection path only).
+Per-field processing time depends heavily on CPU parallelism. With 16 threads, Direct is about 5 ms / Composite about 9 ms;
+with one thread it takes 20–30 ms. There is also a path that does heavy per-pixel work (RGB→YUV, player output, P-frame motion search)
+on the GPU, switched with `dvd.gpu`. B-frame and field-prediction searches lose out to readback,
+so they are left to CPU row parallelism. GPU results are read back to the CPU, so on a strong CPU the GPU version is slightly slower,
+but on few-thread systems it is 2–3× faster (RX 7600 + 1 thread: Direct 19.5 → 6.3 ms, Composite 28.4 → 16.1 ms).
+Motion search is already row-parallelized. Parallelizing the whole macroblock analysis and making rate control single-pass remain future work.
+
+### Camera-tube camera, captions, teletext
+
+The input camera can apply models for camera-tube lag, burn-in, flare and so on. VBI supports EIA-608 closed captions, PAL WST / NTSC NABTS teletext, and Japan's JTES transmission/reception model.
+Captions and teletext are affected by the analog path's bandwidth and noise, so they may become unreadable after passing through tape.
+
+Vertical sync emulation is incomplete. The current `Field` holds only active video lines and does not represent the vertical blanking interval or
+vertical sync pulse train (including equalizing pulses and serrations) as a signal. The "signal impairments"
+vertical sync jitter approximates vertical picture shift, while level attenuation and noise approximate lock loss simply.
+It does not reproduce vertical sync waveforms or real vertical lock behavior.
+
+### Deinterlacing
+
+The output settings offer Weave, Bob, Blending, Motion-adaptive Blending, Yadif (Yadifmod2) and QTGMC.
+The GUI's "Output (deinterlacing)" section has method-specific controls: Weave/Bob/Blending adjust previous-field weight and adjacent-line interpolation; motion-adaptive methods adjust motion threshold, edge search and temporal blending; the QTGMC-style implementation adjusts block size, search radius, temporal blending and sharpness.
+QTGMC is a **simplified, incomplete version**. It is currently a prototype combining block-level motion compensation and edge-directed interpolation;
+the full QTGMC pipeline, high-precision multi-stage motion estimation, temporal denoising and source matching are not implemented.
+It does not guarantee image quality or behavior equivalent to standard QTGMC.
+
+### MUSE (HDTV)
+
+Enabling "MUSE (HDTV)" in the GUI uses `crates/rarvs-muse`'s
+MUSE encode → channel (bandwidth limit, white noise, gain error) → decode instead of the VHS / NTSC path. A Slang GPU path can be selected, falling back to the CPU path when unavailable. The input is fitted to the 1122×1032 (16:9) processing grid
+and handled at 30 frames/s. The CPU path is heavy, so the preview processes on a separate thread
+and drops intermediate frames. GPU path speed depends on the GPU and settings. Export processes every frame; choosing `.u16` as the export target
+writes the MUSE signal in museld's `muse-16` format. CRT shaders and scopes are not used while MUSE is active.
+
+### W-VHS (HDTV VTR)
+
+Enabling "W-VHS (HDTV VTR)" in the GUI runs `crates/rarvs-wvhs`'s W-VHS HD mode (splitting HDTV
+into two channels by odd/even field lines, converting to TCI signals and FM-recording on two tracks) through record → tape → playback.
+It handles transport (wow, jitter, inter-track skew), per-track TBC / CAL / dropout compensation, head clogs
+(if one track is unreadable, vertical resolution halves and either Pb or Pr disappears) and temporal emphasis.
+With MUSE also enabled, the MUSE received picture is recorded on W-VHS. About 30 ms per frame on the CPU. See `docs/wvhs-implementation-plan.md` for details.
+
+## Running
+
+Requirements: Rust, Node.js, ffmpeg (on PATH or via the `VHS_FFMPEG` environment variable)
+
+```powershell
+npm install
+npm run tauri dev
+```
+
+Inputs are test patterns, cameras (DirectShow; OBS virtual camera works too), videos and still images.
+Recording and offline export (with audio) use ffmpeg (libx264).
+
+### Immersive mode
+
+The toolbar's "Immersive" button or F11 hides the UI, shows only the video fullscreen, and lets you operate via the deck's on-screen menu.
+The menu is superimposed on the playback output (composite / S-Video) like a VCR character generator,
+so it receives RF, receiver and CRT shader degradation along with the video (and is recorded too). Text is drawn with the built-in VCR-JP font
+(`crates/rarvs-composite/fonts/vcr-jp.ttf`, half-width katakana capable) with SAA5050-style diagonal smoothing.
+
+| Key | Menu closed | Menu open |
+| --- | --- | --- |
+| Enter / M | Open menu | Confirm (M closes) |
+| ↑ ↓ | Tracking | Select item |
+| ← → | | Change value (Shift for 10×) |
+| Esc / Backspace | Exit (Esc) | Back |
+| Space | Show input/counter | |
+| F11 | Exit | Exit |
+
+Mouse: click toggles the menu, wheel selects. For ranged values, Enter restores the default.
+
+### Development
+
+```powershell
+cargo test -p rarvs-ntsc --release
+cargo run -p rarvs-ntsc --release --example render -- --bench
+cargo run -p rarvs-ntsc --release --example render -- input.png out.png [params.json] [fields] [pan_px]
+# Sampled baseband composite (NTSC/PAL) → PNG
+cargo run -p rarvs-ntsc --release --bin vhs-decode -- [--standard ntsc|pal] [--format s8|u8|s16le] [--upsample N | --sample-rate HZ] in.raw out.png
+# Decode a signal generated by this repository's signal generators as a sanity check
+cargo run -p rarvs-ntsc --release --example composite_raw -- --fields 8 --format s8 --upsample 2 --pattern sample.raw
+cargo run -p rarvs-ntsc --release --bin vhs-decode -- --format s8 --upsample 2 sample.raw decoded.png
+# Check deck menu overlay (OSD markup)
+$env:VHS_MENU = '<pos=40,40><bg=black>ﾒﾆｭｰ MENU</bg>'; cargo run -p rarvs-ntsc --release --example render -- --pattern out.png
+# Audio only: f32le / 48 kHz / stereo through stdin/stdout
+ffmpeg -i in.mp4 -vn -ac 2 -ar 48000 -f f32le - | cargo run -p rarvs-ntsc --release --example audio -- [params.json] | ffmpeg -f f32le -ar 48000 -ac 2 -i - out.wav
+```
+
+`vhs-decode` takes a headerless PCM sample stream and saves a PNG decoded by the receiver. The default sample format is `s8`; the input rate is NTSC/PAL 4fsc × 2 (about 28.64 MS/s for NTSC, 35.47 MS/s for PAL). For other input rates, specify Hz with `--sample-rate`, and map minimum/maximum codes to IRE with `--ire-range LO:HI`. Align the start of the input to a field boundary and include at least two fields.
+
+This CLI's input is **demodulated baseband composite**; it does not directly demodulate VHS FM-RF captures. FM-RF needs a separate RF front end. Resampling with `--sample-rate` uses linear interpolation, so for high-quality conversion between different rates, band-limit externally first.
+
+### GPU paths and render-host integration
+
+`crates/rarvs-composite` is a prototype that ports clean composite encoding → receiver decoding and the camera-tube camera to the GPU; the Unity GPU Composite path processes them within the same frame. This path does not handle tape, RF, TBC, 3D comb, playback NR, deinterlacing, capture or OSD.
+
+`rarvs-ffi` accepts scene-linear `float32 RGBA` and keeps tape state between frames. The Blender add-on supports Render Result processing and numbered EXR output. The Unity package has an asynchronous readback path for URP / HDRP and displays frames after processing completes. See [docs/render-hosts.md](docs/render-hosts.md) and [integrations/unity/README.md](integrations/unity/README.md) for setup and limitations.
+
+## Future work
+
+Explicit modeling of vertical sync waveforms, standard-QTGMC-equivalent deinterlacing, DV bitstream compatibility, and adding tape/RF and so on to GPU paths are unimplemented or outside the simplified model. See each section and [docs](docs/) for implementation constraints.

@@ -3,6 +3,7 @@
   // 映像のあるラインはその行を光らせ、帰線区間 (画面外) のラインは上下の端に印を付ける。
   // 親 (.screen) は position: relative にしておくこと。
   import { scopeView, imageRow, imageLines, fieldOf, offscreenAbove, selectedLines } from "#lib/scopeView.svelte.ts";
+  import { locale, t } from "#lib/i18n.svelte.ts";
 
   let { target, hidden = false }: { target: HTMLCanvasElement | undefined; hidden?: boolean } = $props();
 
@@ -30,6 +31,7 @@
 
   $effect(() => {
     if (!show || !canvas) return;
+    void locale();
     const { standard: std, line, count } = scopeView;
     const { w, h } = box;
     const dpr = window.devicePixelRatio || 1;
@@ -105,9 +107,9 @@
     // 説明
     const first = nums[0],
       last = nums[nums.length - 1];
-    const fieldText = [...fields].sort().map((f) => (f === 0 ? "第 1" : "第 2")).join("・") + " フィールド";
-    let text = `OSC ライン ${first}${nums.length > 1 ? `–${last}` : ""} · ${fieldText}`;
-    if (above + below) text += rows.length ? ` · 画面外 ${above + below} ライン` : " · 帰線区間 (画面外)";
+    const fieldText = [...fields].sort().map((f) => (f === 0 ? t("overlay.field1", "第 1") : t("overlay.field2", "第 2"))).join("・");
+    let text = t("overlay.oscLine", "OSC ライン {range} · {fields}", { range: `${first}${nums.length > 1 ? `–${last}` : ""}`, fields: fieldText });
+    if (above + below) text += rows.length ? t("overlay.offScreen", " · 画面外 {n} ライン", { n: above + below }) : t("overlay.blanking", " · 帰線区間 (画面外)");
     ctx.font = "12px 'Segoe UI', sans-serif";
     ctx.textBaseline = "top";
     const tw = ctx.measureText(text).width;

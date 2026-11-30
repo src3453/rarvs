@@ -1,5 +1,7 @@
 # RARVS (Roughly Accurate Retro Video Simulator)
 
+[English](README.en.md) | 日本語
+
 磁気テープ (VHS) の記録・再生をシミュレートして映像を劣化させるツール。
 旧 Python 版 (`rarvs.py`) を Rust + Tauri で書き直したもの。
 

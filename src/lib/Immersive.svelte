@@ -10,8 +10,9 @@
   import { invoke } from "@tauri-apps/api/core";
   import { onDestroy, onMount } from "svelte";
   import { groups, getPath, isActive, presets, type Control, type Params } from "#lib/params.ts";
+  import { locale, pGroupTitle, pLabel, pOption, pPreset, pUnit, t } from "#lib/i18n.svelte.ts";
   import {
-    ARROW, controlLabels, escapeMarkup, groupLabels, optionLabels, osdSafe, osdUnit, padEnd, padStart, presetLabels, toOsd,
+    ARROW, controlLabels, escapeMarkup, groupLabels, optionLabels, osdLen, osdSafe, osdUnit, padEnd, padStart, presetLabels, toOsd,
   } from "#lib/osdText.ts";
 
   type Actions = {
@@ -75,6 +76,72 @@
   let presetIndex = $state(0);
 
   const yes = (v: boolean) => (v ? "ON" : "OFF");
+  const english = () => locale() === "en";
+  const short = (s: string, n: number) => [...s].slice(0, n).join("");
+
+  // 英語のとき、OSD の幅 (16 文字) に収まらないラベルは path の末尾を使う
+  function osdControlLabel(c: Control): string {
+    if (!english()) return controlLabels[c.path] ?? toOsd(c.path.split(".").pop()!.toUpperCase());
+    const label = pLabel(c.path, c.label);
+    if (osdLen(label) <= COLS - VALUE_COLS - 2) return toOsd(label);
+    const tail = c.path.split(".").pop()!.replace(/_/g, " ").toUpperCase();
+    return toOsd(osdLen(tail) <= COLS - VALUE_COLS - 2 ? tail : short(label, COLS - VALUE_COLS - 2));
+  }
+
+  function osdGroupLabel(g: (typeof groups)[number]): string {
+    if (!english()) return groupLabels[g.title] ?? toOsd(g.title);
+    return toOsd(pGroupTitle(g.title));
+  }
+
+  // 英語の OSD 用の短い選択肢名 (値そのものだと長すぎるもの)
+  const OSD_EN_OPTIONS: Record<string, string> = {
+    "muse.decoder_mode:full": "FULL",
+    "muse.decoder_mode:intra_field": "INTRA-F",
+    "muse.decoder_mode:inter_frame": "INTER-F",
+    "dvd.output:composite": "COMPOSITE",
+    "dvd.output:s_video": "S-VIDEO",
+    "dvd.output:component": "COMPONENT",
+    "dvd.output:direct": "DIRECT",
+    "image.fit:stretch": "STRETCH",
+    "image.fit:original": "ORIGINAL",
+    "image.fit:cover": "COVER",
+    "image.fit:contain": "CONTAIN",
+    "image.fit:pixel": "DOT-CLK",
+    "tape.magnetic_model:jiles_atherton": "J-A",
+    "tape.magnetic_media:high_cobalt": "HIGH-CO",
+    "tape.magnetic_media:metal_particle": "METAL",
+    "tape.magnetic_media:ferric_audio": "FERRIC",
+    "tape.ja_oversample:x16": "16X",
+    "rf.placement:after_tape": "AFTER",
+    "rf.placement:before_tape": "BEFORE",
+    "rf.placement:both": "BOTH",
+    "rf.agc_mode:manual": "FIXED",
+    "output.deinterlace:motion_adaptive_blend": "M-A BLEND",
+    "output.deinterlace:qtgmc": "QTGMC",
+    "capture.levels:washed_out": "WASHED",
+    "capture.levels:crushed": "CRUSHED",
+    "capture.chroma_subsampling:420": "4:2:0",
+    "capture.chroma_subsampling:411": "4:1:1",
+    "capture.chroma_subsampling:422": "4:2:2",
+    "capture.chroma_subsampling:444": "4:4:4",
+    "audio.mode:linear": "LINEAR",
+    "audio.mode:hifi": "HI-FI",
+  };
+
+  function osdOptionName(c: Control & { kind: "select" }, v: string): string {
+    if (!english()) {
+      const o = c.options.find((o) => o.value === v);
+      const own = optionLabels[c.path]?.[v];
+      if (own) return own;
+      if (o && osdSafe(o.label)) return toOsd(o.label);
+      return toOsd(v.toUpperCase());
+    }
+    const own = OSD_EN_OPTIONS[`${c.path}:${v}`];
+    if (own) return own;
+    const o = c.options.find((o) => o.value === v);
+    const label = pOption(c.path, v, o?.label ?? v).replace(/\s*\([^)]*\)/g, "").toUpperCase();
+    return toOsd(osdLen(label) <= VALUE_COLS ? label : v.replace(/_/g, "-").toUpperCase());
+  }
 
   function fmt(v: number, step: number) {
     const d = step >= 1 ? 0 : Math.min(4, Math.ceil(-Math.log10(step)));
@@ -82,7 +149,7 @@
   }
 
   function controlItem(c: Control): Item | null {
-    const label = controlLabels[c.path] ?? toOsd(c.path.split(".").pop()!.toUpperCase());
+    const label = osdControlLabel(c);
     const dim = () => !isActive(params, c.path);
     switch (c.kind) {
       case "range": {
@@ -90,7 +157,7 @@
         return {
           label,
           dim,
-          value: () => fmt(get(), c.step) + osdUnit(c.unit),
+          value: () => fmt(get(), c.step) + osdUnit(english() && c.unit ? pUnit(c.unit) : c.unit),
           bar: () => (get() - c.min) / (c.max - c.min),
           adjust: (dir, big) => {
             // 細かい刻みのものは 1 回で全体の 1/100 は動かす
@@ -106,13 +173,7 @@
         return { label, dim, value: () => yes(!!getPath(params, c.path)), adjust: toggle, enter: toggle };
       }
       case "select": {
-        const name = (v: string) => {
-          const o = c.options.find((o) => o.value === v);
-          const own = optionLabels[c.path]?.[v];
-          if (own) return own;
-          if (o && osdSafe(o.label)) return toOsd(o.label);
-          return toOsd(v.toUpperCase());
-        };
+        const name = (v: string) => osdOptionName(c, v);
         const cycle = (dir: number) => {
           const i = c.options.findIndex((o) => o.value === getPath(params, c.path));
           const n = c.options.length;
@@ -126,8 +187,37 @@
     }
   }
 
+  // 英語の OSD 用の短いプリセット名
+  const OSD_EN_PRESETS: Record<string, string> = {
+    "VHS 標準 (SP)": "VHS STANDARD",
+    "90 年代の家庭用ビデオカメラ": "90S CAMCORDER",
+    "放送用プランビコン 3 管カメラ": "PLUMBICON 3",
+    "家庭用ビジコンカメラ": "VIDICON CAM",
+    "サチコンカメラ": "SATICON CAM",
+    "劣化した撮像管カメラ": "WORN CAMERA",
+    "VHS 3倍 (EP)": "VHS 3X EP",
+    "劣化したテープ": "WORN TAPE",
+    "TBC 付き S-VHS デッキ": "S-VHS + TBC",
+    "TBC が暴れる劣化テープ": "TBC ERROR",
+    "Hi-Fi デッキ": "HI-FI DECK",
+    "RF 接続のブラウン管": "RF CRT",
+    "電波の弱い放送を録画": "WEAK SIGNAL",
+    "飛行機フラッターの放送": "AIR FLUTTER",
+    "DVD レコーダーでダビング": "DVD DUB",
+    "2000年代の取り込み動画 (低ビットレート)": "2000S CAPTURE",
+    "転載を重ねたネット動画": "WEB REUPLOAD",
+    "放送受信 (テープなし)": "BROADCAST",
+    "MiniDV カムコーダ (FireWire 取り込み)": "MINIDV FW",
+    "MiniDV をアナログ出力 (S 映像)": "MINIDV S",
+    "劣化した MiniDV テープ": "WORN MINIDV",
+    "壊れた DV ファイル (誤り訂正なし)": "BROKEN DV",
+    "撮像管カメラだけ (信号処理なし)": "CAMERA ONLY",
+    "PAL VHS (シンプル PAL 受像機)": "PAL VHS",
+  };
+
   function presetName(i: number) {
     const n = presets[i]?.name ?? "";
+    if (english()) return OSD_EN_PRESETS[n] ?? toOsd(short(pPreset(n), VALUE_COLS));
     return presetLabels[n] ?? (osdSafe(n) ? toOsd(n) : `PRESET ${i + 1}`);
   }
 
@@ -136,44 +226,44 @@
       return {
         title: "MENU",
         items: [
-          { label: "ﾆｭｳﾘｮｸ", sub: "source" },
+          { label: t("osd.source", "ﾆｭｳﾘｮｸ"), sub: "source" },
           {
-            label: "ﾌﾟﾘｾｯﾄ",
+            label: t("osd.preset", "ﾌﾟﾘｾｯﾄ"),
             value: () => presetName(presetIndex),
             adjust: (d) => (presetIndex = (presetIndex + d + presets.length) % presets.length),
             enter: () => {
               actions.applyPreset(presetIndex);
-              flash("ﾌﾟﾘｾｯﾄ", presetName(presetIndex));
+              flash(t("osd.preset", "ﾌﾟﾘｾｯﾄ"), presetName(presetIndex));
             },
           },
-          { label: "ｾｯﾃｲ", sub: "settings" },
-          { label: "ﾛｸｶﾞ", value: () => (recording ? "REC" : "STOP"), enter: actions.toggleRecording },
+          { label: t("osd.settings", "ｾｯﾃｲ"), sub: "settings" },
+          { label: t("osd.record", "ﾛｸｶﾞ"), value: () => (recording ? "REC" : "STOP"), enter: actions.toggleRecording },
           {
-            label: "CRT ｼｪｰﾀﾞｰ",
+            label: t("osd.crt", "CRT ｼｪｰﾀﾞｰ"),
             value: () => yes(params.crt.enabled),
             dim: () => !params.crt.preset,
             adjust: () => actions.setControl("crt.enabled", !params.crt.enabled),
             enter: () => actions.setControl("crt.enabled", !params.crt.enabled),
           },
           {
-            label: "ｼｰﾄﾞ",
+            label: t("osd.seed", "ｼｰﾄﾞ"),
             value: () => String(params.seed),
             adjust: (d, big) => actions.setControl("seed", Math.max(0, params.seed + d * (big ? 100 : 1))),
             enter: () => actions.setControl("seed", Math.floor(Math.random() * 2 ** 31)),
           },
-          { label: "ｲﾏｰｼﾌﾞ ｼｭｳﾘｮｳ", enter: actions.exit },
+          { label: t("osd.exit", "ｲﾏｰｼﾌﾞ ｼｭｳﾘｮｳ"), enter: actions.exit },
         ],
       };
     }
     if (id === "source") {
       return {
-        title: "ﾆｭｳﾘｮｸ",
+        title: t("osd.source", "ﾆｭｳﾘｮｸ"),
         items: [
-          { label: "ｼﾝﾀﾞﾝ ﾊﾟﾀｰﾝ", enter: actions.openPattern },
-          { label: "SMPTE ｶﾗｰﾊﾞｰ", enter: actions.openSmpte },
-          { label: "EBU ｶﾗｰﾊﾞｰ", enter: actions.openEbu },
+          { label: t("osd.pattern", "ｼﾝﾀﾞﾝ ﾊﾟﾀｰﾝ"), enter: actions.openPattern },
+          { label: t("osd.smpte", "SMPTE ｶﾗｰﾊﾞｰ"), enter: actions.openSmpte },
+          { label: t("osd.ebu", "EBU ｶﾗｰﾊﾞｰ"), enter: actions.openEbu },
           {
-            label: "ｶﾒﾗ",
+            label: t("osd.camera", "ｶﾒﾗ"),
             value: () => (camera ? toOsd(camera) : "---"),
             dim: () => cameras.length === 0,
             adjust: (d) => {
@@ -183,20 +273,20 @@
             },
             enter: () => camera && actions.openCamera(),
           },
-          { label: "ｶﾒﾗ ｲﾁﾗﾝ ｺｳｼﾝ", enter: () => void actions.refreshCameras() },
-          { label: "ﾌｧｲﾙ...", enter: actions.openFile },
+          { label: t("osd.refreshCameras", "ｶﾒﾗ ｲﾁﾗﾝ ｺｳｼﾝ"), enter: () => void actions.refreshCameras() },
+          { label: t("osd.file", "ﾌｧｲﾙ..."), enter: actions.openFile },
         ],
       };
     }
     if (id === "settings") {
       return {
-        title: "ｾｯﾃｲ",
-        items: groups.map((g, i) => ({ label: groupLabels[g.title] ?? toOsd(g.title), sub: `g${i}` })),
+        title: t("osd.settings", "ｾｯﾃｲ"),
+        items: groups.map((g, i) => ({ label: osdGroupLabel(g), sub: `g${i}` })),
       };
     }
     const g = groups[Number(id.slice(1))];
     return {
-      title: groupLabels[g.title] ?? toOsd(g.title),
+      title: osdGroupLabel(g),
       items: g.controls.map(controlItem).filter((x): x is Item => x !== null),
     };
   }
@@ -230,7 +320,7 @@
   function tracking(dir: number) {
     const v = Math.min(1, Math.max(0, params.transport.tracking_error + dir * 0.02));
     actions.setControl("transport.tracking_error", Number(v.toFixed(3)));
-    flash("TRACKING", fmt(v, 0.01), v);
+    flash(t("osd.tracking", "TRACKING"), fmt(v, 0.01), v);
   }
 
   function onKey(e: KeyboardEvent) {
@@ -314,14 +404,14 @@
       const it = items[cursor];
       const b = it?.bar?.();
       line(rows - 2, b != null ? " -" + bar(b, 20) + "+" : padStart(more(false) ? ARROW.down + " " : "", COLS), "white");
-      line(rows - 1, ` ${ARROW.up}${ARROW.down}:ｾﾝﾀｸ ${ARROW.left}${ARROW.right}:ﾍﾝｺｳ ESC:ﾓﾄﾞﾙ`, "cyan");
+      line(rows - 1, t("osd.help", ` ${ARROW.up}${ARROW.down}:ｾﾝﾀｸ ${ARROW.left}${ARROW.right}:ﾍﾝｺｳ ESC:ﾓﾄﾞﾙ`), "cyan");
     } else {
       if (toast && toast.until > now) {
         line(rows - 2, " " + padEnd(toast.label, COLS - VALUE_COLS - 2) + padStart(toast.value, VALUE_COLS) + " ");
         if (toast.bar != null) line(rows - 1, " -" + bar(toast.bar, 20) + "+");
       }
       if (statusUntil > now) {
-        const src = source.startsWith("テストパターン") ? "ﾃｽﾄﾊﾟﾀｰﾝ" : source.startsWith("カメラ") ? "CAMERA" : source.startsWith("画像") ? "STILL" : "PLAY " + ARROW.right;
+        const src = source.startsWith("テストパターン") ? t("osd.statusTestPattern", "ﾃｽﾄﾊﾟﾀｰﾝ") : source.startsWith("カメラ") ? t("osd.statusCamera", "CAMERA") : source.startsWith("画像") ? t("osd.statusStill", "STILL") : t("osd.statusPlay", "PLAY ") + ARROW.right;
         out.push(`<pos=${x0},${y0}><size=3><edge=black>${escapeMarkup(src)}</edge></size>`);
         out.push(`<pos=${W - x0},${y0 + rows * PITCH - 40}><align=right><size=3><edge=black>{counter}</edge></size>`);
       }
@@ -351,7 +441,7 @@
 
   // エラーは短く知らせる (日本語の文はフォントで出せない)
   $effect(() => {
-    if (message) flash("ERROR", "");
+    if (message) flash(t("osd.error", "ERROR"), "");
   });
 
   let timer: ReturnType<typeof setInterval>;
