@@ -23,14 +23,18 @@ export const help1: Record<string, string> = {
     "Video codec. MPEG-2 is 720×480/576 (Main Profile @ Main Level). MPEG-1 is DVD-Video's MPEG-1 mode at 352×240/288, 4:3, with a 1.856 Mbps bitrate cap. Selecting a codec also sets the target bitrate to the standard's cap (1.856 Mbps for MPEG-1, 9.8 Mbps for MPEG-2). MPEG-1 uses no field motion compensation or GPU pixel processing; it uses half-pixel frame motion compensation.",
   "dvd.output":
     "Connection from player to receiver. Composite incurs Y/C separation cross-color; S-Video passes Y/C separated; component passes the color difference as-is. Direct (HDMI) bypasses analog encoding and applies only DAC and chroma interpolation.",
+  "dvd.rate_mode":
+    "Rate control method. Target bitrate follows the DVD-Video standard. Fixed Q specifies the quantizer scale directly and is non-standard: bit usage varies with the picture instead of targeting a bitrate, and playback on standards-compliant players is not guaranteed. Applies to both MPEG-1 and MPEG-2.",
   "dvd.bitrate_kbps":
-    "Target video bitrate. The range is 200 kbps to 9.8 Mbps. Lower values coarsen quantization and increase block and mosquito noise. MPEG-1 mode is limited to 1.856 Mbps.",
+    "Target video bitrate. The range is 200 kbps to 9.8 Mbps. Lower values coarsen quantization and increase block and mosquito noise. MPEG-1 mode is limited to 1.856 Mbps. In fixed Q mode it is not used for rate control and only becomes the nominal sequence-header bitrate.",
+  "dvd.q":
+    "Quantizer scale (1–31) for fixed Q mode. Lower is higher quality and more bits; the same Q is used for I/P/B. This mode is non-standard and does not perform target-bitrate control.",
   "dvd.gop_frames": "I-frame interval. Longer GOPs use fewer bits but spread errors and scene changes further; quality pulses periodically at I-frames.",
   "dvd.motion_search": "Motion search range [px] for P / B frames. Wider tracks faster pans but costs bits and time. 0 disables motion compensation.",
   "dvd.b_frames": "Number of B frames between anchors (I/P). More B frames save bits but add reorder delay and B-specific artifacts.",
   "dvd.field_motion":
     "Also tries MPEG-2 field motion compensation. It beats frame prediction for vertical motion and detail in interlaced material. Not used in MPEG-1 mode (frame prediction only).",
-  "dvd.rate_control": "Rate-control response speed. Higher returns to the target bitrate faster but makes the quantizer move per scene, so quality “breathes”.",
+  "dvd.rate_control": "Rate-control response speed. Higher returns to the target bitrate faster but makes the quantizer move per scene, so quality “breathes”. Not used in fixed Q mode.",
   "dvd.read_error_rate":
     "Frequency of small read errors that ECC can correct. Within PI/PO correction capability they do not affect the picture. With ECC off, even a one-bit error corrupts the decode.",
   "dvd.scratch_rate": "Frequency of burst errors from scratches or fingerprints. Beyond ECC capability, the macroblocks in that span are lost.",

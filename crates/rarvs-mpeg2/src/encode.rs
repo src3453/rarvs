@@ -133,21 +133,31 @@ impl Encoder {
                 return Vec::new();
             }
             kind => {
+                if let Some(q) = p.fixed_q {
+                    // 固定 Q モードでは I/P/B すべて同じ量子化スケールを使う。
+                    // ビットレート制御へ戻したときも、この Q から追従を始める。
+                    let q = q.clamp(1, 31) as f32;
+                    self.q_i = q;
+                    self.q_p = q;
+                    self.q_b = q;
+                }
                 let forward = self.prev.clone();
                 let motions = self.plan_motion(src, kind, forward.as_ref(), None, p, vectors);
                 let anchor = self.encode_anchor(src, kind, forward.as_ref(), p, &motions);
 
-                let fps = self.format.frame_rate as f32;
-                let target = p.bitrate_kbps.max(200.0) * 1000.0 / fps.max(1.0);
-                let type_target = if kind == PictureKind::I {
-                    target * 2.5
-                } else {
-                    target
-                };
-                // オーバーシュートはこのフレームを符号化し直すのではなく、次の
-                // アンカーの q に反映する。再符号化は同じ絵の DCT/VLC をもう一度
-                // 回すため、内容によってフレーム時間が 2 倍に跳ねる。
-                self.update_rate(anchor.bits, type_target, kind, p);
+                if p.fixed_q.is_none() {
+                    let fps = self.format.frame_rate as f32;
+                    let target = p.bitrate_kbps.max(200.0) * 1000.0 / fps.max(1.0);
+                    let type_target = if kind == PictureKind::I {
+                        target * 2.5
+                    } else {
+                        target
+                    };
+                    // オーバーシュートはこのフレームを符号化し直すのではなく、次の
+                    // アンカーの q に反映する。再符号化は同じ絵の DCT/VLC をもう一度
+                    // 回すため、内容によってフレーム時間が 2 倍に跳ねる。
+                    self.update_rate(anchor.bits, type_target, kind, p);
+                }
 
                 let backward = anchor.recon.clone();
                 let mut out = Vec::with_capacity(1 + self.pending.len());
@@ -1146,5 +1156,47 @@ mod tests {
         let out = enc.push(&src, &p);
         assert!(!out.is_empty());
         assert!(out.iter().all(|f| (1..=31).contains(&f.q)));
+    }
+
+    /// 固定 Q モードでは、目標ビットレートに関係なく指定した Q を I/P/B に使う。
+    #[test]
+    fn fixed_q_uses_specified_quantiser() {
+        let format = CodecFormat {
+            width: 352,
+            height: 288,
+            frame_rate: 30,
+            frame_rate_num: 30,
+            frame_rate_den: 1,
+            pal: false,
+            aspect: (4, 3),
+        };
+        let mut src = Yuv420::new(352, 288);
+        let mut rng = 0x2545_f491u32;
+        for v in src
+            .y
+            .iter_mut()
+            .chain(src.cb.iter_mut())
+            .chain(src.cr.iter_mut())
+        {
+            rng = rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            *v = (rng >> 24) as u8;
+        }
+        let p = EncodeParams {
+            bitrate_kbps: 200.0,
+            b_frames: 2,
+            fixed_q: Some(9),
+            ..EncodeParams::default()
+        };
+        let mut enc = Encoder::new(format);
+        let mut out = Vec::new();
+        for _ in 0..6 {
+            out.extend(enc.push(&src, &p));
+        }
+        assert!(!out.is_empty());
+        assert!(
+            out.iter().all(|f| f.q == 9),
+            "q: {:?}",
+            out.iter().map(|f| f.q).collect::<Vec<_>>()
+        );
     }
 }

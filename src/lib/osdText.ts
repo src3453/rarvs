@@ -389,6 +389,8 @@ export const controlLabels: Record<string, string> = {
   "capture.gop": "GOP",
   "capture.motion_search": "ｳｺﾞｷ ﾀﾝｻｸ",
   "capture.rate_control": "ﾚｰﾄｾｲｷﾞｮ",
+  "dvd.rate_mode": "ﾚｰﾄ ｾｲｷﾞｮ",
+  "dvd.q": "Q",
   "capture.frame_drop_rate": "ｺﾏｵﾁ",
 
   "audio.enabled": "ｵﾝｾｲ ｶｺｳ",
@@ -437,6 +439,7 @@ export const optionLabels: Record<string, Record<string, string>> = {
     qtgmc: "QTGMC KANI",
   },
   "capture.levels": { correct: "ﾀﾀﾞｼｲ", washed_out: "ｸﾛｳｷ", crushed: "ｸﾛﾂﾌﾞﾚ" },
+  "dvd.rate_mode": { bitrate: "ﾋﾞｯﾄﾚｰﾄ", fixed_q: "ｺﾃｲ Q" },
   "audio.mode": { linear: "ﾘﾆｱ", hifi: "Hi-Fi" },
 };
 

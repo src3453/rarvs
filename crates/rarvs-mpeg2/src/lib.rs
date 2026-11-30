@@ -29,6 +29,8 @@ pub struct EncodeParams {
     pub field_motion: bool,
     /// レート制御の追従 (0 = 遅い、1 = 速い)
     pub rate_control: f32,
+    /// 固定 Q モード。Some(q) なら目標ビットレートの代わりに Q を直接使う (1..=31)
+    pub fixed_q: Option<u32>,
 }
 
 impl Default for EncodeParams {
@@ -40,6 +42,7 @@ impl Default for EncodeParams {
             b_frames: 0,
             field_motion: false,
             rate_control: 0.5,
+            fixed_q: None,
         }
     }
 }

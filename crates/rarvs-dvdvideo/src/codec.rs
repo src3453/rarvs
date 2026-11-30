@@ -192,5 +192,6 @@ fn mpeg1_params(p: &DvdVideoParams) -> m1::EncodeParams {
         motion_search: p.motion_search,
         b_frames: p.b_frames,
         rate_control: p.rate_control,
+        fixed_q: p.fixed_q(),
     }
 }

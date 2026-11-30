@@ -140,6 +140,8 @@ const labels: Record<string, string> = {
   "wvhs.doc": "Dropout compensation",
   "wvhs.show_blanking": "Show the blanking DATA line as one row at the top",
   "dvd.enabled": "Use the DVD-Video path",
+  "dvd.rate_mode": "Rate control (fixed Q is non-standard)",
+  "dvd.q": "Quantizer scale Q",
   "dvd.bitrate_kbps": "Target bitrate",
   "dvd.gop_frames": "GOP length",
   "dvd.motion_search": "Motion search range",
@@ -535,6 +537,10 @@ const options: Record<string, Record<string, string>> = {
     ch1_mono_dump: "Ch1 mono dump",
   },
   "dvd.video": { mpeg2: "MPEG-2 (720×480/576)", mpeg1: "MPEG-1 (352×240/288)" },
+  "dvd.rate_mode": {
+    bitrate: "Target bitrate (standard)",
+    fixed_q: "Fixed Q (non-standard, specify Q)",
+  },
   "dvd.output": {
     composite: "Composite (video jack)",
     s_video: "S-Video (Y/C separated)",

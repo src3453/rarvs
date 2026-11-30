@@ -30,6 +30,8 @@ impl From<&VcdParams> for rarvs_mpeg1::EncodeParams {
             motion_search: p.motion_search,
             b_frames: p.b_frames,
             rate_control: p.rate_control,
+            // Video CD は規格どおり目標ビットレート制御のみ
+            fixed_q: None,
         }
     }
 }

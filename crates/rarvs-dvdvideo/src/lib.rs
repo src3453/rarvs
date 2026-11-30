@@ -17,7 +17,7 @@ pub mod params;
 mod player;
 
 pub use codec::{Decoder, DvdVideoCodec, Encoder};
-pub use params::{DvdAspect, DvdVideoParams};
+pub use params::{DvdAspect, DvdRateMode, DvdVideoParams};
 
 use mpeg2::{CodecFormat, Yuv420};
 use rarvs_composite::params::DecoderParams;
@@ -742,6 +742,35 @@ mod tests {
         assert!(outputs[0].iter().any(|v| (*v - 0.5).abs() > 0.1));
         assert!(sim.stats().bits > 0);
         assert_eq!(sim.stats().decode_errors, 0);
+    }
+
+    /// 固定 Q モードは MPEG-1 / MPEG-2 の両方で、指定した Q をそのまま使う。
+    #[test]
+    fn fixed_q_applies_to_both_codecs() {
+        let f = DvdFormat {
+            active_width: 754,
+            frame_lines: 480,
+            field_rate: 59.94,
+            pal: false,
+        };
+        for video in [DvdVideoCodec::Mpeg2, DvdVideoCodec::Mpeg1] {
+            let mut sim = DvdSim::new(f);
+            let p = DvdVideoParams {
+                video,
+                rate_mode: DvdRateMode::FixedQ,
+                q: 9,
+                bitrate_kbps: 200.0,
+                b_frames: 2,
+                gop_frames: 9,
+                ..DvdVideoParams::default()
+            };
+            let src = scene(754, 480, 4);
+            for i in 0..4u64 {
+                sim.process(&src, (i & 1) as u8, i / 2, &p, 9, DvdOutput::Direct);
+            }
+            assert_eq!(sim.stats().q, 9, "{video:?}");
+            assert_eq!(sim.stats().decode_errors, 0, "{video:?}");
+        }
     }
 
     #[test]

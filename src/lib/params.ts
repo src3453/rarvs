@@ -357,6 +357,10 @@ export type Params = {
     /** ディスクの画面の縦横比 (16:9 はアナモルフィック記録) */
     aspect: "four_three" | "sixteen_nine";
     output: Connection;
+    /** レート制御方法 (fixed_q は DVD-Video の規格外) */
+    rate_mode: "bitrate" | "fixed_q";
+    /** 固定 Q モードの量子化スケール (1..31) */
+    q: number;
     bitrate_kbps: number;
     gop_frames: number;
     motion_search: number;
@@ -578,7 +582,15 @@ export const groups: Group[] = [
           { value: "direct", label: "ダイレクト (HDMI)" },
         ],
       },
+      {
+        kind: "select", path: "dvd.rate_mode", label: "レート制御 (固定 Q は非標準)",
+        options: [
+          { value: "bitrate", label: "目標ビットレート (規格準拠)" },
+          { value: "fixed_q", label: "固定 Q (非標準・Q 値を直接指定)" },
+        ],
+      },
       r("dvd.bitrate_kbps", "目標ビットレート", 200, 9800, 100, "kbps"),
+      r("dvd.q", "量子化スケール Q", 1, 31, 1),
       r("dvd.gop_frames", "GOP 長", 1, 30, 1, "frame"),
       r("dvd.motion_search", "動き探索範囲", 0, 16, 1, "px"),
       r("dvd.b_frames", "B フレーム", 0, 3, 1, "枚"),
@@ -1377,9 +1389,15 @@ export const help: Record<string, string> = {
   "dvd.output":
     "プレイヤーから受像機への接続。コンポジットは Y/C 分離のクロスカラー、S 映像は Y/C 分離、" +
     "コンポーネントは色差をそのまま渡す。ダイレクト (HDMI) はアナログの符号化を通さず、DAC と色差補間だけを掛ける。",
+  "dvd.rate_mode":
+    "レート制御の方法。目標ビットレートは DVD-Video の規格に沿う。固定 Q は Q 値を直接指定する非標準モードで、" +
+    "ビットレートの代わりに量子化スケールを固定するため、符号量は映像に応じて変わる (規格準拠のプレイヤーでの再生は保証されない)。MPEG-1 / MPEG-2 の両方に適用される。",
   "dvd.bitrate_kbps":
     "映像の目標ビットレート。設定範囲は 200 kbps〜9.8 Mbps。低いほど量子化が粗くなり、ブロックノイズとモスキートノイズが増える。" +
-    "MPEG-1 モードでは 1.856 Mbps に制限される。",
+    "MPEG-1 モードでは 1.856 Mbps に制限される。固定 Q モードではレート制御には使わず、sequence header の公称値になる。",
+  "dvd.q":
+    "固定 Q モードの量子化スケール (1〜31)。小さいほど高画質で符号量が増え、大きいほど粗くなる。" +
+    "I / P / B すべてに同じ値を直接用いる。このモードは DVD-Video の規格外で、目標ビットレート制御は行わない。",
   "dvd.gop_frames": "I フレームの間隔。長いほど符号量が減るが、誤りやシーン切替の影響が長く続き、I フレームで画質が周期的に変わる (ポンピング)。",
   "dvd.motion_search": "P / B フレームの動き探索範囲 [画素]。広いほど速いパンに追従するが、符号量と処理時間が増える。0 で動き補償なし。",
   "dvd.b_frames": "アンカー (I/P) の間に挟む B フレームの枚数。多いほど符号量は減るが、並べ替えの遅延と B 特有の劣化が増える。",
@@ -1387,7 +1405,8 @@ export const help: Record<string, string> = {
     "MPEG-2 でフィールド単位の動き補償も試す。インターレース素材の縦の動き・細部でフレーム予測より有利。" +
     "MPEG-1 モードでは使わない (フレーム予測のみ)。",
   "dvd.rate_control":
-    "レート制御の追従の速さ。大きいほど目標ビットレートへ速く戻るが、場面ごとに量子化スケールが動いて画質が「呼吸」する。",
+    "レート制御の追従の速さ。大きいほど目標ビットレートへ速く戻るが、場面ごとに量子化スケールが動いて画質が「呼吸」する。" +
+    "固定 Q モードでは使わない。",
   "dvd.read_error_rate":
     "ECC で直る程度の小さい読み取り誤りの頻度。PI/PO の訂正能力内なら画に影響しない。" +
     "ECC を切ると 1 ビットの誤りでも復号結果が化ける。",
@@ -1999,6 +2018,9 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
   "muse.channel_mhz": (p) => p.muse.enabled && p.muse.channel_filter,
   // DVD-Video
   "dvd.": (p) => p.dvd.enabled,
+  "dvd.bitrate_kbps": (p) => p.dvd.enabled && p.dvd.rate_mode === "bitrate",
+  "dvd.q": (p) => p.dvd.enabled && p.dvd.rate_mode === "fixed_q",
+  "dvd.rate_control": (p) => p.dvd.enabled && p.dvd.rate_mode === "bitrate",
   "dvd.field_motion": (p) => p.dvd.enabled && p.dvd.video === "mpeg2",
   "dvd.gpu": (p) => p.dvd.enabled && p.dvd.video === "mpeg2",
   // LaserDisc

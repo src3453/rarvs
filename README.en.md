@@ -94,6 +94,8 @@ composite encoding and receiver, so dot crawl, cross-color and Y/C separation di
 The connection path keeps per-field state (horizontal AFC, burst PLL, Y/C separation).
 Enabling "DVD-Video" in the GUI routes the currently open input (test pattern, image, video) through this path,
 and the player output can be composite / S-Video / component / direct. Recording and export use the same path.
+Rate control can use a fixed Q instead of a target bitrate. This is a non-standard mode that specifies the quantizer
+directly and applies to both MPEG-1 and MPEG-2.
 The disc aspect can be 4:3 or 16:9 (anamorphic). To reproduce letterboxing of a 16:9 disc on a 4:3 TV,
 set the output's Final screen aspect to 4:3 and Conversion to Keep aspect.
 It encodes an I/P/B video ES including B frames and field motion compensation, with code-order reordering. VOB/IFO navigation and audio are not implemented (video ES and connection path only).

@@ -21,6 +21,17 @@ impl DvdAspect {
     }
 }
 
+/// 映像のレート制御方法。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DvdRateMode {
+    /// 目標ビットレートに追従する (DVD-Video の規格に沿う)
+    #[default]
+    Bitrate,
+    /// 量子化スケール Q を直接指定する (固定 Q、DVD-Video の規格外)
+    FixedQ,
+}
+
 /// DVD-Video の記録 (MPEG-2) と再生 (ディスクの読み取り・デコード・プレイヤー出力)。
 ///
 /// ビットレート・GOP・量子化は実際の MPEG-2 ビットストリームに反映される。
@@ -38,6 +49,10 @@ pub struct DvdVideoParams {
     pub aspect: DvdAspect,
     /// 映像の目標ビットレート [kbps]。DVD-Video の上限は 9800
     pub bitrate_kbps: f32,
+    /// レート制御方法。固定 Q は規格外
+    pub rate_mode: DvdRateMode,
+    /// 固定 Q モードの量子化スケール (1..=31)。小さいほど高画質・大符号量
+    pub q: u32,
     /// GOP 長 [フレーム] (I フレームの間隔)。DVD-Video は 15 前後が普通
     pub gop_frames: u32,
     /// P フレームの動き探索範囲 [画素]
@@ -72,6 +87,13 @@ pub struct DvdVideoParams {
     pub gpu: bool,
 }
 
+impl DvdVideoParams {
+    /// 固定 Q モードなら、その Q を返す
+    pub fn fixed_q(&self) -> Option<u32> {
+        (self.rate_mode == DvdRateMode::FixedQ).then(|| self.q.clamp(1, 31))
+    }
+}
+
 impl From<&DvdVideoParams> for rarvs_mpeg2::EncodeParams {
     fn from(p: &DvdVideoParams) -> Self {
         Self {
@@ -81,6 +103,7 @@ impl From<&DvdVideoParams> for rarvs_mpeg2::EncodeParams {
             b_frames: p.b_frames,
             field_motion: p.field_motion,
             rate_control: p.rate_control,
+            fixed_q: p.fixed_q(),
         }
     }
 }
@@ -93,6 +116,8 @@ impl Default for DvdVideoParams {
             video: DvdVideoCodec::Mpeg2,
             aspect: DvdAspect::FourThree,
             bitrate_kbps: 6000.0,
+            rate_mode: DvdRateMode::Bitrate,
+            q: 6,
             gop_frames: 15,
             motion_search: 12,
             b_frames: 0,
