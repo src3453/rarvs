@@ -199,7 +199,7 @@ void dvdPlayer(uint3 tid : SV_DispatchThreadID)
     float scale = float(w) / float(dst);
     float sx = clamp((float(x) + 0.5) * scale - 0.5, 0.0, float(w - 1));
     float step = p.dacStep;
-    float yy = bilinearPlane(0, w, h, sx, float(y)) * step;
+    float yy = bilinearPlane(0, w, h, sx, float(y));
     yy = roundRust(yy / step) * step;
 
     float cx;

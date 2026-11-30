@@ -43,7 +43,7 @@ pub fn write(
             for x in 0..dst_w {
                 let sx = ((x as f32 + 0.5) * scale - 0.5).clamp(0.0, w as f32 - 1.0);
                 let sy = ((y as f32 + 0.5) * vscale - 0.5).clamp(0.0, h as f32 - 1.0);
-                let yy = bilinear(&yuv.y, w, h, sx, sy) * dac_step;
+                let yy = bilinear(&yuv.y, w, h, sx, sy);
                 let yy = (yy / dac_step).round() * dac_step;
                 let cx = if p.chroma_interpolation {
                     (sx - 0.5) * 0.5

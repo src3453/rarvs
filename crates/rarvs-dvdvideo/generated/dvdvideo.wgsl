@@ -258,7 +258,7 @@ fn dvdPlayer(@builtin(global_invocation_id) tid_2 : vec3<u32>)
     }
     var sx_0 : f32 = clamp((f32(x_5) + 0.5f) * (f32(w_5) / f32(dst_0)) - 0.5f, 0.0f, f32(w_5 - i32(1)));
     var _S16 : f32 = f32(y_5);
-    var yy_3 : f32 = roundRust_0(bilinearPlane_0(i32(0), w_5, h_4, sx_0, _S16) * p_3.dacStep_0 / p_3.dacStep_0) * p_3.dacStep_0;
+    var yy_3 : f32 = roundRust_0(bilinearPlane_0(i32(0), w_5, h_4, sx_0, _S16) / p_3.dacStep_0) * p_3.dacStep_0;
     var _S17 : bool = (p_3.chromaInterp_0) != u32(0);
     var cx_1 : f32;
     var cy_1 : f32;

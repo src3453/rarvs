@@ -112,7 +112,7 @@ void dvdPlayer(uint3 tid_0 : SV_DispatchThreadID)
     }
     float sx_0 = clamp((float(x_2) + 0.5f) * (float(w_4) / float(dst_0)) - 0.5f, 0.0f, float(w_4 - 1L));
     float _S6 = float(y_2);
-    float yy_0 = roundRust_0(bilinearPlane_0(int(0), w_4, h_3, sx_0, _S6) * p_1.dacStep_0 / p_1.dacStep_0) * p_1.dacStep_0;
+    float yy_0 = roundRust_0(bilinearPlane_0(int(0), w_4, h_3, sx_0, _S6) / p_1.dacStep_0) * p_1.dacStep_0;
     bool _S7 = (p_1.chromaInterp_0) != 0U;
     float cx_0;
     float cy_0;

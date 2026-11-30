@@ -769,4 +769,27 @@ mod tests {
         assert_ne!(a, orig);
         assert!(ea > 0);
     }
+
+    /// 低ビットの DAC は階調を粗くするだけで、値を増幅して白飛びさせてはいけない。
+    #[test]
+    fn low_dac_bits_quantizes_instead_of_saturating() {
+        let (w, h) = (64usize, 32usize);
+        let mut yuv = Yuv420::new(w, h);
+        yuv.y.fill(100);
+        yuv.cb.fill(128);
+        yuv.cr.fill(128);
+        let p = DvdVideoParams {
+            dac_bits: 4,
+            ..DvdVideoParams::default()
+        };
+        let mut out = VideoFrame::new(w, h);
+        player::write(&yuv, &mut out, w, &p, DvdOutput::Component);
+        // 4 bit DAC は Y=100 を 96 に丸める。無彩色の中輝度のままで、白 (1.0) にはならない
+        let expect = (96.0 - 16.0) * 1.164 / 255.0;
+        for px in out.data.chunks(3) {
+            assert!((px[0] - expect).abs() < 1e-5, "r {} != {expect}", px[0]);
+            assert_eq!(px[0], px[1]);
+            assert_eq!(px[1], px[2]);
+        }
+    }
 }
