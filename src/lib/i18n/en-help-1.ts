@@ -20,7 +20,7 @@ export const help1: Record<string, string> = {
   "dvd.aspect":
     "Aspect ratio recorded on the disc. 16:9 is anamorphic (squeezed horizontally) and is stretched back on a 16:9 TV. On a 4:3 TV, set the output's Final screen aspect to 4:3 and Conversion to Keep aspect for letterboxing with black bars above and below.",
   "dvd.video":
-    "Video codec. MPEG-2 is 720×480/576 (Main Profile @ Main Level). MPEG-1 is DVD-Video's MPEG-1 mode at 352×240/288, 4:3, with a 1.856 Mbps bitrate cap. MPEG-1 uses no field motion compensation or GPU pixel processing; it uses half-pixel frame motion compensation.",
+    "Video codec. MPEG-2 is 720×480/576 (Main Profile @ Main Level). MPEG-1 is DVD-Video's MPEG-1 mode at 352×240/288, 4:3, with a 1.856 Mbps bitrate cap. Selecting a codec also sets the target bitrate to the standard's cap (1.856 Mbps for MPEG-1, 9.8 Mbps for MPEG-2). MPEG-1 uses no field motion compensation or GPU pixel processing; it uses half-pixel frame motion compensation.",
   "dvd.output":
     "Connection from player to receiver. Composite incurs Y/C separation cross-color; S-Video passes Y/C separated; component passes the color difference as-is. Direct (HDMI) bypasses analog encoding and applies only DAC and chroma interpolation.",
   "dvd.bitrate_kbps":

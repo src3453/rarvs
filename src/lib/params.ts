@@ -1372,6 +1372,7 @@ export const help: Record<string, string> = {
   "dvd.video":
     "映像コーデック。MPEG-2 は 720×480/576 (Main Profile @ Main Level)。" +
     "MPEG-1 は DVD-Video の MPEG-1 モードで 352×240/288、4:3、ビットレート上限 1.856 Mbps。" +
+    "コーデックを選ぶと目標ビットレートも規格の上限 (MPEG-1 1.856 / MPEG-2 9.8 Mbps) に合わせる。" +
     "MPEG-1 ではフィールド動き補償と GPU の画素処理は使わず、半画素のフレーム動き補償になる。",
   "dvd.output":
     "プレイヤーから受像機への接続。コンポジットは Y/C 分離のクロスカラー、S 映像は Y/C 分離、" +
@@ -2238,6 +2239,15 @@ export function setPath(obj: any, path: string, value: any) {
   const last = keys.pop()!;
   const target = keys.reduce((o, k) => o[k], obj);
   target[last] = value;
+}
+
+/** DVD-Video の映像コーデックごとの規格上限ビットレート [kbps] */
+const dvdCodecBitrateKbps: Record<Params["dvd"]["video"], number> = { mpeg2: 9800, mpeg1: 1856 };
+
+/** DVD-Video のコーデックを選び直したとき、目標ビットレートを規格の上限に合わせる */
+export function setDvdCodec(p: Params, video: Params["dvd"]["video"]) {
+  p.dvd.video = video;
+  p.dvd.bitrate_kbps = dvdCodecBitrateKbps[video];
 }
 
 export type Setup = "auto" | "ire7_5" | "ire0";

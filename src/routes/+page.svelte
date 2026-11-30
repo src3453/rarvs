@@ -4,7 +4,7 @@
   import { open, save } from "@tauri-apps/plugin-dialog";
   import { onMount, untrack } from "svelte";
   import { parseQuery, search, segments, type SearchResult } from "#lib/search.ts";
-  import { groups, help, getPath, setPath, isActive, presets, applyDiff, retarget, type Params, type Standard, type TapeFormat } from "#lib/params.ts";
+  import { groups, help, getPath, setPath, isActive, presets, applyDiff, retarget, setDvdCodec, type Params, type Standard, type TapeFormat } from "#lib/params.ts";
   import { i18n, pGroupNote, pGroupTitle, pHelp, pLabel, pOption, pPreset, pUnit, t } from "#lib/i18n.svelte.ts";
   import Scopes from "#lib/Scopes.svelte";
   import Oscilloscope from "#lib/Oscilloscope.svelte";
@@ -490,7 +490,10 @@
   /** 値を変える。方式・フォーマットの切り替えは、それに合う値 (帯域・搬送波・電源周波数など) もまとめて合わせる */
   function setControl(path: string, v: unknown) {
     if (!params) return;
-    if (path === "standard" || path === "tape.format") {
+    if (path === "dvd.video") {
+      // コーデックを変えると、目標ビットレートも規格の上限 (MPEG-1 1.856 / MPEG-2 9.8 Mbps) に合わせる
+      if (v === "mpeg1" || v === "mpeg2") setDvdCodec(params, v);
+    } else if (path === "standard" || path === "tape.format") {
       // $state のプロキシは structuredClone できないので、スナップショットを渡す
       const snap = $state.snapshot(params) as Params;
       setPath(snap, path, v);
