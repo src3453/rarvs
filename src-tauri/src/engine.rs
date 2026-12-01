@@ -356,10 +356,10 @@ impl Playback {
     }
 
     /// 入力を開き直した (ファイルなら頭から再生する)
-    fn open(&mut self, duration: Option<f64>) {
+    fn open(&mut self, duration: Option<f64>, play: bool) {
         self.duration = duration;
         self.base = 0.0;
-        self.since = duration.map(|_| Instant::now());
+        self.since = play.then(Instant::now);
     }
 }
 
@@ -1438,17 +1438,18 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                         SourceSpec::Stream(StreamSpec::File { path, .. }) => probe_duration(path),
                         _ => None,
                     };
+                    let is_file = matches!(new_spec, SourceSpec::Stream(StreamSpec::File { .. }));
                     let r = open_source(&new_spec, tv, muse_on).map(|s| {
                         source = s;
                         audio = open_audio(&new_spec, &shared);
-                        shared.playback.lock().unwrap().open(duration);
+                        shared.playback.lock().unwrap().open(duration, is_file);
                         let mut st = shared.stats.lock().unwrap();
                         st.source = source_name(&new_spec);
                         st.error = None;
                         spec = new_spec;
                     });
                     if r.is_err() {
-                        shared.playback.lock().unwrap().open(None);
+                        shared.playback.lock().unwrap().open(None, false);
                     }
                     let _ = reply.send(r);
                 }
@@ -1528,10 +1529,12 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                             shared.playback.lock().unwrap().play_from(t);
                         } else {
                             // 一時停止中: シーク先の 1 フレームだけ出して止めておく
-                            source = Source::Frozen(peek_frame(&spec, t, tv, muse_on)?);
-                            frozen_pending = true;
-                            let mut p = shared.playback.lock().unwrap();
-                            p.base = t;
+                            shared.playback.lock().unwrap().base = t;
+                            if t < duration - 0.05 {
+                                source = Source::Frozen(peek_frame(&spec, t, tv, muse_on)?);
+                                frozen_pending = true;
+                            }
+                            // 終端ではフレームが無いので、今の画面のまま止めておく
                         }
                         Ok(())
                     })();
@@ -1681,18 +1684,23 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                 }
                 Err(RecvTimeoutError::Timeout) => continue,
                 Err(RecvTimeoutError::Disconnected) => {
-                    // 動画ファイルは最後まで再生したら一時停止する (画面は最後のフレームのまま)
+                    // 最後まで読めた動画ファイルは一時停止する (画面は最後のフレームのまま)
+                    let ended = s.ended();
+                    let tail = s.stderr_tail();
                     let (duration, position) = {
                         let p = shared.playback.lock().unwrap();
                         (p.duration, p.position())
                     };
                     if matches!(spec, SourceSpec::Stream(StreamSpec::File { .. }))
-                        && duration.is_some_and(|d| position + 0.5 >= d)
+                        && (ended || duration.is_some_and(|d| position + 0.5 >= d))
                     {
                         stop_audio(&mut audio, &mut recorder, &shared);
+                        // 長さが分からないファイルは、最後まで読めた位置を長さにする
+                        let end = duration.unwrap_or(position.max(0.05));
                         {
                             let mut p = shared.playback.lock().unwrap();
-                            p.base = duration.unwrap_or(position);
+                            p.duration = Some(end);
+                            p.base = end;
                             p.since = None;
                         }
                         source = Source::Still(rarvs_composite::pattern::color_bars(tv));
@@ -1700,13 +1708,17 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                         continue;
                     }
                     let mut st = shared.stats.lock().unwrap();
-                    st.error = Some("入力が終了しました (ffmpeg のログを確認してください)".into());
+                    st.error = Some(if tail.is_empty() {
+                        "入力が終了しました (詳細なログはありません)".into()
+                    } else {
+                        format!("入力が終了しました: {tail}")
+                    });
                     st.source = source_name(&SourceSpec::Pattern);
                     drop(st);
                     stop_audio(&mut audio, &mut recorder, &shared);
                     source = Source::Still(rarvs_composite::pattern::color_bars(tv));
                     spec = SourceSpec::Pattern;
-                    shared.playback.lock().unwrap().open(None);
+                    shared.playback.lock().unwrap().open(None, false);
                     continue;
                 }
             },
@@ -2584,5 +2596,100 @@ mod tests {
         assert!((i.position - duration).abs() < 0.1, "{}", i.position);
 
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// 読めない動画ファイルは、エラーと ffmpeg のログを画面に出す。ffmpeg が必要:
+    /// `cargo test -p rarvs-gui unreadable_file_reports_log -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn unreadable_file_reports_log() {
+        let path = std::env::temp_dir().join(format!("vhs_test_bad_{}.mp4", std::process::id()));
+        std::fs::write(&path, b"not a video").unwrap();
+        let engine = Engine::start();
+        engine
+            .open(SourceSpec::Stream(StreamSpec::File {
+                path: path.clone(),
+                looped: false,
+                realtime: true,
+                start: 0.0,
+            }))
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut error = None;
+        while Instant::now() < deadline {
+            if let Some(e) = engine.shared.stats.lock().unwrap().error.clone() {
+                error = Some(e);
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let _ = std::fs::remove_file(&path);
+        let error = error.expect("エラーが出ない");
+        println!("{error}");
+        assert!(error.starts_with("入力が終了しました"), "{error}");
+        assert!(
+            error.len() > "入力が終了しました: ".len() + 4,
+            "ffmpeg のログが無い: {error}"
+        );
+    }
+
+    /// 動画ファイルを最後まで再生したら、エラーではなく一時停止になる。
+    /// ffmpeg / ffprobe が必要:
+    /// `cargo test -p rarvs-gui file_playback_stops_cleanly_at_end -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn file_playback_stops_cleanly_at_end() {
+        let path = std::env::temp_dir().join(format!("vhs_test_end_{}.mp4", std::process::id()));
+        let status = std::process::Command::new(crate::ffmpeg::ffmpeg_path())
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=size=160x120:rate=30:duration=2",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=2",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-shortest",
+            ])
+            .arg(&path)
+            .status()
+            .unwrap();
+        assert!(status.success());
+
+        let engine = Engine::start();
+        engine
+            .open(SourceSpec::Stream(StreamSpec::File {
+                path: path.clone(),
+                looped: false,
+                realtime: true,
+                start: 0.0,
+            }))
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while !engine.shared.playback_info().paused && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let i = engine.shared.playback_info();
+        let error = engine.shared.stats.lock().unwrap().error.clone();
+        let _ = std::fs::remove_file(&path);
+        println!(
+            "paused {}, position {:.3}, duration {:?}, error {:?}",
+            i.paused, i.position, i.duration, error
+        );
+        assert!(i.paused, "再生が終わらない");
+        assert_eq!(error, None);
     }
 }

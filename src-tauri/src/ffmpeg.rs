@@ -5,8 +5,10 @@
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStderr, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use rarvs_ntsc::{RgbFrame, Standard};
 
@@ -100,7 +102,7 @@ pub fn list_cameras() -> Result<Vec<String>, String> {
         .collect())
 }
 
-/// 動画の長さ [秒]
+/// 動画の長さ [秒]。ffprobe が無いときは ffmpeg の `Duration:` 行から読む
 pub fn probe_duration(path: &Path) -> Option<f64> {
     let out = command(&ffprobe_path())
         .args([
@@ -114,7 +116,29 @@ pub fn probe_duration(path: &Path) -> Option<f64> {
         .arg(path)
         .output()
         .ok()?;
-    String::from_utf8_lossy(&out.stdout).trim().parse().ok()
+    if let Some(d) = String::from_utf8_lossy(&out.stdout).trim().parse::<f64>().ok() {
+        return Some(d);
+    }
+    // ffprobe だけが無い環境でも、ffmpeg の入力情報から長さを取る
+    let out = command(&ffmpeg_path())
+        .args(["-hide_banner", "-nostdin", "-i"])
+        .arg(path)
+        .output()
+        .ok()?;
+    parse_duration_line(&String::from_utf8_lossy(&out.stderr))
+}
+
+/// ffmpeg のログにある `Duration: 00:01:23.45, ...` から秒を読む
+fn parse_duration_line(text: &str) -> Option<f64> {
+    let line = text
+        .lines()
+        .find(|l| l.trim_start().starts_with("Duration:"))?;
+    let t = line.split_whitespace().nth(1)?.trim_end_matches(',');
+    let mut parts = t.split(':');
+    let h: f64 = parts.next()?.parse().ok()?;
+    let m: f64 = parts.next()?.parse().ok()?;
+    let s: f64 = parts.next()?.parse().ok()?;
+    Some(h * 3600.0 + m * 60.0 + s)
 }
 
 #[derive(Clone, Debug, serde::Deserialize)]
@@ -185,6 +209,60 @@ fn yes() -> bool {
     true
 }
 
+/// ffmpeg の標準エラーを読み続け、末尾を `tail` に残す。捨てるとパイプが詰まる
+pub(crate) fn drain_stderr(stderr: ChildStderr, tail: Arc<Mutex<String>>) -> JoinHandle<()> {
+    std::thread::spawn(move || {
+        use std::io::BufRead;
+        let mut reader = std::io::BufReader::new(stderr);
+        let mut line = String::new();
+        loop {
+            line.clear();
+            match reader.read_line(&mut line) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {
+                    let mut e = tail.lock().unwrap();
+                    e.push_str(&line);
+                    // 末尾 2 KiB だけ残す (文字境界を壊さない)
+                    if e.len() > 4096 {
+                        let mut cut = e.len() - 2048;
+                        while !e.is_char_boundary(cut) {
+                            cut += 1;
+                        }
+                        e.drain(..cut);
+                    }
+                }
+            }
+        }
+        let e = tail.lock().unwrap();
+        if !e.trim().is_empty() {
+            eprintln!("[ffmpeg] {}", e.trim());
+        }
+    })
+}
+
+/// 1 フレームぶん読む。`Ok(false)` はフレーム境界での終わり (残り 0 バイト)
+fn read_frame(stdout: &mut impl Read, buf: &mut [u8]) -> std::io::Result<bool> {
+    let mut filled = 0;
+    while filled < buf.len() {
+        match stdout.read(&mut buf[filled..]) {
+            Ok(0) => {
+                return if filled == 0 {
+                    Ok(false) // フレーム境界で終わった
+                } else {
+                    Err(std::io::Error::new(
+                        std::io::ErrorKind::UnexpectedEof,
+                        "途中で切れたフレーム",
+                    ))
+                };
+            }
+            Ok(n) => filled += n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(true)
+}
+
 /// ffmpeg からフレームを読み出すストリーム
 pub struct FrameStream {
     child: Option<Child>,
@@ -192,9 +270,39 @@ pub struct FrameStream {
     _reader: Option<JoinHandle<()>>,
     /// 入力を止めるためのもの (ウィンドウキャプチャ)。捨てると止まる
     _guard: Option<Box<dyn Send>>,
+    /// ffmpeg の出力がフレーム境界で終わった (最後まで読めた)
+    eof: Arc<AtomicBool>,
+    /// ffmpeg の標準エラーの末尾 (失敗の理由を画面に出すため)
+    stderr: Arc<Mutex<String>>,
+    stderr_reader: Option<JoinHandle<()>>,
 }
 
 impl FrameStream {
+    /// ffmpeg の出力がフレーム境界で終わった (最後まで読めた) か
+    pub fn ended(&self) -> bool {
+        self.eof.load(Ordering::Relaxed)
+    }
+
+    /// ffmpeg が最後に出力したログ (末尾)。プロセスの終了を少しだけ待ってから読む
+    pub fn stderr_tail(&mut self) -> String {
+        // 終了待ちで UI を固めないよう、少しだけ待って、まだなら読めた分だけ返す
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(250);
+        while self
+            .stderr_reader
+            .as_ref()
+            .is_some_and(|t| !t.is_finished())
+            && std::time::Instant::now() < deadline
+        {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        if self.stderr_reader.as_ref().is_some_and(|t| t.is_finished()) {
+            if let Some(t) = self.stderr_reader.take() {
+                let _ = t.join();
+            }
+        }
+        self.stderr.lock().unwrap().trim().to_string()
+    }
+
     /// `lossy` = true なら処理が追いつかないとき古いフレームを捨てる (ライブ向け)。
     /// フレームはテレビ方式 `tv` のフィールド周波数・画像サイズに変換して読み出す。
     /// ffmpeg 以外で作った入力から
@@ -204,6 +312,9 @@ impl FrameStream {
             rx,
             _reader: None,
             _guard: Some(guard),
+            eof: Arc::new(AtomicBool::new(false)),
+            stderr: Arc::new(Mutex::new(String::new())),
+            stderr_reader: None,
         }
     }
 
@@ -301,23 +412,28 @@ impl FrameStream {
             .map_err(|e| format!("ffmpeg を起動できません: {e}"))?;
         let mut stdout = child.stdout.take().unwrap();
         let stderr = child.stderr.take().unwrap();
-        // stderr を読み捨てないとパイプが詰まる。最後のエラーだけログに出す。
-        std::thread::spawn(move || {
-            let mut s = String::new();
-            let _ = std::io::BufReader::new(stderr).read_to_string(&mut s);
-            if !s.trim().is_empty() {
-                eprintln!("[ffmpeg] {}", s.trim());
-            }
-        });
+        // stderr を読み捨てないとパイプが詰まる。末尾はエラー表示に使う
+        let stderr_tail = Arc::new(Mutex::new(String::new()));
+        let stderr_reader = drain_stderr(stderr, stderr_tail.clone());
 
         let (tx, rx) = sync_channel::<RgbFrame>(2);
+        let eof = Arc::new(AtomicBool::new(false));
+        let eof_reader = eof.clone();
         let reader = std::thread::spawn(move || {
             let size = iw * ih * 3;
+            let mut got_frame = false;
             loop {
                 let mut buf = vec![0u8; size];
-                if stdout.read_exact(&mut buf).is_err() {
-                    break;
+                match read_frame(&mut stdout, &mut buf) {
+                    // フレーム境界で終わった = 最後まで読めた (1 枚も読めていなければ失敗)
+                    Ok(false) => {
+                        eof_reader.store(got_frame, Ordering::Relaxed);
+                        break;
+                    }
+                    Ok(true) => {}
+                    Err(_) => break,
                 }
+                got_frame = true;
                 let frame = RgbFrame::from_raw(iw, ih, buf).unwrap();
                 let r = if lossy {
                     match tx.try_send(frame) {
@@ -337,6 +453,9 @@ impl FrameStream {
             rx,
             _reader: Some(reader),
             _guard: None,
+            eof,
+            stderr: stderr_tail,
+            stderr_reader: Some(stderr_reader),
         })
     }
 }
@@ -376,7 +495,7 @@ pub fn open_file_audio(
     cmd.args(["-vn", "-ac", "2", "-ar", &AUDIO_RATE.to_string(), "-f", "f32le", "-"]);
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("ffmpeg を起動できません: {e}"))
 }
@@ -683,6 +802,17 @@ impl Drop for Recorder {
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicBool;
+
+    /// ffmpeg のログから長さを読む (ffprobe が無いときの代わり)
+    #[test]
+    fn duration_from_ffmpeg_log() {
+        let log = "Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'x.mp4':\n\
+                   \x20 Metadata:\n\
+                   \x20   Duration: 00:01:23.45, start: 0.000000, bitrate: 1234 kb/s\n";
+        assert!((parse_duration_line(log).unwrap() - 83.45).abs() < 1e-9);
+        assert_eq!(parse_duration_line("  Duration: N/A, bitrate: N/A"), None);
+        assert_eq!(parse_duration_line("no duration here"), None);
+    }
 
     /// ffmpeg と音声付きの動画が必要: `VHS_TEST_VIDEO=in.mp4 cargo test -p rarvs-gui -- --ignored`
     #[test]

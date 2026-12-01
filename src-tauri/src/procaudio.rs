@@ -526,6 +526,11 @@ fn run_file(
         }
     };
     let mut stdout = child.stdout.take().unwrap();
+    let stderr_tail = Arc::new(Mutex::new(String::new()));
+    let stderr_reader = child
+        .stderr
+        .take()
+        .map(|e| crate::ffmpeg::drain_stderr(e, stderr_tail.clone()));
     let _ = ready.send(Ok(()));
 
     let rate = AUDIO_RATE as usize;
@@ -537,6 +542,7 @@ fn run_file(
     let mut latency = 0usize;
     let mut queue: VecDeque<f32> = VecDeque::new();
     let mut primed = false;
+    let mut frames_read = 0u64;
 
     while !stop.load(Ordering::Relaxed) {
         // 端数が出ないよう、読めた分だけ処理する
@@ -552,6 +558,7 @@ fn run_file(
         if frames == 0 {
             break;
         }
+        frames_read += frames as u64;
         let buf = &mut samples[..frames * 2];
         for (i, v) in buf.iter_mut().enumerate() {
             *v = f32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
@@ -592,8 +599,21 @@ fn run_file(
             break;
         }
     }
-    let _ = child.kill();
-    let _ = child.wait();
+    let stopped = stop.load(Ordering::Relaxed);
+    if stopped {
+        let _ = child.kill();
+    }
+    let status = child.wait();
+    if let Some(t) = stderr_reader {
+        let _ = t.join();
+    }
+    // 自分で止めた場合を除き、途中でデコードが失敗したら理由を画面に出す
+    if frames_read > 0 && !stopped && !status.map(|s| s.success()).unwrap_or(false) {
+        let tail = stderr_tail.lock().unwrap().trim().to_string();
+        if !tail.is_empty() {
+            shared.stats.lock().unwrap().error = Some(format!("音声のデコードが終了しました: {tail}"));
+        }
+    }
 }
 
 #[cfg(test)]
