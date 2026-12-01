@@ -12,7 +12,7 @@ mod wgc;
 mod winlist;
 mod wvhs;
 
-use engine::{Engine, SourceSpec, Stats};
+use engine::{Engine, PlaybackInfo, SourceSpec, Stats};
 use ffmpeg::{ScalingMethod, StreamSpec};
 use serde::Deserialize;
 use std::path::PathBuf;
@@ -143,8 +143,9 @@ async fn open_source(engine: State<'_, Engine>, req: OpenRequest) -> Result<(), 
             } else {
                 SourceSpec::Stream(StreamSpec::File {
                     path,
-                    looped: true,
+                    looped: false,
                     realtime: true,
+                    start: 0.0,
                 })
             }
         }
@@ -282,6 +283,30 @@ async fn stop_recording(engine: State<'_, Engine>) -> Result<(), String> {
     engine.stop_recording()
 }
 
+/// 動画ファイルの再生位置 (再生していない・ファイル以外なら duration は null)
+#[tauri::command]
+fn get_playback(engine: State<'_, Engine>) -> PlaybackInfo {
+    engine.shared.playback_info()
+}
+
+/// 動画ファイルの再生を一時停止する / 再開する
+#[tauri::command]
+async fn playback_pause(engine: State<'_, Engine>, paused: bool) -> Result<(), String> {
+    engine.set_paused(paused)
+}
+
+/// 動画ファイルを `seconds` 秒へシークする
+#[tauri::command]
+async fn playback_seek(engine: State<'_, Engine>, seconds: f64) -> Result<(), String> {
+    engine.seek(seconds)
+}
+
+/// モニター (スピーカー) の音量 (0..4 の倍率)。録音・書き出しの音声には掛からない
+#[tauri::command]
+fn set_monitor_volume(engine: State<'_, Engine>, volume: f32) {
+    engine.shared.set_monitor_volume(volume);
+}
+
 #[tauri::command]
 fn start_export(
     app: tauri::AppHandle,
@@ -387,6 +412,10 @@ pub fn run() {
             get_stats,
             start_recording,
             stop_recording,
+            get_playback,
+            playback_pause,
+            playback_seek,
+            set_monitor_volume,
             start_export,
             cancel_export,
             save_preset,

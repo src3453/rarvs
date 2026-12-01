@@ -4,11 +4,11 @@
 //! 録画中なら一時 WAV に書く。録画の終わりに映像と多重化する。
 
 use crate::engine::Shared;
-use crate::ffmpeg::{AUDIO_RATE, write_wav_header};
+use crate::ffmpeg::{AUDIO_RATE, open_file_audio, write_wav_header};
 use std::collections::VecDeque;
-use std::io::{BufWriter, Seek, Write};
+use std::io::{BufWriter, Read, Seek, Write};
 use std::mem::ManuallyDrop;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -142,6 +142,61 @@ impl LiveAudio {
 }
 
 impl Drop for LiveAudio {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+/// 動画ファイルの音声。ffmpeg に `start` 秒から実時間で読ませ、テープの音声処理を通して
+/// 既定の出力デバイスで鳴らすと同時に、録画中なら一時 WAV に書く。捨てると止まる
+pub struct FileAudio {
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+    /// Some のあいだ処理した音声を書き込む (録画)
+    pub sink: Arc<Mutex<Option<WavSink>>>,
+}
+
+impl FileAudio {
+    pub fn start(
+        path: PathBuf,
+        start: f64,
+        looped: bool,
+        monitor: bool,
+        shared: Arc<Shared>,
+    ) -> Result<Self, String> {
+        let stop = Arc::new(AtomicBool::new(false));
+        let sink: Arc<Mutex<Option<WavSink>>> = Arc::new(Mutex::new(None));
+        let (rtx, rrx) = channel();
+        let (s2, k2) = (stop.clone(), sink.clone());
+        let thread = std::thread::Builder::new()
+            .name("vhs-file-audio".into())
+            .spawn(move || {
+                unsafe {
+                    let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+                }
+                run_file(&path, start, looped, monitor, &shared, &s2, &k2, rtx);
+                unsafe { CoUninitialize() };
+            })
+            .map_err(|e| e.to_string())?;
+        match rrx.recv() {
+            Ok(Ok(())) => Ok(Self {
+                stop,
+                thread: Some(thread),
+                sink,
+            }),
+            Ok(Err(e)) => {
+                let _ = thread.join();
+                Err(e)
+            }
+            Err(_) => Err("音声スレッドが止まりました".into()),
+        }
+    }
+}
+
+impl Drop for FileAudio {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
         if let Some(t) = self.thread.take() {
@@ -421,7 +476,9 @@ fn run(
             s.write(&buf, latency);
         }
         if let Some(r) = &render {
-            queue.extend(buf.iter().copied());
+            // モニター音量は鳴らすときだけ掛ける (録画の音声は処理したままのレベル)
+            let gain = shared.monitor_volume();
+            queue.extend(buf.iter().map(|v| v * gain));
             // 遅れが溜まったら捨てて詰める (取り込みと出力の時計のずれ)
             let max = rate / 5 * 2;
             if queue.len() > max {
@@ -436,6 +493,107 @@ fn run(
             let _ = r.feed(&mut queue);
         }
     }
+}
+
+/// 動画ファイルの音声を 100 ms ずつ読み、処理して鳴らす。
+/// 読むのを止めると ffmpeg がパイプで詰まるので、捨てるときは止める (kill する)
+fn run_file(
+    path: &Path,
+    start: f64,
+    looped: bool,
+    monitor: bool,
+    shared: &Shared,
+    stop: &AtomicBool,
+    sink: &Mutex<Option<WavSink>>,
+    ready: Sender<Result<(), String>>,
+) {
+    let render = if monitor {
+        match open_render() {
+            Ok(r) => Some(r),
+            Err(e) => {
+                eprintln!("[audio] 出力デバイスを開けません: {e}");
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let mut child = match open_file_audio(path, start, looped, true) {
+        Ok(c) => c,
+        Err(e) => {
+            let _ = ready.send(Err(e));
+            return;
+        }
+    };
+    let mut stdout = child.stdout.take().unwrap();
+    let _ = ready.send(Ok(()));
+
+    let rate = AUDIO_RATE as usize;
+    const CHUNK: usize = 4800; // 100 ms
+    let mut bytes = vec![0u8; CHUNK * 8];
+    let mut samples = vec![0f32; CHUNK * 2];
+    let mut seen = 0u64;
+    let mut proc: Option<AudioProcessor> = None;
+    let mut latency = 0usize;
+    let mut queue: VecDeque<f32> = VecDeque::new();
+    let mut primed = false;
+
+    while !stop.load(Ordering::Relaxed) {
+        // 端数が出ないよう、読めた分だけ処理する
+        let mut filled = 0;
+        while filled < bytes.len() {
+            match stdout.read(&mut bytes[filled..]) {
+                Ok(0) => break,
+                Ok(n) => filled += n,
+                Err(_) => break,
+            }
+        }
+        let frames = filled / 8;
+        if frames == 0 {
+            break;
+        }
+        let buf = &mut samples[..frames * 2];
+        for (i, v) in buf.iter_mut().enumerate() {
+            *v = f32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
+        }
+
+        // パラメータが変わったら作り直す
+        let v = shared.params_version();
+        if v != seen {
+            seen = v;
+            let p = shared.params.lock().unwrap().clone();
+            proc = p.audio.enabled.then(|| AudioProcessor::new(&p.audio, &p.audio_env(), AUDIO_RATE));
+            latency = proc.as_ref().map_or(0, AudioProcessor::latency);
+        }
+        if let Some(p) = &mut proc {
+            p.process(buf);
+        }
+        if let Some(s) = sink.lock().unwrap().as_mut() {
+            s.write(buf, latency);
+        }
+        if let Some(r) = &render {
+            // モニター音量は鳴らすときだけ掛ける (録画の音声は処理したままのレベル)
+            let gain = shared.monitor_volume();
+            queue.extend(buf.iter().map(|v| v * gain));
+            // 遅れが溜まったら捨てて詰める (デコードと出力の時計のずれ)
+            let max = rate / 5 * 2;
+            if queue.len() > max {
+                let drop_n = queue.len() - rate / 20 * 2;
+                queue.drain(..drop_n);
+            }
+            // 最初は少し溜めてから鳴らす (途切れ防止)
+            if !primed && queue.len() < rate / 50 * 2 {
+                continue;
+            }
+            primed = true;
+            let _ = r.feed(&mut queue);
+        }
+        if filled < bytes.len() {
+            break;
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 #[cfg(test)]
@@ -472,5 +630,56 @@ mod tests {
         let peak = samples.iter().fold(0f32, |m, v| m.max(v.abs()));
         println!("{secs:.2} s, peak {peak:.3}, {}", p.display());
         assert!((secs - 3.0).abs() < 0.3, "{secs}");
+    }
+
+    /// 動画ファイルの音声を 48 kHz ステレオにデコードし、テープの音声処理を通して
+    /// WAV に書ける。ffmpeg が必要:
+    /// `cargo test -p rarvs-gui processes_file_audio -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn processes_file_audio() {
+        let dir = std::env::temp_dir();
+        let src = dir.join(format!("vhs_test_file_audio_{}.wav", std::process::id()));
+        // 2 秒のサイン波 (振幅 1/8)
+        let status = std::process::Command::new(crate::ffmpeg::ffmpeg_path())
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=2",
+                "-ac",
+                "2",
+                "-ar",
+                "48000",
+            ])
+            .arg(&src)
+            .status()
+            .unwrap();
+        assert!(status.success());
+
+        let engine = crate::engine::Engine::start();
+        let a = FileAudio::start(src.clone(), 0.0, false, false, engine.shared.clone()).unwrap();
+        let path = dir.join(format!("vhs_test_file_audio_out_{}.wav", std::process::id()));
+        *a.sink.lock().unwrap() = Some(WavSink::create(path.clone()).unwrap());
+        std::thread::sleep(Duration::from_millis(2600));
+        let sink = a.sink.lock().unwrap().take().unwrap();
+        drop(a);
+        let p = sink.finish().unwrap().expect("音声なし");
+        let bytes = std::fs::read(&p).unwrap();
+        let samples: Vec<f32> = bytes[44..]
+            .chunks_exact(4)
+            .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+            .collect();
+        let secs = samples.len() as f32 / 2.0 / AUDIO_RATE as f32;
+        let peak = samples.iter().fold(0f32, |m, v| m.max(v.abs()));
+        let _ = std::fs::remove_file(&src);
+        let _ = std::fs::remove_file(&p);
+        println!("{secs:.2} s, peak {peak:.3}");
+        assert!((secs - 2.0).abs() < 0.35, "{secs}");
+        assert!(peak > 0.01, "無音 {peak}");
     }
 }

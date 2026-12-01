@@ -41,6 +41,16 @@ export const chrome: Record<string, string> = {
   "toolbar.export": "Export video…",
   "toolbar.immersive": "Immersive",
   "toolbar.immersive.title": "Hide the UI and go fullscreen; operate with the deck's on-screen menu (F11)",
+
+  // 動画ファイルの再生
+  "playback.play": "Play",
+  "playback.pause": "Pause",
+  "playback.restart": "Restart from the beginning",
+  "playback.seek": "Playback position",
+  "playback.volume": "Volume",
+  "playback.volume.title": "Speaker volume. Does not affect recorded or exported audio",
+  "window.volume": "Monitor volume",
+  "window.volume.title": "Speaker volume. Does not affect the recorded audio",
   "language.label": "Language",
   "language.title": "Display language. “Auto” follows the OS language",
   "language.auto": "Auto (OS)",

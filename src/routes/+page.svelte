@@ -53,12 +53,38 @@
   type ShaderParam = { id: string; description: string; initial: number; min: number; max: number; step: number };
   type CrtInfo = { preset: string; loading: boolean; error: string | null; gpu: string | null; params: ShaderParam[] };
   type ExportProgress = { done: number; total: number | null; finished: boolean; error: string | null };
+  /** 動画ファイルの再生状態 (ファイル以外は duration が null) */
+  type PlaybackInfo = { position: number; duration: number | null; paused: boolean };
   type PerformanceSegment = { key: string; label: string; ms: number };
   type WindowInfo = { title: string; hwnd: number; width: number; height: number };
 
   let params = $state<Params | null>(null);
   let defaults = $state.raw<Params | null>(null);
   let stats = $state<Stats | null>(null);
+  /** 動画ファイルの再生位置 (ファイルを開いていないときは null) */
+  let playback = $state<PlaybackInfo | null>(null);
+  /** シークバーをつまんでいるあいだの位置 (秒)。離したら null に戻す */
+  let seekPos = $state<number | null>(null);
+  /** モニター (スピーカー) の音量 (0..1)。録音・書き出しの音声には掛からない */
+  const VOLUME_KEY = "vhs-monitor-volume";
+  function loadMonitorVolume(): number {
+    try {
+      const s = localStorage.getItem(VOLUME_KEY);
+      if (s != null) {
+        const v = Number(s);
+        if (Number.isFinite(v)) return Math.min(1, Math.max(0, v));
+      }
+    } catch {}
+    return 1;
+  }
+  let monitorVolume = $state(loadMonitorVolume());
+  $effect(() => {
+    const v = monitorVolume;
+    invoke("set_monitor_volume", { volume: v });
+    try {
+      localStorage.setItem(VOLUME_KEY, String(v));
+    } catch {}
+  });
   let cameras = $state<string[]>([]);
   let camera = $state("");
   let cameraScaling = $state("area");
@@ -341,6 +367,25 @@
     if (typeof path === "string") run(() => invoke("open_source", { req: { kind: "file", path } }));
   }
 
+  // ---- 動画ファイルの再生操作 ----
+  const fmtTime = (secs: number) => {
+    const s = Math.max(0, Math.floor(secs));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const ss = String(s % 60).padStart(2, "0");
+    return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
+  };
+  function togglePlayback() {
+    if (playback?.duration == null) return;
+    run(() => invoke("playback_pause", { paused: !playback!.paused }));
+  }
+  async function seekTo(seconds: number) {
+    // エンジンがシークを終えるまでスライダーをつまんだ位置のままにする (位置の跳ね返りを防ぐ)
+    seekPos = seconds;
+    await run(() => invoke("playback_seek", { seconds }));
+    seekPos = null;
+  }
+
   async function toggleRecording() {
     if (stats?.recording) {
       run(() => invoke("stop_recording"));
@@ -599,6 +644,13 @@
       }
     }, 500);
 
+    // シークバーを滑らかに動かすため、再生位置だけ短い周期で取る
+    const playTimer = setInterval(async () => {
+      try {
+        playback = await invoke<PlaybackInfo>("get_playback");
+      } catch {}
+    }, 100);
+
     // CRT シェーダーは画面上の実画素数で描く (マスクやスキャンラインを拡大縮小でつぶさないため)
     let lastVh = 0;
     const ro = new ResizeObserver(() => {
@@ -631,6 +683,7 @@
     return () => {
       alive = false;
       clearInterval(statTimer);
+      clearInterval(playTimer);
       ro.disconnect();
       unlisten.then((f) => f());
     };
@@ -734,6 +787,12 @@
             <label class="field" title={t("window.monitor.title", "処理した音声を既定の出力デバイスで鳴らす。元の音と重なるときは、アプリの出力先を別のデバイスにするか、こちらを切る")}>
               <input type="checkbox" bind:checked={windowMonitor} /> {t("window.monitor", "処理した音をスピーカーで鳴らす")}
             </label>
+            {#if windowMonitor}
+              <label class="field" title={t("window.volume.title", "スピーカーの音量。録画の音声には掛からない")}>
+                {t("window.volume", "モニター音量")}
+                <input class="volume" type="range" min="0" max="1" step="0.01" bind:value={monitorVolume} aria-label={t("window.volume", "モニター音量")} />
+              </label>
+            {/if}
           {/if}
           <label class="field"><input type="checkbox" bind:checked={windowCrop} /> {t("window.crop", "範囲を切り抜く")}</label>
           {#if windowCrop}
@@ -780,6 +839,34 @@
       <canvas bind:this={canvas} width="754" height="480" style:--ar={screenAspect}></canvas>
       <ScopeOverlay target={canvasEl} hidden={immersive} />
     </div>
+
+    {#if playback?.duration != null}
+      <div class="playbar">
+        <button class="small" onclick={() => seekTo(0)} title={t("playback.restart", "先頭から再生")} aria-label={t("playback.restart", "先頭から再生")}>⏮</button>
+        <button
+          class="small"
+          onclick={togglePlayback}
+          title={playback.paused ? t("playback.play", "再生") : t("playback.pause", "一時停止")}
+          aria-label={playback.paused ? t("playback.play", "再生") : t("playback.pause", "一時停止")}
+        >{playback.paused ? "▶" : "❚❚"}</button>
+        <input
+          class="seek"
+          type="range"
+          min="0"
+          max={playback.duration}
+          step="0.05"
+          value={seekPos ?? playback.position}
+          aria-label={t("playback.seek", "再生位置")}
+          oninput={(e) => (seekPos = Number((e.target as HTMLInputElement).value))}
+          onchange={(e) => seekTo(Number((e.target as HTMLInputElement).value))}
+        />
+        <span class="time">{fmtTime(seekPos ?? playback.position)} / {fmtTime(playback.duration)}</span>
+        <label class="volume" title={t("playback.volume.title", "スピーカーの音量。録画・書き出しの音声には掛からない")}>
+          <span>{t("playback.volume", "音量")}</span>
+          <input type="range" min="0" max="1" step="0.01" bind:value={monitorVolume} aria-label={t("playback.volume", "音量")} />
+        </label>
+      </div>
+    {/if}
 
     <div class="panels">
       <div class="tabs" role="tablist">
@@ -1243,6 +1330,33 @@
     /* 画面の枠の大きさから canvas の大きさを決める (100cqw / 100cqh) */
     container-type: size;
   }
+  .playbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 10px;
+    border-top: 1px solid var(--line);
+    background: var(--panel);
+  }
+  .playbar .seek {
+    flex: 1;
+    min-width: 0;
+  }
+  .playbar .time {
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .playbar .volume {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .playbar .volume input {
+    width: 96px;
+  }
   canvas {
     /* 754x480 の非正方画素を 4:3 で表示 (MUSE の 1122x1032 は 16:9。--ar を style で上書き)。
        幅を「枠の幅」と「枠の高さ × 縦横比」の小さい方にし、高さは縦横比から決める
@@ -1445,6 +1559,9 @@
     width: 64px;
     padding: 3px 5px;
   }
+  .toolbar input.volume {
+    width: 96px;
+  }
   .toolbar .item .title {
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1520,6 +1637,7 @@
   }
   main.immersive .toolbar,
   main.immersive .status,
+  main.immersive .playbar,
   main.immersive .panel,
   main.immersive .panels {
     display: none;

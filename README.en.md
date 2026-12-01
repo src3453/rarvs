@@ -45,7 +45,7 @@ RGB image ─ encoder ─▶ composite signal (4fsc, 910 samples/line, IRE)
           ─ decoder ─▶ receiver (horizontal AFC, Y/C separation, burst synchronous detection) ─▶ RGBA
           ─ capture ─▶ ADC → chroma subsampling → DCT compression (MPEG-2 style)  *optional ─▶ RGBA
 
-Audio (on export) ─ audio ─▶ tape audio track → player / capture device ─▶ AAC
+Audio (on export / video file playback) ─ audio ─▶ tape audio track → player / capture device ─▶ AAC
 ```
 
 - The VHS/NTSC path processes one input frame as one field (59.94 Hz) and outputs 754×480 (displayed at 4:3). MUSE/W-VHS use 1122×1032 at 16:9; DV is processed per frame.
@@ -172,6 +172,9 @@ npm run tauri dev
 ```
 
 Inputs are test patterns, cameras (DirectShow; OBS virtual camera works too), videos and still images.
+Opening a video file runs its picture through the tape chain and its audio through the tape audio track (linear/Hi-Fi, hiss, wow/flutter, ...), played on the default output device; while recording, that audio is recorded with the picture.
+Video files have a seek bar below the screen and play / pause / restart buttons (playback stops at the end).
+Speaker volume is adjustable from the slider below the screen and in the window capture menu (it does not affect recorded or exported audio).
 Recording and offline export (with audio) use ffmpeg (libx264).
 
 ### Immersive mode

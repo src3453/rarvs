@@ -152,6 +152,9 @@ pub enum StreamSpec {
         looped: bool,
         #[serde(default = "yes")]
         realtime: bool,
+        /// 読み始める位置 [秒]
+        #[serde(default)]
+        start: f64,
     },
 }
 
@@ -263,7 +266,11 @@ impl FrameStream {
                 path,
                 looped,
                 realtime,
+                start,
             } => {
+                if *start > 0.0 {
+                    cmd.args(["-ss", &format!("{start:.3}")]);
+                }
                 if *realtime {
                     cmd.arg("-re");
                 }
@@ -345,6 +352,34 @@ impl Drop for FrameStream {
 
 /// 音声処理のサンプリング周波数
 pub const AUDIO_RATE: u32 = 48000;
+
+/// 動画ファイルの音声を 48 kHz ステレオ f32 で標準出力に流す ffmpeg。
+/// `start` 秒から読み始め、`realtime` なら実時間で出力する (映像の [`FrameStream`] と合わせる)。
+pub fn open_file_audio(
+    path: &Path,
+    start: f64,
+    looped: bool,
+    realtime: bool,
+) -> Result<Child, String> {
+    let mut cmd = command(&ffmpeg_path());
+    cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin"]);
+    if start > 0.0 {
+        cmd.args(["-ss", &format!("{start:.3}")]);
+    }
+    if realtime {
+        cmd.arg("-re");
+    }
+    if looped {
+        cmd.args(["-stream_loop", "-1"]);
+    }
+    cmd.arg("-i").arg(path);
+    cmd.args(["-vn", "-ac", "2", "-ar", &AUDIO_RATE.to_string(), "-f", "f32le", "-"]);
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("ffmpeg を起動できません: {e}"))
+}
 
 /// 入力の音声を 48 kHz ステレオ f32 にデコードし、`process` をかけて WAV (IEEE float) に書き出す。
 ///

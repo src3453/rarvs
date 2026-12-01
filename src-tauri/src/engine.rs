@@ -84,10 +84,28 @@ fn video_to_rgba(src: &rarvs_ntsc::VideoFrame, out: &mut RgbaFrame) {
 }
 
 #[cfg(windows)]
-use crate::procaudio::{LiveAudio, WavSink};
-/// ウィンドウの音声の取り込みは Windows のみ
+use crate::procaudio::{FileAudio, LiveAudio, WavSink};
+
+/// 入力の音声 (ウィンドウのアプリ / 動画ファイル)。捨てると止まる
+#[cfg(windows)]
+enum SourceAudio {
+    Live(LiveAudio),
+    File(FileAudio),
+}
+
+#[cfg(windows)]
+impl SourceAudio {
+    fn sink(&self) -> &Arc<Mutex<Option<WavSink>>> {
+        match self {
+            Self::Live(a) => &a.sink,
+            Self::File(a) => &a.sink,
+        }
+    }
+}
+
+/// 音声の取り込みは Windows のみ
 #[cfg(not(windows))]
-pub struct LiveAudio;
+enum SourceAudio {}
 
 /// 録画中のファイル。ライブ音声があるときは映像を一時ファイルに書き、終わりに音声と多重化する
 struct Recording {
@@ -119,7 +137,7 @@ impl Recording {
         path: PathBuf,
         fmt: VideoFormat,
         square: Option<(u32, u32)>,
-        audio: Option<&LiveAudio>,
+        audio: Option<&SourceAudio>,
         params: &Params,
     ) -> Result<Self, String> {
         #[cfg(windows)]
@@ -132,13 +150,13 @@ impl Recording {
             let video = temp_path("rec", &ext);
             let wav = WavSink::create(temp_path("rec_audio", "wav"))?;
             let rec = Recorder::start(&video, None, fmt, square)?;
-            *a.sink.lock().unwrap() = Some(wav);
+            *a.sink().lock().unwrap() = Some(wav);
             return Ok(Self {
                 rec,
                 mux: Some(Mux {
                     output: path,
                     video,
-                    sink: a.sink.clone(),
+                    sink: a.sink().clone(),
                     kbps: params.audio.codec_kbps,
                     mono: params.audio.mono,
                 }),
@@ -297,6 +315,62 @@ pub struct ExportProgress {
     pub error: Option<String>,
 }
 
+/// 動画ファイルの再生状態。位置は実時間から求める (ffmpeg は -re で実時間に合わせて流す)
+#[derive(Debug, Default)]
+pub struct Playback {
+    /// 動画の長さ [秒] (動画ファイル以外は None)
+    pub duration: Option<f64>,
+    /// 位置の基準 [秒]
+    base: f64,
+    /// 基準から進み始めた時刻 (None = 一時停止)
+    since: Option<Instant>,
+}
+
+impl Playback {
+    /// 今の再生位置 [秒]
+    pub fn position(&self) -> f64 {
+        let t = match self.since {
+            Some(s) => self.base + s.elapsed().as_secs_f64(),
+            None => self.base,
+        };
+        self.duration.map_or(t, |d| t.clamp(0.0, d))
+    }
+
+    pub fn playing(&self) -> bool {
+        self.since.is_some()
+    }
+
+    /// 動画ファイルを一時停止している
+    pub fn paused(&self) -> bool {
+        self.duration.is_some() && self.since.is_none()
+    }
+
+    fn pause(&mut self) {
+        self.base = self.position();
+        self.since = None;
+    }
+
+    fn play_from(&mut self, t: f64) {
+        self.base = t;
+        self.since = Some(Instant::now());
+    }
+
+    /// 入力を開き直した (ファイルなら頭から再生する)
+    fn open(&mut self, duration: Option<f64>) {
+        self.duration = duration;
+        self.base = 0.0;
+        self.since = duration.map(|_| Instant::now());
+    }
+}
+
+/// 再生位置の表示 (フロントエンドへ渡す)
+#[derive(Clone, Debug, Serialize)]
+pub struct PlaybackInfo {
+    pub position: f64,
+    pub duration: Option<f64>,
+    pub paused: bool,
+}
+
 pub struct Shared {
     pub params: Mutex<Params>,
     params_version: AtomicU64,
@@ -315,12 +389,36 @@ pub struct Shared {
     pub scope_active: std::sync::atomic::AtomicU32,
     /// 最近のフィールドのコンポジット信号 (オシロスコープ用)
     pub scope: Mutex<ScopeRing>,
+    /// 動画ファイルの再生状態
+    pub playback: Mutex<Playback>,
+    /// モニター (スピーカー) の音量。録音・書き出しの音声には掛けない
+    monitor_gain: AtomicU32,
 }
 
 impl Shared {
     /// パラメータを変えるたびに増える
     pub(crate) fn params_version(&self) -> u64 {
         self.params_version.load(Ordering::Acquire)
+    }
+
+    /// 動画ファイルの再生位置
+    pub fn playback_info(&self) -> PlaybackInfo {
+        let p = self.playback.lock().unwrap();
+        PlaybackInfo {
+            position: p.position(),
+            duration: p.duration,
+            paused: p.paused(),
+        }
+    }
+
+    /// モニター音量 (0..4 の倍率)
+    pub fn monitor_volume(&self) -> f32 {
+        f32::from_bits(self.monitor_gain.load(Ordering::Relaxed))
+    }
+
+    pub fn set_monitor_volume(&self, v: f32) {
+        self.monitor_gain
+            .store(v.clamp(0.0, 4.0).to_bits(), Ordering::Relaxed);
     }
 }
 
@@ -337,6 +435,8 @@ enum Cmd {
     Open(SourceSpec, std::sync::mpsc::Sender<Result<(), String>>),
     StartRecording(PathBuf, std::sync::mpsc::Sender<Result<(), String>>),
     StopRecording(std::sync::mpsc::Sender<Result<(), String>>),
+    SetPaused(bool, std::sync::mpsc::Sender<Result<(), String>>),
+    Seek(f64, std::sync::mpsc::Sender<Result<(), String>>),
 }
 
 pub struct Engine {
@@ -350,6 +450,8 @@ enum Source {
     /// 画像ファイル (配置・パンはフィールドごとに `params.image` で決める)
     Image(Box<Still>),
     Stream(FrameStream),
+    /// 一時停止中のシークで読んだ 1 フレーム (1 回だけ流す)
+    Frozen(RgbFrame),
 }
 
 enum EngineInput<'a> {
@@ -378,21 +480,30 @@ fn source_name(spec: &SourceSpec) -> String {
     }
 }
 
-/// ウィンドウキャプチャならそのアプリの音声も取り込む (失敗しても映像は使う)
+/// 入力の音声を開く。ウィンドウならそのアプリの音声、動画ファイルならその音声を処理して鳴らす
+/// (失敗しても映像は使う)
 #[cfg(windows)]
-fn open_audio(spec: &SourceSpec, shared: &Arc<Shared>) -> Option<LiveAudio> {
-    let SourceSpec::Stream(StreamSpec::Window {
-        title,
-        hwnd,
-        capture_audio: true,
-        monitor_audio,
-        ..
-    }) = spec
-    else {
-        return None;
+fn open_audio(spec: &SourceSpec, shared: &Arc<Shared>) -> Option<SourceAudio> {
+    let r = match spec {
+        SourceSpec::Stream(StreamSpec::Window {
+            title,
+            hwnd,
+            capture_audio: true,
+            monitor_audio,
+            ..
+        }) => crate::wgc::resolve_window(title, *hwnd).and_then(|h| {
+            LiveAudio::start(crate::wgc::window_pid(h), *monitor_audio, shared.clone())
+                .map(SourceAudio::Live)
+        }),
+        SourceSpec::Stream(StreamSpec::File {
+            path,
+            start,
+            looped,
+            ..
+        }) => FileAudio::start(path.clone(), *start, *looped, true, shared.clone())
+            .map(SourceAudio::File),
+        _ => return None,
     };
-    let r = crate::wgc::resolve_window(title, *hwnd)
-        .and_then(|h| LiveAudio::start(crate::wgc::window_pid(h), *monitor_audio, shared.clone()));
     match r {
         Ok(a) => Some(a),
         Err(e) => {
@@ -403,7 +514,7 @@ fn open_audio(spec: &SourceSpec, shared: &Arc<Shared>) -> Option<LiveAudio> {
 }
 
 #[cfg(not(windows))]
-fn open_audio(_: &SourceSpec, _: &Arc<Shared>) -> Option<LiveAudio> {
+fn open_audio(_: &SourceSpec, _: &Arc<Shared>) -> Option<SourceAudio> {
     None
 }
 
@@ -430,6 +541,42 @@ fn open_source(spec: &SourceSpec, tv: &'static Standard, muse: bool) -> Result<S
     })
 }
 
+/// 動画ファイルの指定を `start` 秒から始めるようにしたもの (ファイル以外は None)
+fn with_start(spec: &SourceSpec, start: f64) -> Option<SourceSpec> {
+    match spec {
+        SourceSpec::Stream(StreamSpec::File {
+            path,
+            looped,
+            realtime,
+            ..
+        }) => Some(SourceSpec::Stream(StreamSpec::File {
+            path: path.clone(),
+            looped: *looped,
+            realtime: *realtime,
+            start,
+        })),
+        _ => None,
+    }
+}
+
+/// `start` 秒の最初の 1 フレームを読む (一時停止中のシークで表示するため)
+fn peek_frame(
+    spec: &SourceSpec,
+    start: f64,
+    tv: &'static Standard,
+    muse: bool,
+) -> Result<RgbFrame, String> {
+    let at = with_start(spec, start).ok_or("動画ファイルを開いていません")?;
+    let SourceSpec::Stream(s) = &at else {
+        unreachable!()
+    };
+    let stream = FrameStream::open(s, false, video_format(tv, muse))?;
+    stream
+        .rx
+        .recv_timeout(Duration::from_secs(5))
+        .map_err(|_| "シーク先のフレームを読めません".to_string())
+}
+
 impl Engine {
     pub fn start() -> Self {
         let shared = Arc::new(Shared {
@@ -448,6 +595,8 @@ impl Engine {
             menu_version: AtomicU64::new(0),
             scope_active: std::sync::atomic::AtomicU32::new(0),
             scope: Mutex::new(ScopeRing::default()),
+            playback: Mutex::new(Playback::default()),
+            monitor_gain: AtomicU32::new(1.0f32.to_bits()),
         });
         let (tx, rx) = channel();
         let sh = shared.clone();
@@ -469,6 +618,16 @@ impl Engine {
 
     pub fn open(&self, spec: SourceSpec) -> Result<(), String> {
         self.call(|r| Cmd::Open(spec, r))
+    }
+
+    /// 動画ファイルの再生を一時停止する / 再開する
+    pub fn set_paused(&self, paused: bool) -> Result<(), String> {
+        self.call(|r| Cmd::SetPaused(paused, r))
+    }
+
+    /// 動画ファイルを `seconds` 秒へシークする
+    pub fn seek(&self, seconds: f64) -> Result<(), String> {
+        self.call(|r| Cmd::Seek(seconds, r))
     }
 
     pub fn start_recording(&self, path: PathBuf) -> Result<(), String> {
@@ -609,6 +768,7 @@ fn export(
             path: input.to_path_buf(),
             looped: false,
             realtime: false,
+            start: 0.0,
         },
         false,
         fmt,
@@ -998,6 +1158,7 @@ fn export_raw(
             path: input.to_path_buf(),
             looped: false,
             realtime: false,
+            start: 0.0,
         },
         false,
         VideoFormat::of(tv),
@@ -1124,6 +1285,7 @@ fn export_muse_signal(
             path: input.to_path_buf(),
             looped: false,
             realtime: false,
+            start: 0.0,
         },
         false,
         crate::muse::FORMAT,
@@ -1172,7 +1334,7 @@ fn export_muse_signal(
 }
 
 /// 音声の取り込みを止める。音声付きで録画中なら録画も終える
-fn stop_audio(audio: &mut Option<LiveAudio>, recorder: &mut Option<Recording>, shared: &Shared) {
+fn stop_audio(audio: &mut Option<SourceAudio>, recorder: &mut Option<Recording>, shared: &Shared) {
     if audio.is_none() {
         return;
     }
@@ -1249,9 +1411,11 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
     let mut source = Source::Still(rarvs_composite::pattern::color_bars(tv));
     shared.stats.lock().unwrap().source = source_name(&SourceSpec::Pattern);
     let mut recorder: Option<Recording> = None;
-    let mut audio: Option<LiveAudio> = None;
+    let mut audio: Option<SourceAudio> = None;
     let mut next_deadline = Instant::now();
     let mut frame_id = 0u64;
+    // 一時停止中のシークで読んだフレームをまだ流していない
+    let mut frozen_pending = false;
     let (mut window_start, mut window_count) = (Instant::now(), 0u32);
 
     loop {
@@ -1267,16 +1431,25 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                     // 先に古いソースを閉じる (同じカメラを開き直す場合のため)
                     source = Source::Still(rarvs_composite::pattern::color_bars(tv));
                     spec = SourceSpec::Pattern;
+                    frozen_pending = false;
                     // 録画中に音声の取り込みを差し替えられないので、音声付きの録画は止める
                     stop_audio(&mut audio, &mut recorder, &shared);
+                    let duration = match &new_spec {
+                        SourceSpec::Stream(StreamSpec::File { path, .. }) => probe_duration(path),
+                        _ => None,
+                    };
                     let r = open_source(&new_spec, tv, muse_on).map(|s| {
                         source = s;
                         audio = open_audio(&new_spec, &shared);
+                        shared.playback.lock().unwrap().open(duration);
                         let mut st = shared.stats.lock().unwrap();
                         st.source = source_name(&new_spec);
                         st.error = None;
                         spec = new_spec;
                     });
+                    if r.is_err() {
+                        shared.playback.lock().unwrap().open(None);
+                    }
                     let _ = reply.send(r);
                 }
                 Cmd::StartRecording(path, reply) => {
@@ -1299,6 +1472,69 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                 Cmd::StopRecording(reply) => {
                     shared.stats.lock().unwrap().recording = None;
                     let r = recorder.take().map(|r| r.finish()).unwrap_or(Ok(()));
+                    let _ = reply.send(r);
+                }
+                Cmd::SetPaused(paused, reply) => {
+                    let r = (|| -> Result<(), String> {
+                        let (duration, playing, at) = {
+                            let p = shared.playback.lock().unwrap();
+                            (p.duration, p.playing(), p.position())
+                        };
+                        // 動画ファイル以外は何もしない
+                        let Some(duration) = duration else {
+                            return Ok(());
+                        };
+                        if paused {
+                            shared.playback.lock().unwrap().pause();
+                            frozen_pending = false;
+                            // 音声は止める (画面は最後のフレームのまま)
+                            stop_audio(&mut audio, &mut recorder, &shared);
+                            source = Source::Still(rarvs_composite::pattern::color_bars(tv));
+                            Ok(())
+                        } else if !playing {
+                            // 終わりで止まっていたら頭から
+                            let t = if at >= duration - 0.05 { 0.0 } else { at };
+                            let at_spec =
+                                with_start(&spec, t).ok_or("動画ファイルを開いていません")?;
+                            source = open_source(&at_spec, tv, muse_on)?;
+                            audio = open_audio(&at_spec, &shared);
+                            frozen_pending = false;
+                            shared.playback.lock().unwrap().play_from(t);
+                            Ok(())
+                        } else {
+                            Ok(())
+                        }
+                    })();
+                    let _ = reply.send(r);
+                }
+                Cmd::Seek(seconds, reply) => {
+                    let r = (|| -> Result<(), String> {
+                        let (duration, playing) = {
+                            let p = shared.playback.lock().unwrap();
+                            (p.duration, p.playing())
+                        };
+                        let Some(duration) = duration else {
+                            return Err("動画ファイルを開いていません".into());
+                        };
+                        let t = seconds.clamp(0.0, duration);
+                        let at_spec = with_start(&spec, t).ok_or("動画ファイルを開いていません")?;
+                        // 音声付きの録画は途中で継ぎ足せないので止める
+                        stop_audio(&mut audio, &mut recorder, &shared);
+                        source = Source::Still(rarvs_composite::pattern::color_bars(tv));
+                        frozen_pending = false;
+                        if playing {
+                            source = open_source(&at_spec, tv, muse_on)?;
+                            audio = open_audio(&at_spec, &shared);
+                            shared.playback.lock().unwrap().play_from(t);
+                        } else {
+                            // 一時停止中: シーク先の 1 フレームだけ出して止めておく
+                            source = Source::Frozen(peek_frame(&spec, t, tv, muse_on)?);
+                            frozen_pending = true;
+                            let mut p = shared.playback.lock().unwrap();
+                            p.base = t;
+                        }
+                        Ok(())
+                    })();
                     let _ = reply.send(r);
                 }
             }
@@ -1371,10 +1607,23 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                 if !matches!(source, Source::Image(_)) {
                     source = Source::Still(rarvs_composite::pattern::color_bars(tv));
                     audio = None;
-                    match open_source(&spec, tv, muse_on) {
+                    // 動画ファイルは今の位置から開き直す。一時停止中なら音声は開かない
+                    let (duration, playing, position) = {
+                        let p = shared.playback.lock().unwrap();
+                        (p.duration, p.playing(), p.position())
+                    };
+                    let reopen = match duration {
+                        Some(_) => with_start(&spec, position).unwrap_or_else(|| spec.clone()),
+                        None => spec.clone(),
+                    };
+                    match open_source(&reopen, tv, muse_on) {
                         Ok(s) => {
                             source = s;
-                            audio = open_audio(&spec, &shared);
+                            audio = if duration.is_none() || playing {
+                                open_audio(&reopen, &shared)
+                            } else {
+                                None
+                            };
                         }
                         Err(e) => {
                             let mut st = shared.stats.lock().unwrap();
@@ -1388,6 +1637,15 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
         }
 
         // ---- 入力 ----
+        // 動画ファイルを一時停止しているあいだは入力を読まない。
+        // シーク直後は、読んでおいた 1 フレームだけ流す
+        if shared.playback.lock().unwrap().paused() {
+            if !frozen_pending {
+                std::thread::sleep(Duration::from_millis(10));
+                continue;
+            }
+            frozen_pending = false;
+        }
         let streamed;
         let mut pace = || {
             // 静止画はフィールド周波数 (NTSC なら 59.94 Hz、MUSE なら 30 Hz のフレーム) で流す
@@ -1423,6 +1681,24 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                 }
                 Err(RecvTimeoutError::Timeout) => continue,
                 Err(RecvTimeoutError::Disconnected) => {
+                    // 動画ファイルは最後まで再生したら一時停止する (画面は最後のフレームのまま)
+                    let (duration, position) = {
+                        let p = shared.playback.lock().unwrap();
+                        (p.duration, p.position())
+                    };
+                    if matches!(spec, SourceSpec::Stream(StreamSpec::File { .. }))
+                        && duration.is_some_and(|d| position + 0.5 >= d)
+                    {
+                        stop_audio(&mut audio, &mut recorder, &shared);
+                        {
+                            let mut p = shared.playback.lock().unwrap();
+                            p.base = duration.unwrap_or(position);
+                            p.since = None;
+                        }
+                        source = Source::Still(rarvs_composite::pattern::color_bars(tv));
+                        frozen_pending = false;
+                        continue;
+                    }
                     let mut st = shared.stats.lock().unwrap();
                     st.error = Some("入力が終了しました (ffmpeg のログを確認してください)".into());
                     st.source = source_name(&SourceSpec::Pattern);
@@ -1430,9 +1706,11 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                     stop_audio(&mut audio, &mut recorder, &shared);
                     source = Source::Still(rarvs_composite::pattern::color_bars(tv));
                     spec = SourceSpec::Pattern;
+                    shared.playback.lock().unwrap().open(None);
                     continue;
                 }
             },
+            Source::Frozen(f) => EngineInput::Rgb(f),
         };
 
         // ---- MUSE ----
@@ -2222,5 +2500,89 @@ mod tests {
     fn params_json_accepts_pal() {
         let p: Params = serde_json::from_str(r#"{"standard":"pal"}"#).unwrap();
         assert_eq!(p.standard, rarvs_ntsc::TvStandard::Pal);
+    }
+
+    /// 動画ファイルの再生位置・一時停止・シークが動く。ffmpeg / ffprobe が必要:
+    /// `cargo test -p rarvs-gui file_playback -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn file_playback_pause_and_seek() {
+        let path = std::env::temp_dir().join(format!("vhs_test_playback_{}.mp4", std::process::id()));
+        let status = std::process::Command::new(crate::ffmpeg::ffmpeg_path())
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=size=320x240:rate=30:duration=5",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=5",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-shortest",
+            ])
+            .arg(&path)
+            .status()
+            .unwrap();
+        assert!(status.success());
+
+        let engine = Engine::start();
+        let info = || engine.shared.playback_info();
+        engine
+            .open(SourceSpec::Stream(StreamSpec::File {
+                path: path.clone(),
+                looped: false,
+                realtime: true,
+                start: 0.0,
+            }))
+            .unwrap();
+        let duration = info().duration.expect("長さが取れない");
+        assert!((duration - 5.0).abs() < 0.3, "{duration}");
+
+        // 開くと再生が進む
+        std::thread::sleep(Duration::from_millis(600));
+        let i = info();
+        assert!(!i.paused);
+        assert!(i.position > 0.2 && i.position < 2.5, "{}", i.position);
+
+        // 一時停止すると位置が止まる
+        engine.set_paused(true).unwrap();
+        let p = info().position;
+        assert!(info().paused);
+        std::thread::sleep(Duration::from_millis(400));
+        assert!((info().position - p).abs() < 0.05, "{p} → {}", info().position);
+
+        // 一時停止中のシークは位置だけ動かす (シーク先の 1 フレームを出す)
+        engine.seek(3.0).unwrap();
+        let i = info();
+        assert!(i.paused);
+        assert!((i.position - 3.0).abs() < 0.1, "{}", i.position);
+
+        // 再開すると 3 秒から進む
+        engine.set_paused(false).unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        let i = info();
+        assert!(!i.paused);
+        assert!(i.position > 3.2 && i.position < 4.3, "{}", i.position);
+
+        // 終わりまで行くと止まる
+        engine.seek(4.8).unwrap();
+        std::thread::sleep(Duration::from_millis(800));
+        let i = info();
+        assert!(i.paused, "{}", i.position);
+        assert!((i.position - duration).abs() < 0.1, "{}", i.position);
+
+        let _ = std::fs::remove_file(&path);
     }
 }
