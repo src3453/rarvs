@@ -59,6 +59,27 @@ image can be viewed in Blender or loaded into a compositor as an image input.
 This first adapter runs after Blender produces a Render Result; it does not
 evaluate as a live compositor node during that same render.
 
+## OpenFX
+
+`crates/rarvs-ofx` is an OpenFX image-effect filter built on the same
+`rarvs-ffi` processor. It exposes the VHS tape path as a `Source` → `Output`
+filter with TV standard, tape format, the four simple-mode damage macros, a
+seed, an input-transfer switch, and an advanced `Params` JSON override. The
+plug-in keeps one processor per instance, advertises sequential rendering,
+restarts the tape on seeks or skipped ranges, and caches repeated renders of the
+same frame.
+
+The plug-in requests 32-bit float RGBA and treats the host image as
+display-referred by default; set **Input transfer** to `Linear` for
+scene-linear hosts such as Natron or Blender. Output size and alpha match the
+source. Audio, and the MUSE / W-VHS / DVD / LD / VCD paths driven by the desktop
+engine, are not part of the OFX filter.
+
+Build the bundle with `integrations/openfx/bundle.ps1` (Windows) or
+`integrations/openfx/bundle.sh`, then copy `RARVS.ofx.bundle` into the host's
+OFX plug-in directory. See [the OpenFX guide](../integrations/openfx/README.md)
+for parameters, the advanced JSON form, and the in-process test host.
+
 ## Unity URP / HDRP
 
 The Unity package is in `integrations/unity`. It provides a shared C ABI wrapper

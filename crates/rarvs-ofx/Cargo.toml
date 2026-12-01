@@ -1,0 +1,16 @@
+[package]
+name = "rarvs-ofx"
+description = "OpenFX image-effect plugin exposing the RARVS VHS tape simulator"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# 0.7+ declares rust-version 1.99/1.100; the workspace toolchain is older.
+openfx = "0.6"
+rarvs-ffi = { path = "../rarvs-ffi" }
+rarvs-ntsc = { path = "../rarvs-ntsc" }
+serde_json.workspace = true

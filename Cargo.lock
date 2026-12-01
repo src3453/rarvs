@@ -668,6 +668,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3d52eff69cd5e647efe296129160853a42795992097e8af39800e1060caeea9b"
 
 [[package]]
+name = "convert_case"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "affbf0190ed2caf063e3def54ff444b449371d55c58e513a95ab98eca50adb49"
+dependencies = [
+ "unicode-segmentation",
+]
+
+[[package]]
 name = "cookie"
 version = "0.18.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1051,7 +1060,7 @@ version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ab8ecd87370524b461f8557c119c405552c396ed91fc0a8eec68679eab26f94a"
 dependencies = [
- "libloading 0.7.4",
+ "libloading 0.8.9",
 ]
 
 [[package]]
@@ -3310,6 +3319,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "openfx"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a145e8f5e5dbb88725dd4653bdbe12245c21168c19007ddbaabc728c1b6a1742"
+dependencies = [
+ "openfx-internal-macros",
+]
+
+[[package]]
+name = "openfx-internal-macros"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0b1f5f2796c2b34e4e8178834b02769218a6a6e3bbe0ee31da9a73d2c337baca"
+dependencies = [
+ "convert_case",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "option-ext"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3839,6 +3869,7 @@ name = "rarvs-ffi"
 version = "0.1.0"
 dependencies = [
  "rarvs-ntsc",
+ "rayon",
  "serde_json",
 ]
 
@@ -3956,6 +3987,16 @@ dependencies = [
  "rarvs-vcd",
  "rayon",
  "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "rarvs-ofx"
+version = "0.1.0"
+dependencies = [
+ "openfx",
+ "rarvs-ffi",
+ "rarvs-ntsc",
  "serde_json",
 ]
 
