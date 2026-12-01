@@ -76,7 +76,14 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: rarvs-${{ matrix.platform }}
-          path: target/release/bundle/**
+          path: |
+            target/release/bundle/**/*.exe
+            target/release/bundle/**/*.msi
+            target/release/bundle/**/*.deb
+            target/release/bundle/**/*.rpm
+            target/release/bundle/**/*.AppImage
+            target/release/bundle/**/*.dmg
+            target/release/bundle/**/*.app.tar.gz
           if-no-files-found: error
           retention-days: 7
 
