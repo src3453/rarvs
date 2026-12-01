@@ -107,9 +107,9 @@ export const help3: Record<string, string> = {
   "capture.motion_search": "Motion-compensation search range. 0 disables motion compensation (moving parts break up easily).",
   "capture.rate_control": "Rate-control response. Higher makes quality “breathe” per scene.",
   "capture.frame_drop_rate": "Probability of a dropped frame (repeating the previous one).",
-  "audio.enabled": "Applies degradation to the audio track on export.",
+  "audio.enabled": "Applies degradation to the audio track when playing video files and on export.",
   "audio.mode":
-    "Linear: fixed-head normal audio. Mono, narrowband, with hiss and wow/flutter.\nHi-Fi: rotating-head FM audio. Stereo and wideband, but with head-switch buzz.",
+    "Linear: fixed-head normal audio. The two sides are separate tracks; narrowband, with hiss and wow/flutter.\nHi-Fi: rotating-head FM audio. Stereo and wideband, but with head-switch buzz.",
   "audio.low_cut_hz": "Linear-track low cutoff. Higher thins the bass.",
   "audio.high_cut_hz": "Linear-track record/playback amp high cutoff. Tape speed and head losses apply separately.",
   "audio.tape_speed":
@@ -117,7 +117,9 @@ export const help3: Record<string, string> = {
   "audio.head_gap_um": "Audio head gap length. Output vanishes when wavelength equals the gap (speed / gap; ≈ 11 kHz at 3× mode with 1 µm). No effect at SP standard.",
   "audio.head_spacing_um": "Extra audio head-to-tape spacing (head dirt, tape wear); highs fall exponentially.",
   "audio.drive_db": "Recording level. Higher distorts through tape saturation.",
-  "audio.hiss_db": "Amount of tape hiss.",
+  "audio.hiss_db": "Amount of tape hiss (pink noise whose level slowly drifts).",
+  "audio.warmth":
+    "Tape warmth: asymmetric saturation adds even and odd harmonics and rounds off hard, digital-sounding audio. Higher values fatten the lows and soften the highs (like the saturation in ChowTapeModel).",
   "audio.wow_pct": "Pitch wobble from slow speed variation.",
   "audio.flutter_pct": "Roughness and tremble from fast speed variation.",
   "audio.dropout_rate": "Frequency of dropouts where sound briefly muffles and thins (per second).",

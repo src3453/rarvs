@@ -283,7 +283,8 @@ impl Default for CaptureParams {
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum AudioMode {
-    /// 固定ヘッドによるリニア (ノーマル) 音声トラック: モノラル・狭帯域・ヒス・ワウフラッタ
+    /// 固定ヘッドによるリニア (ノーマル) 音声トラック: 狭帯域・ヒス・ワウフラッタ。
+    /// 左右は別々のトラックとして処理する (モノラルは `mono` で指定)
     #[default]
     Linear,
     /// 回転ヘッドによる Hi-Fi (FM 深層記録) 音声: ステレオ・広帯域だがヘッド切替バズが出る
@@ -314,6 +315,9 @@ pub struct AudioParams {
     pub bias_level: f32,
     /// テープヒス [dBFS]
     pub hiss_db: f32,
+    /// テープの温かみ (0..1)。非対称な飽和で偶数・奇数倍音を足し、低域のうねりと合わせて
+    /// 硬いデジタル的な音を丸める (ChowTapeModel などの saturation に相当)
+    pub warmth: f32,
     /// 録音レベル (テープ飽和へのドライブ) [dB]
     pub drive_db: f32,
     /// ワウ (遅い速度変動) [%]
@@ -354,6 +358,7 @@ impl Default for AudioParams {
             head_spacing_um: 0.0,
             bias_level: 2.0,
             hiss_db: -52.0,
+            warmth: 0.35,
             drive_db: 0.0,
             wow_pct: 0.12,
             flutter_pct: 0.08,

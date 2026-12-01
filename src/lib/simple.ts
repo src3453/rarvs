@@ -185,8 +185,9 @@ export function applyMacro(p: Params, b: Params, id: MacroId, value: number): vo
       p.decoder.clocks.chroma.jitter_ns = b.decoder.clocks.chroma.jitter_ns + 20 * v;
       break;
     case "audio":
-      // テープとアンプの音: ヒス・こもり・ワウ・フラッタ・ドロップアウト・ハム
+      // テープとアンプの音: ヒス・こもり・ワウ・フラッタ・ドロップアウト・ハム・温かみ
       p.audio.hiss_db = b.audio.hiss_db + 18 * v;
+      p.audio.warmth = Math.min(1, b.audio.warmth + 0.4 * v);
       p.audio.high_cut_hz = b.audio.high_cut_hz * (1 - 0.7 * v);
       p.audio.wow_pct = b.audio.wow_pct + 0.5 * v;
       p.audio.flutter_pct = b.audio.flutter_pct + 0.3 * v;

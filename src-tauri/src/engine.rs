@@ -1406,11 +1406,8 @@ fn export_muse_signal(
     w.flush().map_err(|e| e.to_string())
 }
 
-/// 音声の取り込みを止める。音声付きで録画中なら録画も終える
-fn stop_audio(audio: &mut Option<SourceAudio>, recorder: &mut Option<Recording>, shared: &Shared) {
-    if audio.is_none() {
-        return;
-    }
+/// 音声付きの録画は途中で音声を継ぎ足せないので終える
+fn finish_mux_recording(recorder: &mut Option<Recording>, shared: &Shared) {
     #[cfg(windows)]
     if recorder.as_ref().is_some_and(|r| r.mux.is_some()) {
         let r = recorder.take().unwrap().finish();
@@ -1422,7 +1419,30 @@ fn stop_audio(audio: &mut Option<SourceAudio>, recorder: &mut Option<Recording>,
         });
     }
     let _ = (recorder, shared);
+}
+
+/// 音声の取り込みを止める。音声付きで録画中なら録画も終える
+fn stop_audio(audio: &mut Option<SourceAudio>, recorder: &mut Option<Recording>, shared: &Shared) {
+    if audio.is_none() {
+        return;
+    }
+    finish_mux_recording(recorder, shared);
     *audio = None;
+}
+
+/// 音声を一時停止する。出力デバイスと ffmpeg は開いたまま残す
+/// (再開のたびに開き直すと、ドライバによっては開き直しに失敗して無音のまま戻らない)
+fn pause_audio(
+    audio: &mut Option<SourceAudio>,
+    recorder: &mut Option<Recording>,
+    shared: &Shared,
+) {
+    finish_mux_recording(recorder, shared);
+    #[cfg(windows)]
+    if let Some(SourceAudio::File(a)) = audio.as_ref() {
+        a.set_paused(true);
+    }
+    let _ = (audio, recorder, shared);
 }
 
 fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
@@ -1544,7 +1564,13 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                     let fmt = output_format(video_format(tv, muse_on), source_aspect(p), p);
                     let square = (!muse_on && crt.active(&crt_params))
                         .then(|| Crt::output_size(crt_params.height, fmt.aspect));
-                    let r = Recording::start(path, fmt, square, audio.as_ref(), pipeline.params())
+                    // 一時停止中は音声が進まないので、音声付きでは録画しない (映像と長さが合わなくなる)
+                    let live_audio = if shared.playback.lock().unwrap().paused() {
+                        None
+                    } else {
+                        audio.as_ref()
+                    };
+                    let r = Recording::start(path, fmt, square, live_audio, pipeline.params())
                         .map(|r| {
                             shared.stats.lock().unwrap().recording = Some(r.display_path());
                             recorder = Some(r);
@@ -1571,8 +1597,8 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                             frozen_fields = 0;
                             paused_dirty = false;
                             muse_render = 0;
-                            // 音声は止める (画面は最後に読んだフレームを出したまま止める)
-                            stop_audio(&mut audio, &mut recorder, &shared);
+                            // 音声は一時停止する (出力デバイスは開いたまま。画面は最後に読んだフレームを出したまま止める)
+                            pause_audio(&mut audio, &mut recorder, &shared);
                             // 最後に読んだフレームを止めて出す (すでに止めていればそのまま)
                             if let Some(f) = last_input.take() {
                                 source = Source::Frozen(f);
@@ -1586,7 +1612,21 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                             let at_spec =
                                 with_start(&spec, t).ok_or("動画ファイルを開いていません")?;
                             source = open_source(&at_spec, tv, muse_on)?;
-                            audio = open_audio(&at_spec, &shared);
+                            // 音声は開いたまま、指定位置から読み直して再開する
+                            #[cfg(windows)]
+                            if let Some(SourceAudio::File(a)) = audio.as_ref() {
+                                if a.alive() {
+                                    a.resume(t);
+                                } else {
+                                    audio = open_audio(&at_spec, &shared);
+                                }
+                            } else {
+                                audio = open_audio(&at_spec, &shared);
+                            }
+                            #[cfg(not(windows))]
+                            {
+                                audio = open_audio(&at_spec, &shared);
+                            }
                             frozen_fields = 0;
                             muse_render = 0;
                             last_input = None;
@@ -1609,12 +1649,29 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                         };
                         let t = seconds.clamp(0.0, duration);
                         let at_spec = with_start(&spec, t).ok_or("動画ファイルを開いていません")?;
-                        // 音声付きの録画は途中で継ぎ足せないので止める
-                        stop_audio(&mut audio, &mut recorder, &shared);
                         frozen_fields = 0;
                         if playing {
                             source = open_source(&at_spec, tv, muse_on)?;
-                            audio = open_audio(&at_spec, &shared);
+                            // 音声付きの録画は途中で継ぎ足せないので終える
+                            #[cfg(windows)]
+                            if let Some(SourceAudio::File(a)) = audio.as_ref() {
+                                if a.alive() {
+                                    // 出力デバイスは開いたまま、ffmpeg だけシーク先から読み直す
+                                    finish_mux_recording(&mut recorder, &shared);
+                                    a.seek(t);
+                                } else {
+                                    stop_audio(&mut audio, &mut recorder, &shared);
+                                    audio = open_audio(&at_spec, &shared);
+                                }
+                            } else {
+                                stop_audio(&mut audio, &mut recorder, &shared);
+                                audio = open_audio(&at_spec, &shared);
+                            }
+                            #[cfg(not(windows))]
+                            {
+                                stop_audio(&mut audio, &mut recorder, &shared);
+                                audio = open_audio(&at_spec, &shared);
+                            }
                             last_input = None;
                             shared.playback.lock().unwrap().play_from(t);
                         } else {
@@ -1710,7 +1767,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                 drop(st);
                 // 画像は方式に合わせて毎フィールド配置し直すので開き直さなくてよい
                 if !matches!(source, Source::Image(_)) {
-                    audio = None;
+                    // 音声はそのまま流し続ける (方式が変わっても音声の処理だけを作り直す)
                     let (duration, playing, position) = {
                         let p = shared.playback.lock().unwrap();
                         (p.duration, p.playing(), p.position())
@@ -1736,7 +1793,6 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                         match open_source(&reopen, tv, muse_on) {
                             Ok(s) => {
                                 source = s;
-                                audio = open_audio(&reopen, &shared);
                                 last_input = None;
                             }
                             Err(e) => {

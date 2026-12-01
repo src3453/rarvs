@@ -264,6 +264,7 @@ export type Params = {
     head_spacing_um: number;
     bias_level: number;
     hiss_db: number;
+    warmth: number;
     drive_db: number;
     wow_pct: number;
     flutter_pct: number;
@@ -1336,14 +1337,14 @@ export const groups: Group[] = [
     ],
   },
   {
-    title: "音声 (書き出し時)",
-    note: "動画の書き出し時に音声トラックへ適用する (プレビューには音声なし)。",
+    title: "音声 (再生・書き出し時)",
+    note: "動画ファイルの再生と書き出し時に音声トラックへ適用する。",
     controls: [
       b("audio.enabled", "音声を加工する"),
       {
         kind: "select", path: "audio.mode", label: "音声トラック",
         options: [
-          { value: "linear", label: "リニア (ノーマル, モノラル)" },
+          { value: "linear", label: "リニア (ノーマル, ステレオ)" },
           { value: "hifi", label: "Hi-Fi (ステレオ)" },
         ],
       },
@@ -1355,6 +1356,7 @@ export const groups: Group[] = [
       r("audio.drive_db", "録音レベル", -12, 18, 0.5, "dB"),
       r("audio.bias_level", "交流バイアス", 0, 6, 0.05, "×Hc"),
       r("audio.hiss_db", "ヒス", -90, -20, 0.5, "dBFS"),
+      r("audio.warmth", "温かみ", 0, 1, 0.01),
       r("audio.wow_pct", "ワウ", 0, 2, 0.01, "%"),
       r("audio.flutter_pct", "フラッタ", 0, 1, 0.01, "%"),
       r("audio.dropout_rate", "ドロップアウト", 0, 3, 0.01, "/s"),
@@ -1973,9 +1975,9 @@ export const help: Record<string, string> = {
   "capture.frame_drop_rate": "コマ落ち (前フレームの繰り返し) の確率。",
 
   // 音声
-  "audio.enabled": "書き出し時に音声トラックへ劣化を適用する。",
+  "audio.enabled": "動画ファイルの再生と書き出し時に、音声トラックへ劣化を適用する。",
   "audio.mode":
-    "リニア: 固定ヘッドのノーマル音声。モノラル・狭帯域でヒスやワウフラッタがある。\n" +
+    "リニア: 固定ヘッドのノーマル音声。左右を別トラックとして扱う狭帯域の音で、ヒスやワウフラッタがある。\n" +
     "Hi-Fi: 回転ヘッドの FM 音声。ステレオ・広帯域だがヘッド切替バズが出る。",
   "audio.low_cut_hz": "リニアトラックの低域カットオフ。大きいほど低音が痩せる。",
   "audio.high_cut_hz": "リニアトラックの録音・再生アンプの高域カットオフ。テープ速度とヘッドによる損失はこれとは別に掛かる。",
@@ -1985,7 +1987,10 @@ export const help: Record<string, string> = {
   "audio.head_gap_um": "音声ヘッドのギャップ長。波長がギャップと等しくなる周波数 (速度 / ギャップ、3倍モードで 1 µm なら約 11 kHz) で出力が消える。SP 標準の状態では影響しない。",
   "audio.head_spacing_um": "音声ヘッドとテープの余分な間隔 (ヘッドの汚れ、テープの摩耗)。高域ほど指数的に落ちる。",
   "audio.drive_db": "録音レベル。上げるとテープ飽和で歪む。",
-  "audio.hiss_db": "テープヒス (サーッというノイズ) の量。",
+  "audio.hiss_db": "テープヒス (サーッというノイズ) の量。ピンク雑音で、量はゆっくり揺れる。",
+  "audio.warmth":
+    "テープらしい温かみ。非対称な飽和で偶数・奇数倍音を足し、硬いデジタル的な音を丸める。" +
+    "大きいほど低域がふくらみ、高域の刺さりが取れる (ChowTapeModel などの saturation に相当)。",
   "audio.wow_pct": "ゆっくりした速度変動による音程の揺れ。",
   "audio.flutter_pct": "速い速度変動による音のざらつき・震え。",
   "audio.dropout_rate": "音が一瞬こもって痩せるドロップアウトの頻度 (回/秒)。",

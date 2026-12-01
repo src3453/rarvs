@@ -3,8 +3,8 @@
 //! 映像と違って信号そのもの (サンプル列) を順に処理する。ステレオのインターリーブ f32 を受け取る。
 //!
 //! リニア (ノーマル) トラック:
-//!   モノラル化 → 録音レベル (磁気飽和。映像と同じ磁性体モデル `tape.magnetic_model`) → 帯域制限 (低域カット・高域カット・ヘッドバンプ)
-//!   → ワウフラッタ (変調遅延線によるピッチの揺れ) → テープヒス → ドロップアウト (こもり・レベル低下)
+//!   (左右を別々のトラックとして) 録音レベル (磁気飽和) → 温かみの飽和 → 帯域制限 (低域カット・高域カット・ヘッドバンプ)
+//!   → ワウフラッタ (変調遅延線によるピッチの揺れ) → ピンクのテープヒス (ゆっくり量が揺れる) → ドロップアウト (こもり・レベル低下)
 //!   → 再生ヘッドの損失 (テープ速度・スペーシング・ギャップ。SP 用の再生 EQ で補いきれないぶん、[`rarvs_tape::tape::head`])
 //! Hi-Fi トラック:
 //!   ステレオ・広帯域 → ワウフラッタ (弱め) → コンパンダによるノイズの浮き沈み
@@ -26,6 +26,9 @@ const DELAY_LEN: usize = 1 << 15;
 const HEAD_TAPS: usize = 255;
 /// 再生 EQ が想定している音声ヘッドとテープの間隔 [m]
 const NOMINAL_SPACING: f32 = 0.2e-6;
+/// ケレットのピンク雑音フィルタ (白色雑音の分散 1) を 2 次 LPF に通したときの rms。
+/// ヒスを `hiss_db` の rms にそろえるのに使う (カットオフを変えてもほぼ一定)
+const PINK_RMS: f32 = 2.94;
 
 /// リニアトラックの SP のテープ速度 [m/s]
 fn sp_speed(standard: TvStandard) -> f32 {
@@ -66,6 +69,8 @@ struct Channel {
     band: Cascade,
     bump: Biquad,
     hiss_lp: Cascade,
+    /// ヒスの低域を落とす (再生アンプの低域カット。ピンク雑音は低域にエネルギーが多い)
+    hiss_hp: Biquad,
     delay: Vec<f32>,
     /// ドロップアウト中のこもり (1 次 LPF の状態)
     dull: f32,
@@ -74,6 +79,12 @@ struct Channel {
     held: f32,
     /// 再生ヘッドの損失 (リニアトラックで速度・スペーシングが SP 標準と違うとき)
     head: Option<Fir>,
+    /// ピンク雑音 (ポール・ケレットの 7 極フィルタ) の状態
+    pink: [f32; 7],
+    /// ヒスの量をゆっくり揺らす包絡線
+    hiss_am: f32,
+    /// 温かみの飽和で出た直流を落とす 1 次 HPF の状態
+    dc: f32,
 }
 
 pub struct AudioProcessor {
@@ -166,6 +177,11 @@ impl AudioProcessor {
         };
         let hiss_lp =
             Cascade::butter_lowpass_at(2, if linear { p.high_cut_hz * 1.2 } else { 18000.0 }, fs);
+        let hiss_hp = Biquad::highpass_at(
+            if linear { p.low_cut_hz.max(20.0) } else { 15.0 },
+            0.707,
+            fs,
+        );
         let sr = p.sample_rate_hz.clamp(2000.0, fs);
         let adc_pre = Cascade::butter_lowpass_at(2, 0.45 * sr, fs);
         let adc_post = Cascade::butter_lowpass_at(4, 0.45 * sr, fs);
@@ -173,6 +189,7 @@ impl AudioProcessor {
             band,
             bump,
             hiss_lp,
+            hiss_hp,
             delay: vec![0.0; DELAY_LEN],
             dull: 0.0,
             adc_pre,
@@ -183,6 +200,9 @@ impl AudioProcessor {
             } else {
                 None
             },
+            pink: [0.0; 7],
+            hiss_am: 0.0,
+            dc: 0.0,
         };
         let head_delay = chan.head.as_ref().map_or(0, Fir::delay) as f32;
 
@@ -250,13 +270,19 @@ impl AudioProcessor {
         } else {
             db(p.hiss_db - 25.0)
         };
-        // 帯域制限した白色雑音の rms を戻す係数
-        let hiss_norm = hiss
-            * if linear {
-                (0.5 * fs / (p.high_cut_hz * 1.2)).sqrt()
-            } else {
-                1.2
-            };
+        // ピンク雑音の rms を hiss_db にそろえる
+        let hiss_norm = hiss / PINK_RMS;
+        // テープの温かみ: 非対称な飽和で偶数・奇数倍音を足す
+        // (ChowTapeModel などの saturation と同じ考え方。小信号の利得は 1 のまま)
+        let warmth = p.warmth.clamp(0.0, 1.0);
+        let warm_drive = 1.0 + 2.5 * warmth;
+        let warm_bias = 0.25 * warmth;
+        let warm_bias_tanh = warm_bias.tanh();
+        let warm_norm = warm_drive * (1.0 - warm_bias_tanh * warm_bias_tanh);
+        // 温かみの飽和で出る直流を落とす 1 次 HPF (15 Hz)
+        let dc_k = 1.0 - (-TAU * 15.0 / fs).exp();
+        // ヒスの量を揺らす包絡線 (≈0.25 Hz)。機械的な一定音にしない
+        let am_k = 1.0 - (-TAU * 0.25 / fs).exp();
         let hum = db(p.hum_db);
         let agc = p.agc.clamp(0.0, 1.0);
         let (atk, rel) = (
@@ -276,12 +302,9 @@ impl AudioProcessor {
             self.t += 1;
 
             // ---- 入力・録音 ----
+            // リニアトラックも左右を別々のトラックとして扱う (ステレオ。
+            // モノラルにまとめるときは最後の `p.mono` で行う)
             let (mut l, mut r) = (frame[0], frame[1]);
-            if linear {
-                let m = 0.5 * (l + r);
-                l = m;
-                r = m;
-            }
             if linear {
                 l = mag.transfer(l * drive) * drive_norm;
                 r = mag.transfer(r * drive) * drive_norm;
@@ -364,7 +387,13 @@ impl AudioProcessor {
             for (c, o) in out.iter_mut().enumerate() {
                 let ch = &mut self.ch[c];
                 // 帯域制限は記録時 (遅延線の前)
-                let x = ch.bump.process(ch.band.process(*o));
+                let mut x = ch.bump.process(ch.band.process(*o));
+                // 温かみ: 非対称な飽和で偶数・奇数倍音を足し、直流を落とす
+                if warmth > 0.0 {
+                    let sat = (x * warm_drive + warm_bias).tanh() - warm_bias_tanh;
+                    ch.dc += (sat - ch.dc) * dc_k;
+                    x = (sat - ch.dc) / warm_norm;
+                }
                 ch.delay[w] = x;
                 let mut y = read_hermite(&ch.delay, w, d);
                 // ドロップアウトでヘッドとテープが離れると高域が抜ける
@@ -372,7 +401,13 @@ impl AudioProcessor {
                 ch.dull += (y - ch.dull) * a;
                 y = ch.dull * do_gain * glitch_mute + glitch;
                 if hiss > 0.0 {
-                    y += ch.hiss_lp.process(self.rng.normal()) * hiss_norm * noise_mod;
+                    // テープヒス: 白色雑音をピンク (1/f) にして、量をゆっくり揺らす。
+                    // 一定の白色雑音は「サー」という機械的な音になる
+                    let white = self.rng.normal();
+                    ch.hiss_am += (white - ch.hiss_am) * am_k;
+                    let am = 1.0 + 0.3 * (ch.hiss_am * 40.0).clamp(-1.0, 1.0);
+                    let n = pink_noise(&mut ch.pink, white);
+                    y += ch.hiss_hp.process(ch.hiss_lp.process(n)) * hiss_norm * noise_mod * am;
                 }
                 // 再生ヘッド: テープから出る信号 (ヒスを含む) が速度・スペーシング・ギャップで削られる
                 if let Some(head) = ch.head.as_mut() {
@@ -380,6 +415,13 @@ impl AudioProcessor {
                 }
                 y += hum_v;
                 *o = y;
+            }
+
+            // リニアの 2 トラック間の漏れ話 (Hi-Fi は分離がよいので入れない)
+            if linear && !p.mono {
+                let (a, b) = (out[0], out[1]);
+                out[0] = a + 0.03 * b;
+                out[1] = b + 0.03 * a;
             }
 
             // ---- AGC (キャプチャ機器 / VCR の自動レベル調整) ----
@@ -428,6 +470,20 @@ fn sections(c: &Cascade) -> Vec<Biquad> {
     c.sections().to_vec()
 }
 
+/// ケレットの 7 極フィルタで白色雑音をピンク (1/f) にする。テープヒスの音色に近づける
+#[inline(always)]
+fn pink_noise(b: &mut [f32; 7], white: f32) -> f32 {
+    b[0] = 0.99886 * b[0] + white * 0.0555179;
+    b[1] = 0.99332 * b[1] + white * 0.0750759;
+    b[2] = 0.96900 * b[2] + white * 0.1538520;
+    b[3] = 0.86650 * b[3] + white * 0.3104856;
+    b[4] = 0.55000 * b[4] + white * 0.5329522;
+    b[5] = -0.7616 * b[5] - white * 0.0168980;
+    let p = b[0] + b[1] + b[2] + b[3] + b[4] + b[5] + b[6] + white * 0.5362;
+    b[6] = white * 0.115926;
+    p
+}
+
 /// 遅延線から `d` サンプル前を 3 次エルミート補間で読む
 #[inline(always)]
 fn read_hermite(buf: &[f32], w: usize, d: f32) -> f32 {
@@ -462,6 +518,21 @@ mod tests {
 
     fn rms(v: &[f32]) -> f32 {
         (v.iter().map(|x| x * x).sum::<f32>() / v.len() as f32).sqrt()
+    }
+
+    /// 単一ビンの DFT (Goertzel) で `f` の振幅を測る
+    fn tone_amp(v: &[f32], fs: f32, f: f32) -> f32 {
+        let w = TAU * f / fs;
+        let (coeff, cos) = (2.0 * w.cos(), w.cos());
+        let (mut s1, mut s2) = (0.0f32, 0.0f32);
+        for &x in v {
+            let s0 = x + coeff * s1 - s2;
+            s2 = s1;
+            s1 = s0;
+        }
+        let re = s1 - s2 * cos;
+        let im = s2 * w.sin();
+        2.0 * (re * re + im * im).sqrt() / v.len() as f32
     }
 
     #[test]
@@ -521,5 +592,61 @@ mod tests {
         let r = rms(&buf[10000..]);
         assert!(r > 1e-4 && r < 0.05, "hiss rms {r}");
         assert!(buf.iter().all(|v| v.is_finite() && v.abs() <= 1.0));
+    }
+
+    /// リニアトラックでも左右を別々に処理する (モノラルに潰さない)
+    #[test]
+    fn linear_track_keeps_stereo() {
+        let mut p = AudioParams::default();
+        p.dropout_rate = 0.0;
+        p.hiss_db = -90.0;
+        p.hum_db = -90.0;
+        p.warmth = 0.0;
+        p.wow_pct = 0.0;
+        p.flutter_pct = 0.0;
+        let fs = 48000.0;
+        let mut v = vec![0f32; 48000 * 2];
+        for i in 0..48000 {
+            v[2 * i] = 0.3 * (TAU * 1000.0 * i as f32 / fs).sin();
+        }
+        AudioProcessor::new(&p, &AudioEnvironment::default(), 48000).process(&mut v);
+        let tail = &v[24000 * 2..];
+        let left: Vec<f32> = tail.iter().step_by(2).copied().collect();
+        let right: Vec<f32> = tail.iter().skip(1).step_by(2).copied().collect();
+        let (l, r) = (rms(&left), rms(&right));
+        assert!(l > 0.1, "左が鳴っていない {l}");
+        assert!(r < 0.15 * l, "リニアトラックがモノラルに潰れている: L {l} R {r}");
+    }
+
+    /// 温かみは偶数倍音 (非対称な飽和) を増やす
+    #[test]
+    fn warmth_adds_even_harmonics() {
+        let fs = 48000.0;
+        let mut p = AudioParams::default();
+        p.dropout_rate = 0.0;
+        p.hiss_db = -90.0;
+        p.hum_db = -90.0;
+        p.wow_pct = 0.0;
+        p.flutter_pct = 0.0;
+        p.warmth = 0.0;
+        let tone = |p: &AudioParams| {
+            let mut v = vec![0f32; 48000 * 2];
+            for i in 0..48000 {
+                let s = 0.2 * (TAU * 500.0 * i as f32 / fs).sin();
+                v[2 * i] = s;
+                v[2 * i + 1] = s;
+            }
+            AudioProcessor::new(p, &AudioEnvironment::default(), 48000).process(&mut v);
+            let left: Vec<f32> = v[24000 * 2..].iter().step_by(2).copied().collect();
+            (tone_amp(&left, fs, 500.0), tone_amp(&left, fs, 1000.0))
+        };
+        let (a1, h1) = tone(&p);
+        p.warmth = 0.8;
+        let (a2, h2) = tone(&p);
+        assert!(a1 > 0.1 && a2 > 0.1, "500 Hz が消えた {a1} → {a2}");
+        assert!(
+            h2 > 3.0 * h1.max(1e-6),
+            "2 次歪みが増えない: {h1} → {h2}"
+        );
     }
 }

@@ -49,7 +49,7 @@ const groups: Record<string, string> = {
   "出力 (インターレース解除)": "Output (Deinterlacing)",
   "出力 (画面の縦横比)": "Output (Screen Aspect)",
   "キャプチャ (デジタル化)": "Capture (Digitization)",
-  "音声 (書き出し時)": "Audio (on Export)",
+  "音声 (再生・書き出し時)": "Audio (playback / export)",
 };
 
 const notes: Record<string, string> = {
@@ -104,7 +104,7 @@ const notes: Record<string, string> = {
     "The controls switch per method. Weave and Bob adjust field blending; motion-adaptive methods adjust motion detection and interpolation; QTGMC adjusts the motion search of an unfinished lightweight implementation.",
   "キャプチャ (デジタル化)":
     "The look of capturing the received picture with a capture device and compressing it with MPEG. Bitrate is normalized to 29.97 fps.",
-  "音声 (書き出し時)": "Applied to the audio track when exporting video (the preview has no audio).",
+  "音声 (再生・書き出し時)": "Applied to the audio track when playing video files and when exporting.",
 };
 
 const labels: Record<string, string> = {
@@ -461,6 +461,7 @@ const labels: Record<string, string> = {
   "audio.drive_db": "Recording level",
   "audio.bias_level": "AC bias",
   "audio.hiss_db": "Hiss",
+  "audio.warmth": "Warmth",
   "audio.wow_pct": "Wow",
   "audio.flutter_pct": "Flutter",
   "audio.dropout_rate": "Dropouts",
@@ -676,7 +677,7 @@ const options: Record<string, Record<string, string>> = {
     "422": "4:2:2",
     "444": "4:4:4 (none)",
   },
-  "audio.mode": { linear: "Linear (normal, mono)", hifi: "Hi-Fi (stereo)" },
+  "audio.mode": { linear: "Linear (normal, stereo)", hifi: "Hi-Fi (stereo)" },
 };
 
 const presets: Record<string, string> = {

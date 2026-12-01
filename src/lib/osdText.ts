@@ -402,6 +402,7 @@ export const controlLabels: Record<string, string> = {
   "audio.head_spacing_um": "ｵﾝｾｲ ﾍｯﾄﾞ ﾖｺﾞﾚ",
   "audio.drive_db": "ﾛｸｵﾝ ﾚﾍﾞﾙ",
   "audio.hiss_db": "ﾋｽ",
+  "audio.warmth": "ｵﾝｶﾐ",
   "audio.wow_pct": "ﾜｳ",
   "audio.flutter_pct": "ﾌﾗｯﾀ",
   "audio.dropout_rate": "ﾄﾞﾛｯﾌﾟｱｳﾄ",

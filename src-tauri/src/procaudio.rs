@@ -152,8 +152,15 @@ impl Drop for LiveAudio {
 
 /// 動画ファイルの音声。ffmpeg に `start` 秒から実時間で読ませ、テープの音声処理を通して
 /// 既定の出力デバイスで鳴らすと同時に、録画中なら一時 WAV に書く。捨てると止まる
+///
+/// 一時停止とシークでは**出力デバイスを開いたまま**にして、ffmpeg の読み出しだけを止める。
+/// 一時停止のたびにデバイスを開き直すと、ドライバによっては開き直しに失敗して
+/// 無音のまま戻らなくなるため (失敗は画面にも出ない)。
 pub struct FileAudio {
     stop: Arc<AtomicBool>,
+    paused: Arc<AtomicBool>,
+    /// 再開・シークする位置 [秒]。読み取ったら消す
+    request: Arc<Mutex<Option<f64>>>,
     thread: Option<JoinHandle<()>>,
     /// Some のあいだ処理した音声を書き込む (録画)
     pub sink: Arc<Mutex<Option<WavSink>>>,
@@ -168,22 +175,26 @@ impl FileAudio {
         shared: Arc<Shared>,
     ) -> Result<Self, String> {
         let stop = Arc::new(AtomicBool::new(false));
+        let paused = Arc::new(AtomicBool::new(false));
+        let request: Arc<Mutex<Option<f64>>> = Arc::new(Mutex::new(None));
         let sink: Arc<Mutex<Option<WavSink>>> = Arc::new(Mutex::new(None));
         let (rtx, rrx) = channel();
-        let (s2, k2) = (stop.clone(), sink.clone());
+        let (s2, k2, p2, r2) = (stop.clone(), sink.clone(), paused.clone(), request.clone());
         let thread = std::thread::Builder::new()
             .name("vhs-file-audio".into())
             .spawn(move || {
                 unsafe {
                     let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
                 }
-                run_file(&path, start, looped, monitor, &shared, &s2, &k2, rtx);
+                run_file(&path, start, looped, monitor, &shared, &s2, &p2, &r2, &k2, rtx);
                 unsafe { CoUninitialize() };
             })
             .map_err(|e| e.to_string())?;
         match rrx.recv() {
             Ok(Ok(())) => Ok(Self {
                 stop,
+                paused,
+                request,
                 thread: Some(thread),
                 sink,
             }),
@@ -193,6 +204,27 @@ impl FileAudio {
             }
             Err(_) => Err("音声スレッドが止まりました".into()),
         }
+    }
+
+    /// 音声スレッドがまだ動いている (デコードが先に終わっていない)
+    pub fn alive(&self) -> bool {
+        self.thread.as_ref().is_some_and(|t| !t.is_finished())
+    }
+
+    /// 一時停止する (出力デバイスは開いたまま。音は止まる)
+    pub fn set_paused(&self, paused: bool) {
+        self.paused.store(paused, Ordering::Relaxed);
+    }
+
+    /// `at` 秒から再開する。一時停止を解く前に位置を渡すので、再開位置を取り違えない
+    pub fn resume(&self, at: f64) {
+        *self.request.lock().unwrap() = Some(at);
+        self.paused.store(false, Ordering::Relaxed);
+    }
+
+    /// `at` 秒へシークする (再生中でも出力デバイスは開き直さない)
+    pub fn seek(&self, at: f64) {
+        *self.request.lock().unwrap() = Some(at);
     }
 }
 
@@ -389,6 +421,25 @@ impl Render {
     }
 }
 
+/// モニターの出力デバイスを開く。失敗したら数回やり直し、理由を画面に出す
+/// (黙って諦めると、そのあと無音のまま戻らなくなる)
+fn open_monitor(shared: &Shared) -> Option<Render> {
+    let mut last = String::new();
+    for attempt in 0..3 {
+        match open_render() {
+            Ok(r) => return Some(r),
+            Err(e) => {
+                last = e.to_string();
+                if attempt < 2 {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            }
+        }
+    }
+    shared.stats.lock().unwrap().error = Some(format!("モニターの出力デバイスを開けません: {last}"));
+    None
+}
+
 fn run(
     pid: u32,
     monitor: bool,
@@ -404,17 +455,7 @@ fn run(
             return;
         }
     };
-    let render = if monitor {
-        match open_render() {
-            Ok(r) => Some(r),
-            Err(e) => {
-                eprintln!("[audio] 出力デバイスを開けません: {e}");
-                None
-            }
-        }
-    } else {
-        None
-    };
+    let render = if monitor { open_monitor(shared) } else { None };
     let _ = ready.send(Ok(()));
 
     let rate = AUDIO_RATE as usize;
@@ -512,9 +553,47 @@ fn run(
     }
 }
 
+/// ffmpeg の音声の読み出し 1 本。再開・シークでは同じ出力デバイスのまま読み直す
+struct AudioChild {
+    child: std::process::Child,
+    out: std::process::ChildStdout,
+    stderr: Arc<Mutex<String>>,
+    stderr_reader: Option<JoinHandle<()>>,
+}
+
+impl AudioChild {
+    fn open(path: &Path, start: f64, looped: bool) -> Result<Self, String> {
+        let mut child = open_file_audio(path, start, looped)?;
+        let out = child.stdout.take().unwrap();
+        let stderr = Arc::new(Mutex::new(String::new()));
+        let stderr_reader = child
+            .stderr
+            .take()
+            .map(|e| crate::ffmpeg::drain_stderr(e, stderr.clone()));
+        Ok(Self {
+            child,
+            out,
+            stderr,
+            stderr_reader,
+        })
+    }
+
+    /// 読み出しを止める (最後まで読めていれば待つだけ)
+    fn stop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        if let Some(t) = self.stderr_reader.take() {
+            let _ = t.join();
+        }
+    }
+}
+
 /// 動画ファイルの音声を 10 ms ずつデコードし、処理して鳴らす。
 /// ffmpeg は実時間で止めず、出力へ渡す分だけ先まで読ませる (実時間の刻みは出力デバイスが作る)。
 /// 読むのを止めると ffmpeg がパイプで詰まるので、捨てるときは止める (kill する)
+///
+/// 一時停止とシークでは出力デバイスを開いたまま ffmpeg だけを読み直す。
+/// 一時停止のたびにデバイスを開き直すと、ドライバによっては開き直しに失敗して無音のまま戻らない。
 fn run_file(
     path: &Path,
     start: f64,
@@ -522,33 +601,19 @@ fn run_file(
     monitor: bool,
     shared: &Shared,
     stop: &AtomicBool,
+    paused: &AtomicBool,
+    request: &Mutex<Option<f64>>,
     sink: &Mutex<Option<WavSink>>,
     ready: Sender<Result<(), String>>,
 ) {
-    let render = if monitor {
-        match open_render() {
-            Ok(r) => Some(r),
-            Err(e) => {
-                eprintln!("[audio] 出力デバイスを開けません: {e}");
-                None
-            }
-        }
-    } else {
-        None
-    };
-    let mut child = match open_file_audio(path, start, looped) {
+    let render = if monitor { open_monitor(shared) } else { None };
+    let mut cur = match AudioChild::open(path, start, looped) {
         Ok(c) => c,
         Err(e) => {
             let _ = ready.send(Err(e));
             return;
         }
     };
-    let mut stdout = child.stdout.take().unwrap();
-    let stderr_tail = Arc::new(Mutex::new(String::new()));
-    let stderr_reader = child
-        .stderr
-        .take()
-        .map(|e| crate::ffmpeg::drain_stderr(e, stderr_tail.clone()));
     let _ = ready.send(Ok(()));
 
     let rate = AUDIO_RATE as usize;
@@ -568,10 +633,54 @@ fn run_file(
     let mut frames_read = 0u64;
     // 出力へ渡したフレーム数 (モニターが無いときは実時間の時計に合わせる)
     let mut played = 0usize;
-    let clock = Instant::now();
+    let mut clock = Instant::now();
     let mut eof = false;
 
-    while !stop.load(Ordering::Relaxed) {
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            break;
+        }
+        // パラメータが変わったら作り直す (一時停止中でも反映する)
+        let v = shared.params_version();
+        if v != seen {
+            seen = v;
+            let p = shared.params.lock().unwrap().clone();
+            proc = p.audio.enabled.then(|| AudioProcessor::new(&p.audio, &p.audio_env(), AUDIO_RATE));
+            latency = proc.as_ref().map_or(0, AudioProcessor::latency);
+        }
+
+        // ---- 一時停止: 出力デバイスは開いたまま音を出さない。溜めた音は捨てる ----
+        // ffmpeg はパイプが詰まって自然に止まる (止めたことを検出する必要はない)
+        if paused.load(Ordering::Relaxed) {
+            queue.clear();
+            primed = false;
+            std::thread::sleep(Duration::from_millis(5));
+            continue;
+        }
+
+        // ---- 再開・シーク: 指定の位置から ffmpeg を読み直す ----
+        let want = request.lock().unwrap().take();
+        if let Some(at) = want {
+            cur.stop();
+            match AudioChild::open(path, at, looped) {
+                Ok(c) => cur = c,
+                Err(e) => {
+                    shared.stats.lock().unwrap().error = Some(format!("音声を開き直せません: {e}"));
+                    break;
+                }
+            }
+            queue.clear();
+            primed = false;
+            eof = false;
+            frames_read = 0;
+            played = 0;
+            clock = Instant::now();
+            let p = shared.params.lock().unwrap().clone();
+            proc = p.audio.enabled.then(|| AudioProcessor::new(&p.audio, &p.audio_env(), AUDIO_RATE));
+            latency = proc.as_ref().map_or(0, AudioProcessor::latency);
+            seen = shared.params_version();
+        }
+
         // ---- 出力へ渡す ----
         let space = if let Some(r) = &render {
             // 最初は少し溜めてから鳴らす (デバイスのバッファを切らさない)
@@ -624,7 +733,7 @@ fn run_file(
         // 端数が出ないよう、読めた分だけ処理する
         let mut filled = 0;
         while filled < bytes.len() {
-            match stdout.read(&mut bytes[filled..]) {
+            match cur.out.read(&mut bytes[filled..]) {
                 Ok(0) => {
                     eof = true;
                     break;
@@ -645,15 +754,6 @@ fn run_file(
         for (i, v) in buf.iter_mut().enumerate() {
             *v = f32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
         }
-
-        // パラメータが変わったら作り直す
-        let v = shared.params_version();
-        if v != seen {
-            seen = v;
-            let p = shared.params.lock().unwrap().clone();
-            proc = p.audio.enabled.then(|| AudioProcessor::new(&p.audio, &p.audio_env(), AUDIO_RATE));
-            latency = proc.as_ref().map_or(0, AudioProcessor::latency);
-        }
         if let Some(p) = &mut proc {
             p.process(buf);
         }
@@ -661,15 +761,15 @@ fn run_file(
     }
     let stopped = stop.load(Ordering::Relaxed);
     if stopped {
-        let _ = child.kill();
+        cur.stop();
     }
-    let status = child.wait();
-    if let Some(t) = stderr_reader {
+    let status = cur.child.wait();
+    if let Some(t) = cur.stderr_reader.take() {
         let _ = t.join();
     }
     // 自分で止めた場合を除き、途中でデコードが失敗したら理由を画面に出す
     if frames_read > 0 && !stopped && !status.map(|s| s.success()).unwrap_or(false) {
-        let tail = stderr_tail.lock().unwrap().trim().to_string();
+        let tail = cur.stderr.lock().unwrap().trim().to_string();
         if !tail.is_empty() {
             shared.stats.lock().unwrap().error = Some(format!("音声のデコードが終了しました: {tail}"));
         }
@@ -841,5 +941,176 @@ mod tests {
         println!("{secs:.2} s, peak {peak:.3}");
         assert!((secs - 2.0).abs() < 0.35, "{secs}");
         assert!(peak > 0.01, "無音 {peak}");
+    }
+
+    /// 動画ファイルの音声を一時停止して再開したとき、音が戻る (出力デバイスが必要):
+    /// `cargo test -p rarvs-gui file_audio_resumes_after_pause -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn file_audio_resumes_after_pause() {
+        let dir = std::env::temp_dir();
+        let src = dir.join(format!("vhs_test_resume_src_{}.mp4", std::process::id()));
+        let status = std::process::Command::new(crate::ffmpeg::ffmpeg_path())
+            .args([
+                "-hide_banner", "-loglevel", "error", "-y",
+                "-f", "lavfi", "-i", "testsrc=size=160x120:rate=30:duration=20",
+                "-f", "lavfi", "-i", "sine=frequency=440:duration=20",
+                "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-shortest",
+            ])
+            .arg(&src)
+            .status()
+            .unwrap();
+        assert!(status.success());
+
+        let engine = crate::engine::Engine::start();
+        // 処理の遅れを挟まず、鳴っているかだけを見る
+        let mut p = rarvs_ntsc::Params::default();
+        p.audio.enabled = false;
+        engine.set_params(p);
+        engine
+            .open(crate::engine::SourceSpec::Stream(crate::ffmpeg::StreamSpec::File {
+                path: src.clone(),
+                looped: false,
+                realtime: true,
+                start: 0.0,
+                fit: Default::default(),
+            }))
+            .unwrap();
+
+        let cap = LiveAudio::start(std::process::id(), false, engine.shared.clone()).unwrap();
+        let path = dir.join(format!("vhs_test_resume_cap_{}.wav", std::process::id()));
+        *cap.sink.lock().unwrap() = Some(WavSink::create(path.clone()).unwrap());
+        std::thread::sleep(Duration::from_millis(1200));
+        engine.set_paused(true).unwrap();
+        // 一時停止中にテレビ方式と音声トラックを変える (再開時に開き直す経路)
+        let mut q = rarvs_ntsc::Params::default();
+        q.standard = rarvs_ntsc::TvStandard::Pal;
+        q.audio.mode = rarvs_fx::params::AudioMode::Hifi;
+        engine.set_params(q);
+        std::thread::sleep(Duration::from_millis(800));
+        engine.set_paused(false).unwrap();
+        std::thread::sleep(Duration::from_millis(1200));
+        // 一時停止と再開を繰り返しても、毎回鳴る
+        for _ in 0..3 {
+            engine.set_paused(true).unwrap();
+            std::thread::sleep(Duration::from_millis(500));
+            engine.set_paused(false).unwrap();
+            std::thread::sleep(Duration::from_millis(800));
+        }
+        let sink = cap.sink.lock().unwrap().take().unwrap();
+        let error = engine.shared.stats.lock().unwrap().error.clone();
+        drop(cap);
+        drop(engine);
+        let p = sink.finish().unwrap().expect("音声なし");
+        let bytes = std::fs::read(&p).unwrap();
+        let samples: Vec<f32> = bytes[44..]
+            .chunks_exact(4)
+            .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+            .collect();
+        let frames = samples.len() / 2;
+        let win = AUDIO_RATE as usize / 10;
+        let loudness = |start: usize| {
+            let end = (start + win).min(frames);
+            if start >= end {
+                return 0.0;
+            }
+            let s = &samples[start * 2..end * 2];
+            (s.iter().map(|x| x * x).sum::<f32>() / s.len() as f32).sqrt()
+        };
+        // 再開後 (一時停止の 2 秒後以降) と、何度も繰り返したあとに鳴っているか
+        let after = loudness(2_600);
+        let repeated = loudness(6_500);
+        let before = loudness(600);
+        let _ = std::fs::remove_file(&src);
+        let _ = std::fs::remove_file(&p);
+        println!(
+            "captured {:.2} s: before {before:.4}, after {after:.4}, repeated {repeated:.4}, error {error:?}",
+            frames as f32 / AUDIO_RATE as f32
+        );
+        assert!(before > 0.01, "再開前から無音 {before}");
+        assert!(after > 0.01, "一時停止から再開しても音が戻らない {after}");
+        assert!(repeated > 0.01, "一時停止の繰り返しで音が戻らない {repeated}");
+    }
+
+    /// 再生中にテレビ方式や音声トラックの方式を変えても、音が鳴り続ける (出力デバイスが必要):
+    /// `cargo test -p rarvs-gui file_audio_survives_mode_changes -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn file_audio_survives_mode_changes() {
+        let dir = std::env::temp_dir();
+        let src = dir.join(format!("vhs_test_modes_src_{}.mp4", std::process::id()));
+        let status = std::process::Command::new(crate::ffmpeg::ffmpeg_path())
+            .args([
+                "-hide_banner", "-loglevel", "error", "-y",
+                "-f", "lavfi", "-i", "testsrc=size=160x120:rate=30:duration=10",
+                "-f", "lavfi", "-i", "sine=frequency=440:duration=10",
+                "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-shortest",
+            ])
+            .arg(&src)
+            .status()
+            .unwrap();
+        assert!(status.success());
+
+        let engine = crate::engine::Engine::start();
+        engine
+            .open(crate::engine::SourceSpec::Stream(crate::ffmpeg::StreamSpec::File {
+                path: src.clone(),
+                looped: false,
+                realtime: true,
+                start: 0.0,
+                fit: Default::default(),
+            }))
+            .unwrap();
+
+        let cap = LiveAudio::start(std::process::id(), false, engine.shared.clone()).unwrap();
+        let path = dir.join(format!("vhs_test_modes_cap_{}.wav", std::process::id()));
+        *cap.sink.lock().unwrap() = Some(WavSink::create(path.clone()).unwrap());
+        std::thread::sleep(Duration::from_millis(1000));
+        // テレビ方式を変える (入力と音声を開き直す)
+        let mut p = rarvs_ntsc::Params::default();
+        p.standard = rarvs_ntsc::TvStandard::Pal;
+        engine.set_params(p.clone());
+        std::thread::sleep(Duration::from_millis(1500));
+        // 音声トラックの方式を変える (音声処理だけ作り直す)
+        p.audio.mode = rarvs_fx::params::AudioMode::Hifi;
+        engine.set_params(p);
+        std::thread::sleep(Duration::from_millis(1500));
+        // 再生中のシーク (出力デバイスは開き直さない)
+        engine.seek(6.0).unwrap();
+        std::thread::sleep(Duration::from_millis(1500));
+        let sink = cap.sink.lock().unwrap().take().unwrap();
+        let error = engine.shared.stats.lock().unwrap().error.clone();
+        drop(cap);
+        drop(engine);
+        let p = sink.finish().unwrap().expect("音声なし");
+        let bytes = std::fs::read(&p).unwrap();
+        let samples: Vec<f32> = bytes[44..]
+            .chunks_exact(4)
+            .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+            .collect();
+        let frames = samples.len() / 2;
+        let win = AUDIO_RATE as usize / 10;
+        let loudness = |start: usize| {
+            let end = (start + win).min(frames);
+            if start >= end {
+                return 0.0;
+            }
+            let s = &samples[start * 2..end * 2];
+            (s.iter().map(|x| x * x).sum::<f32>() / s.len() as f32).sqrt()
+        };
+        let (base, after_std, after_mode) = (loudness(300), loudness(1_500), loudness(3_000));
+        let after_seek = loudness(4_500);
+        let _ = std::fs::remove_file(&src);
+        let _ = std::fs::remove_file(&p);
+        println!(
+            "captured {:.2} s: base {base:.4}, after standard {after_std:.4}, after audio mode {after_mode:.4}, after seek {after_seek:.4}, error {error:?}",
+            frames as f32 / AUDIO_RATE as f32
+        );
+        assert!(base > 0.01, "最初から無音 {base}");
+        assert!(after_std > 0.01, "方式を変えると音が止まる {after_std}");
+        assert!(after_mode > 0.01, "音声トラックを変えると音が止まる {after_mode}");
+        assert!(after_seek > 0.01, "シークすると音が止まる {after_seek}");
     }
 }
