@@ -110,7 +110,9 @@ export function macroValues(p: Params, b: Params): MacroValues {
     camera_age: c01((p.camera.aging - b.camera.aging) / 0.8),
     rf_weak: c01((p.rf.snow_ire - b.rf.snow_ire) / 9),
     receiver: c01((1 - p.decoder.chroma_bw_mhz / safe(b.decoder.chroma_bw_mhz)) / 0.8),
-    audio: c01((p.audio.hiss_db - b.audio.hiss_db) / 18),
+    audio: c01(
+      Math.max(p.audio.hiss_db - b.audio.hiss_db, p.audio.hifi_rf_noise_db - b.audio.hifi_rf_noise_db) / 18,
+    ),
     capture: c01((1 - p.capture.bitrate_kbps / safe(b.capture.bitrate_kbps)) / 0.85),
   };
 }
@@ -187,6 +189,7 @@ export function applyMacro(p: Params, b: Params, id: MacroId, value: number): vo
     case "audio":
       // テープとアンプの音: ヒス・こもり・ワウ・フラッタ・ドロップアウト・ハム・温かみ
       p.audio.hiss_db = b.audio.hiss_db + 18 * v;
+      p.audio.hifi_rf_noise_db = b.audio.hifi_rf_noise_db + 18 * v;
       p.audio.warmth = Math.min(1, b.audio.warmth + 0.4 * v);
       p.audio.high_cut_hz = b.audio.high_cut_hz * (1 - 0.7 * v);
       p.audio.wow_pct = b.audio.wow_pct + 0.5 * v;

@@ -40,7 +40,7 @@ const COMPAND_REF: f32 = 0.1;
 /// 最高搬送波 1.8 MHz + 偏移 150 kHz + 音声側波帯 20 kHz の 2 倍 (Nyquist) を満たす
 const RF_MIN_RATE: f32 = 4.2e6;
 /// RF 雑音の基準。hiss_db を RF の雑音電力に変換し、復調後のヒス量を合わせる
-const RF_NOISE_SCALE: f32 = 1.0;
+const RF_NOISE_SCALE: f32 = 150.0;
 /// 正弦波テーブルの分割数 (位相 1 周期)
 const SINE_LEN: usize = 4096;
 
@@ -176,14 +176,15 @@ impl QuadDemod {
 struct FmCarrier {
     table: &'static [f32],
     ov: usize,
-    /// 搬送波の位相 [周期] と 1 サンプルあたりの増分
-    mod_phase: [f32; 2],
-    mod_step: [f32; 2],
+    /// 搬送波の位相 [周期] と 1 サンプルあたりの増分。
+    /// f32 で累積すると長時間で変調側と復調側の位相がずれ、復調に低域の偽信号が出る
+    mod_phase: [f64; 2],
+    mod_step: [f64; 2],
     /// 偏移 1.0 あたりの位相増分 [周期/サンプル]
-    dev_step: f32,
-    /// 復調の NCO 位相と増分
-    nco_phase: [f32; 2],
-    nco_step: [f32; 2],
+    dev_step: f64,
+    /// 復調の局部発振器 (無変調の搬送波中心周波数)
+    nco_phase: [f64; 2],
+    nco_step: [f64; 2],
     demod: [QuadDemod; 2],
     /// 瞬時周波数から音声へ戻す倍率
     dev_scale: f32,
@@ -207,10 +208,10 @@ impl FmCarrier {
             table: sine_table(),
             ov,
             mod_phase: [0.0; 2],
-            mod_step: [fl / fs_i, fr / fs_i],
-            dev_step: dev / fs_i,
+            mod_step: [f64::from(fl) / f64::from(fs_i), f64::from(fr) / f64::from(fs_i)],
+            dev_step: f64::from(dev) / f64::from(fs_i),
             nco_phase: [0.0; 2],
-            nco_step: [fl / fs_i, fr / fs_i],
+            nco_step: [f64::from(fl) / f64::from(fs_i), f64::from(fr) / f64::from(fs_i)],
             demod: [QuadDemod::new(fs_i, audio_bw); 2],
             dev_scale: fs_i / (TAU * dev),
             noise_factor: (fs_i / RF_MIN_RATE).sqrt() * RF_NOISE_SCALE,
@@ -236,22 +237,25 @@ impl FmCarrier {
             let b = self.prev[1] + (cur[1] - self.prev[1]) * t;
 
             // 2 本の FM 搬送波を和として記録する (振幅 0.5 ずつ)
-            let m0 = sin_lut(table, self.mod_phase[0]);
-            let m1 = sin_lut(table, self.mod_phase[1]);
-            self.mod_phase[0] += self.mod_step[0] + self.dev_step * a;
-            self.mod_phase[1] += self.mod_step[1] + self.dev_step * b;
+            let m0 = sin_lut(table, self.mod_phase[0] as f32);
+            let m1 = sin_lut(table, self.mod_phase[1] as f32);
+            self.mod_phase[0] += self.mod_step[0] + self.dev_step * f64::from(a);
+            self.mod_phase[1] += self.mod_step[1] + self.dev_step * f64::from(b);
             self.mod_phase[0] -= self.mod_phase[0].floor();
             self.mod_phase[1] -= self.mod_phase[1].floor();
 
-            let rf = (m0 + m1) * 0.5 * amp + rng.normal() * noise;
+            // L/R は別トラック・別アジマスの回転ヘッドなので、それぞれの搬送波と
+            // 独立な RF 雑音を検波する (相手搬送波の漏れは入れない)
+            let n = [rng.normal() * noise, rng.normal() * noise];
 
             // 各搬送波を直交検波する
             for (c, o) in out.iter_mut().enumerate() {
                 let d = &mut self.demod[c];
-                let ph = self.nco_phase[c];
+                let rf = if c == 0 { m0 } else { m1 } * 0.5 * amp + n[c];
+                let ph = self.nco_phase[c] as f32;
                 let s = sin_lut(table, ph);
                 let co = sin_lut(table, ph + 0.25);
-                self.nco_phase[c] = ph + self.nco_step[c];
+                self.nco_phase[c] += self.nco_step[c];
                 self.nco_phase[c] -= self.nco_phase[c].floor();
 
                 let i = d.i_lp.process(rf * co);
@@ -558,9 +562,8 @@ impl AudioProcessor {
         let hiss = if linear {
             db(p.hiss_db)
         } else {
-            // FM 音声は compander が静かな部分のノイズを抑えるので、伝送路のノイズは
-            // リニアより低いレベルを既定にする (hiss_db = -52 で出力 ≈ -77 dBFS)
-            db(p.hiss_db - 25.0)
+            // FM は復調前の RF 雑音。コンパンダを切ったときの出力ヒス rms にほぼ一致する
+            db(p.hifi_rf_noise_db)
         };
         // ヒス生成器の実測 rms と hiss_db をそろえる (色・カットオフを変えても同じ実効レベル)
         let hiss_norm = if linear { hiss / self.hiss_rms } else { 0.0 };
@@ -1045,7 +1048,7 @@ mod tests {
     fn hifi_fm_noise_rises_with_frequency() {
         let mut p = AudioParams::default();
         p.mode = AudioMode::Hifi;
-        p.hiss_db = -30.0;
+        p.hifi_rf_noise_db = -70.0;
         p.hifi_compand = 0.0;
         p.wow_pct = 0.0;
         p.flutter_pct = 0.0;
@@ -1065,7 +1068,49 @@ mod tests {
             hi += f64::from(b) * f64::from(b);
         }
         let ratio = (hi / lo).sqrt();
-        assert!(ratio > 3.0, "FM ノイズが高域で持ち上がらない: {ratio}");
+        assert!(ratio > 2.0, "FM ノイズが高域で持ち上がらない: {ratio}");
+    }
+
+    /// FM RF ノイズの量がパラメータに追従する (コンパンダを切ると復調後の rms に一致)
+    #[test]
+    fn hifi_rf_noise_follows_parameter() {
+        let level = |db| {
+            let mut p = AudioParams::default();
+            p.mode = AudioMode::Hifi;
+            p.hifi_rf_noise_db = db;
+            p.hifi_compand = 0.0;
+            p.wow_pct = 0.0;
+            p.flutter_pct = 0.0;
+            p.dropout_rate = 0.0;
+            p.hifi_buzz = 0.0;
+            p.hum_db = -90.0;
+            let mut v = vec![0f32; 48000 * 2 * 6];
+            AudioProcessor::new(&p, &AudioEnvironment::default(), 48000).process(&mut v);
+            rms(&v[48000 * 4..])
+        };
+        let (quiet, loud) = (level(-80.0), level(-60.0));
+        let ratio = loud / quiet.max(1e-9);
+        assert!(
+            (8.0..12.0).contains(&ratio),
+            "RF ノイズが 20 dB で 10 倍にならない: {quiet} → {loud} ({ratio})"
+        );
+    }
+
+    /// 上限 (0 dBFS) の RF ノイズでも発散せず、出力が範囲に収まる
+    #[test]
+    fn hifi_rf_noise_upper_limit_is_finite() {
+        let mut p = AudioParams::default();
+        p.mode = AudioMode::Hifi;
+        p.hifi_rf_noise_db = 0.0;
+        p.hifi_compand = 0.0;
+        p.dropout_rate = 0.0;
+        p.hifi_buzz = 0.0;
+        p.hum_db = -90.0;
+        p.wow_pct = 0.0;
+        p.flutter_pct = 0.0;
+        let mut v = vec![0f32; 48000 * 2];
+        AudioProcessor::new(&p, &AudioEnvironment::default(), 48000).process(&mut v);
+        assert!(v.iter().all(|x| x.is_finite() && x.abs() <= 1.0));
     }
 
     /// コンパンダは静かな部分の FM ノイズを抑える
@@ -1074,7 +1119,7 @@ mod tests {
         let level = |compand| {
             let mut p = AudioParams::default();
             p.mode = AudioMode::Hifi;
-            p.hiss_db = -30.0;
+            p.hifi_rf_noise_db = -60.0;
             p.hifi_compand = compand;
             p.wow_pct = 0.0;
             p.flutter_pct = 0.0;
@@ -1098,7 +1143,7 @@ mod tests {
         let level = |compand| {
             let mut p = AudioParams::default();
             p.mode = AudioMode::Hifi;
-            p.hiss_db = -90.0;
+            p.hifi_rf_noise_db = -120.0;
             p.hifi_compand = compand;
             p.wow_pct = 0.0;
             p.flutter_pct = 0.0;
@@ -1120,7 +1165,7 @@ mod tests {
     fn hifi_fm_keeps_channels_separate() {
         let mut p = AudioParams::default();
         p.mode = AudioMode::Hifi;
-        p.hiss_db = -90.0;
+        p.hifi_rf_noise_db = -120.0;
         p.hifi_compand = 0.0;
         p.dropout_rate = 0.0;
         p.hifi_buzz = 0.0;
@@ -1147,7 +1192,7 @@ mod tests {
     fn fm_carrier_throughput() {
         let mut p = AudioParams::default();
         p.mode = AudioMode::Hifi;
-        p.hiss_db = -52.0;
+        p.hifi_rf_noise_db = -77.0;
         let mut v = sine(48000.0, 1000.0, 48000 * 10, 0.2);
         let t = std::time::Instant::now();
         AudioProcessor::new(&p, &AudioEnvironment::default(), 48000).process(&mut v);

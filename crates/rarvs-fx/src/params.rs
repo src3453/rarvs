@@ -343,6 +343,9 @@ pub struct AudioParams {
     pub dropout_rate: f32,
     /// Hi-Fi のヘッド切替バズ (トラッキングずれでも増える)
     pub hifi_buzz: f32,
+    /// Hi-Fi FM 音声の RF 雑音 (搬送波に乗る白色雑音) の rms [dBFS]。
+    /// コンパンダを切ったときの復調後のヒス rms にほぼ一致する
+    pub hifi_rf_noise_db: f32,
     /// Hi-Fi FM 音声のプリエンファシス時定数 [µs] (記録で高域を上げ、再生で戻す)
     pub hifi_preemphasis_us: f32,
     /// Hi-Fi FM 音声の周波数偏移 [kHz]。小さいほど早く歪み、大きいほど余裕がある
@@ -386,6 +389,7 @@ impl Default for AudioParams {
             flutter_pct: 0.08,
             dropout_rate: 0.05,
             hifi_buzz: 0.1,
+            hifi_rf_noise_db: -77.0,
             hifi_preemphasis_us: 50.0,
             hifi_deviation_khz: 150.0,
             hifi_compand: 1.0,

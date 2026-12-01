@@ -468,6 +468,7 @@ const labels: Record<string, string> = {
   "audio.flutter_pct": "Flutter",
   "audio.dropout_rate": "Dropouts",
   "audio.hifi_buzz": "Hi-Fi buzz",
+  "audio.hifi_rf_noise_db": "FM RF noise",
   "audio.hifi_preemphasis_us": "FM pre-emphasis",
   "audio.hifi_deviation_khz": "FM deviation",
   "audio.hifi_compand": "FM compander",

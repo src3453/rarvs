@@ -117,9 +117,9 @@ export const help3: Record<string, string> = {
   "audio.head_gap_um": "Audio head gap length. Output vanishes when wavelength equals the gap (speed / gap; ≈ 11 kHz at 3× mode with 1 µm). No effect at SP standard.",
   "audio.head_spacing_um": "Extra audio head-to-tape spacing (head dirt, tape wear); highs fall exponentially.",
   "audio.drive_db": "Recording level. Higher distorts through tape saturation.",
-  "audio.hiss_db": "Amount of tape hiss. The color changes its spectrum (pink is 1/f, brown 1/f²).",
+  "audio.hiss_db": "Amount of linear-track tape hiss. The color changes its spectrum (pink is 1/f, brown 1/f²). Hi-Fi uses FM RF noise instead.",
   "audio.hiss_color":
-    "Spectrum of the hiss. White is flat (hiss), pink is 1/f (tape-like), brown is 1/f² (rumble-heavy). Used on the linear track; Hi-Fi FM demodulation noise is inherently triangular (rising with frequency).",
+    "Spectrum of the hiss. White is flat (hiss), pink is 1/f (tape-like), brown is 1/f² (rumble-heavy). Used on the linear track; Hi-Fi FM demodulation noise is inherently triangular (rising with frequency) and its level is set by FM RF noise.",
   "audio.warmth":
     "Tape warmth: asymmetric saturation adds even and odd harmonics and rounds off hard, digital-sounding audio. Higher values fatten the lows and soften the highs (like the saturation in ChowTapeModel).",
   "audio.wow_pct": "Pitch wobble from slow speed variation.",
@@ -128,6 +128,7 @@ export const help3: Record<string, string> = {
   "audio.bias_level":
     "AC bias field for the linear track (multiple of coercivity Hc, when the magnetic model is J-A). Around 2 records almost linearly. Too little distorts quiet sounds in a dead zone (crossover distortion) and compresses loud ones early; too much loses sensitivity (compensated by recording level).",
   "audio.hifi_buzz": "Amount of Hi-Fi head-switch buzz; increases with tracking error.",
+  "audio.hifi_rf_noise_db": "RF noise added to the Hi-Fi FM carriers. With the compander off, the demodulated hiss RMS approximately matches this value. Lower gives a cleaner signal; higher triggers FM threshold effects and eventually breaks demodulation.",
   "audio.hifi_preemphasis_us": "Hi-Fi FM pre-emphasis time constant. Highs are boosted on record and cut by the same curve on playback; larger values reduce the boost.",
   "audio.hifi_deviation_khz": "Hi-Fi FM deviation. Smaller values clip loud passages sooner (deviation limit); larger values leave more headroom.",
   "audio.hifi_compand": "Strength of the Hi-Fi 2:1 compander (compress on record, expand on playback). Suppresses noise in quiet passages but can pump on transients when high.",

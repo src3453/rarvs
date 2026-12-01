@@ -408,6 +408,7 @@ export const controlLabels: Record<string, string> = {
   "audio.flutter_pct": "ﾌﾗｯﾀ",
   "audio.dropout_rate": "ﾄﾞﾛｯﾌﾟｱｳﾄ",
   "audio.hifi_buzz": "Hi-Fi ﾊﾞｽﾞ",
+  "audio.hifi_rf_noise_db": "FM RF ﾉｲｽﾞ",
   "audio.hifi_preemphasis_us": "FM ﾌﾟﾘｴﾝﾌｧ",
   "audio.hifi_deviation_khz": "FM ﾍﾝｲ",
   "audio.hifi_compand": "FM ｺﾝﾊﾟﾝﾀﾞ",
