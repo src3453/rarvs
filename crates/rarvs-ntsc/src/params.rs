@@ -29,6 +29,8 @@ pub struct Params {
     pub ntsc_228: bool,
     /// 入力映像の画質調整 (パイプラインの先頭。カメラの有無に関わらずすべての映像に掛かる)
     pub input: InputParams,
+    /// 映像入力 (カメラ・動画・ウィンドウ) を画面に合わせる方法
+    pub source: SourceParams,
     /// 撮像管カメラ (入力映像の画質調整の後)
     pub camera: CameraParams,
     pub encoder: EncoderParams,
@@ -654,6 +656,27 @@ impl Default for ImageParams {
     }
 }
 
+/// 映像入力 (カメラ・動画ファイル・ウィンドウキャプチャ) を画面にどう合わせるか
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SourceFit {
+    /// 縦横比を無視して画面いっぱいに引き伸ばす
+    #[default]
+    Stretch,
+    /// 縦横比を保って画面に収める (余白は黒)
+    Contain,
+    /// 元の画素数のまま置く。はみ出す部分は中央を切り取り、小さいときは黒で囲む
+    Original,
+}
+
+/// 映像入力の配置。カメラ・動画ファイル・ウィンドウキャプチャを開くときと、
+/// 設定を変えて開き直すときに使う (素子の画素数より前の段階)
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct SourceParams {
+    pub fit: SourceFit,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -683,5 +706,18 @@ mod tests {
         assert_eq!(back.dvd.aspect, rarvs_dvdvideo::DvdAspect::SixteenNine);
         assert!(json.contains("\"screen_aspect\":\"sixteen_nine\""));
         assert!(json.contains("\"aspect_mode\":\"fit\""));
+    }
+
+    #[test]
+    fn source_fit_survives_serde() {
+        let mut p = Params::default();
+        p.source.fit = SourceFit::Contain;
+        let json = serde_json::to_string(&p).unwrap();
+        let back: Params = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.source.fit, SourceFit::Contain);
+        assert!(json.contains("\"fit\":\"contain\""));
+        // 古い設定 (source がない) は引き伸ばし
+        let old: Params = serde_json::from_str("{\"seed\":1}").unwrap();
+        assert_eq!(old.source.fit, SourceFit::Stretch);
     }
 }

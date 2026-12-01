@@ -24,6 +24,7 @@ const groups: Record<string, string> = {
   "LaserDisc (LD)": "LaserDisc (LD)",
   "Video CD (VCD 2.0)": "Video CD (VCD 2.0)",
   "画像入力 (静止画)": "Image Input (Still)",
+  "映像入力 (カメラ・動画)": "Video Input (Camera / File)",
   "入力の画質調整": "Input Picture Adjustments",
   "撮像管カメラ: 光学系": "Camera Tube: Optics",
   "撮像管カメラ: ターゲット・ビーム": "Camera Tube: Target & Beam",
@@ -68,6 +69,8 @@ const notes: Record<string, string> = {
     "When enabled, the VHS / NTSC path is replaced by MPEG-1 encoding (352×240/288, 1152 kbps), muxed into MPEG-1 System packs / PES and carried in 2324-byte CD-ROM XA Mode 2 Form 2 sectors, then read back through scratches and read errors and decoded. The output is the player's direct video (the receiver's analog processing is bypassed). DVD-Video / MUSE / W-VHS take precedence. Audio is not implemented (MPEG-1 Layer II frames can pass through). Quantizer scale and bit usage appear in the status as q / kbit.",
   "画像入力 (静止画)":
     "Only applies while an image file is open. A non-zero speed pans continuously, wrapping at the edges.",
+  "映像入力 (カメラ・動画)":
+    "How camera, video file and window capture are fitted to the screen (4:3 / 16:9). Changing it reopens the open input (a video resumes from its current position).",
   "入力の画質調整":
     "Applied first to all input video, before the camera tube and tape. Reproduces the soft lens, heavy sharpening halos and color casts of old camcorders.",
   "撮像管カメラ: 光学系":
@@ -475,6 +478,7 @@ const labels: Record<string, string> = {
   "dvd.video": "Video codec",
   "dvd.output": "Player video output",
   "image.fit": "Fit",
+  "source.fit": "Scaling method",
   "osd.mode": "Compositing stage",
   "osd.markup": "Display content",
   "osd.font": "Font",
@@ -553,6 +557,11 @@ const options: Record<string, Record<string, string>> = {
     cover: "Cover (pan to see the overflow)",
     contain: "Contain (black borders)",
     pixel: "Dot-clock locked (artifact colors)",
+  },
+  "source.fit": {
+    stretch: "Stretch (ignore aspect ratio)",
+    contain: "Keep aspect ratio (black borders)",
+    original: "Original size (keep pixels, crop the overflow)",
   },
   "osd.mode": {
     direct: "Direct (no processing)",

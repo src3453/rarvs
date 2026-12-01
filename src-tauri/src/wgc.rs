@@ -305,6 +305,7 @@ impl Scaler {
     fn spawn(
         size: (u32, u32),
         scaling: ScalingMethod,
+        fit: rarvs_ntsc::params::SourceFit,
         fmt: VideoFormat,
         tx: SyncSender<RgbFrame>,
         lossy: bool,
@@ -325,7 +326,7 @@ impl Scaler {
             "-i",
             "-",
             "-vf",
-            &format!("scale={iw}:{ih}:flags={}", scaling.ffmpeg_flags()),
+            &crate::ffmpeg::scale_filter(fit, fmt.size, fmt.aspect, scaling),
             "-pix_fmt",
             "rgb24",
             "-f",
@@ -398,6 +399,7 @@ pub fn open_stream(
     handle: u64,
     crop: (u32, u32, u32, u32),
     scaling: ScalingMethod,
+    fit: rarvs_ntsc::params::SourceFit,
     lossy: bool,
     fmt: VideoFormat,
 ) -> Result<FrameStream, String> {
@@ -440,7 +442,7 @@ pub fn open_stream(
                 let (w, h) = ((w & !1).max(2).min(f.width), (h & !1).max(2).min(f.height));
                 if scaler.as_ref().is_none_or(|s| s.size != (w, h)) {
                     scaler = None;
-                    match Scaler::spawn((w, h), scaling, fmt, tx.clone(), lossy) {
+                    match Scaler::spawn((w, h), scaling, fit, fmt, tx.clone(), lossy) {
                         Ok(s) => scaler = Some(s),
                         Err(e) => {
                             eprintln!("{e}");
@@ -491,7 +493,15 @@ mod tests {
         let h = resolve_window(&title, None).unwrap();
         println!("hwnd {h:#x} pid {}", window_pid(h));
         let tv = rarvs_ntsc::Params::default().tv();
-        let stream = open_stream(h, (0, 0, 0, 0), ScalingMethod::Area, false, VideoFormat::of(tv)).unwrap();
+        let stream = open_stream(
+            h,
+            (0, 0, 0, 0),
+            ScalingMethod::Area,
+            Default::default(),
+            false,
+            VideoFormat::of(tv),
+        )
+        .unwrap();
         let t = Instant::now();
         let mut n = 0;
         let mut last = None;

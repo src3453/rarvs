@@ -334,6 +334,10 @@ export type Params = {
     /** ドットクロック同期の配置で右へずらすサンプル数 (0..3) */
     pixel_phase: number;
   };
+  /** 映像入力 (カメラ・動画・ウィンドウ) の配置 */
+  source: {
+    fit: "stretch" | "contain" | "original";
+  };
   /** MUSE (アナログハイビジョン)。有効にすると VHS / NTSC の経路の代わりに通す */
   muse: {
     enabled: boolean;
@@ -694,6 +698,20 @@ export const groups: Group[] = [
       r("vcd.disc.scratch_density", "傷の中の誤り率", 0, 1, 0.01),
       b("vcd.disc.error_correction", "誤り訂正 (CIRC / EDC)"),
       r("vcd.disc.ecc_miss", "誤りの見逃し", 0, 1, 0.01),
+    ],
+  },
+  {
+    title: "映像入力 (カメラ・動画)",
+    note: "カメラ・動画ファイル・ウィンドウキャプチャを画面 (4:3 / 16:9) に合わせる方法。変えると開いている入力を開き直す。",
+    controls: [
+      {
+        kind: "select", path: "source.fit", label: "スケーリング方法",
+        options: [
+          { value: "stretch", label: "引き伸ばし (縦横比を無視)" },
+          { value: "contain", label: "アスペクト比を保つ (余白は黒)" },
+          { value: "original", label: "オリジナルサイズ (画素数を維持)" },
+        ],
+      },
     ],
   },
   {
@@ -1501,6 +1519,8 @@ export const help: Record<string, string> = {
   "wvhs.cal": "垂直ブランキングの CAL 信号でトラックごとの利得・オフセットを測って合わせる。",
   "wvhs.doc": "エンベロープ検出で RF が落ちた区間を補う。輝度は上下の行 (相手のトラック)、色差は 2 行上から。トラックがまるごと読めないときは相手のトラックだけで画を作る。",
   "wvhs.show_blanking": "垂直ブランキングの DATA ライン (128 ビット NRZ のタイムコード) を画像の上端に 1 行だけ出す。実機のモニタで帰線のデータが見えている状態。DATA は白を 1、黒を 0 とし、8 ビットごとの刻みとフレーム番号を送る (ビットレートと位置は仮定)。上端の 1 行だけが置き換わり、残りの画は変わらない。",
+  // 映像入力の配置
+  "source.fit": "カメラ・動画ファイル・ウィンドウキャプチャを画面に合わせる方法。「引き伸ばし」は縦横比を無視して画面いっぱいにし、「アスペクト比を保つ」は元の縦横比のまま収めて余白を黒にし、「オリジナルサイズ」は元の画素数のまま置いてはみ出す部分を中央で切り取る (小さいときは黒で囲む)。変えると開いている入力を開き直す (動画は今の位置から)。",
   // 画像入力
   "image.fit": "画像を画面 (4:3) に合わせる方法。「オリジナルサイズ」は画像の画素数を保ち、画面より大きい部分は位置・パンで見る。「ドットクロック同期」は 1 画素を 4fsc の整数サンプル × 整数ラインに補間せず置き (640 幅 → 1 サンプル、320 幅 → 2 サンプル)、横位置を副搬送波の周期に揃える。CGA・Apple II の画面のアーティファクトカラー用。",
   ntsc_228:
@@ -2236,6 +2256,7 @@ const museRelevant = (path: string) =>
   path.startsWith("wvhs.") ||
   path.startsWith("input.") ||
   path.startsWith("image.") ||
+  path.startsWith("source.") ||
   path.startsWith("audio.") ||
   path === "output.screen_aspect" ||
   path === "output.aspect_mode";

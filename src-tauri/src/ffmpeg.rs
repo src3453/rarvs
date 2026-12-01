@@ -11,6 +11,7 @@ use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use rarvs_ntsc::{RgbFrame, Standard};
+use rarvs_ntsc::params::SourceFit;
 
 /// 入出力する映像の形式 (画像サイズ・周波数・表示の縦横比)。
 /// テレビ方式 ([`Standard`]) のフィールドのほか、MUSE (ハイビジョン) のフレームにも使う
@@ -151,6 +152,8 @@ pub enum StreamSpec {
         fps: Option<u32>,
         #[serde(default)]
         scaling: ScalingMethod,
+        #[serde(default)]
+        fit: SourceFit,
     },
     Window {
         title: String,
@@ -169,6 +172,8 @@ pub enum StreamSpec {
         crop_height: u32,
         #[serde(default)]
         scaling: ScalingMethod,
+        #[serde(default)]
+        fit: SourceFit,
     },
     File {
         path: PathBuf,
@@ -179,6 +184,8 @@ pub enum StreamSpec {
         /// 読み始める位置 [秒]
         #[serde(default)]
         start: f64,
+        #[serde(default)]
+        fit: SourceFit,
     },
 }
 
@@ -202,6 +209,36 @@ impl ScalingMethod {
             Self::Area => "area",
             Self::Lanczos => "lanczos",
         }
+    }
+}
+
+/// 入力を目標の画像 (`size`、表示の縦横比 `aspect`) に合わせる ffmpeg のフィルタ。
+/// `scaling` は拡大・縮小の補間方式。
+///
+/// 目標の画素は正方ではない (NTSC 754×480 で 4:3)。縦横比を保つときは、画素の縦横比
+/// `p = aspect_w × h / (aspect_h × w)` を使って、入力の表示の縦横比 (`dar`) が目標の画素でも
+/// 同じに見える大きさに収める。
+pub(crate) fn scale_filter(
+    fit: SourceFit,
+    (w, h): (usize, usize),
+    aspect: (u32, u32),
+    scaling: ScalingMethod,
+) -> String {
+    let flags = scaling.ffmpeg_flags();
+    match fit {
+        SourceFit::Stretch => format!("scale={w}:{h}:flags={flags}"),
+        SourceFit::Contain => {
+            let p = aspect.0 as f64 * h as f64 / (aspect.1 as f64 * w as f64);
+            format!(
+                "scale=w='if(lte({h}*dar/{p:.6},{w}),{h}*dar/{p:.6},{w})':\
+                 h='if(lte({h}*dar/{p:.6},{w}),{h},{w}*{p:.6}/dar)':flags={flags},\
+                 pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black"
+            )
+        }
+        SourceFit::Original => format!(
+            "crop=w='min(iw,{w})':h='min(ih,{h})':x='max(0,(iw-{w})/2)':y='max(0,(ih-{h})/2)',\
+             pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black"
+        ),
     }
 }
 
@@ -319,6 +356,12 @@ impl FrameStream {
     }
 
     pub fn open(spec: &StreamSpec, lossy: bool, fmt: VideoFormat) -> Result<Self, String> {
+        let (scaling, fit) = match spec {
+            StreamSpec::Camera { scaling, fit, .. } | StreamSpec::Window { scaling, fit, .. } => {
+                (*scaling, *fit)
+            }
+            StreamSpec::File { fit, .. } => (ScalingMethod::Area, *fit),
+        };
         #[cfg(windows)]
         if let StreamSpec::Window {
             title,
@@ -327,7 +370,6 @@ impl FrameStream {
             crop_y,
             crop_width,
             crop_height,
-            scaling,
             ..
         } = spec
         {
@@ -335,7 +377,8 @@ impl FrameStream {
             return crate::wgc::open_stream(
                 h,
                 (*crop_x, *crop_y, *crop_width, *crop_height),
-                *scaling,
+                scaling,
+                fit,
                 lossy,
                 fmt,
             );
@@ -378,6 +421,7 @@ impl FrameStream {
                 looped,
                 realtime,
                 start,
+                ..
             } => {
                 if *start > 0.0 {
                     cmd.args(["-ss", &format!("{start:.3}")]);
@@ -391,14 +435,10 @@ impl FrameStream {
                 cmd.arg("-i").arg(path);
             }
         }
-        let scaling = match spec {
-            StreamSpec::Camera { scaling, .. } | StreamSpec::Window { scaling, .. } => *scaling,
-            StreamSpec::File { .. } => ScalingMethod::Area,
-        };
         let vf = format!(
-            "fps={},scale={iw}:{ih}:flags={}",
+            "fps={},{}",
             fmt.rate_arg(),
-            scaling.ffmpeg_flags()
+            scale_filter(fit, fmt.size, fmt.aspect, scaling)
         );
         cmd.args([
             "-an", "-vf", &vf, "-pix_fmt", "rgb24", "-f", "rawvideo", "-",
@@ -814,7 +854,77 @@ mod tests {
         assert_eq!(parse_duration_line("no duration here"), None);
     }
 
-    /// ffmpeg と音声付きの動画が必要: `VHS_TEST_VIDEO=in.mp4 cargo test -p rarvs-gui -- --ignored`
+    /// 映像入力の配置 (引き伸ばし / アスペクト比維持 / オリジナルサイズ)。ffmpeg が必要:
+    /// `cargo test -p rarvs-gui input_fit -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn input_fit_stretch_contain_original() {
+        let fmt = VideoFormat::of(rarvs_ntsc::TvStandard::Ntsc.spec());
+        let dir = std::env::temp_dir();
+        let wide = dir.join(format!("vhs_fit_wide_{}.mp4", std::process::id()));
+        let small = dir.join(format!("vhs_fit_small_{}.mp4", std::process::id()));
+        let make = |size: &str, path: &Path| {
+            let status = command(&ffmpeg_path())
+                .args([
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    &format!("color=white:size={size}:rate=30:duration=1"),
+                    "-c:v",
+                    "libx264",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-y",
+                ])
+                .arg(path)
+                .status()
+                .unwrap();
+            assert!(status.success());
+        };
+        make("320x180", &wide);
+        make("320x240", &small);
+        // 1 フレーム読み、行の平均を返す
+        let open = |path: &Path, fit: SourceFit| {
+            let spec = StreamSpec::File {
+                path: path.to_path_buf(),
+                looped: false,
+                realtime: false,
+                start: 0.0,
+                fit,
+            };
+            let stream = FrameStream::open(&spec, false, fmt).unwrap();
+            let f = stream
+                .rx
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .unwrap();
+            assert_eq!((f.width, f.height), fmt.size);
+            f
+        };
+        let row = |f: &RgbFrame, y: usize| {
+            let row = &f.data[y * f.width * 3..(y + 1) * f.width * 3];
+            row.iter().map(|&b| b as u64).sum::<u64>() / row.len() as u64
+        };
+        let mid = |f: &RgbFrame| f.data[(f.height / 2 * f.width + f.width / 2) * 3];
+        let px = |f: &RgbFrame, x: usize, y: usize| f.data[(y * f.width + x) * 3];
+
+        // 引き伸ばし: 16:9 でも上端まで白
+        assert!(row(&open(&wide, SourceFit::Stretch), 0) > 200);
+        // アスペクト比維持: 16:9 は上下が黒、中央は白 (4:3 の画面にレターボックス)
+        let contain = open(&wide, SourceFit::Contain);
+        assert!(row(&contain, 0) < 10, "上端が黒でない");
+        assert!(row(&contain, contain.height / 2) > 200, "中央が白でない");
+        // オリジナルサイズ: 320×240 を中央に置く (周囲は黒)
+        let original = open(&small, SourceFit::Original);
+        assert!(row(&original, 0) < 10, "上端が黒でない");
+        assert!(px(&original, 5, original.height / 2) < 10, "左端が黒でない");
+        assert!(mid(&original) > 200, "中央が白でない");
+        let _ = std::fs::remove_file(&wide);
+        let _ = std::fs::remove_file(&small);
+    }
+
     #[test]
     #[ignore]
     fn export_audio_roundtrip() {

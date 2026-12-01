@@ -14,7 +14,7 @@ use rarvs_dvdvideo::{DvdFormat, DvdSim};
 use rarvs_fx::audio::AudioProcessor;
 use rarvs_ld::{LdFormat, LdSim};
 use rarvs_ntsc::adjust::InputAdjust;
-use rarvs_ntsc::params::InputParams;
+use rarvs_ntsc::params::{InputParams, SourceFit};
 use rarvs_ntsc::{Params, Pipeline, RgbFrame, RgbaFrame, Standard};
 use rarvs_vcd::{VcdFormat, VcdSim};
 use serde::Serialize;
@@ -548,14 +548,84 @@ fn with_start(spec: &SourceSpec, start: f64) -> Option<SourceSpec> {
             path,
             looped,
             realtime,
+            fit,
             ..
         }) => Some(SourceSpec::Stream(StreamSpec::File {
             path: path.clone(),
             looped: *looped,
             realtime: *realtime,
             start,
+            fit: *fit,
         })),
         _ => None,
+    }
+}
+
+/// 開いている映像入力の配置 (画像・テストパターンなら None)
+fn spec_fit(spec: &SourceSpec) -> Option<SourceFit> {
+    match spec {
+        SourceSpec::Stream(StreamSpec::Camera { fit, .. })
+        | SourceSpec::Stream(StreamSpec::Window { fit, .. })
+        | SourceSpec::Stream(StreamSpec::File { fit, .. }) => Some(*fit),
+        _ => None,
+    }
+}
+
+/// 映像入力の配置だけを変えた指定 (映像以外はそのまま)
+fn with_fit(spec: &SourceSpec, new_fit: SourceFit) -> SourceSpec {
+    match spec {
+        SourceSpec::Stream(StreamSpec::Camera {
+            device,
+            width,
+            height,
+            fps,
+            scaling,
+            ..
+        }) => SourceSpec::Stream(StreamSpec::Camera {
+            device: device.clone(),
+            width: *width,
+            height: *height,
+            fps: *fps,
+            scaling: *scaling,
+            fit: new_fit,
+        }),
+        SourceSpec::Stream(StreamSpec::Window {
+            title,
+            hwnd,
+            capture_audio,
+            monitor_audio,
+            crop_x,
+            crop_y,
+            crop_width,
+            crop_height,
+            scaling,
+            ..
+        }) => SourceSpec::Stream(StreamSpec::Window {
+            title: title.clone(),
+            hwnd: *hwnd,
+            capture_audio: *capture_audio,
+            monitor_audio: *monitor_audio,
+            crop_x: *crop_x,
+            crop_y: *crop_y,
+            crop_width: *crop_width,
+            crop_height: *crop_height,
+            scaling: *scaling,
+            fit: new_fit,
+        }),
+        SourceSpec::Stream(StreamSpec::File {
+            path,
+            looped,
+            realtime,
+            start,
+            ..
+        }) => SourceSpec::Stream(StreamSpec::File {
+            path: path.clone(),
+            looped: *looped,
+            realtime: *realtime,
+            start: *start,
+            fit: new_fit,
+        }),
+        other => other.clone(),
     }
 }
 
@@ -769,6 +839,7 @@ fn export(
             looped: false,
             realtime: false,
             start: 0.0,
+            fit: params.source.fit,
         },
         false,
         fmt,
@@ -1159,6 +1230,7 @@ fn export_raw(
             looped: false,
             realtime: false,
             start: 0.0,
+            fit: params.source.fit,
         },
         false,
         VideoFormat::of(tv),
@@ -1286,6 +1358,7 @@ fn export_muse_signal(
             looped: false,
             realtime: false,
             start: 0.0,
+            fit: params.source.fit,
         },
         false,
         crate::muse::FORMAT,
@@ -1563,6 +1636,13 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             let new_vcd = p.vcd.enabled;
             let new_vcd_coding = (p.vcd.b_frames, p.vcd.gop_frames, p.vcd.motion_search);
             let new_ld = p.ld.enabled;
+            // 映像入力の配置 (引き伸ばし / アスペクト比維持 / オリジナルサイズ) が変わったら開き直す
+            let new_fit = p.source.fit;
+            let mut fit_changed = false;
+            if spec_fit(&spec).is_some_and(|fit| fit != new_fit) {
+                spec = with_fit(&spec, new_fit);
+                fit_changed = true;
+            }
             pipeline.set_params(p);
             if new_dvd != dvd_on || new_dvd_gpu != dvd_gpu_on || new_dvd_coding != dvd_coding {
                 dvd_on = new_dvd;
@@ -1633,6 +1713,45 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                             st.error = Some(e);
                             st.source = source_name(&SourceSpec::Pattern);
                             spec = SourceSpec::Pattern;
+                        }
+                    }
+                }
+            } else if fit_changed && !matches!(source, Source::Image(_)) {
+                // 入力だけを開き直す。音声はそのまま流し続ける (位置は実時間で合わせている)
+                let (duration, playing, position) = {
+                    let p = shared.playback.lock().unwrap();
+                    (p.duration, p.playing(), p.position())
+                };
+                if duration.is_some() && !playing {
+                    // 一時停止中: その位置のフレームを新しい配置で読み直す
+                    if duration.is_some_and(|d| position < d - 0.05) {
+                        match peek_frame(&spec, position, tv, muse_on) {
+                            Ok(f) => {
+                                source = Source::Frozen(f);
+                                frozen_pending = true;
+                            }
+                            Err(e) => shared.stats.lock().unwrap().error = Some(e),
+                        }
+                    }
+                } else {
+                    let reopen = match duration {
+                        Some(_) => with_start(&spec, position).unwrap_or_else(|| spec.clone()),
+                        None => spec.clone(),
+                    };
+                    // カメラ・ウィンドウは同じデバイスを開き直すので先に離す。ファイルは並行に開ける
+                    let is_file = matches!(spec, SourceSpec::Stream(StreamSpec::File { .. }));
+                    if !is_file {
+                        source = Source::Still(rarvs_composite::pattern::color_bars(tv));
+                    }
+                    match open_source(&reopen, tv, muse_on) {
+                        Ok(s) => source = s,
+                        Err(e) => {
+                            let mut st = shared.stats.lock().unwrap();
+                            st.error = Some(e);
+                            if !is_file {
+                                st.source = source_name(&SourceSpec::Pattern);
+                                spec = SourceSpec::Pattern;
+                            }
                         }
                     }
                 }
@@ -2419,6 +2538,7 @@ mod tests {
             crop_width: 0,
             crop_height: 0,
             scaling: Default::default(),
+            fit: Default::default(),
         });
         let r = engine.open(spec);
         let out = std::env::temp_dir().join("vhs_test_window_rec.mp4");
@@ -2514,6 +2634,94 @@ mod tests {
         assert_eq!(p.standard, rarvs_ntsc::TvStandard::Pal);
     }
 
+    /// 映像入力の配置を変えると、開いている動画を開き直して配置が変わる。ffmpeg が必要:
+    /// `cargo test -p rarvs-gui changing_input_fit -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn changing_input_fit_reopens_the_file() {
+        let path = std::env::temp_dir().join(format!("vhs_test_fit_{}.mp4", std::process::id()));
+        let status = std::process::Command::new(crate::ffmpeg::ffmpeg_path())
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=white:size=320x180:rate=30:duration=5",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-pix_fmt",
+                "yuv420p",
+            ])
+            .arg(&path)
+            .status()
+            .unwrap();
+        assert!(status.success());
+
+        // 出力フレームの 1 行の平均 (まだフレームがなければ None)
+        let row_mean = |engine: &Engine, y: usize| -> Option<u64> {
+            let slot = engine.shared.frame.lock().unwrap();
+            if slot.bytes.len() < 24 {
+                return None;
+            }
+            let w = u32::from_le_bytes(slot.bytes[8..12].try_into().unwrap()) as usize;
+            let h = u32::from_le_bytes(slot.bytes[12..16].try_into().unwrap()) as usize;
+            let px = &slot.bytes[24..];
+            if y >= h || px.len() < w * h * 4 {
+                return None;
+            }
+            // RGBA (アルファは除く)
+            let row = &px[y * w * 4..(y + 1) * w * 4];
+            Some(
+                row.chunks_exact(4)
+                    .map(|p| p[..3].iter().map(|&b| b as u64).sum::<u64>())
+                    .sum::<u64>()
+                    / (w * 3) as u64,
+            )
+        };
+        let wait_row = |engine: &Engine, y: usize, pred: &dyn Fn(u64) -> bool| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                if let Some(m) = row_mean(engine, y) {
+                    if pred(m) {
+                        return m;
+                    }
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "行 {y} が期待した明るさにならない"
+                );
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        };
+
+        let engine = Engine::start();
+        engine
+            .open(SourceSpec::Stream(StreamSpec::File {
+                path: path.clone(),
+                looped: false,
+                realtime: true,
+                start: 0.0,
+                fit: SourceFit::Stretch,
+            }))
+            .unwrap();
+        // 引き伸ばし: 16:9 の白が上端まで届く
+        wait_row(&engine, 0, &|m| m > 200);
+
+        // アスペクト比を保つ: 上端が黒くなり、中央は白のまま
+        let mut p = Params::default();
+        p.source.fit = SourceFit::Contain;
+        engine.set_params(p);
+        wait_row(&engine, 0, &|m| m < 10);
+        wait_row(&engine, 240, &|m| m > 200);
+        assert_eq!(engine.shared.stats.lock().unwrap().error, None);
+        let _ = std::fs::remove_file(&path);
+    }
+
     /// 動画ファイルの再生位置・一時停止・シークが動く。ffmpeg / ffprobe が必要:
     /// `cargo test -p rarvs-gui file_playback -- --ignored --nocapture`
     #[test]
@@ -2557,6 +2765,7 @@ mod tests {
                 looped: false,
                 realtime: true,
                 start: 0.0,
+                fit: Default::default(),
             }))
             .unwrap();
         let duration = info().duration.expect("長さが取れない");
@@ -2612,6 +2821,7 @@ mod tests {
                 looped: false,
                 realtime: true,
                 start: 0.0,
+                fit: Default::default(),
             }))
             .unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -2676,6 +2886,7 @@ mod tests {
                 looped: false,
                 realtime: true,
                 start: 0.0,
+                fit: Default::default(),
             }))
             .unwrap();
         let deadline = Instant::now() + Duration::from_secs(15);

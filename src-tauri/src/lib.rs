@@ -95,6 +95,8 @@ async fn list_windows() -> Vec<winlist::WindowInfo> {
 
 #[tauri::command]
 async fn open_source(engine: State<'_, Engine>, req: OpenRequest) -> Result<(), String> {
+    // 映像入力の配置 (引き伸ばし / アスペクト比維持 / オリジナルサイズ) は設定から取る
+    let fit = engine.shared.params.lock().unwrap().source.fit;
     let spec = match req {
         OpenRequest::Pattern => SourceSpec::Pattern,
         OpenRequest::Smpte => SourceSpec::SmpteBars,
@@ -111,6 +113,7 @@ async fn open_source(engine: State<'_, Engine>, req: OpenRequest) -> Result<(), 
             height,
             fps,
             scaling,
+            fit,
         }),
         OpenRequest::Window {
             title,
@@ -132,6 +135,7 @@ async fn open_source(engine: State<'_, Engine>, req: OpenRequest) -> Result<(), 
             crop_width,
             crop_height,
             scaling,
+            fit,
         }),
         OpenRequest::File { path } => {
             let ext = path
@@ -146,6 +150,7 @@ async fn open_source(engine: State<'_, Engine>, req: OpenRequest) -> Result<(), 
                     looped: false,
                     realtime: true,
                     start: 0.0,
+                    fit,
                 })
             }
         }

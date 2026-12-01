@@ -498,10 +498,12 @@
     const base = retarget(defaults, standard, format, preset.diff.tape?.format !== undefined || fm);
     const crt = params ? $state.snapshot(params.crt) : null;
     const image = params ? $state.snapshot(params.image) : null;
+    const sourceParams = params ? $state.snapshot(params.source) : null;
     params = applyDiff(base, preset.diff);
-    // ブラウン管の設定は表示環境、画像の配置は入力の設定なので VHS のプリセットでは変えない
+    // ブラウン管の設定は表示環境、画像・映像入力の配置は入力の設定なので VHS のプリセットでは変えない
     if (crt && params) params.crt = crt;
     if (image && params) params.image = image;
+    if (sourceParams && params) params.source = sourceParams;
   }
 
   async function pickFont(path: string) {
@@ -758,7 +760,7 @@
           </div>
           <div class="sep"></div>
           <label class="field">{t("camera.interpolation", "補間方式")}
-            <select bind:value={cameraScaling} title={t("camera.interpolation.title", "カメラのスケーリング方式")}>
+            <select bind:value={cameraScaling} title={t("camera.interpolation.title", "カメラの拡大・縮小の補間方式")}>
               {#each SCALINGS as m (m.value)}<option value={m.value}>{m.label}</option>{/each}
             </select>
           </label>
@@ -804,7 +806,7 @@
             </div>
           {/if}
           <label class="field">{t("window.interpolation", "補間方式")}
-            <select bind:value={windowScaling} title={t("window.interpolation.title", "ウィンドウキャプチャのスケーリング方式")}>
+            <select bind:value={windowScaling} title={t("window.interpolation.title", "ウィンドウキャプチャの拡大・縮小の補間方式")}>
               {#each SCALINGS as m (m.value)}<option value={m.value}>{m.label}</option>{/each}
             </select>
           </label>
