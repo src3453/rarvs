@@ -450,7 +450,7 @@ enum Source {
     /// 画像ファイル (配置・パンはフィールドごとに `params.image` で決める)
     Image(Box<Still>),
     Stream(FrameStream),
-    /// 一時停止中のシークで読んだ 1 フレーム (1 回だけ流す)
+    /// 一時停止中のシークで読んだ 1 フレーム (一時停止しているあいだ、描き直しのたびに出す)
     Frozen(RgbFrame),
 }
 
@@ -1489,6 +1489,12 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
     let mut frame_id = 0u64;
     // 一時停止中のシークで読んだフレームをまだ流していない
     let mut frozen_pending = false;
+    // 一時停止中でもパラメータの変更を反映するため、止めているフレームを描き直す
+    let mut paused_dirty = false;
+    // 最後に読んだ入力フレーム (一時停止したら、この絵を止めて出す)
+    let mut last_input: Option<RgbFrame> = None;
+    // 一時停止中に MUSE へ流す残りフレーム数 (復号が 1 フレーム遅れるため)
+    let mut muse_render = 0u32;
     let (mut window_start, mut window_count) = (Instant::now(), 0u32);
 
     loop {
@@ -1505,6 +1511,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                     source = Source::Still(rarvs_composite::pattern::color_bars(tv));
                     spec = SourceSpec::Pattern;
                     frozen_pending = false;
+                    last_input = None;
                     // 録画中に音声の取り込みを差し替えられないので、音声付きの録画は止める
                     stop_audio(&mut audio, &mut recorder, &shared);
                     let duration = match &new_spec {
@@ -1561,9 +1568,16 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                         if paused {
                             shared.playback.lock().unwrap().pause();
                             frozen_pending = false;
-                            // 音声は止める (画面は最後のフレームのまま)
+                            paused_dirty = false;
+                            muse_render = 0;
+                            // 音声は止める (画面は最後に読んだフレームを出したまま止める)
                             stop_audio(&mut audio, &mut recorder, &shared);
-                            source = Source::Still(rarvs_composite::pattern::color_bars(tv));
+                            // 最後に読んだフレームを止めて出す (すでに止めていればそのまま)
+                            if let Some(f) = last_input.take() {
+                                source = Source::Frozen(f);
+                            } else if !matches!(source, Source::Frozen(_)) {
+                                source = Source::Still(rarvs_composite::pattern::color_bars(tv));
+                            }
                             Ok(())
                         } else if !playing {
                             // 終わりで止まっていたら頭から
@@ -1573,6 +1587,8 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                             source = open_source(&at_spec, tv, muse_on)?;
                             audio = open_audio(&at_spec, &shared);
                             frozen_pending = false;
+                            muse_render = 0;
+                            last_input = None;
                             shared.playback.lock().unwrap().play_from(t);
                             Ok(())
                         } else {
@@ -1594,11 +1610,11 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                         let at_spec = with_start(&spec, t).ok_or("動画ファイルを開いていません")?;
                         // 音声付きの録画は途中で継ぎ足せないので止める
                         stop_audio(&mut audio, &mut recorder, &shared);
-                        source = Source::Still(rarvs_composite::pattern::color_bars(tv));
                         frozen_pending = false;
                         if playing {
                             source = open_source(&at_spec, tv, muse_on)?;
                             audio = open_audio(&at_spec, &shared);
+                            last_input = None;
                             shared.playback.lock().unwrap().play_from(t);
                         } else {
                             // 一時停止中: シーク先の 1 フレームだけ出して止めておく
@@ -1621,12 +1637,16 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
         if v != seen_menu {
             seen_menu = v;
             pipeline.set_menu(shared.menu.lock().unwrap().clone());
+            // 一時停止中でもメニュー表示を反映する
+            paused_dirty = true;
         }
 
         // ---- パラメータ反映 ----
         let v = shared.params_version.load(Ordering::Acquire);
         if v != seen_version {
             seen_version = v;
+            // 一時停止中でもパラメータの変更を反映する
+            paused_dirty = true;
             let p = shared.params.lock().unwrap().clone();
             crt_params = p.crt.clone();
             let new_muse = p.hd();
@@ -1688,31 +1708,41 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                 drop(st);
                 // 画像は方式に合わせて毎フィールド配置し直すので開き直さなくてよい
                 if !matches!(source, Source::Image(_)) {
-                    source = Source::Still(rarvs_composite::pattern::color_bars(tv));
                     audio = None;
-                    // 動画ファイルは今の位置から開き直す。一時停止中なら音声は開かない
                     let (duration, playing, position) = {
                         let p = shared.playback.lock().unwrap();
                         (p.duration, p.playing(), p.position())
                     };
-                    let reopen = match duration {
-                        Some(_) => with_start(&spec, position).unwrap_or_else(|| spec.clone()),
-                        None => spec.clone(),
-                    };
-                    match open_source(&reopen, tv, muse_on) {
-                        Ok(s) => {
-                            source = s;
-                            audio = if duration.is_none() || playing {
-                                open_audio(&reopen, &shared)
-                            } else {
-                                None
-                            };
+                    if duration.is_some() && !playing {
+                        // 一時停止中: 新しい方式の大きさでその位置のフレームを読み直す
+                        if duration.is_some_and(|d| position < d - 0.05) {
+                            match peek_frame(&spec, position, tv, muse_on) {
+                                Ok(f) => {
+                                    source = Source::Frozen(f);
+                                    frozen_pending = true;
+                                }
+                                Err(e) => shared.stats.lock().unwrap().error = Some(e),
+                            }
                         }
-                        Err(e) => {
-                            let mut st = shared.stats.lock().unwrap();
-                            st.error = Some(e);
-                            st.source = source_name(&SourceSpec::Pattern);
-                            spec = SourceSpec::Pattern;
+                    } else {
+                        // 動画ファイルは今の位置から開き直す
+                        source = Source::Still(rarvs_composite::pattern::color_bars(tv));
+                        let reopen = match duration {
+                            Some(_) => with_start(&spec, position).unwrap_or_else(|| spec.clone()),
+                            None => spec.clone(),
+                        };
+                        match open_source(&reopen, tv, muse_on) {
+                            Ok(s) => {
+                                source = s;
+                                audio = open_audio(&reopen, &shared);
+                                last_input = None;
+                            }
+                            Err(e) => {
+                                let mut st = shared.stats.lock().unwrap();
+                                st.error = Some(e);
+                                st.source = source_name(&SourceSpec::Pattern);
+                                spec = SourceSpec::Pattern;
+                            }
                         }
                     }
                 }
@@ -1760,15 +1790,24 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
 
         // ---- 入力 ----
         // 動画ファイルを一時停止しているあいだは入力を読まない。
-        // シーク直後は、読んでおいた 1 フレームだけ流す
-        if shared.playback.lock().unwrap().paused() {
-            if !frozen_pending {
+        // 止めているフレームは、パラメータ・メニュー・CRT シェーダーが変わったときと
+        // シークしたときだけ描き直す
+        let paused = shared.playback.lock().unwrap().paused();
+        if paused {
+            let mut dirty = std::mem::take(&mut paused_dirty);
+            dirty |= frozen_pending;
+            // MUSE では CRT シェーダーを掛けない (読み直しの印を消費しない) ので条件に入れない
+            dirty |= !muse_on && shared.crt_reload.load(Ordering::Acquire);
+            if !dirty && muse_render == 0 {
                 std::thread::sleep(Duration::from_millis(10));
                 continue;
             }
             frozen_pending = false;
+            // MUSE は復号が 1 フレーム遅れるので、出力が届くまで数フレーム通す
+            if dirty && muse_on {
+                muse_render = 3;
+            }
         }
-        let streamed;
         let mut pace = || {
             // 静止画はフィールド周波数 (NTSC なら 59.94 Hz、MUSE なら 30 Hz のフレーム) で流す
             let now = Instant::now();
@@ -1798,8 +1837,9 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             }
             Source::Stream(s) => match s.rx.recv_timeout(Duration::from_millis(100)) {
                 Ok(f) => {
-                    streamed = f;
-                    EngineInput::Rgb(&streamed)
+                    // 一時停止したときに絵を止められるよう、最後のフレームは手元に残す
+                    last_input = Some(f);
+                    EngineInput::Rgb(last_input.as_ref().unwrap())
                 }
                 Err(RecvTimeoutError::Timeout) => continue,
                 Err(RecvTimeoutError::Disconnected) => {
@@ -1822,7 +1862,11 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                             p.base = end;
                             p.since = None;
                         }
-                        source = Source::Still(rarvs_composite::pattern::color_bars(tv));
+                        // 最後に読んだフレームを止めて出しておく (パラメータの変更も反映する)
+                        source = match last_input.take() {
+                            Some(f) => Source::Frozen(f),
+                            None => Source::Still(rarvs_composite::pattern::color_bars(tv)),
+                        };
                         frozen_pending = false;
                         continue;
                     }
@@ -1849,8 +1893,9 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
         // 別スレッドで回し、処理中に来た入力は捨てる (GPU なら間に合い、CPU ではコマ落ちする)
         if muse_on {
             let worker = muse_worker.get_or_insert_with(MuseWorker::start);
-            // 処理スレッドが空いているときだけ入力を渡す (処理格子への変換は処理スレッド側で行う)
-            if worker.idle() {
+            // 処理スレッドが空いているときだけ入力を渡す (処理格子への変換は処理スレッド側で行う)。
+            // 一時停止中は描き直しの残り回数があるときだけ流す
+            if worker.idle() && (!paused || muse_render > 0) {
                 let owned = match input {
                     EngineInput::Rgb(f) => Some(adjust_hd_input(
                         &mut hd_adjust,
@@ -1866,11 +1911,18 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                 };
                 if let Some(owned) = owned {
                     let p = pipeline.params();
-                    worker.submit(owned, &p.muse, &p.wvhs, p.seed);
+                    if worker.submit(owned, &p.muse, &p.wvhs, p.seed) && paused {
+                        // 一時停止中の描き直しは、出力が届くまで数フレームだけ流す
+                        muse_render = muse_render.saturating_sub(1);
+                    }
                 }
             }
             let fresh = worker.latest.lock().unwrap().take();
             if let Some(o) = fresh {
+                // 一時停止中の描き直しは、出力が届いたところで止める
+                if paused {
+                    muse_render = 0;
+                }
                 let p = pipeline.params();
                 let (rw, rh) = crate::muse::FORMAT.size;
                 let conv = aspect::convert_raw(
@@ -2265,6 +2317,32 @@ mod tests {
         p.standard = rarvs_ntsc::TvStandard::Ntsc;
         engine.set_params(p);
         assert_eq!(wait_size(&engine, (754, 480)), (754, 480));
+    }
+
+    /// 一時停止中でもパラメータの変更が画面に反映される (再生状態だけ作って ffmpeg 無しで検証)
+    #[test]
+    fn params_apply_while_paused() {
+        let engine = Engine::start();
+        assert_eq!(wait_size(&engine, (754, 480)), (754, 480));
+
+        // 動画ファイルを開いて一時停止した状態にする
+        engine.shared.playback.lock().unwrap().duration = Some(10.0);
+        engine.set_paused(true).unwrap();
+        assert!(engine.shared.playback_info().paused);
+
+        let frame_id = || engine.shared.frame.lock().unwrap().id;
+        let idle = frame_id();
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(frame_id(), idle, "一時停止中は描き直さない");
+
+        // パラメータを変えると、止めているフレームを描き直す
+        engine.set_params(Params::default());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while frame_id() == idle && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(frame_id() > idle, "一時停止中にパラメータが反映されない");
+        assert_eq!(engine.shared.stats.lock().unwrap().error, None);
     }
 
     fn frame_aspect(engine: &Engine) -> (u32, u32) {
@@ -2783,6 +2861,17 @@ mod tests {
         assert!(info().paused);
         std::thread::sleep(Duration::from_millis(400));
         assert!((info().position - p).abs() < 0.05, "{p} → {}", info().position);
+
+        // 一時停止中でもパラメータを変えると、止めているフレームを描き直す
+        let frame_id = || engine.shared.frame.lock().unwrap().id;
+        let idle = frame_id();
+        engine.set_params(Params::default());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while frame_id() == idle && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(frame_id() > idle, "一時停止中にパラメータが反映されない");
+        assert!(info().paused);
 
         // 一時停止中のシークは位置だけ動かす (シーク先の 1 フレームを出す)
         engine.seek(3.0).unwrap();

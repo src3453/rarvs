@@ -578,15 +578,32 @@
     }
   }
 
+  /** キーを横取りしてはいけない要素 (文字入力・ボタンなど) の上にいる */
+  function onControl(target: EventTarget | null) {
+    const el = target as HTMLElement | null;
+    return !!el?.closest?.("input, textarea, select, button, a, summary, [contenteditable='true']");
+  }
+
   function onGlobalKey(e: KeyboardEvent) {
     // イマーシブ中のキーは Immersive が受ける
-    if (!immersive && e.key === "F11") {
+    if (immersive) return;
+    if (e.key === "F11") {
       e.preventDefault();
       setImmersive(true);
-    } else if (!immersive && (e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "f") {
+    } else if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "f") {
       e.preventDefault();
       searchBox?.focus();
       searchBox?.select();
+    } else if (
+      (e.key === " " || e.code === "Space") &&
+      !e.repeat &&
+      !e.isComposing &&
+      !onControl(e.target)
+    ) {
+      // Space で再生 / 一時停止 (動画ファイルを開いているときだけ)
+      if (playback?.duration == null) return;
+      e.preventDefault();
+      togglePlayback();
     }
   }
 
@@ -848,7 +865,7 @@
         <button
           class="small"
           onclick={togglePlayback}
-          title={playback.paused ? t("playback.play", "再生") : t("playback.pause", "一時停止")}
+          title={`${playback.paused ? t("playback.play", "再生") : t("playback.pause", "一時停止")} (Space)`}
           aria-label={playback.paused ? t("playback.play", "再生") : t("playback.pause", "一時停止")}
         >{playback.paused ? "▶" : "❚❚"}</button>
         <input

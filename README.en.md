@@ -174,7 +174,7 @@ npm run tauri dev
 Inputs are test patterns, cameras (DirectShow; OBS virtual camera works too), videos and still images.
 Camera, video and window inputs can use the "Video Input (Camera / File)" scaling: stretch, keep aspect ratio (black borders) or original size (keep pixels). Changing it reopens the open input (a video resumes from its current position).
 Opening a video file runs its picture through the tape chain and its audio through the tape audio track (linear/Hi-Fi, hiss, wow/flutter, ...), played on the default output device; while recording, that audio is recorded with the picture.
-Video files have a seek bar below the screen and play / pause / restart buttons (playback stops at the end).
+Video files have a seek bar below the screen and play / pause / restart buttons (playback stops at the end). Space also toggles play/pause, and parameter changes apply to the picture while paused.
 Speaker volume is adjustable from the slider below the screen and in the window capture menu (it does not affect recorded or exported audio).
 Recording and offline export (with audio) use ffmpeg (libx264).
 
