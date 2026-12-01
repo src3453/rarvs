@@ -72,11 +72,11 @@ jobs:
         run: npm run tauri -- build --bundles ${{ matrix.bundles }}
 
       - name: Upload release bundles
-        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: rarvs-${{ matrix.platform }}
-          path: src-tauri/target/release/bundle/**
+          path: target/release/bundle/**
           if-no-files-found: error
           retention-days: 7
 
@@ -95,14 +95,18 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           name: RARVS ${{ github.ref_name }}
+          draft: false
           files: release-assets/**
           fail_on_unmatched_files: true
 
   publish-nightly:
     name: Update nightly release
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/master')
     needs: build
     runs-on: ubuntu-latest
+    concurrency:
+      group: nightly-release
+      cancel-in-progress: true
     steps:
       - uses: actions/checkout@v4
 
