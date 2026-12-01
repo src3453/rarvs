@@ -513,20 +513,13 @@ impl Drop for FrameStream {
 pub const AUDIO_RATE: u32 = 48000;
 
 /// 動画ファイルの音声を 48 kHz ステレオ f32 で標準出力に流す ffmpeg。
-/// `start` 秒から読み始め、`realtime` なら実時間で出力する (映像の [`FrameStream`] と合わせる)。
-pub fn open_file_audio(
-    path: &Path,
-    start: f64,
-    looped: bool,
-    realtime: bool,
-) -> Result<Child, String> {
+/// `start` 秒から読み始める。読み手がパイプから読む速さでデコードが進むので、
+/// 実時間の刻みは呼び出し側 (出力デバイス) が作る。
+pub fn open_file_audio(path: &Path, start: f64, looped: bool) -> Result<Child, String> {
     let mut cmd = command(&ffmpeg_path());
     cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin"]);
     if start > 0.0 {
         cmd.args(["-ss", &format!("{start:.3}")]);
-    }
-    if realtime {
-        cmd.arg("-re");
     }
     if looped {
         cmd.args(["-stream_loop", "-1"]);

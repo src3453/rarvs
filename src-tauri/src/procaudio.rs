@@ -356,17 +356,34 @@ fn open_render() -> windows::core::Result<Render> {
 impl Render {
     /// 鳴らせるだけ `queue` (インターリーブ) から書き込む
     fn feed(&self, queue: &mut VecDeque<f32>) -> windows::core::Result<()> {
+        let n = self.space()?.min((queue.len() / 2) as u32);
+        if n == 0 {
+            return Ok(());
+        }
         unsafe {
-            let pad = self.client.GetCurrentPadding()?;
-            let n = (self.frames - pad).min((queue.len() / 2) as u32);
-            if n == 0 {
-                return Ok(());
-            }
             let p = self.render.GetBuffer(n)? as *mut f32;
             let dst = std::slice::from_raw_parts_mut(p, n as usize * 2);
             for (d, s) in dst.iter_mut().zip(queue.drain(..n as usize * 2)) {
                 *d = s;
             }
+            self.render.ReleaseBuffer(n, 0)
+        }
+    }
+
+    /// あと何フレーム書き込めるか
+    fn space(&self) -> windows::core::Result<u32> {
+        unsafe { Ok(self.frames.saturating_sub(self.client.GetCurrentPadding()?)) }
+    }
+
+    /// `src` (インターリーブ) をそのまま書き込む
+    fn write(&self, src: &[f32]) -> windows::core::Result<()> {
+        let n = (src.len() / 2) as u32;
+        if n == 0 {
+            return Ok(());
+        }
+        unsafe {
+            let p = self.render.GetBuffer(n)? as *mut f32;
+            std::ptr::copy_nonoverlapping(src.as_ptr(), p, src.len());
             self.render.ReleaseBuffer(n, 0)
         }
     }
@@ -495,7 +512,8 @@ fn run(
     }
 }
 
-/// 動画ファイルの音声を 100 ms ずつ読み、処理して鳴らす。
+/// 動画ファイルの音声を 10 ms ずつデコードし、処理して鳴らす。
+/// ffmpeg は実時間で止めず、出力へ渡す分だけ先まで読ませる (実時間の刻みは出力デバイスが作る)。
 /// 読むのを止めると ffmpeg がパイプで詰まるので、捨てるときは止める (kill する)
 fn run_file(
     path: &Path,
@@ -518,7 +536,7 @@ fn run_file(
     } else {
         None
     };
-    let mut child = match open_file_audio(path, start, looped, true) {
+    let mut child = match open_file_audio(path, start, looped) {
         Ok(c) => c,
         Err(e) => {
             let _ = ready.send(Err(e));
@@ -534,29 +552,93 @@ fn run_file(
     let _ = ready.send(Ok(()));
 
     let rate = AUDIO_RATE as usize;
-    const CHUNK: usize = 4800; // 100 ms
+    const CHUNK: usize = 480; // 10 ms
+    // 出力デバイスのバッファは 100 ms。これを切らさないよう、常に 100〜200 ms 先まで
+    // デコードしておく。デコードは実時間より速いので、パイプが詰まると ffmpeg が止まる
+    const PRIME: usize = 4800 * 2; // 100 ms (インターリーブ)
+    const HIGH: usize = 9600 * 2; // 200 ms
     let mut bytes = vec![0u8; CHUNK * 8];
     let mut samples = vec![0f32; CHUNK * 2];
+    let mut out = vec![0f32; HIGH + CHUNK * 2];
     let mut seen = 0u64;
     let mut proc: Option<AudioProcessor> = None;
     let mut latency = 0usize;
-    let mut queue: VecDeque<f32> = VecDeque::new();
+    let mut queue: VecDeque<f32> = VecDeque::with_capacity(HIGH + CHUNK * 2);
     let mut primed = false;
     let mut frames_read = 0u64;
+    // 出力へ渡したフレーム数 (モニターが無いときは実時間の時計に合わせる)
+    let mut played = 0usize;
+    let clock = Instant::now();
+    let mut eof = false;
 
     while !stop.load(Ordering::Relaxed) {
+        // ---- 出力へ渡す ----
+        let space = if let Some(r) = &render {
+            // 最初は少し溜めてから鳴らす (デバイスのバッファを切らさない)
+            if primed || eof || queue.len() >= PRIME {
+                primed = true;
+                r.space().unwrap_or(0) as usize
+            } else {
+                0
+            }
+        } else {
+            // 出力デバイスが無い (録画だけ) ときは実時間で消費する
+            let due = (clock.elapsed().as_secs_f64() * rate as f64) as usize;
+            due.saturating_sub(played)
+        };
+        let n = space.min(queue.len() / 2);
+        if n > 0 {
+            let out = &mut out[..n * 2];
+            for v in out.iter_mut() {
+                *v = queue.pop_front().unwrap();
+            }
+            played += n;
+            if let Some(s) = sink.lock().unwrap().as_mut() {
+                s.write(out, latency);
+            }
+            if let Some(r) = &render {
+                // モニター音量は鳴らすときだけ掛ける (録画の音声は処理したままのレベル)
+                let gain = shared.monitor_volume();
+                for v in out.iter_mut() {
+                    *v *= gain;
+                }
+                let _ = r.write(out);
+            }
+        }
+        // 最後まで渡したら、出力デバイスが鳴り終えるのを待って抜ける
+        if eof
+            && queue.is_empty()
+            && render
+                .as_ref()
+                .is_none_or(|r| r.space().is_ok_and(|s| s == r.frames))
+        {
+            break;
+        }
+
+        // ---- デコード ----
+        if eof || queue.len() >= HIGH {
+            // 出力が空くのを待つ (ffmpeg はパイプ詰まりで止まる)
+            std::thread::sleep(Duration::from_millis(2));
+            continue;
+        }
         // 端数が出ないよう、読めた分だけ処理する
         let mut filled = 0;
         while filled < bytes.len() {
             match stdout.read(&mut bytes[filled..]) {
-                Ok(0) => break,
+                Ok(0) => {
+                    eof = true;
+                    break;
+                }
                 Ok(n) => filled += n,
-                Err(_) => break,
+                Err(_) => {
+                    eof = true;
+                    break;
+                }
             }
         }
         let frames = filled / 8;
         if frames == 0 {
-            break;
+            continue;
         }
         frames_read += frames as u64;
         let buf = &mut samples[..frames * 2];
@@ -575,29 +657,7 @@ fn run_file(
         if let Some(p) = &mut proc {
             p.process(buf);
         }
-        if let Some(s) = sink.lock().unwrap().as_mut() {
-            s.write(buf, latency);
-        }
-        if let Some(r) = &render {
-            // モニター音量は鳴らすときだけ掛ける (録画の音声は処理したままのレベル)
-            let gain = shared.monitor_volume();
-            queue.extend(buf.iter().map(|v| v * gain));
-            // 遅れが溜まったら捨てて詰める (デコードと出力の時計のずれ)
-            let max = rate / 5 * 2;
-            if queue.len() > max {
-                let drop_n = queue.len() - rate / 20 * 2;
-                queue.drain(..drop_n);
-            }
-            // 最初は少し溜めてから鳴らす (途切れ防止)
-            if !primed && queue.len() < rate / 50 * 2 {
-                continue;
-            }
-            primed = true;
-            let _ = r.feed(&mut queue);
-        }
-        if filled < bytes.len() {
-            break;
-        }
+        queue.extend(buf.iter().copied());
     }
     let stopped = stop.load(Ordering::Relaxed);
     if stopped {
@@ -650,6 +710,86 @@ mod tests {
         let peak = samples.iter().fold(0f32, |m, v| m.max(v.abs()));
         println!("{secs:.2} s, peak {peak:.3}, {}", p.display());
         assert!((secs - 3.0).abs() < 0.3, "{secs}");
+    }
+
+    /// 動画ファイルの音声をモニター再生したとき、出力が途切れない (無音の穴ができない)。
+    /// 自分のプロセスの音声をプロセスループバックで録り、波形の途中に長い無音が無いことを見る。
+    /// ffmpeg と既定の出力デバイスが必要:
+    /// `cargo test -p rarvs-gui file_audio_monitor -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn file_audio_monitor_does_not_drop_out() {
+        let dir = std::env::temp_dir();
+        let src = dir.join(format!("vhs_test_monitor_src_{}.wav", std::process::id()));
+        let status = std::process::Command::new(crate::ffmpeg::ffmpeg_path())
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=3",
+                "-ac",
+                "2",
+                "-ar",
+                "48000",
+            ])
+            .arg(&src)
+            .status()
+            .unwrap();
+        assert!(status.success());
+
+        let engine = crate::engine::Engine::start();
+        // 処理の遅れを挟まず、途切れだけを見る
+        let mut p = rarvs_ntsc::Params::default();
+        p.audio.enabled = false;
+        engine.set_params(p);
+
+        let a = FileAudio::start(src.clone(), 0.0, false, true, engine.shared.clone()).unwrap();
+        // 再生が始まってから自分のプロセスの出力を録る
+        let cap = LiveAudio::start(std::process::id(), false, engine.shared.clone()).unwrap();
+        let path = dir.join(format!("vhs_test_monitor_cap_{}.wav", std::process::id()));
+        *cap.sink.lock().unwrap() = Some(WavSink::create(path.clone()).unwrap());
+        std::thread::sleep(Duration::from_secs(4));
+        let sink = cap.sink.lock().unwrap().take().unwrap();
+        drop(cap);
+        drop(a);
+        let p = sink.finish().unwrap().expect("音声なし");
+        let bytes = std::fs::read(&p).unwrap();
+        let samples: Vec<f32> = bytes[44..]
+            .chunks_exact(4)
+            .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+            .collect();
+        let frames = samples.len() / 2;
+        // サイン波の振幅は 1/8。無音はこれより十分小さい
+        let loud = |i: usize| samples[i * 2].abs() > 1e-3 || samples[i * 2 + 1].abs() > 1e-3;
+        let first = (0..frames).find(|&i| loud(i)).expect("音声が録れていません");
+        let last = (0..frames).rev().find(|&i| loud(i)).unwrap();
+        let mut gap = 0;
+        let mut max_gap = 0;
+        for i in first..=last {
+            if loud(i) {
+                gap = 0;
+            } else {
+                gap += 1;
+                max_gap = max_gap.max(gap);
+            }
+        }
+        let _ = std::fs::remove_file(&src);
+        let _ = std::fs::remove_file(&p);
+        println!(
+            "captured {:.2} s, max silent run {:.1} ms",
+            frames as f32 / AUDIO_RATE as f32,
+            max_gap as f32 * 1000.0 / AUDIO_RATE as f32
+        );
+        // 30 ms 以上の穴はアンダーフローとして聞こえる
+        assert!(
+            max_gap < AUDIO_RATE as usize * 30 / 1000,
+            "出力が {:.1} ms 途切れました",
+            max_gap as f32 * 1000.0 / AUDIO_RATE as f32
+        );
     }
 
     /// 動画ファイルの音声を 48 kHz ステレオにデコードし、テープの音声処理を通して
