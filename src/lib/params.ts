@@ -264,12 +264,16 @@ export type Params = {
     head_spacing_um: number;
     bias_level: number;
     hiss_db: number;
+    hiss_color: "white" | "pink" | "brown";
     warmth: number;
     drive_db: number;
     wow_pct: number;
     flutter_pct: number;
     dropout_rate: number;
     hifi_buzz: number;
+    hifi_preemphasis_us: number;
+    hifi_deviation_khz: number;
+    hifi_compand: number;
     hum_db: number;
     hum_hz: number;
     agc: number;
@@ -1356,11 +1360,22 @@ export const groups: Group[] = [
       r("audio.drive_db", "録音レベル", -12, 18, 0.5, "dB"),
       r("audio.bias_level", "交流バイアス", 0, 6, 0.05, "×Hc"),
       r("audio.hiss_db", "ヒス", -90, -20, 0.5, "dBFS"),
+      {
+        kind: "select", path: "audio.hiss_color", label: "ヒスの色",
+        options: [
+          { value: "white", label: "ホワイト (平坦)" },
+          { value: "pink", label: "ピンク (1/f)" },
+          { value: "brown", label: "ブラウン (1/f²)" },
+        ],
+      },
       r("audio.warmth", "温かみ", 0, 1, 0.01),
       r("audio.wow_pct", "ワウ", 0, 2, 0.01, "%"),
       r("audio.flutter_pct", "フラッタ", 0, 1, 0.01, "%"),
       r("audio.dropout_rate", "ドロップアウト", 0, 3, 0.01, "/s"),
       r("audio.hifi_buzz", "Hi-Fi バズ", 0, 2, 0.01),
+      r("audio.hifi_preemphasis_us", "FM プリエンファシス", 10, 150, 1, "µs"),
+      r("audio.hifi_deviation_khz", "FM 周波数偏移", 50, 250, 1, "kHz"),
+      r("audio.hifi_compand", "FM コンパンダ", 0, 1, 0.01),
       r("audio.hum_db", "電源ハム", -90, -20, 0.5, "dBFS"),
       r("audio.hum_hz", "電源周波数", 50, 60, 10, "Hz"),
       r("audio.agc", "AGC", 0, 1, 0.01),
@@ -2005,7 +2020,7 @@ export const help: Record<string, string> = {
   "audio.enabled": "動画ファイルの再生と書き出し時に、音声トラックへ劣化を適用する。",
   "audio.mode":
     "リニア: 固定ヘッドのノーマル音声。左右を別トラックとして扱う狭帯域の音で、ヒスやワウフラッタがある。\n" +
-    "Hi-Fi: 回転ヘッドの FM 音声。ステレオ・広帯域だがヘッド切替バズが出る。",
+    "Hi-Fi: 回転ヘッドの FM 音声。1.3/1.7 MHz (NTSC)・1.4/1.8 MHz (PAL) の搬送波を実際に生成し、テープの RF 雑音とキャリア低下を経て I/Q 検波で復調する。ステレオ・広帯域だがヘッド切替バズが出る。",
   "audio.low_cut_hz": "リニアトラックの低域カットオフ。大きいほど低音が痩せる。",
   "audio.high_cut_hz": "リニアトラックの録音・再生アンプの高域カットオフ。テープ速度とヘッドによる損失はこれとは別に掛かる。",
   "audio.tape_speed":
@@ -2014,7 +2029,9 @@ export const help: Record<string, string> = {
   "audio.head_gap_um": "音声ヘッドのギャップ長。波長がギャップと等しくなる周波数 (速度 / ギャップ、3倍モードで 1 µm なら約 11 kHz) で出力が消える。SP 標準の状態では影響しない。",
   "audio.head_spacing_um": "音声ヘッドとテープの余分な間隔 (ヘッドの汚れ、テープの摩耗)。高域ほど指数的に落ちる。",
   "audio.drive_db": "録音レベル。上げるとテープ飽和で歪む。",
-  "audio.hiss_db": "テープヒス (サーッというノイズ) の量。ピンク雑音で、量はゆっくり揺れる。",
+  "audio.hiss_db": "テープヒス (サーッというノイズ) の量。色を変えるとスペクトルが変わる (ピンクは 1/f、ブラウンは 1/f²)。",
+  "audio.hiss_color": "ヒスのスペクトルの色。ホワイトは全帯域で平坦 (シャー)、ピンクは 1/f (サー)、ブラウンは 1/f² (ゴー)。"
+    + "リニアトラックで使う。Hi-Fi (FM) は復調ノイズが三角雑音 (高域ほど強い) になるため、色は選べない。",
   "audio.warmth":
     "テープらしい温かみ。非対称な飽和で偶数・奇数倍音を足し、硬いデジタル的な音を丸める。" +
     "大きいほど低域がふくらみ、高域の刺さりが取れる (ChowTapeModel などの saturation に相当)。",
@@ -2025,6 +2042,9 @@ export const help: Record<string, string> = {
     "リニアトラックの交流バイアスの磁界 (保磁力 Hc の倍数、磁性体モデルが J-A のとき)。2 前後でほぼ直線に録音できる。" +
     "足りないと小さい音がデッドゾーンで歪み (クロスオーバー歪み)、大きい音も早く潰れる。多すぎると感度が落ちる (録音レベルで補われる)。",
   "audio.hifi_buzz": "Hi-Fi 音声のヘッド切替バズ (ブーンという雑音) の量。トラッキングずれでも増える。",
+  "audio.hifi_preemphasis_us": "Hi-Fi FM 音声のプリエンファシス時定数。記録時に高域を上げ、再生時に同じ特性で戻す。大きいほど高域の持ち上げが下がる。",
+  "audio.hifi_deviation_khz": "Hi-Fi FM 音声の周波数偏移。小さいほど大きな音で早く歪み (偏移限界のクリップ)、大きいほど余裕がある。",
+  "audio.hifi_compand": "Hi-Fi FM 音声の 2:1 コンパンダの強さ。記録で圧縮し再生で伸長する。静かな部分のノイズを抑えるが、強いと音の立ち上がりでポンピングする。",
   "audio.hum_db": "電源ハム (グラウンドループによるブーン音) の量。",
   "audio.hum_hz": "電源周波数。東日本 50 Hz、西日本・北米 60 Hz。",
   "audio.agc": "自動録音レベルの強さ。音量のポンピングや無音部のノイズの持ち上がりが起きる。",
@@ -2262,7 +2282,11 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
   "audio.tape_speed": (p) => p.audio.mode === "linear",
   "audio.head_gap_um": (p) => p.audio.mode === "linear",
   "audio.head_spacing_um": (p) => p.audio.mode === "linear",
+  "audio.hiss_color": (p) => p.audio.mode === "linear",
   "audio.hifi_buzz": (p) => p.audio.mode === "hifi",
+  "audio.hifi_preemphasis_us": (p) => p.audio.mode === "hifi",
+  "audio.hifi_deviation_khz": (p) => p.audio.mode === "hifi",
+  "audio.hifi_compand": (p) => p.audio.mode === "hifi",
 };
 
 /** グループ全体の条件 ("camera." など) を掛けない path (グループのオン・オフ自体のスイッチなど) */

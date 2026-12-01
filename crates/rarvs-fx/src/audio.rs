@@ -6,13 +6,17 @@
 //!   (左右を別々のトラックとして) 録音レベル (磁気飽和) → 温かみの飽和 → 帯域制限 (低域カット・高域カット・ヘッドバンプ)
 //!   → ワウフラッタ (変調遅延線によるピッチの揺れ) → ピンクのテープヒス (ゆっくり量が揺れる) → ドロップアウト (こもり・レベル低下)
 //!   → 再生ヘッドの損失 (テープ速度・スペーシング・ギャップ。SP 用の再生 EQ で補いきれないぶん、[`rarvs_tape::tape::head`])
-//! Hi-Fi トラック:
-//!   ステレオ・広帯域 → ワウフラッタ (弱め) → コンパンダによるノイズの浮き沈み
-//!   → ヘッド切替バズ (59.94 Hz の周期的な欠落とスパイク。トラッキングずれで悪化) → FM 欠落
+//! Hi-Fi トラック (FM 音声):
+//!   プリエンファシス → 2:1 コンパンダ (圧縮) → FM 変調の偏移限界 (ソフトクリップ)
+//!   → 1.3/1.7 MHz (NTSC)・1.4/1.8 MHz (PAL) の搬送波を和として生成 → キャリア低下・RF 雑音
+//!   → I/Q 混合 → 低域通過 → 位相差検波 → 20 kHz へ間引き
+//!   → ヘッド切替バズ (59.94 Hz の周期的な欠落とスパイク。トラッキングずれで悪化)
+//!   → コンパンダ (伸長) → ディエンファシス
 //! 周辺機器:
 //!   電源ハム (グラウンドループ) → AGC (ポンピング) → ADC (サンプリング周波数・量子化) → モノラル化
 
-use crate::params::{AudioMode, AudioParams};
+use crate::params::{AudioMode, AudioParams, HissColor};
+
 use rarvs_core::filter::{Biquad, Cascade};
 use rarvs_core::rng::Rng;
 use rarvs_core::timing::TvStandard;
@@ -26,9 +30,256 @@ const DELAY_LEN: usize = 1 << 15;
 const HEAD_TAPS: usize = 255;
 /// 再生 EQ が想定している音声ヘッドとテープの間隔 [m]
 const NOMINAL_SPACING: f32 = 0.2e-6;
-/// ケレットのピンク雑音フィルタ (白色雑音の分散 1) を 2 次 LPF に通したときの rms。
-/// ヒスを `hiss_db` の rms にそろえるのに使う (カットオフを変えてもほぼ一定)
-const PINK_RMS: f32 = 2.94;
+/// ブラウン雑音の積分器が折り返す周波数 [Hz] (直流のドリフトを抑える)
+const BROWN_CORNER_HZ: f32 = 20.0;
+/// Hi-Fi FM 音声のプリエンファシスの高域持ち上げ量 [dB]
+const FM_EMPHASIS_DB: f32 = 12.0;
+/// コンパンダの基準レベル (この振幅で圧縮・伸長の利得が 1)
+const COMPAND_REF: f32 = 0.1;
+/// FM 搬送波を実際に生成する内部 RF レートの目安 [Hz]。
+/// 最高搬送波 1.8 MHz + 偏移 150 kHz + 音声側波帯 20 kHz の 2 倍 (Nyquist) を満たす
+const RF_MIN_RATE: f32 = 4.2e6;
+/// RF 雑音の基準。hiss_db を RF の雑音電力に変換し、復調後のヒス量を合わせる
+const RF_NOISE_SCALE: f32 = 1.0;
+/// 正弦波テーブルの分割数 (位相 1 周期)
+const SINE_LEN: usize = 4096;
+
+/// 位相 [周期] を正弦波テーブルから線形補間で読む
+#[inline(always)]
+fn sin_lut(table: &[f32], phase: f32) -> f32 {
+    let p = phase - phase.floor();
+    let x = p * SINE_LEN as f32;
+    let i = x as usize;
+    let f = x - i as f32;
+    let a = table[i];
+    let b = table[i + 1];
+    a + (b - a) * f
+}
+
+fn sine_table() -> &'static [f32] {
+    static TABLE: std::sync::LazyLock<[f32; SINE_LEN + 1]> = std::sync::LazyLock::new(|| {
+        std::array::from_fn(|i| (TAU * i as f32 / SINE_LEN as f32).sin())
+    });
+    &TABLE[..]
+}
+
+/// ヒス雑音の生成器 (色ごとに状態を持つ)。`white` は平均 0・分散 1。
+#[derive(Clone)]
+struct Noise {
+    color: HissColor,
+    pink: [f32; 7],
+    brown: f32,
+    /// ブラウン雑音の積分器の係数
+    brown_a: f32,
+    brown_b: f32,
+}
+
+impl Noise {
+    fn new(color: HissColor, fs: f32) -> Self {
+        let a = (-std::f32::consts::TAU * BROWN_CORNER_HZ / fs).exp();
+        Self {
+            color,
+            pink: [0.0; 7],
+            brown: 0.0,
+            brown_a: a,
+            // 直流利得 1 のリーキー積分器
+            brown_b: 1.0 - a,
+        }
+    }
+
+    #[inline(always)]
+    fn next(&mut self, white: f32) -> f32 {
+        match self.color {
+            HissColor::White => white,
+            HissColor::Pink => pink_noise(&mut self.pink, white),
+            HissColor::Brown => {
+                self.brown = self.brown_a * self.brown + self.brown_b * white;
+                self.brown
+            }
+        }
+    }
+}
+
+/// FM 音声の記録・再生チェーン (左右で独立した状態)
+#[derive(Clone, Copy)]
+struct FmPath {
+    pre: Biquad,
+    de: Biquad,
+    comp_env: f32,
+    exp_env: f32,
+}
+
+impl FmPath {
+    fn new(p: &AudioParams, fs: f32) -> Self {
+        let tau = p.hifi_preemphasis_us.clamp(5.0, 500.0) * 1e-6;
+        let fc = 1.0 / (std::f32::consts::TAU * tau);
+        Self {
+            pre: Biquad::high_shelf_at(fc, FM_EMPHASIS_DB, fs),
+            de: Biquad::high_shelf_at(fc, -FM_EMPHASIS_DB, fs),
+            comp_env: 0.0,
+            exp_env: 0.0,
+        }
+    }
+
+    /// 記録側: エンファシス → 2:1 圧縮 (基準レベルで利得 1)
+    #[inline(always)]
+    fn record(&mut self, x: f32, amount: f32, atk: f32, rel: f32) -> f32 {
+        let x = self.pre.process(x);
+        let lvl = x.abs();
+        self.comp_env += (lvl - self.comp_env) * if lvl > self.comp_env { atk } else { rel };
+        let full = (COMPAND_REF / self.comp_env.max(1e-6)).sqrt().clamp(0.05, 20.0);
+        let g = 1.0 + amount * (full - 1.0);
+        x * g
+    }
+
+    /// 再生側: 2:1 伸長 → ディエンファシス
+    #[inline(always)]
+    fn play(&mut self, x: f32, amount: f32, atk: f32, rel: f32) -> f32 {
+        let lvl = x.abs();
+        self.exp_env += (lvl - self.exp_env) * if lvl > self.exp_env { atk } else { rel };
+        let full = (self.exp_env.max(1e-6) / COMPAND_REF).clamp(0.05, 20.0);
+        let g = 1.0 + amount * (full - 1.0);
+        self.de.process(x * g)
+    }
+}
+
+/// 1 チャンネル分の直交復調器。搬送波を I/Q に落とし、位相差から瞬時周波数を出す
+#[derive(Clone, Copy)]
+struct QuadDemod {
+    i_lp: Biquad,
+    q_lp: Biquad,
+    /// 復調出力の 20 kHz ローパス (4 次)。48 kHz への間引き前のアンチエイリアス
+    d_lp: Cascade,
+    /// 前の I/Q (位相差の計算用)
+    i_prev: f32,
+    q_prev: f32,
+}
+
+impl QuadDemod {
+    fn new(fs_i: f32, audio_bw: f32) -> Self {
+        Self {
+            i_lp: Biquad::lowpass_at(220_000.0, 0.707, fs_i),
+            q_lp: Biquad::lowpass_at(220_000.0, 0.707, fs_i),
+            d_lp: Cascade::butter_lowpass_at(4, audio_bw, fs_i),
+            i_prev: 0.0,
+            q_prev: 0.0,
+        }
+    }
+}
+
+/// 実際の FM 搬送波を生成し、テープを経て直交復調する Hi-Fi 音声の RF 経路。
+///
+/// L/R の 2 本の搬送波 (VHS: NTSC 1.3/1.7 MHz、PAL 1.4/1.8 MHz) を和として記録し、
+/// 同じ RF 信号に雑音を足してから各搬送波を I/Q 混合 → 低域通過 → 位相差検波する。
+/// 復調出力を 48 kHz に間引き、コンパンダの伸長とディエンファシスへ渡す。
+#[derive(Clone)]
+struct FmCarrier {
+    table: &'static [f32],
+    ov: usize,
+    /// 搬送波の位相 [周期] と 1 サンプルあたりの増分
+    mod_phase: [f32; 2],
+    mod_step: [f32; 2],
+    /// 偏移 1.0 あたりの位相増分 [周期/サンプル]
+    dev_step: f32,
+    /// 復調の NCO 位相と増分
+    nco_phase: [f32; 2],
+    nco_step: [f32; 2],
+    demod: [QuadDemod; 2],
+    /// 瞬時周波数から音声へ戻す倍率
+    dev_scale: f32,
+    /// RF 雑音の fs_i 依存 (連続時間の雑音密度一定にする)
+    noise_factor: f32,
+    /// 前の音声サンプル (変調前の補間用)
+    prev: [f32; 2],
+}
+
+impl FmCarrier {
+    fn new(p: &AudioParams, standard: TvStandard, fs: f32) -> Self {
+        let ov = (RF_MIN_RATE / fs).ceil().max(4.0) as usize;
+        let fs_i = fs * ov as f32;
+        let (fl, fr) = match standard {
+            TvStandard::Ntsc => (1.3e6, 1.7e6),
+            TvStandard::Pal => (1.4e6, 1.8e6),
+        };
+        let dev = (p.hifi_deviation_khz * 1000.0).clamp(10_000.0, 300_000.0);
+        let audio_bw = 20_000.0f32.min(fs * 0.45);
+        Self {
+            table: sine_table(),
+            ov,
+            mod_phase: [0.0; 2],
+            mod_step: [fl / fs_i, fr / fs_i],
+            dev_step: dev / fs_i,
+            nco_phase: [0.0; 2],
+            nco_step: [fl / fs_i, fr / fs_i],
+            demod: [QuadDemod::new(fs_i, audio_bw); 2],
+            dev_scale: fs_i / (TAU * dev),
+            noise_factor: (fs_i / RF_MIN_RATE).sqrt() * RF_NOISE_SCALE,
+            prev: [0.0; 2],
+        }
+    }
+
+    /// 1 音声フレーム分 (L/R) を FM 記録 → RF → 復調する。
+    /// `amp` はキャリア振幅 (トラッキング・ドロップアウト)、`noise` は RF 雑音の rms。
+    fn process_frame(
+        &mut self,
+        rng: &mut Rng,
+        cur: [f32; 2],
+        amp: f32,
+        noise: f32,
+    ) -> [f32; 2] {
+        let table = self.table;
+        let mut out = [0.0f32; 2];
+        let inv_ov = 1.0 / self.ov as f32;
+        for k in 1..=self.ov {
+            let t = k as f32 * inv_ov;
+            let a = self.prev[0] + (cur[0] - self.prev[0]) * t;
+            let b = self.prev[1] + (cur[1] - self.prev[1]) * t;
+
+            // 2 本の FM 搬送波を和として記録する (振幅 0.5 ずつ)
+            let m0 = sin_lut(table, self.mod_phase[0]);
+            let m1 = sin_lut(table, self.mod_phase[1]);
+            self.mod_phase[0] += self.mod_step[0] + self.dev_step * a;
+            self.mod_phase[1] += self.mod_step[1] + self.dev_step * b;
+            self.mod_phase[0] -= self.mod_phase[0].floor();
+            self.mod_phase[1] -= self.mod_phase[1].floor();
+
+            let rf = (m0 + m1) * 0.5 * amp + rng.normal() * noise;
+
+            // 各搬送波を直交検波する
+            for (c, o) in out.iter_mut().enumerate() {
+                let d = &mut self.demod[c];
+                let ph = self.nco_phase[c];
+                let s = sin_lut(table, ph);
+                let co = sin_lut(table, ph + 0.25);
+                self.nco_phase[c] = ph + self.nco_step[c];
+                self.nco_phase[c] -= self.nco_phase[c].floor();
+
+                let i = d.i_lp.process(rf * co);
+                let q = d.q_lp.process(-rf * s);
+                let den = (i * i + q * q).max(1e-9);
+                // I/Q の位相差 = 瞬時周波数。位相が進むと正になる向き
+                let df = ((i * d.q_prev - q * d.i_prev) / den).clamp(-4.0, 4.0);
+                d.i_prev = i;
+                d.q_prev = q;
+                *o = d.d_lp.process(df) * self.dev_scale;
+            }
+        }
+        self.prev = cur;
+        out
+    }
+}
+
+
+/// FM の偏移限界を滑らかに超えさせる (0.8 以下は素通し、1.0 で頭打ち)
+#[inline(always)]
+fn fm_clip(x: f32) -> f32 {
+    let a = x.abs();
+    if a <= 0.8 {
+        x
+    } else {
+        x.signum() * (0.8 + 0.2 * ((a - 0.8) / 0.2).tanh())
+    }
+}
 
 /// リニアトラックの SP のテープ速度 [m/s]
 fn sp_speed(standard: TvStandard) -> f32 {
@@ -64,6 +315,24 @@ fn db(v: f32) -> f32 {
     }
 }
 
+/// ヒス生成器の出力をヒス用フィルタ (低域カット・高域カット) に通した rms。
+/// 色やカットオフを変えても `hiss_db` が同じ実効レベルになるよう正規化する。
+fn noise_rms(color: HissColor, lp: Cascade, hp: Biquad, fs: f32) -> f32 {
+    let (mut lp, mut hp) = (lp, hp);
+    let mut n = Noise::new(color, fs);
+    let mut rng = Rng::new(0x4853_5349_5353);
+    let total = fs as usize;
+    let skip = (fs * 0.1) as usize;
+    let mut acc = 0.0f64;
+    for i in 0..total {
+        let v = hp.process(lp.process(n.next(rng.normal())));
+        if i >= skip {
+            acc += f64::from(v) * f64::from(v);
+        }
+    }
+    ((acc / (total - skip).max(1) as f64).sqrt() as f32).max(1e-6)
+}
+
 #[derive(Clone)]
 struct Channel {
     band: Cascade,
@@ -79,8 +348,8 @@ struct Channel {
     held: f32,
     /// 再生ヘッドの損失 (リニアトラックで速度・スペーシングが SP 標準と違うとき)
     head: Option<Fir>,
-    /// ピンク雑音 (ポール・ケレットの 7 極フィルタ) の状態
-    pink: [f32; 7],
+    /// ヒス雑音 (色ごとの生成器)
+    noise: Noise,
     /// ヒスの量をゆっくり揺らす包絡線
     hiss_am: f32,
     /// 温かみの飽和で出た直流を落とす 1 次 HPF の状態
@@ -114,8 +383,17 @@ pub struct AudioProcessor {
     dropout: (u32, u32, f32),
     agc_env: f32,
     agc_gain: f32,
-    comp_env: f32,
     hold_phase: f32,
+    /// ヒス生成器の出力をヒス用フィルタに通した rms (hiss_db をこの rms にそろえる)
+    hiss_rms: f32,
+    /// Hi-Fi の左右の FM チェーン (エンファシス・コンパンダ)
+    fm: [FmPath; 2],
+    /// 実際の FM 搬送波を生成・復調する RF 経路
+    radio: FmCarrier,
+    /// トラッキングずれで下がったキャリアの振幅 (0..1)
+    carrier: f32,
+    /// ドロップアウト開始時のクリック (減衰する)
+    drop_click: f32,
 }
 
 /// 音声処理が映像側から受け取る周辺条件。
@@ -200,11 +478,19 @@ impl AudioProcessor {
             } else {
                 None
             },
-            pink: [0.0; 7],
+            noise: Noise::new(p.hiss_color, fs),
             hiss_am: 0.0,
             dc: 0.0,
         };
         let head_delay = chan.head.as_ref().map_or(0, Fir::delay) as f32;
+        let hiss_rms = if linear {
+            noise_rms(p.hiss_color, hiss_lp, hiss_hp, fs)
+        } else {
+            1.0
+        };
+        let fm = [FmPath::new(&p, fs); 2];
+        let radio = FmCarrier::new(&p, env.standard, fs);
+        let carrier = (1.0 - 0.85 * env.tracking_error.clamp(0.0, 1.0)).clamp(0.05, 1.0);
 
         // ワウ (≒0.6 Hz) とフラッタ (キャプスタン・ピンチローラ由来の数 Hz〜十数 Hz) の遅延振幅
         // 速度偏差 pct [%] の正弦波 → 遅延振幅 A = pct / 100 / (2π f)
@@ -245,8 +531,12 @@ impl AudioProcessor {
             dropout: (0, 1, 0.0),
             agc_env: 0.1,
             agc_gain: 1.0,
-            comp_env: 0.0,
             hold_phase: 1.0,
+            hiss_rms,
+            fm,
+            radio,
+            carrier,
+            drop_click: 0.0,
             mag: MagneticTransfer::audio(env.magnetic_model, env.magnetic_media, p.bias_level),
             p,
         }
@@ -268,10 +558,26 @@ impl AudioProcessor {
         let hiss = if linear {
             db(p.hiss_db)
         } else {
+            // FM 音声は compander が静かな部分のノイズを抑えるので、伝送路のノイズは
+            // リニアより低いレベルを既定にする (hiss_db = -52 で出力 ≈ -77 dBFS)
             db(p.hiss_db - 25.0)
         };
-        // ピンク雑音の rms を hiss_db にそろえる
-        let hiss_norm = hiss / PINK_RMS;
+        // ヒス生成器の実測 rms と hiss_db をそろえる (色・カットオフを変えても同じ実効レベル)
+        let hiss_norm = if linear { hiss / self.hiss_rms } else { 0.0 };
+        // FM の RF 雑音 rms (連続時間の雑音密度が内部レートに依存しないよう補正)
+        let rf_noise = if linear {
+            0.0
+        } else {
+            hiss * self.radio.noise_factor
+        };
+        // FM 音声のコンパンダ・偏移限界
+        let fm_amount = p.hifi_compand.clamp(0.0, 1.0);
+        let fm_atk = 1.0 - (-1.0 / (0.005 * fs)).exp();
+        let fm_rel = 1.0 - (-1.0 / (0.03 * fs)).exp();
+        let fm_gain = db(p.drive_db);
+        let fm_limit = (p.hifi_deviation_khz / 150.0).clamp(0.25, 4.0);
+        let click_decay = (-1.0 / (0.002 * fs)).exp();
+
         // テープの温かみ: 非対称な飽和で偶数・奇数倍音を足す
         // (ChowTapeModel などの saturation と同じ考え方。小信号の利得は 1 のまま)
         let warmth = p.warmth.clamp(0.0, 1.0);
@@ -329,6 +635,10 @@ impl AudioProcessor {
                 };
                 let n = ((len + 0.005) * fs) as u32;
                 self.dropout = (n, n, 0.3 + 0.6 * self.rng.uniform());
+                // FM はキャリアが切れる瞬間にクリックが出る
+                if !linear {
+                    self.drop_click = 0.8 + 0.4 * self.rng.uniform();
+                }
             }
             let mut do_gain = 1.0;
             let mut do_dull = 0.0;
@@ -344,6 +654,7 @@ impl AudioProcessor {
                 }
                 self.dropout.0 -= 1;
             }
+            self.drop_click *= click_decay;
 
             // ---- Hi-Fi ヘッド切替 ----
             let mut glitch = 0.0;
@@ -363,15 +674,9 @@ impl AudioProcessor {
                 }
             }
 
-            // コンパンダの包絡線 (Hi-Fi のノイズは信号に合わせて浮き沈みする)
-            let lvl = 0.5 * (l.abs() + r.abs());
-            self.comp_env +=
-                (lvl - self.comp_env) * if lvl > self.comp_env { atk } else { rel * 4.0 };
-            let noise_mod = if linear {
-                1.0
-            } else {
-                0.3 + 6.0 * self.comp_env
-            };
+            // Hi-Fi のキャリアはドロップアウトとトラッキングずれで弱る。
+            // FM 復調はキャリアが弱いほどノイズが増える (しきい値効果)
+            let carrier = if linear { 1.0 } else { self.carrier * do_gain };
 
             let hum_v = if hum > 0.0 {
                 let ph = TAU * p.hum_hz * t;
@@ -384,37 +689,61 @@ impl AudioProcessor {
             };
 
             let mut out = [l, r];
-            for (c, o) in out.iter_mut().enumerate() {
-                let ch = &mut self.ch[c];
-                // 帯域制限は記録時 (遅延線の前)
-                let mut x = ch.bump.process(ch.band.process(*o));
-                // 温かみ: 非対称な飽和で偶数・奇数倍音を足し、直流を落とす
-                if warmth > 0.0 {
-                    let sat = (x * warm_drive + warm_bias).tanh() - warm_bias_tanh;
-                    ch.dc += (sat - ch.dc) * dc_k;
-                    x = (sat - ch.dc) / warm_norm;
+            if linear {
+                for (c, o) in out.iter_mut().enumerate() {
+                    let ch = &mut self.ch[c];
+                    // 帯域制限は記録時 (遅延線の前)
+                    let mut x = ch.bump.process(ch.band.process(*o));
+                    // 温かみ: 非対称な飽和で偶数・奇数倍音を足し、直流を落とす
+                    if warmth > 0.0 {
+                        let sat = (x * warm_drive + warm_bias).tanh() - warm_bias_tanh;
+                        ch.dc += (sat - ch.dc) * dc_k;
+                        x = (sat - ch.dc) / warm_norm;
+                    }
+                    ch.delay[w] = x;
+                    let mut y = read_hermite(&ch.delay, w, d);
+                    // ドロップアウトでヘッドとテープが離れると高域が抜ける
+                    let a = 1.0 - 0.95 * do_dull;
+                    ch.dull += (y - ch.dull) * a;
+                    y = ch.dull * do_gain * glitch_mute + glitch;
+                    if hiss > 0.0 {
+                        // テープヒス: 選んだ色の雑音に帯域制限を掛け、量をゆっくり揺らす
+                        let white = self.rng.normal();
+                        ch.hiss_am += (white - ch.hiss_am) * am_k;
+                        let am = 1.0 + 0.3 * (ch.hiss_am * 40.0).clamp(-1.0, 1.0);
+                        let n = ch.noise.next(white);
+                        y += ch.hiss_hp.process(ch.hiss_lp.process(n)) * hiss_norm * am;
+                    }
+                    // 再生ヘッド: テープから出る信号 (ヒスを含む) が速度・スペーシング・ギャップで削られる
+                    if let Some(head) = ch.head.as_mut() {
+                        y = head.process(y);
+                    }
+                    y += hum_v;
+                    *o = y;
                 }
-                ch.delay[w] = x;
-                let mut y = read_hermite(&ch.delay, w, d);
-                // ドロップアウトでヘッドとテープが離れると高域が抜ける
-                let a = 1.0 - 0.95 * do_dull;
-                ch.dull += (y - ch.dull) * a;
-                y = ch.dull * do_gain * glitch_mute + glitch;
-                if hiss > 0.0 {
-                    // テープヒス: 白色雑音をピンク (1/f) にして、量をゆっくり揺らす。
-                    // 一定の白色雑音は「サー」という機械的な音になる
-                    let white = self.rng.normal();
-                    ch.hiss_am += (white - ch.hiss_am) * am_k;
-                    let am = 1.0 + 0.3 * (ch.hiss_am * 40.0).clamp(-1.0, 1.0);
-                    let n = pink_noise(&mut ch.pink, white);
-                    y += ch.hiss_hp.process(ch.hiss_lp.process(n)) * hiss_norm * noise_mod * am;
+            } else {
+                // Hi-Fi FM: 記録 (帯域制限 → エンファシス → 圧縮 → 偏移限界) → RF 変調
+                let mut rec = [0.0f32; 2];
+                for (c, r) in rec.iter_mut().enumerate() {
+                    let (ch, f) = (&mut self.ch[c], &mut self.fm[c]);
+                    let x = ch.band.process(frame[c]);
+                    let mut x = f.record(x, fm_amount, fm_atk, fm_rel) * fm_gain;
+                    x = fm_clip(x / fm_limit) * fm_limit;
+                    // ワウフラッタ (変調遅延線)。FM ではキャリアの位相揺れに相当する
+                    ch.delay[w] = x;
+                    *r = read_hermite(&ch.delay, w, d);
                 }
-                // 再生ヘッド: テープから出る信号 (ヒスを含む) が速度・スペーシング・ギャップで削られる
-                if let Some(head) = ch.head.as_mut() {
-                    y = head.process(y);
+                // キャリアを実際に生成し、テープのキャリア低下・RF 雑音を経て直交復調する
+                let amp = carrier * glitch_mute;
+                let n = rf_noise * (1.0 / carrier.max(0.05)).clamp(1.0, 20.0);
+                let y = self.radio.process_frame(&mut self.rng, rec, amp, n);
+                for (c, o) in out.iter_mut().enumerate() {
+                    // ヘッド切替のスパイクとドロップアウトのクリック
+                    let mut v = y[c] + glitch;
+                    v += self.drop_click * self.rng.normal() * 0.05;
+                    v = self.fm[c].play(v, fm_amount, fm_atk, fm_rel);
+                    *o = v + hum_v;
                 }
-                y += hum_v;
-                *o = y;
             }
 
             // リニアの 2 トラック間の漏れ話 (Hi-Fi は分離がよいので入れない)
@@ -648,5 +977,182 @@ mod tests {
             h2 > 3.0 * h1.max(1e-6),
             "2 次歪みが増えない: {h1} → {h2}"
         );
+    }
+
+    /// 色ごとのヒス雑音の傾き (4 kHz のハイパスとローパスの rms 比)
+    fn noise_tilt(color: HissColor) -> f32 {
+        let fs = 48000.0;
+        let mut n = Noise::new(color, fs);
+        let mut rng = Rng::new(0x5EED);
+        let (mut hp, mut lp) = (
+            Biquad::highpass_at(4000.0, 0.707, fs),
+            Biquad::lowpass_at(4000.0, 0.707, fs),
+        );
+        let (mut hi, mut lo) = (0.0f64, 0.0f64);
+        let total = 48000 * 4;
+        for i in 0..total {
+            let x = n.next(rng.normal());
+            let (h, l) = (hp.process(x), lp.process(x));
+            if i >= 4800 {
+                hi += f64::from(h) * f64::from(h);
+                lo += f64::from(l) * f64::from(l);
+            }
+        }
+        (hi / lo).sqrt() as f32
+    }
+
+    /// ヒスの色でスペクトルの傾きが変わる (ホワイト → ピンク → ブラウン)
+    #[test]
+    fn hiss_colors_change_spectral_tilt() {
+        let (w, p, b) = (
+            noise_tilt(HissColor::White),
+            noise_tilt(HissColor::Pink),
+            noise_tilt(HissColor::Brown),
+        );
+        assert!(w > 2.0 * p, "白とピンクの差が小さい: white {w} pink {p}");
+        assert!(p > 2.0 * b, "ピンクとブラウンの差が小さい: pink {p} brown {b}");
+    }
+
+    /// 色を変えても hiss_db の実効レベルはほぼ同じ (フィルタ後の rms で正規化)
+    #[test]
+    fn hiss_level_is_independent_of_color() {
+        let level = |color| {
+            let mut p = AudioParams::default();
+            p.hiss_db = -40.0;
+            p.hiss_color = color;
+            p.dropout_rate = 0.0;
+            p.hum_db = -90.0;
+            p.wow_pct = 0.0;
+            p.flutter_pct = 0.0;
+            p.warmth = 0.0;
+            let mut v = vec![0f32; 48000 * 2 * 4];
+            AudioProcessor::new(&p, &AudioEnvironment::default(), 48000).process(&mut v);
+            rms(&v[48000 * 2..])
+        };
+        let (w, p, b) = (
+            level(HissColor::White),
+            level(HissColor::Pink),
+            level(HissColor::Brown),
+        );
+        for (name, v) in [("white", w), ("pink", p), ("brown", b)] {
+            let db = 20.0 * (v / 0.01).log10();
+            assert!((-3.0..3.0).contains(&db), "{name} のレベルがずれた: {db} dB");
+        }
+    }
+
+    /// Hi-Fi の FM 復調ノイズは高域が持ち上がる (三角雑音)。リニアのピンクヒスとは逆
+    #[test]
+    fn hifi_fm_noise_rises_with_frequency() {
+        let mut p = AudioParams::default();
+        p.mode = AudioMode::Hifi;
+        p.hiss_db = -30.0;
+        p.hifi_compand = 0.0;
+        p.wow_pct = 0.0;
+        p.flutter_pct = 0.0;
+        p.dropout_rate = 0.0;
+        p.hifi_buzz = 0.0;
+        p.hum_db = -90.0;
+        let mut v = vec![0f32; 48000 * 2 * 2];
+        AudioProcessor::new(&p, &AudioEnvironment::default(), 48000).process(&mut v);
+        let fs = 48000.0;
+        let mut lp = Biquad::lowpass_at(500.0, 0.707, fs);
+        let mut hp = Biquad::highpass_at(4000.0, 0.707, fs);
+        let (mut lo, mut hi) = (0.0f64, 0.0f64);
+        for frame in v[48000 * 2..].chunks_exact(2) {
+            let x = 0.5 * (frame[0] + frame[1]);
+            let (a, b) = (lp.process(x), hp.process(x));
+            lo += f64::from(a) * f64::from(a);
+            hi += f64::from(b) * f64::from(b);
+        }
+        let ratio = (hi / lo).sqrt();
+        assert!(ratio > 3.0, "FM ノイズが高域で持ち上がらない: {ratio}");
+    }
+
+    /// コンパンダは静かな部分の FM ノイズを抑える
+    #[test]
+    fn hifi_compander_reduces_noise() {
+        let level = |compand| {
+            let mut p = AudioParams::default();
+            p.mode = AudioMode::Hifi;
+            p.hiss_db = -30.0;
+            p.hifi_compand = compand;
+            p.wow_pct = 0.0;
+            p.flutter_pct = 0.0;
+            p.dropout_rate = 0.0;
+            p.hifi_buzz = 0.0;
+            p.hum_db = -90.0;
+            let mut v = vec![0f32; 48000 * 2 * 3];
+            AudioProcessor::new(&p, &AudioEnvironment::default(), 48000).process(&mut v);
+            rms(&v[48000 * 2..])
+        };
+        let (off, on) = (level(0.0), level(1.0));
+        assert!(
+            on < 0.5 * off,
+            "コンパンダでノイズが下がらない: off {off} on {on}"
+        );
+    }
+
+    /// コンパンダを通しても定常音のレベルはほぼ保たれる (圧縮と伸長が相殺する)
+    #[test]
+    fn hifi_compander_preserves_tone_level() {
+        let level = |compand| {
+            let mut p = AudioParams::default();
+            p.mode = AudioMode::Hifi;
+            p.hiss_db = -90.0;
+            p.hifi_compand = compand;
+            p.wow_pct = 0.0;
+            p.flutter_pct = 0.0;
+            p.dropout_rate = 0.0;
+            p.hifi_buzz = 0.0;
+            p.hum_db = -90.0;
+            let mut v = sine(48000.0, 1000.0, 48000 * 3, 0.2);
+            AudioProcessor::new(&p, &AudioEnvironment::default(), 48000).process(&mut v);
+            rms(&v[48000 * 2..])
+        };
+        let (off, on) = (level(0.0), level(1.0));
+        assert!(off > 0.1, "コンパンダなしで音が消えた: {off}");
+        let db = 20.0 * (on / off).log10();
+        assert!(db.abs() < 3.0, "レベルがずれた: {db} dB");
+    }
+
+    /// 実際の FM 搬送波を経ても L/R が分離している
+    #[test]
+    fn hifi_fm_keeps_channels_separate() {
+        let mut p = AudioParams::default();
+        p.mode = AudioMode::Hifi;
+        p.hiss_db = -90.0;
+        p.hifi_compand = 0.0;
+        p.dropout_rate = 0.0;
+        p.hifi_buzz = 0.0;
+        p.hum_db = -90.0;
+        p.wow_pct = 0.0;
+        p.flutter_pct = 0.0;
+        let mut v = vec![0f32; 48000 * 2 * 3];
+        for i in 0..48000 * 3 {
+            v[2 * i] = 0.2 * (TAU * 1000.0 * i as f32 / 48000.0).sin();
+        }
+        AudioProcessor::new(&p, &AudioEnvironment::default(), 48000).process(&mut v);
+        let tail = &v[48000 * 2..];
+        let left: Vec<f32> = tail.iter().step_by(2).copied().collect();
+        let right: Vec<f32> = tail.iter().skip(1).step_by(2).copied().collect();
+        let (l, r) = (rms(&left), rms(&right));
+        assert!(l > 0.1, "FM 経路で左が鳴っていない {l}");
+        assert!(r < 0.02 * l, "FM 経路でチャンネルが漏れている: L {l} R {r}");
+    }
+
+    /// FM 搬送波経路のスループット (リリースビルドで測る):
+    /// `cargo test --release -p rarvs-fx fm_carrier_throughput -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn fm_carrier_throughput() {
+        let mut p = AudioParams::default();
+        p.mode = AudioMode::Hifi;
+        p.hiss_db = -52.0;
+        let mut v = sine(48000.0, 1000.0, 48000 * 10, 0.2);
+        let t = std::time::Instant::now();
+        AudioProcessor::new(&p, &AudioEnvironment::default(), 48000).process(&mut v);
+        let e = t.elapsed().as_secs_f64();
+        println!("10 s of Hi-Fi audio in {e:.3} s = {:.1}x realtime", 10.0 / e);
+        assert!(v.iter().all(|x| x.is_finite()));
     }
 }

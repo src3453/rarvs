@@ -462,11 +462,15 @@ const labels: Record<string, string> = {
   "audio.drive_db": "Recording level",
   "audio.bias_level": "AC bias",
   "audio.hiss_db": "Hiss",
+  "audio.hiss_color": "Hiss color",
   "audio.warmth": "Warmth",
   "audio.wow_pct": "Wow",
   "audio.flutter_pct": "Flutter",
   "audio.dropout_rate": "Dropouts",
   "audio.hifi_buzz": "Hi-Fi buzz",
+  "audio.hifi_preemphasis_us": "FM pre-emphasis",
+  "audio.hifi_deviation_khz": "FM deviation",
+  "audio.hifi_compand": "FM compander",
   "audio.hum_db": "Mains hum",
   "audio.hum_hz": "Mains frequency",
   "audio.agc": "AGC",
@@ -679,6 +683,11 @@ const options: Record<string, Record<string, string>> = {
     "444": "4:4:4 (none)",
   },
   "audio.mode": { linear: "Linear (normal, stereo)", hifi: "Hi-Fi (stereo)" },
+  "audio.hiss_color": {
+    white: "White (flat)",
+    pink: "Pink (1/f)",
+    brown: "Brown (1/f²)",
+  },
 };
 
 const presets: Record<string, string> = {

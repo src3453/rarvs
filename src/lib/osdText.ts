@@ -402,11 +402,15 @@ export const controlLabels: Record<string, string> = {
   "audio.head_spacing_um": "ｵﾝｾｲ ﾍｯﾄﾞ ﾖｺﾞﾚ",
   "audio.drive_db": "ﾛｸｵﾝ ﾚﾍﾞﾙ",
   "audio.hiss_db": "ﾋｽ",
+  "audio.hiss_color": "ﾋｽ ﾉ ｲﾛ",
   "audio.warmth": "ｵﾝｶﾐ",
   "audio.wow_pct": "ﾜｳ",
   "audio.flutter_pct": "ﾌﾗｯﾀ",
   "audio.dropout_rate": "ﾄﾞﾛｯﾌﾟｱｳﾄ",
   "audio.hifi_buzz": "Hi-Fi ﾊﾞｽﾞ",
+  "audio.hifi_preemphasis_us": "FM ﾌﾟﾘｴﾝﾌｧ",
+  "audio.hifi_deviation_khz": "FM ﾍﾝｲ",
+  "audio.hifi_compand": "FM ｺﾝﾊﾟﾝﾀﾞ",
   "audio.hum_db": "ﾃﾞﾝｹﾞﾝ ﾊﾑ",
   "audio.hum_hz": "ﾃﾞﾝｹﾞﾝ ｼｭｳﾊｽｳ",
   "audio.agc": "AGC",
@@ -442,6 +446,7 @@ export const optionLabels: Record<string, Record<string, string>> = {
   "capture.levels": { correct: "ﾀﾀﾞｼｲ", washed_out: "ｸﾛｳｷ", crushed: "ｸﾛﾂﾌﾞﾚ" },
   "dvd.rate_mode": { bitrate: "ﾋﾞｯﾄﾚｰﾄ", fixed_q: "ｺﾃｲ Q" },
   "audio.mode": { linear: "ﾘﾆｱ", hifi: "Hi-Fi" },
+  "audio.hiss_color": { white: "ﾎﾜｲﾄ", pink: "ﾋﾟﾝｸ", brown: "ﾌﾞﾗｳﾝ" },
 };
 
 /** プリセット名 (params.ts の presets の name → ラベル) */

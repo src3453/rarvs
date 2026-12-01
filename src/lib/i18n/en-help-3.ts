@@ -109,7 +109,7 @@ export const help3: Record<string, string> = {
   "capture.frame_drop_rate": "Probability of a dropped frame (repeating the previous one).",
   "audio.enabled": "Applies degradation to the audio track when playing video files and on export.",
   "audio.mode":
-    "Linear: fixed-head normal audio. The two sides are separate tracks; narrowband, with hiss and wow/flutter.\nHi-Fi: rotating-head FM audio. Stereo and wideband, but with head-switch buzz.",
+    "Linear: fixed-head normal audio. The two sides are separate tracks; narrowband, with hiss and wow/flutter.\nHi-Fi: rotating-head FM audio. Actual 1.3/1.7 MHz (NTSC) and 1.4/1.8 MHz (PAL) carriers are generated, passed through RF noise and carrier loss, then demodulated with I/Q phase detection. Stereo and wideband, but with head-switch buzz.",
   "audio.low_cut_hz": "Linear-track low cutoff. Higher thins the bass.",
   "audio.high_cut_hz": "Linear-track record/playback amp high cutoff. Tape speed and head losses apply separately.",
   "audio.tape_speed":
@@ -117,7 +117,9 @@ export const help3: Record<string, string> = {
   "audio.head_gap_um": "Audio head gap length. Output vanishes when wavelength equals the gap (speed / gap; ≈ 11 kHz at 3× mode with 1 µm). No effect at SP standard.",
   "audio.head_spacing_um": "Extra audio head-to-tape spacing (head dirt, tape wear); highs fall exponentially.",
   "audio.drive_db": "Recording level. Higher distorts through tape saturation.",
-  "audio.hiss_db": "Amount of tape hiss (pink noise whose level slowly drifts).",
+  "audio.hiss_db": "Amount of tape hiss. The color changes its spectrum (pink is 1/f, brown 1/f²).",
+  "audio.hiss_color":
+    "Spectrum of the hiss. White is flat (hiss), pink is 1/f (tape-like), brown is 1/f² (rumble-heavy). Used on the linear track; Hi-Fi FM demodulation noise is inherently triangular (rising with frequency).",
   "audio.warmth":
     "Tape warmth: asymmetric saturation adds even and odd harmonics and rounds off hard, digital-sounding audio. Higher values fatten the lows and soften the highs (like the saturation in ChowTapeModel).",
   "audio.wow_pct": "Pitch wobble from slow speed variation.",
@@ -126,6 +128,9 @@ export const help3: Record<string, string> = {
   "audio.bias_level":
     "AC bias field for the linear track (multiple of coercivity Hc, when the magnetic model is J-A). Around 2 records almost linearly. Too little distorts quiet sounds in a dead zone (crossover distortion) and compresses loud ones early; too much loses sensitivity (compensated by recording level).",
   "audio.hifi_buzz": "Amount of Hi-Fi head-switch buzz; increases with tracking error.",
+  "audio.hifi_preemphasis_us": "Hi-Fi FM pre-emphasis time constant. Highs are boosted on record and cut by the same curve on playback; larger values reduce the boost.",
+  "audio.hifi_deviation_khz": "Hi-Fi FM deviation. Smaller values clip loud passages sooner (deviation limit); larger values leave more headroom.",
+  "audio.hifi_compand": "Strength of the Hi-Fi 2:1 compander (compress on record, expand on playback). Suppresses noise in quiet passages but can pump on transients when high.",
   "audio.hum_db": "Amount of mains hum (ground-loop boom).",
   "audio.hum_hz": "Mains frequency: 50 Hz in eastern Japan, 60 Hz in western Japan and North America.",
   "audio.agc": "Strength of automatic recording level. Causes volume pumping and noise rising in silence.",

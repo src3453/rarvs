@@ -279,6 +279,19 @@ impl Default for CaptureParams {
     }
 }
 
+/// ヒス (テープ雑音) の色。リニアトラックのノイズ生成に使う
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum HissColor {
+    /// 白色雑音: 全帯域で平坦 (「シャー」)
+    White,
+    /// ピンク雑音: 1/f (「サー」)。テープヒスの標準的な色
+    #[default]
+    Pink,
+    /// ブラウン雑音: 1/f²。低域が重い (「ゴー」)
+    Brown,
+}
+
 /// 音声トラックの方式
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -315,6 +328,8 @@ pub struct AudioParams {
     pub bias_level: f32,
     /// テープヒス [dBFS]
     pub hiss_db: f32,
+    /// ヒスの色 (ホワイト / ピンク / ブラウン)
+    pub hiss_color: HissColor,
     /// テープの温かみ (0..1)。非対称な飽和で偶数・奇数倍音を足し、低域のうねりと合わせて
     /// 硬いデジタル的な音を丸める (ChowTapeModel などの saturation に相当)
     pub warmth: f32,
@@ -328,6 +343,12 @@ pub struct AudioParams {
     pub dropout_rate: f32,
     /// Hi-Fi のヘッド切替バズ (トラッキングずれでも増える)
     pub hifi_buzz: f32,
+    /// Hi-Fi FM 音声のプリエンファシス時定数 [µs] (記録で高域を上げ、再生で戻す)
+    pub hifi_preemphasis_us: f32,
+    /// Hi-Fi FM 音声の周波数偏移 [kHz]。小さいほど早く歪み、大きいほど余裕がある
+    pub hifi_deviation_khz: f32,
+    /// Hi-Fi FM 音声のコンパンダの強さ (0 = なし、1 = 2:1)。ノイズの浮き沈みとダイナミクス圧縮
+    pub hifi_compand: f32,
 
     // --- 周辺機器 ---
     /// 電源ハム (グラウンドループ) [dBFS]
@@ -358,12 +379,16 @@ impl Default for AudioParams {
             head_spacing_um: 0.0,
             bias_level: 2.0,
             hiss_db: -52.0,
+            hiss_color: HissColor::Pink,
             warmth: 0.35,
             drive_db: 0.0,
             wow_pct: 0.12,
             flutter_pct: 0.08,
             dropout_rate: 0.05,
             hifi_buzz: 0.1,
+            hifi_preemphasis_us: 50.0,
+            hifi_deviation_khz: 150.0,
+            hifi_compand: 1.0,
             hum_db: -90.0,
             hum_hz: 60.0,
             agc: 0.0,
