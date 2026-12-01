@@ -3,6 +3,7 @@
   // 格納中は計算しない。
 
   import { locale, t } from "#lib/i18n.svelte.ts";
+  import { CrtBeam } from "#lib/crtBeam.ts";
   type Standard = "ntsc" | "pal";
   let { standard = "ntsc" as Standard, open = false } = $props();
 
@@ -48,10 +49,34 @@
 
   const waveAcc = new Uint32Array(WW * WH * 3);
   const vecAcc = new Uint32Array(VS * VS);
-  const vecLevel = new Float32Array(VS * VS);
-  let waveImg: ImageData | null = null;
-  let vecImg: ImageData | null = null;
   let lastTime = 0;
+
+  // 波形とベクトルは、オシロスコープと同じ CRT ビームのシェーダー (WebGL2) で描く
+  let waveBeam: CrtBeam | null = null;
+  let vecBeam: CrtBeam | null = null;
+  let glError = $state("");
+  $effect(() => {
+    if (!open || !waveCanvas || !vecCanvas) return;
+    try {
+      waveBeam = new CrtBeam(waveCanvas);
+      vecBeam = new CrtBeam(vecCanvas);
+      waveBeam.resize();
+      vecBeam.resize();
+      glError = "";
+    } catch (e) {
+      glError = String(e);
+      waveBeam?.dispose();
+      vecBeam?.dispose();
+      waveBeam = null;
+      vecBeam = null;
+    }
+    return () => {
+      waveBeam?.dispose();
+      vecBeam?.dispose();
+      waveBeam = null;
+      vecBeam = null;
+    };
+  });
 
   /** IRE → 波形の縦位置 (0 = 上端, 1 = 下端) */
   const ireToFrac = (ire: number) => (IRE_HI - ire) / (IRE_HI - IRE_LO);
@@ -67,7 +92,7 @@
 
   /** プレビューのループから毎フレーム呼ばれる。格納中・間引き中は何もしない */
   export function push(data: Uint8ClampedArray, w: number, h: number) {
-    if (!open || !waveCanvas || !vecCanvas) return;
+    if (!open || !waveCanvas || !vecCanvas || !waveBeam || !vecBeam) return;
     const now = performance.now();
     if (now - lastTime < 33) return;
     lastTime = now;
@@ -130,53 +155,106 @@
     samples = Math.max(1, n);
   }
 
+  // ---- 描画 (オシロスコープと同じ CRT ビームのシェーダー) ----
+  // ヒストグラムの光っているセルを 1 点ずつビームとして置き、にじみ・ガンマ・飽和はシェーダーに任せる。
+  // エネルギーは、表示ガンマ (1/2.2) を通したときセルごとの明るさ v になるように v^2.2 にする
+  const WAVE_COLOR: [number, number, number] = [150 / 255, 1, 170 / 255];
+  const VEC_COLOR: [number, number, number] = [140 / 255, 1, 160 / 255];
+  const PARADE_COLORS: [number, number, number][] = [
+    [1, 0, 0],
+    [0, 1, 0],
+    [0, 0, 1],
+  ];
+  const energyOf = new Float32Array(256);
+  for (let i = 0; i < 256; i++) energyOf[i] = Math.pow(i / 255, 2.2);
+
+  let segs = new Float32Array(5 * 16384);
+  function grow(n: number) {
+    if (n * 5 <= segs.length) return;
+    const next = new Float32Array(Math.max(n * 5, segs.length * 2));
+    next.set(segs);
+    segs = next;
+  }
+  /** 1 セルを長さ 0 の線分 (点) としてビームを置く。v は 0..1 の表示上の明るさ */
+  function dot(n: number, x: number, y: number, v: number) {
+    grow(n + 1);
+    const o = n * 5;
+    segs[o] = x;
+    segs[o + 1] = y;
+    segs[o + 2] = x;
+    segs[o + 3] = y;
+    segs[o + 4] = energyOf[Math.min(255, (v * 255 + 0.5) | 0)];
+  }
+
   function render() {
-    const wctx = waveCanvas!.getContext("2d")!;
-    const vctx = vecCanvas!.getContext("2d")!;
-    waveImg ??= wctx.createImageData(WW, WH);
-    vecImg ??= vctx.createImageData(VS, VS);
+    const wb = waveBeam,
+      vb = vecBeam;
+    if (!wb || !vb || !waveCanvas || !vecCanvas) return;
+    wb.resize();
+    vb.resize();
+    wb.clear();
+    vb.clear();
 
-    // 列ごとのサンプル数で正規化 (列の全サンプルが 1 点に集まると 1)
+    // ---- 映像波形 (列ごとのサンプル数で正規化: 列の全サンプルが 1 点に集まると 1) ----
     const parade = mode === "parade";
-    const perCol = samples / (parade ? Math.floor(WW / 3) : WW);
+    const third = Math.floor(WW / 3);
+    const perCol = samples / (parade ? third : WW);
     const kw = (gain * 12) / perCol;
-    const wd = waveImg.data;
-    for (let i = 0, o = 0; i < WW * WH; i++, o += 4) {
-      const a = waveAcc[i * 3],
-        b = waveAcc[i * 3 + 1],
-        c = waveAcc[i * 3 + 2];
-      if (parade) {
-        wd[o] = 255 * (1 - Math.exp(-a * kw));
-        wd[o + 1] = 255 * (1 - Math.exp(-b * kw));
-        wd[o + 2] = 255 * (1 - Math.exp(-c * kw));
-      } else {
-        const v = 1 - Math.exp(-a * kw);
-        wd[o] = 150 * v;
-        wd[o + 1] = 255 * v;
-        wd[o + 2] = 170 * v;
+    const sx = (waveCanvas.clientWidth * wb.scale) / WW;
+    const sy = (waveCanvas.clientHeight * wb.scale) / WH;
+    if (parade) {
+      for (let ch = 0; ch < 3; ch++) {
+        const c0 = ch * third,
+          c1 = ch === 2 ? WW : (ch + 1) * third;
+        let n = 0;
+        for (let row = 0; row < WH; row++) {
+          const y = (row + 0.5) * sy;
+          for (let col = c0; col < c1; col++) {
+            const count = waveAcc[(row * WW + col) * 3 + ch];
+            if (!count) continue;
+            const v = 1 - Math.exp(-count * kw);
+            if (v < 1 / 255) continue;
+            dot(n++, (col + 0.5) * sx, y, v);
+          }
+        }
+        wb.color = PARADE_COLORS[ch];
+        wb.drawBeam(segs, n);
       }
-      wd[o + 3] = 255;
+    } else {
+      let n = 0;
+      for (let row = 0; row < WH; row++) {
+        const y = (row + 0.5) * sy;
+        for (let col = 0; col < WW; col++) {
+          const count = waveAcc[(row * WW + col) * 3];
+          if (!count) continue;
+          const v = 1 - Math.exp(-count * kw);
+          if (v < 1 / 255) continue;
+          dot(n++, (col + 0.5) * sx, y, v);
+        }
+      }
+      wb.color = WAVE_COLOR;
+      wb.drawBeam(segs, n);
     }
-    wctx.putImageData(waveImg, 0, 0);
+    wb.present();
 
+    // ---- ベクトルスコープ ----
     const kv = (gain * VS * VS * 0.15) / samples;
-    for (let i = 0; i < VS * VS; i++) vecLevel[i] = 1 - Math.exp(-vecAcc[i] * kv);
-    // 蛍光面のにじみ: 上下左右の明るさを少し広げて、ノイズのない絵でも点が見えるようにする
-    const vd = vecImg.data;
-    for (let i = 0, o = 0; i < VS * VS; i++, o += 4) {
-      const x = i % VS;
-      let nb = 0;
-      if (x > 0) nb = Math.max(nb, vecLevel[i - 1]);
-      if (x < VS - 1) nb = Math.max(nb, vecLevel[i + 1]);
-      if (i >= VS) nb = Math.max(nb, vecLevel[i - VS]);
-      if (i < VS * (VS - 1)) nb = Math.max(nb, vecLevel[i + VS]);
-      const v = Math.max(vecLevel[i], nb * 0.6);
-      vd[o] = 140 * v;
-      vd[o + 1] = 255 * v;
-      vd[o + 2] = 160 * v;
-      vd[o + 3] = 255;
+    const vx = (vecCanvas.clientWidth * vb.scale) / VS;
+    const vy = (vecCanvas.clientHeight * vb.scale) / VS;
+    let n = 0;
+    for (let row = 0; row < VS; row++) {
+      const y = (row + 0.5) * vy;
+      for (let col = 0; col < VS; col++) {
+        const count = vecAcc[row * VS + col];
+        if (!count) continue;
+        const v = 1 - Math.exp(-count * kv);
+        if (v < 1 / 255) continue;
+        dot(n++, (col + 0.5) * vx, y, v);
+      }
     }
-    vctx.putImageData(vecImg, 0, 0);
+    vb.color = VEC_COLOR;
+    vb.drawBeam(segs, n);
+    vb.present();
   }
 
   // ---- 目盛り (表示サイズに合わせて高解像度で描く) ----
@@ -402,13 +480,16 @@
   {#if open}
     <div class="body">
       <div class="wave" style:--gutter="{GUTTER}px">
-        <canvas class="data" bind:this={waveCanvas} width={WW} height={WH}></canvas>
+        <canvas class="data" bind:this={waveCanvas}></canvas>
         <canvas class="grid" bind:this={waveGrid}></canvas>
       </div>
       <div class="vec">
-        <canvas class="data" bind:this={vecCanvas} width={VS} height={VS}></canvas>
+        <canvas class="data" bind:this={vecCanvas}></canvas>
         <canvas class="grid" bind:this={vecGrid}></canvas>
       </div>
+      {#if glError}
+        <p class="gl-error">{t("scopes.glError", "CRT シェーダーを初期化できません: {error}", { error: glError })}</p>
+      {/if}
     </div>
   {/if}
 </section>
@@ -434,10 +515,21 @@
     width: 110px;
   }
   .body {
+    position: relative;
     display: flex;
     gap: 8px;
     height: 240px;
     padding: 0 8px 8px;
+  }
+  .gl-error {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    margin: 0;
+    color: rgba(255, 255, 255, 0.6);
+    font-size: 11px;
+    pointer-events: none;
   }
   .wave,
   .vec {

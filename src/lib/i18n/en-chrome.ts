@@ -162,6 +162,7 @@ export const chrome: Record<string, string> = {
   "scopes.black": "Black 0 IRE",
   "scopes.sync": "Sync {ire} IRE",
   "scopes.legend": "□75% ○100%",
+  "scopes.glError": "Cannot initialise the CRT shader: {error}",
 
   // オシロスコープ
   "osc.line": "Line",

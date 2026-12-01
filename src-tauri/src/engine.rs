@@ -1487,8 +1487,9 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
     let mut audio: Option<SourceAudio> = None;
     let mut next_deadline = Instant::now();
     let mut frame_id = 0u64;
-    // 一時停止中のシークで読んだフレームをまだ流していない
-    let mut frozen_pending = false;
+    // 一時停止中に描き直す残りのフィールド数。
+    // 1 フィールドだけ通すと片方の奇偶の行しか新しくならないので、止めているフレームは 2 フィールド通す
+    let mut frozen_fields = 0u32;
     // 一時停止中でもパラメータの変更を反映するため、止めているフレームを描き直す
     let mut paused_dirty = false;
     // 最後に読んだ入力フレーム (一時停止したら、この絵を止めて出す)
@@ -1510,7 +1511,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                     // 先に古いソースを閉じる (同じカメラを開き直す場合のため)
                     source = Source::Still(rarvs_composite::pattern::color_bars(tv));
                     spec = SourceSpec::Pattern;
-                    frozen_pending = false;
+                    frozen_fields = 0;
                     last_input = None;
                     // 録画中に音声の取り込みを差し替えられないので、音声付きの録画は止める
                     stop_audio(&mut audio, &mut recorder, &shared);
@@ -1567,7 +1568,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                         };
                         if paused {
                             shared.playback.lock().unwrap().pause();
-                            frozen_pending = false;
+                            frozen_fields = 0;
                             paused_dirty = false;
                             muse_render = 0;
                             // 音声は止める (画面は最後に読んだフレームを出したまま止める)
@@ -1586,7 +1587,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                                 with_start(&spec, t).ok_or("動画ファイルを開いていません")?;
                             source = open_source(&at_spec, tv, muse_on)?;
                             audio = open_audio(&at_spec, &shared);
-                            frozen_pending = false;
+                            frozen_fields = 0;
                             muse_render = 0;
                             last_input = None;
                             shared.playback.lock().unwrap().play_from(t);
@@ -1610,7 +1611,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                         let at_spec = with_start(&spec, t).ok_or("動画ファイルを開いていません")?;
                         // 音声付きの録画は途中で継ぎ足せないので止める
                         stop_audio(&mut audio, &mut recorder, &shared);
-                        frozen_pending = false;
+                        frozen_fields = 0;
                         if playing {
                             source = open_source(&at_spec, tv, muse_on)?;
                             audio = open_audio(&at_spec, &shared);
@@ -1621,7 +1622,8 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                             shared.playback.lock().unwrap().base = t;
                             if t < duration - 0.05 {
                                 source = Source::Frozen(peek_frame(&spec, t, tv, muse_on)?);
-                                frozen_pending = true;
+                                // 止めているフレームを描き直す (両方のフィールドを通す)
+                                paused_dirty = true;
                             }
                             // 終端ではフレームが無いので、今の画面のまま止めておく
                         }
@@ -1719,7 +1721,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                             match peek_frame(&spec, position, tv, muse_on) {
                                 Ok(f) => {
                                     source = Source::Frozen(f);
-                                    frozen_pending = true;
+                                    frozen_fields = 2;
                                 }
                                 Err(e) => shared.stats.lock().unwrap().error = Some(e),
                             }
@@ -1758,7 +1760,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                         match peek_frame(&spec, position, tv, muse_on) {
                             Ok(f) => {
                                 source = Source::Frozen(f);
-                                frozen_pending = true;
+                                frozen_fields = 2;
                             }
                             Err(e) => shared.stats.lock().unwrap().error = Some(e),
                         }
@@ -1794,18 +1796,20 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
         // シークしたときだけ描き直す
         let paused = shared.playback.lock().unwrap().paused();
         if paused {
-            let mut dirty = std::mem::take(&mut paused_dirty);
-            dirty |= frozen_pending;
+            let dirty = std::mem::take(&mut paused_dirty);
             // MUSE では CRT シェーダーを掛けない (読み直しの印を消費しない) ので条件に入れない
-            dirty |= !muse_on && shared.crt_reload.load(Ordering::Acquire);
-            if !dirty && muse_render == 0 {
-                std::thread::sleep(Duration::from_millis(10));
-                continue;
+            let crt = !muse_on && shared.crt_reload.load(Ordering::Acquire);
+            // 止めているフレームを描き直すときは、両方のフィールド (偶奇) を通して画面全体を新しくする
+            if (dirty || crt) && !muse_on {
+                frozen_fields = frozen_fields.max(2);
             }
-            frozen_pending = false;
             // MUSE は復号が 1 フレーム遅れるので、出力が届くまで数フレーム通す
             if dirty && muse_on {
                 muse_render = 3;
+            }
+            if frozen_fields == 0 && muse_render == 0 {
+                std::thread::sleep(Duration::from_millis(10));
+                continue;
             }
         }
         let mut pace = || {
@@ -1867,7 +1871,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                             Some(f) => Source::Frozen(f),
                             None => Source::Still(rarvs_composite::pattern::color_bars(tv)),
                         };
-                        frozen_pending = false;
+                        frozen_fields = 0;
                         continue;
                     }
                     let mut st = shared.stats.lock().unwrap();
@@ -2273,6 +2277,10 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             }
             window_start = Instant::now();
             window_count = 0;
+        }
+        // 一時停止中の描き直しは 1 フィールドずつ進める (2 フィールドで両方の偶奇が新しくなる)
+        if paused {
+            frozen_fields = frozen_fields.saturating_sub(1);
         }
     }
 }
@@ -2873,8 +2881,19 @@ mod tests {
         assert!(frame_id() > idle, "一時停止中にパラメータが反映されない");
         assert!(info().paused);
 
-        // 一時停止中のシークは位置だけ動かす (シーク先の 1 フレームを出す)
+        // 一時停止中のシークは位置だけ動かす (シーク先の 1 フレームを、両方のフィールドぶん出す)
+        let before = frame_id();
         engine.seek(3.0).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while frame_id() < before + 2 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            frame_id() >= before + 2,
+            "シークで片方のフィールドしか出ていない: {} → {}",
+            before,
+            frame_id()
+        );
         let i = info();
         assert!(i.paused);
         assert!((i.position - 3.0).abs() < 0.1, "{}", i.position);
