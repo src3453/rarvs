@@ -4,7 +4,7 @@
   import { open, save } from "@tauri-apps/plugin-dialog";
   import { onMount, untrack } from "svelte";
   import { parseQuery, search, segments, type SearchResult } from "#lib/search.ts";
-  import { groups, help, getPath, setPath, isActive, presets, applyDiff, retarget, setDvdCodec, type Params, type Standard, type TapeFormat } from "#lib/params.ts";
+  import { groups, help, getPath, setPath, isActive, presets, applyDiff, retarget, setDvdCodec, pathSwitches, type Params, type Standard, type TapeFormat } from "#lib/params.ts";
   import { i18n, pGroupNote, pGroupTitle, pHelp, pLabel, pOption, pPreset, pUnit, sourceName, t } from "#lib/i18n.svelte.ts";
   import Scopes from "#lib/Scopes.svelte";
   import Oscilloscope from "#lib/Oscilloscope.svelte";
@@ -174,8 +174,8 @@
   let searchBox = $state<HTMLInputElement | null>(null);
   let tokens = $derived(parseQuery(paramQuery));
   let searching = $derived(tokens.length > 0);
-  /** 検索していないときの開閉状態 (キー: "g0".., "crt", "crt-params") */
-  let userOpen = $state<Record<string, boolean>>(Object.fromEntries(groups.map((_, i) => [`g${i}`, i < 2])));
+  /** 検索していないときの開閉状態 (キー: "g0".., "paths", "crt", "crt-params") */
+  let userOpen = $state<Record<string, boolean>>({ ...Object.fromEntries(groups.map((_, i) => [`g${i}`, i < 2])), paths: true });
   /** 検索中に手で開閉した分。検索語が変わったら捨てて自動の開閉に戻す */
   let searchOpen = $state<Record<string, boolean>>({});
 
@@ -1017,6 +1017,29 @@
         />
         {#if searching}<span class="count" class:none={matchCount === 0}>{t("search.count", "{n} 件", { n: matchCount })}</span>{/if}
       </div>
+      {#if !searching}
+        <details class="paths" open={isOpen("paths", true)} ontoggle={(e) => onToggle("paths", e)}>
+          <summary>{t("pathSwitch.title", "経路の有効化")}</summary>
+          <p class="note">{t("pathSwitch.note", "経路そのものをまとめて切り替える。下の各セクションのチェックと同じ値。")}</p>
+          <div class="path-grid">
+            {#each pathSwitches as c, i (c.path)}
+              {#if i === 0 || pathSwitches[i - 1].alt !== c.alt}
+                <p class="path-head">{c.alt ? t("pathSwitch.alt", "代替経路") : t("pathSwitch.chain", "VHS / NTSC の経路")}</p>
+              {/if}
+              {@const off = !isActive(params, c.path)}
+              <label class="row check" class:off title={pHelp(c.path, help[c.path] ?? "")}>
+                <input
+                  type="checkbox"
+                  disabled={off}
+                  checked={getPath(params, c.path)}
+                  onchange={(e) => setPath(params, c.path, (e.target as HTMLInputElement).checked)}
+                />
+                <span>{pLabel(c.path, c.label)}</span>
+              </label>
+            {/each}
+          </div>
+        </details>
+      {/if}
       <div class="seed">
         <label for="seed">{t("seed.label", "シード")}</label>
         <input id="seed" type="number" bind:value={params.seed} />
@@ -1416,6 +1439,22 @@
   details {
     border-top: 1px solid var(--line);
     padding: 6px 0;
+  }
+  /* 経路の有効化 (詳細モード、検索の下) */
+  .path-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 12px;
+  }
+  .path-grid .path-head {
+    grid-column: 1 / -1;
+    margin: 4px 0 2px;
+    color: var(--muted);
+    font-size: 11.5px;
+    font-weight: 600;
+  }
+  .path-grid .path-head:first-child {
+    margin-top: 0;
   }
   .search {
     position: sticky;

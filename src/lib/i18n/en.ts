@@ -108,6 +108,7 @@ const notes: Record<string, string> = {
 };
 
 const labels: Record<string, string> = {
+  "crt.enabled": "Apply shader",
   ntsc_228: "228-cycle lines (computer output)",
   "muse.enabled": "Use the MUSE path",
   "muse.gpu": "Process on the GPU",

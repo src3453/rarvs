@@ -1372,6 +1372,33 @@ export const groups: Group[] = [
   },
 ];
 
+// ---- 経路の有効化 (詳細モードの先頭メニュー) ----
+// パイプラインの各段を丸ごと通す / 通さないスイッチ。groups の bool からラベルを引くので、
+// チェックボックスの文言を変えてもここは直さなくてよい。
+export type PathSwitch = {
+  path: string;
+  label: string;
+  /** VHS / NTSC の代わりに通す経路 */
+  alt: boolean;
+};
+
+const extraSwitchLabels: Record<string, string> = { "crt.enabled": "シェーダーを掛ける" };
+const pathSwitchLabels = new Map<string, string>(
+  groups.flatMap((g) => g.controls.flatMap((c) => (c.kind === "bool" ? [[c.path, c.label] as const] : []))),
+);
+
+const pathSwitch = (path: string): PathSwitch => ({
+  path,
+  label: pathSwitchLabels.get(path) ?? extraSwitchLabels[path] ?? path,
+  alt: false,
+});
+
+/** 詳細モードの先頭に並べる経路スイッチ (処理の流れの順) */
+export const pathSwitches: PathSwitch[] = [
+  ...["muse.enabled", "wvhs.enabled", "dvd.enabled", "ld.enabled", "vcd.enabled"].map(pathSwitch).map((s) => ({ ...s, alt: true })),
+  ...["input.enabled", "camera.enabled", "encoder.enabled", "vbi.enabled", "tape.enabled", "tbc.enabled", "rf.enabled", "osd.enabled", "capture.enabled", "audio.enabled", "crt.enabled"].map(pathSwitch),
+];
+
 // ツールチップ用の説明 (path → 説明文)。
 export const help: Record<string, string> = {
   // MUSE
@@ -2263,6 +2290,7 @@ const museRelevant = (path: string) =>
   path.startsWith("image.") ||
   path.startsWith("source.") ||
   path.startsWith("audio.") ||
+  path.startsWith("crt.") ||
   path === "output.screen_aspect" ||
   path === "output.aspect_mode";
 
