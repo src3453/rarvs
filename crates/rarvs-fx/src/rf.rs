@@ -2,7 +2,8 @@
 //!
 //! コンポジット信号のまま扱う:
 //! - スノー: チューナ帯域 (≒4.2 MHz) で制限した白色雑音。同期にも乗るので AFC も揺れる
-//! - ゴースト: 反射波 (遅延した減衰コピー)。ライン境界をまたいで前のラインの尻尾も映り込む
+//! - ゴースト: 反射波 (遅延した減衰コピー)。ライン境界をまたいで前のラインの尻尾も映り込む。
+//!   映像レンジ (同期先端〜白) を超えるぶんは頭打ちにし、レベル過多にならないようにする
 //! - ビート妨害: 他チャンネルや電装品からの正弦波混入 (斜めの縞)。周波数がわずかに揺らぐ
 //! - 音声ビート: 色副搬送波と音声搬送波 (4.5 MHz) の差 ≒920 kHz の縞。音声で FM 変調されて揺れる
 //! - AGC: 受信レベル (とフラッター) で包絡線の大きさが変わり、チューナの AGC がそれを追う。
@@ -146,7 +147,19 @@ impl RfSim {
                     if gain != 0.0 && i > d0 {
                         let a = src[i - d0];
                         let b = src[i - d0 - 1];
-                        v += gain * (a + (b - a) * dfrac);
+                        // 反射波は映像信号の範囲 (同期先端〜白) を超えられない。白側・同期側の
+                        // 余裕を超えたぶんは頭打ちにし、ゴーストで信号がレベル過多にならないようにする
+                        let echo = gain * (a + (b - a) * dfrac);
+                        let headroom = if echo > 0.0 {
+                            (s.ire.white - v).max(0.0)
+                        } else {
+                            (s.ire.sync - v).min(0.0)
+                        };
+                        v += if echo > 0.0 {
+                            echo.min(headroom)
+                        } else {
+                            echo.max(headroom)
+                        };
                     }
                     let t = t0 + n as f64;
                     if p.interference_ire > 0.0 {
@@ -429,5 +442,73 @@ mod tests {
             .iter()
             .fold((f32::MAX, f32::MIN), |(a, b), &x| (a.min(x), b.max(x)));
         assert!(hi - lo > 5.0, "{levels:?}");
+    }
+
+    /// ゴーストを最大にしても白を超えない (AGC の有無どちらでも)
+    #[test]
+    fn strong_ghost_does_not_exceed_white() {
+        for agc in [false, true] {
+            let mut p = quiet(AgcMode::Keyed);
+            p.agc_enabled = agc;
+            p.ghost_gain = 0.6;
+            let f = run(&mut RfSim::default(), &p, NTSC.ire.white, 4);
+            let hi = f.line(100).iter().cloned().fold(f32::MIN, f32::max);
+            assert!(hi <= NTSC.ire.white + 1e-3, "agc={agc}: {hi}");
+            assert!(
+                (mid(&f) - NTSC.ire.white).abs() < 1e-3,
+                "agc={agc}: {}",
+                mid(&f)
+            );
+        }
+    }
+
+    /// 反射した同期パルスで同期先端より下へ振れない
+    #[test]
+    fn ghost_does_not_swing_below_sync() {
+        for gain in [0.6, -0.6] {
+            let mut p = quiet(AgcMode::Keyed);
+            p.agc_enabled = false;
+            p.ghost_gain = gain;
+            let f = run(&mut RfSim::default(), &p, 50.0, 4);
+            let lo = f.line(100).iter().cloned().fold(f32::MAX, f32::min);
+            assert!(lo >= NTSC.ire.sync - 1e-3, "gain={gain}: {lo}");
+        }
+    }
+
+    /// レベルを抑えても、暗い部分に遅れた明るいコピー (二重像) は残る
+    #[test]
+    fn ghost_keeps_delayed_copy_on_dark_area() {
+        let s = &NTSC;
+        let half = s.active_start + s.active_width / 2;
+        let mut p = quiet(AgcMode::Keyed);
+        p.agc_enabled = false;
+        p.ghost_gain = 0.5;
+        let delay = (p.ghost_delay_us.max(0.0) * 1e-6 * s.fs).floor() as usize;
+        let mut sim = RfSim::default();
+        for i in 0..2 {
+            let mut f = Field::new(s);
+            for line in f.data.chunks_mut(s.line_samples) {
+                for (n, x) in line.iter_mut().enumerate() {
+                    *x = if n < s.sync_end {
+                        s.ire.sync
+                    } else if (s.active_start..s.active_end()).contains(&n) {
+                        if n < half { s.ire.white } else { s.ire.black }
+                    } else {
+                        s.ire.blank
+                    };
+                }
+            }
+            f.set_index(i);
+            sim.process(&mut f, &p, 1);
+            if i == 1 {
+                let line = f.line(100);
+                let ghosted = line[half + delay - 2];
+                let want = s.ire.black + 0.5 * s.ire.white;
+                assert!((ghosted - want).abs() < 1e-3, "{ghosted} vs {want}");
+                // 白の上には足せない
+                let bright = line[half - delay - 2];
+                assert!(bright <= s.ire.white + 1e-3, "{bright}");
+            }
+        }
     }
 }
