@@ -748,9 +748,10 @@
     }
   }
 
-  // パフォーマンスの取得間隔はグラフメニューで選ぶ
+  // パフォーマンスの取得間隔はグラフメニューで選ぶ。エンジン側の統計の更新間隔も合わせる
   $effect(() => {
     const interval = perfIntervalMs;
+    invoke("set_stats_interval", { ms: interval }).catch((e) => console.error(e));
     pollStats();
     const id = setInterval(pollStats, interval);
     return () => clearInterval(id);

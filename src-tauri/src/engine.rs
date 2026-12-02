@@ -393,6 +393,8 @@ pub struct Shared {
     pub playback: Mutex<Playback>,
     /// モニター (スピーカー) の音量。録音・書き出しの音声には掛けない
     monitor_gain: AtomicU32,
+    /// 統計をまとめる間隔 [ms]。GUI の「更新間隔」に合わせる
+    stats_interval_ms: AtomicU32,
 }
 
 impl Shared {
@@ -419,6 +421,16 @@ impl Shared {
     pub fn set_monitor_volume(&self, v: f32) {
         self.monitor_gain
             .store(v.clamp(0.0, 4.0).to_bits(), Ordering::Relaxed);
+    }
+
+    /// 統計をまとめる間隔 (0 を避ける)
+    fn stats_interval(&self) -> Duration {
+        Duration::from_millis(self.stats_interval_ms.load(Ordering::Relaxed).max(1) as u64)
+    }
+
+    pub fn set_stats_interval(&self, ms: u32) {
+        self.stats_interval_ms
+            .store(ms.clamp(20, 5000), Ordering::Relaxed);
     }
 }
 
@@ -667,6 +679,7 @@ impl Engine {
             scope: Mutex::new(ScopeRing::default()),
             playback: Mutex::new(Playback::default()),
             monitor_gain: AtomicU32::new(1.0f32.to_bits()),
+            stats_interval_ms: AtomicU32::new(500),
         });
         let (tx, rx) = channel();
         let sh = shared.clone();
@@ -2031,7 +2044,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             }
             window_count += 1;
             let el = window_start.elapsed();
-            if el >= Duration::from_millis(500) {
+            if el >= shared.stats_interval() {
                 let mut st = shared.stats.lock().unwrap();
                 st.muse = true;
                 st.fields_per_sec = window_count as f32 / el.as_secs_f32();
@@ -2268,7 +2281,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
         // ---- 統計 ----
         window_count += 1;
         let el = window_start.elapsed();
-        if el >= Duration::from_millis(500) {
+        if el >= shared.stats_interval() {
             let t = pipeline.timings;
             let mut st = shared.stats.lock().unwrap();
             st.muse = false;
@@ -2364,6 +2377,29 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         got
+    }
+
+    /// 統計の更新間隔を変えると、エンジンが統計を書き換える間隔も変わる
+    #[test]
+    fn stats_update_interval_follows_setting() {
+        let engine = Engine::start();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while engine.shared.stats.lock().unwrap().fields_per_sec == 0.0 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        engine.shared.set_stats_interval(100);
+        let mut last = f32::NAN;
+        let mut changes = 0;
+        let t0 = Instant::now();
+        while t0.elapsed() < Duration::from_secs(2) {
+            let v = engine.shared.stats.lock().unwrap().fields_per_sec;
+            if v != last {
+                changes += 1;
+                last = v;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(changes >= 8, "100 ms の間隔で 2 秒間に {changes} 回しか更新されない");
     }
 
     /// GUI からテレビ方式を切り替えると、出力の大きさが方式に合わせて変わる (テストパターン入力)

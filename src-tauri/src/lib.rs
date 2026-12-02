@@ -254,6 +254,12 @@ fn get_stats(engine: State<'_, Engine>) -> Stats {
     engine.shared.stats.lock().unwrap().clone()
 }
 
+/// 統計をまとめる間隔 [ms] (GUI の「更新間隔」)
+#[tauri::command]
+fn set_stats_interval(engine: State<'_, Engine>, ms: u32) {
+    engine.shared.set_stats_interval(ms);
+}
+
 /// CRT シェーダーの状態 (読み込んだプリセットとそのパラメータ)
 #[tauri::command]
 fn get_crt_info(engine: State<'_, Engine>) -> crt::CrtInfo {
@@ -415,6 +421,7 @@ pub fn run() {
             set_scope_active,
             get_sync_view,
             get_stats,
+            set_stats_interval,
             start_recording,
             stop_recording,
             get_playback,
