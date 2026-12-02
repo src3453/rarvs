@@ -9,6 +9,8 @@
   import Scopes from "#lib/Scopes.svelte";
   import Oscilloscope from "#lib/Oscilloscope.svelte";
   import SyncView from "#lib/SyncView.svelte";
+  import PerformanceHistory from "#lib/PerformanceHistory.svelte";
+  import { PERF_COLORS, PERF_INTERVALS, PERF_WINDOW_MS, perfMs, type PerfKey, type PerfSample } from "#lib/perf.ts";
   import ScopeOverlay from "#lib/ScopeOverlay.svelte";
   import Immersive from "#lib/Immersive.svelte";
   import Menu from "#lib/Menu.svelte";
@@ -55,7 +57,7 @@
   type ExportProgress = { done: number; total: number | null; finished: boolean; error: string | null };
   /** 動画ファイルの再生状態 (ファイル以外は duration が null) */
   type PlaybackInfo = { position: number; duration: number | null; paused: boolean };
-  type PerformanceSegment = { key: string; label: string; ms: number };
+  type PerformanceSegment = { key: PerfKey; label: string; ms: number };
   type WindowInfo = { title: string; hwnd: number; width: number; height: number };
 
   let params = $state<Params | null>(null);
@@ -122,11 +124,12 @@
   let canvasEl = $state<HTMLCanvasElement>();
   let scopes: Scopes | undefined = $state();
   // 画面の下のパネル (タブで 1 つだけ開く。開いているタブを押すと閉じる)
-  type PanelTab = "scopes" | "osc" | "sync";
+  type PanelTab = "scopes" | "osc" | "sync" | "perf";
   const PANEL_TABS = [
     { id: "scopes", label: "panels.scopes", ja: "スコープ", title: "panels.scopes.title", titleJa: "映像波形とベクトルスコープ" },
     { id: "osc", label: "panels.osc", ja: "オシロスコープ", title: "panels.osc.title", titleJa: "コンポジット信号をライン番号で選んで波形で見る" },
     { id: "sync", label: "panels.sync", ja: "生信号", title: "panels.sync.title", titleJa: "コンポジット信号をデコードせずに白黒の画像で見る (帰線区間・同期も含めて全部。垂直同期で揃える)" },
+    { id: "perf", label: "panels.perf", ja: "パフォーマンス", title: "panels.perf.title", titleJa: "各処理の処理時間の推移 (直近 60 秒)" },
   ] as const;
   const PANEL_KEY = "vhs-panel-tab";
   let panelTab = $state<PanelTab | null>(
@@ -266,7 +269,7 @@
   const FIELD_RATES: Record<Params["standard"], number> = { ntsc: 60000 / 1001, pal: 50 };
   // MUSE は 30 フレーム/s のフレーム単位で処理する
   let fieldBudgetMs = $derived(stats?.muse ? 1000 / 30 : 1000 / FIELD_RATES[params?.standard ?? "ntsc"]);
-  let performanceSegments = $derived.by((): PerformanceSegment[] => {
+  let perfSegments = $derived.by((): PerformanceSegment[] => {
     if (!stats) return [];
     const codec = params?.dvd.video === "mpeg1" ? "MPEG-1" : "MPEG-2";
     return [
@@ -277,10 +280,42 @@
       { key: "decode", label: t("perf.decode", "デコード"), ms: stats.decode_ms },
       { key: "capture", label: t("perf.capture", "キャプチャ"), ms: stats.capture_ms },
       { key: "crt", label: "CRT", ms: stats.crt_ms },
-    ].filter((segment) => Number.isFinite(segment.ms) && segment.ms > 0);
+    ];
   });
+  let performanceSegments = $derived(perfSegments.filter((segment) => Number.isFinite(segment.ms) && segment.ms > 0));
+  let perfLabels = $derived(Object.fromEntries(perfSegments.map((segment) => [segment.key, segment.label])) as Record<PerfKey, string>);
   let performanceTotalMs = $derived(performanceSegments.reduce((sum, segment) => sum + segment.ms, 0));
   let performanceOverBudget = $derived(performanceTotalMs > fieldBudgetMs);
+
+  // ---- パフォーマンスの時系列 (グラフメニュー) ----
+  // 取得間隔はステータスバーと時系列で共通。localStorage に残す
+  const PERF_INTERVAL_KEY = "vhs-perf-interval";
+  let perfIntervalMs = $state<number>(
+    (() => {
+      try {
+        const v = Number(localStorage.getItem(PERF_INTERVAL_KEY));
+        if ((PERF_INTERVALS as readonly number[]).includes(v)) return v;
+      } catch {}
+      return 500;
+    })(),
+  );
+  $effect(() => {
+    try {
+      localStorage.setItem(PERF_INTERVAL_KEY, String(perfIntervalMs));
+    } catch {}
+  });
+  /** 直近 60 秒ぶんのサンプル (古いものは捨てる) */
+  let perfHistory = $state.raw<PerfSample[]>([]);
+  function samplePerformance(s: Stats) {
+    const sample: PerfSample = { t: performance.now(), ms: perfMs(s) };
+    const cutoff = sample.t - PERF_WINDOW_MS;
+    const old = perfHistory;
+    let first = 0;
+    while (first < old.length && old[first].t < cutoff) first++;
+    const next = old.slice(first);
+    next.push(sample);
+    perfHistory = next;
+  }
 
   const VIDEO_EXTS = ["mp4", "mkv", "mov", "avi", "webm", "m4v", "mpg", "ts"];
   const IMAGE_EXTS = ["png", "jpg", "jpeg", "bmp", "webp", "exr"];
@@ -655,14 +690,6 @@
     };
     loop();
 
-    const statTimer = setInterval(async () => {
-      stats = await invoke<Stats>("get_stats");
-      if (stats.crt_version !== crtVersion) {
-        crtVersion = stats.crt_version;
-        crtInfo = await invoke<CrtInfo>("get_crt_info");
-      }
-    }, 500);
-
     // シークバーを滑らかに動かすため、再生位置だけ短い周期で取る
     const playTimer = setInterval(async () => {
       try {
@@ -701,11 +728,32 @@
 
     return () => {
       alive = false;
-      clearInterval(statTimer);
       clearInterval(playTimer);
       ro.disconnect();
       unlisten.then((f) => f());
     };
+  });
+
+  async function pollStats() {
+    try {
+      const s = await invoke<Stats>("get_stats");
+      stats = s;
+      samplePerformance(s);
+      if (s.crt_version !== crtVersion) {
+        crtVersion = s.crt_version;
+        crtInfo = await invoke<CrtInfo>("get_crt_info");
+      }
+    } catch (e) {
+      console.error(e);
+    }
+  }
+
+  // パフォーマンスの取得間隔はグラフメニューで選ぶ
+  $effect(() => {
+    const interval = perfIntervalMs;
+    pollStats();
+    const id = setInterval(pollStats, interval);
+    return () => clearInterval(id);
   });
 
   function fmt(v: number, step: number) {
@@ -834,6 +882,33 @@
           {/if}
         {/snippet}
       </Menu>
+      <Menu label={t("toolbar.graph", "グラフ")} title={t("toolbar.graph.title", "パフォーマンスの時系列と更新間隔")}>
+        {#snippet children(close)}
+          <div class="head">{t("graph.heading", "パフォーマンス")}</div>
+          <button
+            class="item"
+            class:current={panelTab === "perf"}
+            title={t("graph.history.title", "処理時間の推移を画面下のパネルに表示する")}
+            onclick={() => {
+              close();
+              panelTab = panelTab === "perf" ? null : "perf";
+            }}
+          >
+            {t("graph.history", "時系列を表示")}
+            {#if panelTab === "perf"}<span class="sub">✓</span>{/if}
+          </button>
+          <div class="sep"></div>
+          <label class="field" title={t("graph.interval.title", "パフォーマンス値と時系列を取得する間隔")}>
+            {t("graph.interval", "更新間隔")}
+            <select
+              value={perfIntervalMs}
+              onchange={(e) => (perfIntervalMs = Number((e.target as HTMLSelectElement).value))}
+            >
+              {#each PERF_INTERVALS as ms (ms)}<option value={ms}>{ms >= 1000 ? `${ms / 1000} s` : `${ms} ms`}</option>{/each}
+            </select>
+          </label>
+        {/snippet}
+      </Menu>
       <button onclick={openFile}>{t("toolbar.openFile", "ファイルを開く…")}</button>
       <span class="spacer"></span>
       <label class="lang" title={t("language.title", "表示言語。最初は OS の言語に合わせる")}>
@@ -905,6 +980,7 @@
       <Scopes bind:this={scopes} standard={params?.standard ?? "ntsc"} open={panelTab === "scopes"} />
       <Oscilloscope standard={params?.standard ?? "ntsc"} open={panelTab === "osc"} />
       <SyncView standard={params?.standard ?? "ntsc"} open={panelTab === "sync"} />
+      <PerformanceHistory samples={perfHistory} budget={fieldBudgetMs} labels={perfLabels} open={panelTab === "perf"} />
     </div>
 
     <div class="status">
@@ -941,7 +1017,8 @@
             <div class="perf-track" class:over-budget={performanceOverBudget}>
               {#each performanceSegments as segment (segment.key)}
                 <span
-                  class={`perf-segment perf-${segment.key}`}
+                  class="perf-segment"
+                  style:background={PERF_COLORS[segment.key]}
                   style={`flex: 0 0 ${(segment.ms / fieldBudgetMs) * 100}%`}
                   title={`${segment.label}: ${segment.ms.toFixed(2)} ms`}
                   aria-hidden="true"
@@ -1349,13 +1426,6 @@
     height: 100%;
     flex-shrink: 0;
   }
-  .perf-camera { background: #6da7ff; }
-  .perf-encode { background: #b78cff; }
-  .perf-tape { background: #e6a34a; }
-  .perf-rf { background: #f0d35c; }
-  .perf-decode { background: #5ec8d5; }
-  .perf-capture { background: #75c98b; }
-  .perf-crt { background: #ef7885; }
   .perf-total.over-budget-text { color: var(--danger); }
   .spacer {
     flex: 1;
@@ -1656,7 +1726,8 @@
     background: #0c0d10;
   }
   .panels :global(.scopes),
-  .panels :global(.osc) {
+  .panels :global(.osc),
+  .panels :global(.perf-hist) {
     border-top: none;
   }
   .tabs {

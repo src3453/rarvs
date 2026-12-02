@@ -62,6 +62,23 @@ export const chrome: Record<string, string> = {
   "panels.sync": "Raw signal",
   "panels.sync.title":
     "View the composite signal undecoded as a grayscale image (including blanking and sync; aligned on vertical sync)",
+  "panels.perf": "Performance",
+  "panels.perf.title": "Processing time over the last 60 seconds",
+  "toolbar.graph": "Graph",
+  "toolbar.graph.title": "Performance graph: time series and update interval",
+  "graph.heading": "Performance",
+  "graph.history": "Show time series",
+  "graph.history.title": "Show the processing-time history in the panel below the preview",
+  "graph.interval": "Update interval",
+  "graph.interval.title": "How often the performance values and history are sampled",
+  "perf.history.title": "Performance history",
+  "perf.history.total": "total {ms} ms",
+  "perf.history.ago": "{s} s ago",
+  "perf.history.window": "last {s} s",
+  "perf.history.now": "now",
+  "perf.history.budget": "budget {ms} ms",
+  "perf.history.empty": "Collecting…",
+  "perf.history.aria": "Processing time over the last 60 seconds",
 
   // ステータス
   "status.fields": "fields/s",
