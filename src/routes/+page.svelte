@@ -1011,9 +1011,9 @@
           </span>
           <div
             class="perf-chart"
-            title={t("status.perf.title", "各区間は1フィールドの処理時間。上限は方式から換算した1フィールド分 ({ms} ms)。", { ms: fieldBudgetMs.toFixed(2) })}
+            title={t("status.perf.title", "各区間は更新間隔あたりの 1 フィールド平均処理時間。上限は方式から換算した1フィールド分 ({ms} ms)。", { ms: fieldBudgetMs.toFixed(2) })}
             role="img"
-            aria-label={t("status.perf.aria", "1フィールドの処理時間 {ms} ms、上限 {budget} ms", { ms: performanceTotalMs.toFixed(2), budget: fieldBudgetMs.toFixed(2) })}
+            aria-label={t("status.perf.aria", "1フィールドの平均処理時間 {ms} ms、上限 {budget} ms", { ms: performanceTotalMs.toFixed(2), budget: fieldBudgetMs.toFixed(2) })}
           >
             <div class="perf-track" class:over-budget={performanceOverBudget}>
               {#each performanceSegments as segment (segment.key)}

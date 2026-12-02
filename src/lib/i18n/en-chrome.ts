@@ -85,8 +85,8 @@ export const chrome: Record<string, string> = {
   "status.frames": "frames/s",
   "status.processing": "Processing {ms} ms",
   "status.perf.title":
-    "Each segment is the processing time for one field. The budget is one field derived from the system ({ms} ms).",
-  "status.perf.aria": "One field takes {ms} ms, budget {budget} ms",
+    "Each segment is the average processing time for one field over the update interval. The budget is one field derived from the system ({ms} ms).",
+  "status.perf.aria": "One field takes {ms} ms on average, budget {budget} ms",
   "status.recording": "Recording: {path}",
   "status.exporting": "Exporting {done}{total} fields",
   "status.exporting.total": " / {total}",

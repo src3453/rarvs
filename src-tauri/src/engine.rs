@@ -5,7 +5,7 @@ use crate::ffmpeg::{
     AUDIO_RATE, AudioTrack, FrameStream, Recorder, StreamSpec, VideoFormat, probe_duration,
     process_audio,
 };
-use crate::muse::{HdChain, MuseChain, MuseIn, MuseOwnedIn, MuseTimings, MuseWorker};
+use crate::muse::{HdChain, MuseChain, MuseIn, MuseOwnedIn, MuseWorker};
 use crate::scope::{ScopeField, ScopeRing};
 use crate::still::{Raster, Still, StillFrame};
 use rarvs_composite::rawout::{RawChannel, RawOptions, RawWriter, SampleFormat, describe};
@@ -269,6 +269,11 @@ pub struct FrameSlot {
     pub bytes: Vec<u8>,
 }
 
+/// GUI に渡す統計。
+///
+/// `camera_ms`〜`crt_ms` は直近の更新区間における **1 フィールドあたりの平均** [ms]。
+/// MPEG の経路は符号化するフィールドと表示だけのフィールドで処理時間が大きく違うため、
+/// 瞬時の値をそのまま出すとサンプリングのたびに跳ねる (区間の平均で報告する)。
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Stats {
     pub source: String,
@@ -1497,6 +1502,10 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
     let mut vcd_field = 0u64;
     let mut vcd_ms = 0.0f32;
     let mut vcd_stats = rarvs_vcd::VcdStats::default();
+    // 統計区間の積算 [ms] (camera, encode, tape, rf, decode, capture, crt)
+    let mut stage_sum = [0.0f64; 7];
+    // MUSE は 1 フレーム単位なので、復号フレーム数で割る (encode, tape, decode)
+    let mut muse_sum = [0.0f64; 3];
     // LaserDisc の経路 (MUSE / W-VHS が有効ならそちらが優先。DVD/VCD より優先)
     let mut ld_on = pipeline.params().ld.enabled;
     let mut ld_sim: Option<LdSim> = None;
@@ -1509,7 +1518,6 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
     // 最後に復号した MUSE のフレーム (RGBA)。復号が入力より遅いので、届くまでこれを出し続ける
     let mut muse_rgba: Vec<u8> = Vec::new();
     let mut aspect_rgba = RgbaFrame::new(0, 0);
-    let mut muse_timings = MuseTimings::default();
     let mut muse_gpu = false;
     let mut muse_count = 0u32;
     // 方式が変わったときに開き直すため、今の入力の指定を覚えておく
@@ -2016,7 +2024,9 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                     muse_rgba = o.rgba;
                     (rw, rh)
                 };
-                muse_timings = o.timings;
+                muse_sum[0] += o.timings.encode_ms as f64;
+                muse_sum[1] += o.timings.tape_ms as f64;
+                muse_sum[2] += o.timings.decode_ms as f64;
                 muse_gpu = o.gpu;
                 muse_count += 1;
                 frame_id += 1;
@@ -2051,14 +2061,19 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                 st.muse_fps = muse_count as f32 / el.as_secs_f32();
                 st.muse_gpu = muse_gpu;
                 st.camera_ms = 0.0;
-                st.encode_ms = muse_timings.encode_ms;
-                st.tape_ms = muse_timings.tape_ms;
+                if muse_count > 0 {
+                    let m = muse_count as f64;
+                    st.encode_ms = (muse_sum[0] / m) as f32;
+                    st.tape_ms = (muse_sum[1] / m) as f32;
+                    st.decode_ms = (muse_sum[2] / m) as f32;
+                }
                 st.rf_ms = 0.0;
-                st.decode_ms = muse_timings.decode_ms;
                 st.capture_ms = 0.0;
                 st.crt_ms = 0.0;
                 st.codec_q = None;
                 st.codec_kbit = None;
+                muse_sum = [0.0; 3];
+                stage_sum = [0.0; 7];
                 window_start = Instant::now();
                 window_count = 0;
                 muse_count = 0;
@@ -2279,10 +2294,30 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
         }
 
         // ---- 統計 ----
+        // このフィールドの各段の処理時間を積算する。区間の終わりにフィールド数で割り、
+        // 1 フィールドあたりの平均として報告する (瞬時値だと符号化フィールドだけが跳ねる)。
+        {
+            let t = pipeline.timings;
+            if ld {
+                stage_sum[1] += ld_ms as f64;
+            } else if dvd {
+                stage_sum[1] += dvd_ms as f64;
+            } else if vcd {
+                stage_sum[1] += vcd_ms as f64;
+            } else {
+                // 入力の画質調整もカメラと同じ前段として数える
+                stage_sum[0] += (t.input + t.camera).as_secs_f64() * 1e3;
+                stage_sum[1] += t.encode.as_secs_f64() * 1e3;
+                stage_sum[2] += t.tape.as_secs_f64() * 1e3;
+                stage_sum[3] += t.rf.as_secs_f64() * 1e3;
+                stage_sum[4] += t.decode.as_secs_f64() * 1e3;
+                stage_sum[5] += t.capture.as_secs_f64() * 1e3;
+            }
+            stage_sum[6] += crt_time.as_secs_f64() * 1e3;
+        }
         window_count += 1;
         let el = window_start.elapsed();
         if el >= shared.stats_interval() {
-            let t = pipeline.timings;
             let mut st = shared.stats.lock().unwrap();
             st.muse = false;
             st.dvd = dvd;
@@ -2302,48 +2337,34 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                 st.ld_dropouts = ld_stats.dropouts;
             }
             st.fields_per_sec = window_count as f32 / el.as_secs_f32();
-            st.crt_ms = crt_time.as_secs_f32() * 1e3;
+            // 区間の積算を 1 フィールドあたりの平均へ。MPEG の経路は符号化する
+            // フィールドと表示だけのフィールドで時間が大きく違うため、瞬時値は使わない。
+            let n = window_count.max(1) as f64;
+            let avg = stage_sum.map(|v| (v / n) as f32);
+            st.camera_ms = avg[0];
+            st.encode_ms = avg[1];
+            st.tape_ms = avg[2];
+            st.rf_ms = avg[3];
+            st.decode_ms = avg[4];
+            st.capture_ms = avg[5];
+            st.crt_ms = avg[6];
             if ld {
-                st.camera_ms = 0.0;
-                st.encode_ms = ld_ms;
-                st.tape_ms = 0.0;
-                st.rf_ms = 0.0;
-                st.decode_ms = 0.0;
-                st.capture_ms = 0.0;
                 st.codec_q = None;
                 st.codec_kbit = None;
             } else if dvd {
-                // MPEG-2 符号化・ディスク・復号・プレイヤー接続をまとめて 1 段として数える
-                st.camera_ms = 0.0;
-                st.encode_ms = dvd_ms;
-                st.tape_ms = 0.0;
-                st.rf_ms = 0.0;
-                st.decode_ms = 0.0;
-                st.capture_ms = 0.0;
+                // MPEG-2 符号化・ディスク・復号・プレイヤー接続を encode にまとめて数える
                 st.codec_q = Some(dvd_stats.q as f32);
                 st.codec_kbit = Some(dvd_stats.bits as f32 / 1e3);
             } else if vcd {
-                // MPEG-1 符号化・多重化・セクター・復号をまとめて 1 段として数える
-                st.camera_ms = 0.0;
-                st.encode_ms = vcd_ms;
-                st.tape_ms = 0.0;
-                st.rf_ms = 0.0;
-                st.decode_ms = 0.0;
-                st.capture_ms = 0.0;
+                // MPEG-1 符号化・多重化・セクター・復号を encode にまとめて数える
                 st.codec_q = Some(vcd_stats.q as f32);
                 st.codec_kbit = Some(vcd_stats.bits as f32 / 1e3);
             } else {
-                // 入力の画質調整もカメラと同じ前段として数える
-                st.camera_ms = (t.input + t.camera).as_secs_f32() * 1e3;
-                st.encode_ms = t.encode.as_secs_f32() * 1e3;
-                st.tape_ms = t.tape.as_secs_f32() * 1e3;
-                st.rf_ms = t.rf.as_secs_f32() * 1e3;
-                st.decode_ms = t.decode.as_secs_f32() * 1e3;
-                st.capture_ms = t.capture.as_secs_f32() * 1e3;
                 let cs = pipeline.codec_stats();
                 st.codec_q = cs.map(|c| c.q);
                 st.codec_kbit = cs.map(|c| c.bits as f32 / 1e3);
             }
+            stage_sum = [0.0; 7];
             window_start = Instant::now();
             window_count = 0;
         }
