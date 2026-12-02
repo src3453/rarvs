@@ -29,6 +29,7 @@
     fps: number;
     intensity: number;
     focus: number;
+    bloom: boolean;
     /** DSO の線の太さ [CSS px] */
     dsoWidth: number;
   };
@@ -44,6 +45,7 @@
       fps: 30,
       intensity: 1,
       focus: 1.3,
+      bloom: false,
       dsoWidth: 1,
     };
     try {
@@ -62,9 +64,10 @@
   let fps = $state(saved.fps);
   let intensity = $state(saved.intensity);
   let focus = $state(saved.focus);
+  let bloom = $state(saved.bloom === true);
   let dsoWidth = $state(saved.dsoWidth);
   $effect(() => {
-    const s = JSON.stringify({ mode, overlay, line: lines, span, filter, persistence, fps, intensity, focus, dsoWidth });
+    const s = JSON.stringify({ mode, overlay, line: lines, span, filter, persistence, fps, intensity, focus, bloom, dsoWidth });
     try {
       localStorage.setItem(STORE_KEY, s);
     } catch {}
@@ -279,6 +282,7 @@
     if (!beam) return;
     if (beam.resize()) drawGrid();
     beam.sigma = focus;
+    beam.bloom = bloom;
     const now = performance.now();
     const dt = lastDraw ? Math.min(1, (now - lastDraw) / 1000) : 1 / fps;
     lastDraw = now;
@@ -703,6 +707,7 @@
           ondblclick={() => (focus = 1.3)}
         />
       </label>
+      <button class="bloom" class:on={bloom} onclick={() => (bloom = !bloom)} title={t("osc.bloom.title", "光のにじみ (ブルーム) を掛ける")}>{t("osc.bloom", "ブルーム")}</button>
       {:else}
       <label class="slider" title={t("osc.lineWidth.title", "線の太さ (ダブルクリックで既定値)")}>
         {t("osc.lineWidth", "線幅")}
@@ -801,7 +806,8 @@
     border-radius: 0 3px 3px 0;
   }
   .seg button.on,
-  .presets button.on {
+  .presets button.on,
+  .bloom.on {
     background: #ffd27a;
     color: #000;
   }

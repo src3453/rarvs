@@ -145,6 +145,9 @@ void main() {
 
 type Target = { tex: WebGLTexture; fbo: WebGLFramebuffer; w: number; h: number };
 
+/** NTSC 波形 (オシロスコープ) の既定の蛍光体色。スコープ類で共通に使う */
+export const DEFAULT_BEAM_COLOR: [number, number, number] = [0.35, 1.0, 0.45];
+
 export class CrtBeam {
   // 調整値
   sigma = 1.3; // ビームのスポットの標準偏差 [CSS px]
@@ -156,7 +159,7 @@ export class CrtBeam {
   whiteCore = 0.6;
   gamma = 2.2;
   knee = 5.0;
-  color: [number, number, number] = [0.35, 1.0, 0.45];
+  color: [number, number, number] = [...DEFAULT_BEAM_COLOR];
 
   private gl: WebGL2RenderingContext;
   private beamProg: WebGLProgram;

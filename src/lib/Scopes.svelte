@@ -2,15 +2,34 @@
   // 映像波形 (IRE 目盛り) とベクトルスコープ。プレビューと同じ RGBA フレームから描く。
   // 格納中は計算しない。
 
+  import { untrack } from "svelte";
   import { locale, t } from "#lib/i18n.svelte.ts";
-  import { CrtBeam } from "#lib/crtBeam.ts";
+  import { CrtBeam, DEFAULT_BEAM_COLOR } from "#lib/crtBeam.ts";
   type Standard = "ntsc" | "pal";
   let { standard = "ntsc" as Standard, open = false } = $props();
 
   const STORE_KEY = "vhs-scopes";
-  type Saved = { mode: "luma" | "parade"; gain: number };
+  type Saved = {
+    mode: "luma" | "parade";
+    /** パレードの線を R/G/B それぞれの色で描く */
+    paradeRGB: boolean;
+    /** 残光 [s] (見た目の明るさが 1/10 になるまで)。0 = なし、-1 = 無限 */
+    persistence: number;
+    fps: number;
+    intensity: number;
+    focus: number;
+    bloom: boolean;
+  };
   function load(): Saved {
-    const d: Saved = { mode: "luma", gain: 1 };
+    const d: Saved = {
+      mode: "luma",
+      paradeRGB: false,
+      persistence: 0.2,
+      fps: 30,
+      intensity: 1,
+      focus: 1.3,
+      bloom: false,
+    };
     try {
       return { ...d, ...JSON.parse(localStorage.getItem(STORE_KEY) ?? "{}") };
     } catch {
@@ -19,9 +38,14 @@
   }
   const saved = load();
   let mode = $state<Saved["mode"]>(saved.mode);
-  let gain = $state(saved.gain);
+  let paradeRGB = $state(saved.paradeRGB === true);
+  let persistence = $state(saved.persistence);
+  let fps = $state(saved.fps);
+  let intensity = $state(saved.intensity);
+  let focus = $state(saved.focus);
+  let bloom = $state(saved.bloom === true);
   $effect(() => {
-    const s = JSON.stringify({ mode, gain });
+    const s = JSON.stringify({ mode, paradeRGB, persistence, fps, intensity, focus, bloom });
     try {
       localStorage.setItem(STORE_KEY, s);
     } catch {}
@@ -47,9 +71,10 @@
   let vecCanvas: HTMLCanvasElement | undefined = $state();
   let vecGrid: HTMLCanvasElement | undefined = $state();
 
-  const waveAcc = new Uint32Array(WW * WH * 3);
-  const vecAcc = new Uint32Array(VS * VS);
   let lastTime = 0;
+  let lastDraw = 0;
+  /** 直近のフレーム (設定を変えたときに描き直すため) */
+  let lastFrame: { data: Uint8ClampedArray; w: number; h: number } | null = null;
 
   // 波形とベクトルは、オシロスコープと同じ CRT ビームのシェーダー (WebGL2) で描く
   let waveBeam: CrtBeam | null = null;
@@ -94,10 +119,10 @@
   export function push(data: Uint8ClampedArray, w: number, h: number) {
     if (!open || !waveCanvas || !vecCanvas || !waveBeam || !vecBeam) return;
     const now = performance.now();
-    if (now - lastTime < 33) return;
+    if (now - lastTime < 1000 / Math.max(1, fps)) return;
     lastTime = now;
-    compute(data, w, h);
-    render();
+    lastFrame = { data, w, h };
+    render(data, w, h);
   }
 
   // 8 bit 値 → 波形の行 (IRE に換算して縦軸へ)
@@ -113,60 +138,22 @@
     }
   }
 
-  let samples = 1;
-  function compute(d: Uint8ClampedArray, w: number, h: number) {
-    buildLut();
-    waveAcc.fill(0);
-    vecAcc.fill(0);
-    const parade = mode === "parade";
-    const third = Math.floor(WW / 3);
-    const colBin = new Int32Array(w);
-    const colBinP = new Int32Array(w);
-    for (let x = 0; x < w; x++) {
-      colBin[x] = Math.floor((x * WW) / w);
-      colBinP[x] = Math.floor((x * third) / w);
-    }
-    const half = VS / 2;
-    const vk = (half - 1) / VEC_RANGE / 255;
-    // 1 ライン置きに間引く (インタレースの片フィールド相当)
-    let n = 0;
-    for (let y = 0; y < h; y += 2) {
-      let o = y * w * 4;
-      for (let x = 0; x < w; x++, o += 4) {
-        const r = d[o],
-          g = d[o + 1],
-          b = d[o + 2];
-        if (parade) {
-          const xb = colBinP[x];
-          waveAcc[(rowLut[r] * WW + xb) * 3]++;
-          waveAcc[(rowLut[g] * WW + xb + third) * 3 + 1]++;
-          waveAcc[(rowLut[b] * WW + xb + 2 * third) * 3 + 2]++;
-        } else {
-          const yy = (0.299 * r + 0.587 * g + 0.114 * b + 0.5) | 0;
-          waveAcc[(rowLut[yy] * WW + colBin[x]) * 3]++;
-        }
-        const yl = 0.299 * r + 0.587 * g + 0.114 * b;
-        const px = (half + KB * (b - yl) * vk) | 0;
-        const py = (half - KR * (r - yl) * vk) | 0;
-        if (px >= 0 && px < VS && py >= 0 && py < VS) vecAcc[py * VS + px]++;
-        n++;
-      }
-    }
-    samples = Math.max(1, n);
+  let colLut = new Int32Array(WW);
+  function buildCols(w: number, cols: number) {
+    if (colLut.length < cols) colLut = new Int32Array(cols);
+    for (let c = 0; c < cols; c++) colLut[c] = Math.min(w - 1, Math.floor(((c + 0.5) * w) / cols));
+    return colLut;
   }
 
   // ---- 描画 (オシロスコープと同じ CRT ビームのシェーダー) ----
-  // ヒストグラムの光っているセルを 1 点ずつビームとして置き、にじみ・ガンマ・飽和はシェーダーに任せる。
-  // エネルギーは、表示ガンマ (1/2.2) を通したときセルごとの明るさ v になるように v^2.2 にする
-  const WAVE_COLOR: [number, number, number] = [150 / 255, 1, 170 / 255];
-  const VEC_COLOR: [number, number, number] = [140 / 255, 1, 160 / 255];
+  // 走査線ごとにサンプルを線分でつなぐ。ラインの切れ目でビームを切る。
+  const MAX_COLS = 512;
+  const MAX_VEC_COLS = 512;
   const PARADE_COLORS: [number, number, number][] = [
     [1, 0, 0],
     [0, 1, 0],
     [0, 0, 1],
   ];
-  const energyOf = new Float32Array(256);
-  for (let i = 0; i < 256; i++) energyOf[i] = Math.pow(i / 255, 2.2);
 
   let segs = new Float32Array(5 * 16384);
   function grow(n: number) {
@@ -175,87 +162,188 @@
     next.set(segs);
     segs = next;
   }
-  /** 1 セルを長さ 0 の線分 (点) としてビームを置く。v は 0..1 の表示上の明るさ */
-  function dot(n: number, x: number, y: number, v: number) {
-    grow(n + 1);
-    const o = n * 5;
-    segs[o] = x;
-    segs[o + 1] = y;
-    segs[o + 2] = x;
-    segs[o + 3] = y;
-    segs[o + 4] = energyOf[Math.min(255, (v * 255 + 0.5) | 0)];
+
+  /** 映像波形の線分を作る。ch = -1 は輝度、0..2 はパレードの R/G/B。戻り値は線分の数 */
+  function buildWave(d: Uint8ClampedArray, w: number, h: number, energy: number, ch: number): number {
+    buildLut();
+    const plotW = waveCanvas!.clientWidth * waveBeam!.scale;
+    const plotH = waveCanvas!.clientHeight * waveBeam!.scale;
+    const rows = Math.ceil(h / 2);
+    const cols = Math.min(w, MAX_COLS);
+    const lut = buildCols(w, cols);
+    let n = 0;
+    if (ch >= 0) {
+      const thirdW = plotW / 3;
+      // 1 ラインぶんの掃引で 1/3 幅の光を置く
+      const e = (energy * thirdW) / (rows * cols);
+      grow(rows * cols);
+      for (let y = 0; y < h; y += 2) {
+        const row = y * w * 4;
+        let px = NaN,
+          py = NaN;
+        for (let c = 0; c < cols; c++) {
+          const x = ch * thirdW + ((c + 0.5) * thirdW) / cols;
+          const yy = (rowLut[d[row + lut[c] * 4 + ch]] + 0.5) * (plotH / WH);
+          if (!Number.isNaN(px)) {
+            const o = n * 5;
+            segs[o] = px;
+            segs[o + 1] = py;
+            segs[o + 2] = x;
+            segs[o + 3] = yy;
+            segs[o + 4] = e;
+            n++;
+          }
+          px = x;
+          py = yy;
+        }
+      }
+      return n;
+    }
+
+    const stepX = plotW / cols;
+    const e = (energy * plotW) / (rows * cols);
+    grow(rows * cols);
+    for (let y = 0; y < h; y += 2) {
+      const row = y * w * 4;
+      let px = NaN,
+        py = NaN;
+      for (let c = 0; c < cols; c++) {
+        const o = row + lut[c] * 4;
+        const luma = (0.299 * d[o] + 0.587 * d[o + 1] + 0.114 * d[o + 2] + 0.5) | 0;
+        const x = (c + 0.5) * stepX;
+        const yy = (rowLut[luma] + 0.5) * (plotH / WH);
+        if (!Number.isNaN(px)) {
+          const s = n * 5;
+          segs[s] = px;
+          segs[s + 1] = py;
+          segs[s + 2] = x;
+          segs[s + 3] = yy;
+          segs[s + 4] = e;
+          n++;
+        }
+        px = x;
+        py = yy;
+      }
+    }
+    return n;
   }
 
-  function render() {
+  /** ベクトルスコープの線分を作る。戻り値は線分の数 */
+  function buildVector(d: Uint8ClampedArray, w: number, h: number, energy: number): number {
+    const cols = Math.min(w, MAX_VEC_COLS);
+    const lut = buildCols(w, cols);
+    const rows = Math.ceil(h / 2);
+    const half = VS / 2;
+    const span = half - 1;
+    const sx = (vecCanvas!.clientWidth * vecBeam!.scale) / VS;
+    const sy = (vecCanvas!.clientHeight * vecBeam!.scale) / VS;
+    const e = (energy * vecCanvas!.clientWidth * vecBeam!.scale) / (rows * cols);
+    grow(rows * cols);
+    let n = 0;
+    for (let y = 0; y < h; y += 2) {
+      const row = y * w * 4;
+      let px = NaN,
+        py = NaN;
+      for (let c = 0; c < cols; c++) {
+        const o = row + lut[c] * 4;
+        const r = d[o],
+          g = d[o + 1],
+          b = d[o + 2];
+        const yl = 0.299 * r + 0.587 * g + 0.114 * b;
+        const x = (half + (KB * (b - yl)) / 255 / VEC_RANGE * span) * sx;
+        const yy = (half - (KR * (r - yl)) / 255 / VEC_RANGE * span) * sy;
+        if (!Number.isNaN(px)) {
+          const s = n * 5;
+          segs[s] = px;
+          segs[s + 1] = py;
+          segs[s + 2] = x;
+          segs[s + 3] = yy;
+          segs[s + 4] = e;
+          n++;
+        }
+        px = x;
+        py = yy;
+      }
+    }
+    return n;
+  }
+
+  function clearScreen() {
+    waveBeam?.clear();
+    waveBeam?.present();
+    vecBeam?.clear();
+    vecBeam?.present();
+    lastDraw = 0;
+  }
+
+  function render(d: Uint8ClampedArray, w: number, h: number) {
     const wb = waveBeam,
       vb = vecBeam;
-    if (!wb || !vb || !waveCanvas || !vecCanvas) return;
-    wb.resize();
-    vb.resize();
-    wb.clear();
-    vb.clear();
+    if (!wb || !vb || !waveCanvas || !vecCanvas || w < 1 || h < 1) return;
+    if (wb.resize()) lastDraw = 0;
+    if (vb.resize()) lastDraw = 0;
+    wb.sigma = focus;
+    vb.sigma = focus;
+    wb.bloom = bloom;
+    vb.bloom = bloom;
+    vb.color = DEFAULT_BEAM_COLOR;
 
-    // ---- 映像波形 (列ごとのサンプル数で正規化: 列の全サンプルが 1 点に集まると 1) ----
-    const parade = mode === "parade";
-    const third = Math.floor(WW / 3);
-    const perCol = samples / (parade ? third : WW);
-    const kw = (gain * 12) / perCol;
-    const sx = (waveCanvas.clientWidth * wb.scale) / WW;
-    const sy = (waveCanvas.clientHeight * wb.scale) / WH;
-    if (parade) {
+    const now = performance.now();
+    const dt = lastDraw ? Math.min(1, (now - lastDraw) / 1000) : 1 / Math.max(1, fps);
+    lastDraw = now;
+
+    // 残光: オシロスコープと同じく、定常状態の明るさが更新の速さ・残光の長さによらないようにする
+    let decay: number, gain: number;
+    if (persistence === 0) {
+      decay = 0;
+      gain = 1;
+    } else if (persistence < 0) {
+      decay = 1;
+      gain = 1 - Math.exp(-dt / 1.0);
+    } else {
+      const k = Math.LN10 * wb.gamma;
+      decay = Math.exp((-dt * k) / persistence);
+      gain = 1 - decay;
+    }
+    wb.fade(decay);
+    vb.fade(decay);
+
+    // ---- 映像波形 ----
+    if (mode === "parade") {
       for (let ch = 0; ch < 3; ch++) {
-        const c0 = ch * third,
-          c1 = ch === 2 ? WW : (ch + 1) * third;
-        let n = 0;
-        for (let row = 0; row < WH; row++) {
-          const y = (row + 0.5) * sy;
-          for (let col = c0; col < c1; col++) {
-            const count = waveAcc[(row * WW + col) * 3 + ch];
-            if (!count) continue;
-            const v = 1 - Math.exp(-count * kw);
-            if (v < 1 / 255) continue;
-            dot(n++, (col + 0.5) * sx, y, v);
-          }
-        }
-        wb.color = PARADE_COLORS[ch];
-        wb.drawBeam(segs, n);
+        wb.color = paradeRGB ? PARADE_COLORS[ch] : DEFAULT_BEAM_COLOR;
+        const n = buildWave(d, w, h, intensity * gain, ch);
+        if (n) wb.drawBeam(segs, n);
       }
     } else {
-      let n = 0;
-      for (let row = 0; row < WH; row++) {
-        const y = (row + 0.5) * sy;
-        for (let col = 0; col < WW; col++) {
-          const count = waveAcc[(row * WW + col) * 3];
-          if (!count) continue;
-          const v = 1 - Math.exp(-count * kw);
-          if (v < 1 / 255) continue;
-          dot(n++, (col + 0.5) * sx, y, v);
-        }
-      }
-      wb.color = WAVE_COLOR;
-      wb.drawBeam(segs, n);
+      wb.color = DEFAULT_BEAM_COLOR;
+      const n = buildWave(d, w, h, intensity * gain, -1);
+      if (n) wb.drawBeam(segs, n);
     }
     wb.present();
 
     // ---- ベクトルスコープ ----
-    const kv = (gain * VS * VS * 0.15) / samples;
-    const vx = (vecCanvas.clientWidth * vb.scale) / VS;
-    const vy = (vecCanvas.clientHeight * vb.scale) / VS;
-    let n = 0;
-    for (let row = 0; row < VS; row++) {
-      const y = (row + 0.5) * vy;
-      for (let col = 0; col < VS; col++) {
-        const count = vecAcc[row * VS + col];
-        if (!count) continue;
-        const v = 1 - Math.exp(-count * kv);
-        if (v < 1 / 255) continue;
-        dot(n++, (col + 0.5) * vx, y, v);
-      }
-    }
-    vb.color = VEC_COLOR;
-    vb.drawBeam(segs, n);
+    const nv = buildVector(d, w, h, intensity * gain);
+    if (nv) vb.drawBeam(segs, nv);
     vb.present();
   }
+
+  // 方式・見た目の調整を変えたら、直近のフレームで描き直す
+  $effect(() => {
+    void standard;
+    void mode;
+    void paradeRGB;
+    void persistence;
+    void fps;
+    void intensity;
+    void focus;
+    void bloom;
+    untrack(() => {
+      if (!waveBeam || !vecBeam) return;
+      clearScreen();
+      if (lastFrame) render(lastFrame.data, lastFrame.w, lastFrame.h);
+    });
+  });
 
   // ---- 目盛り (表示サイズに合わせて高解像度で描く) ----
   function fitCanvas(c: HTMLCanvasElement) {
@@ -463,18 +551,61 @@
         <option value="luma">{t("scopes.luma", "輝度 (Y)")}</option>
         <option value="parade">{t("scopes.parade", "RGB パレード")}</option>
       </select>
-      <label class="gain" title={t("scopes.gain.title", "輝度 (ダブルクリックで既定値)")}>
-        {t("scopes.gain", "明るさ")}
+      {#if mode === "parade"}
+        <button class="parade-rgb" class:on={paradeRGB} onclick={() => (paradeRGB = !paradeRGB)} title={t("scopes.paradeRGB.title", "パレードの線を R/G/B それぞれの色で描く")}>
+          {t("scopes.paradeRGB", "RGB カラー")}
+        </button>
+      {/if}
+      <label title={t("scopes.persistence.title", "蛍光面の残光 (見た目の明るさが 1/10 に落ちるまでの時間)")}>
+        {t("scopes.persistence", "残光")}
+        <select bind:value={persistence}>
+          <option value={0}>{t("osc.none", "なし")}</option>
+          <option value={0.05}>0.05 s</option>
+          <option value={0.2}>0.2 s</option>
+          <option value={0.5}>0.5 s</option>
+          <option value={1}>1 s</option>
+          <option value={3}>3 s</option>
+          <option value={-1}>{t("osc.infinite", "無限")}</option>
+        </select>
+      </label>
+      <label title={t("scopes.update.title", "表示を更新する速さ")}>
+        {t("scopes.update", "更新")}
+        <select bind:value={fps}>
+          <option value={5}>5 fps</option>
+          <option value={10}>10 fps</option>
+          <option value={15}>15 fps</option>
+          <option value={20}>20 fps</option>
+          <option value={30}>30 fps</option>
+          <option value={60}>60 fps</option>
+        </select>
+      </label>
+      <label class="slider" title={t("scopes.intensity.title", "ビームの明るさ (ダブルクリックで既定値)")}>
+        {t("scopes.intensity", "輝度")}
         <input
           type="range"
-          min="-2"
-          max="2"
+          min="-3"
+          max="3"
           step="0.05"
-          value={Math.log2(gain)}
-          oninput={(e) => (gain = 2 ** Number((e.target as HTMLInputElement).value))}
-          ondblclick={() => (gain = 1)}
+          value={Math.log2(intensity)}
+          oninput={(e) => (intensity = 2 ** Number((e.target as HTMLInputElement).value))}
+          ondblclick={() => (intensity = 1)}
         />
       </label>
+      <label class="slider" title={t("scopes.focus.title", "ビームの太さ (ダブルクリックで既定値)")}>
+        {t("scopes.focus", "フォーカス")}
+        <input
+          type="range"
+          min="0.5"
+          max="4"
+          step="0.05"
+          bind:value={focus}
+          ondblclick={() => (focus = 1.3)}
+        />
+      </label>
+      <button class="bloom" class:on={bloom} onclick={() => (bloom = !bloom)} title={t("scopes.bloom.title", "光のにじみ (ブルーム) を掛ける")}>
+        {t("scopes.bloom", "ブルーム")}
+      </button>
+      <button onclick={clearScreen} title={t("scopes.clear.title", "表示を消す")}>{t("scopes.clear", "消去")}</button>
     {/if}
   </header>
   {#if open}
@@ -502,17 +633,28 @@
   header {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 10px;
     padding: 4px 8px;
     color: var(--muted);
   }
-  .gain {
+  header label {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 4px;
+    white-space: nowrap;
   }
-  .gain input {
-    width: 110px;
+  .slider {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .slider input {
+    width: 80px;
+  }
+  button.on {
+    background: #ffd27a;
+    color: #000;
   }
   .body {
     position: relative;
