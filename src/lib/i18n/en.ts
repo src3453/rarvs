@@ -650,6 +650,8 @@ const options: Record<string, Record<string, string>> = {
   "decoder.yc_separation": {
     notch: "Notch (dot crawl)",
     comb: "Comb (NTSC 1H / PAL 2H)",
+    comb_adaptive: "Adaptive comb (dots on horizontal edges)",
+    adaptive2d: "2D adaptive (H / V / diagonal switched)",
     comb3d: "3D (frame buffer)",
   },
   "decoder.setup": {

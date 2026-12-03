@@ -265,6 +265,72 @@ mod tests {
         assert!((ha - h0).abs() > 20.0 && (ha - hb).abs() < 4.0, "NTSC: {ha} {hb} vs {h0}");
     }
 
+    /// 2 次元適応型 Y/C 分離: 平坦な色は保たれる。縦縞 (横に色が変わる) の境目のドットは
+    /// 適応くし形・2 次元適応ともにラインくし形より少なく、横縞 (縦に色が変わる) の境目のドットは
+    /// 2 次元適応だけが消せる (適応くし形はラインくし形と同じく残る)
+    #[test]
+    fn adaptive2d_separation() {
+        use params::YcSeparation::*;
+        for pal in [false, true] {
+            let mut p = if pal { pal_clean() } else { Params::default() };
+            p.tape.enabled = false;
+            p.decoder.clocks.chroma.offset_ppm = 0.0;
+            for sep in [CombAdaptive, Adaptive2d] {
+                p.decoder.yc_separation = sep;
+                for rgb in COLORS {
+                    let pl = run_flat(&p, rgb, 4);
+                    let (w, h) = pl.output_size();
+                    for row in [h / 2, h / 2 + 1] {
+                        let got = pixel(&pl, row, w / 2);
+                        for c in 0..3 {
+                            assert!((got[c] - rgb[c] as i32).abs() <= 10, "pal={pal} {sep:?} input {rgb:?} got {got:?}");
+                        }
+                    }
+                }
+            }
+        }
+
+        // 24 画素ごとに色の変わる縦縞 / 横縞。輝度の市松模様 (ドット) の大きさを比べる
+        let s = Params::default().standard.spec();
+        let (w, h) = s.image_size();
+        let cols: [[u8; 3]; 6] = [[200, 40, 40], [40, 200, 40], [40, 40, 200], [230, 200, 30], [30, 200, 220], [220, 40, 200]];
+        let stripes = |vertical: bool| {
+            let mut f = RgbFrame::new(w, h);
+            for (i, px) in f.data.chunks_exact_mut(3).enumerate() {
+                let k = if vertical { i % w } else { i / w } / 24;
+                px.copy_from_slice(&cols[k % cols.len()]);
+            }
+            f
+        };
+        let dots = |sep: params::YcSeparation, input: &RgbFrame| {
+            let mut p = Params::default();
+            p.tape.enabled = false;
+            p.decoder.clocks.chroma.offset_ppm = 0.0;
+            p.decoder.yc_separation = sep;
+            let mut pl = Pipeline::new(p);
+            for _ in 0..4 {
+                pl.process_field(input);
+            }
+            let (ow, oh) = pl.output_size();
+            let luma = |r: usize, c: usize| pixel(&pl, r, c).iter().sum::<i32>() as f64 / 3.0;
+            let (mut sum, mut n) = (0.0, 0.0);
+            for r in oh / 4..oh * 3 / 4 {
+                for c in ow / 4..ow * 3 / 4 {
+                    let nb = 0.25 * (luma(r - 1, c) + luma(r + 1, c) + luma(r, c - 1) + luma(r, c + 1));
+                    sum += (luma(r, c) - nb).abs();
+                    n += 1.0;
+                }
+            }
+            sum / n
+        };
+        let (vs, hs) = (stripes(true), stripes(false));
+        let (comb_v, ca_v, a2_v) = (dots(Comb, &vs), dots(CombAdaptive, &vs), dots(Adaptive2d, &vs));
+        assert!(ca_v < comb_v * 0.4 && a2_v < comb_v * 0.4, "vertical stripes: comb {comb_v} adaptive comb {ca_v} 2d {a2_v}");
+        let (comb_h, ca_h, a2_h) = (dots(Comb, &hs), dots(CombAdaptive, &hs), dots(Adaptive2d, &hs));
+        assert!(a2_h < comb_h * 0.4, "horizontal stripes: comb {comb_h} 2d {a2_h}");
+        assert!(ca_h > comb_h * 0.6, "horizontal stripes: adaptive comb should keep the dots, {ca_h} vs comb {comb_h}");
+    }
+
     /// 3 次元 Y/C 分離: 静止画では色が保たれ、ラインごとに変わる細かい輝度の模様もクロスカラーにならない。
     /// 急に絵が変わっても (動き検出でラインくし形に切り替わり) 前の色が残らない
     #[test]

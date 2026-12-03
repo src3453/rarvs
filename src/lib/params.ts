@@ -199,7 +199,7 @@ export type Params = {
     flutter_hz: number;
   };
   decoder: {
-    yc_separation: "notch" | "comb" | "comb3d";
+    yc_separation: "notch" | "comb" | "comb_adaptive" | "adaptive2d" | "comb3d";
     motion_threshold_ire: number;
     motion_adaptive: boolean;
     frame_buffer_bits: number;
@@ -1168,6 +1168,8 @@ export const groups: Group[] = [
         options: [
           { value: "notch", label: "ノッチ (ドットクロール)" },
           { value: "comb", label: "くし形 (NTSC 1H / PAL 2H)" },
+          { value: "comb_adaptive", label: "適応くし形 (横縞の境目にドット)" },
+          { value: "adaptive2d", label: "2 次元適応 (水平・垂直・斜め切替)" },
           { value: "comb3d", label: "3 次元 (画面バッファ)" },
         ],
       },
@@ -1811,7 +1813,11 @@ export const help: Record<string, string> = {
   // デコーダ
   "decoder.yc_separation":
     "輝度と色の分離方式。ノッチは安価な方式でドットクロールや虹色のクロスカラーが出る。" +
-    "くし形はそれらを抑えるが、縦方向の色の境目がにじむ (PAL は 2 ライン離れたラインと比べるので、にじみが大きい)。" +
+    "くし形はそれらを抑えるが、縦方向の色の境目がにじみ、色の境目に沿ってドットが残る (PAL は 2 ライン離れたラインと比べるので、にじみが大きい)。" +
+    "適応くし形は横の相関を画素ごとに調べ、縦縞の境目ではくし形だけで分離するのでそこのドットは消えるが、" +
+    "横縞 (縦に色が変わる) の境目のドットは残る。" +
+    "2 次元適応は縦の相関も調べ、水平・垂直・水平×垂直のバンドパスを切り替えるので、" +
+    "縦横どちらの色の境目でもドットがほとんど出ない。" +
     "3 次元は画面バッファ (フレームメモリ) に持った前のフレーム (NTSC 1 フレーム / PAL 2 フレーム前) と比べるので、" +
     "静止部分ではクロスカラーもにじみもほぼ出ない。テープ再生のように時間軸や色の位相がフレームごとに揺れると効きが落ちる。",
   "decoder.motion_adaptive":

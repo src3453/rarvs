@@ -435,7 +435,7 @@ export const optionLabels: Record<string, Record<string, string>> = {
   "tape.ja_oversample": { x4: "4 ﾊﾞｲ", x8: "8 ﾊﾞｲ", x16: "16 ﾊﾞｲ" },
   "tape.magnetic_media": { cobalt: "ｺﾊﾞﾙﾄ", high_cobalt: "ｺｳ Hc ｺﾊﾞﾙﾄ", metal_particle: "ﾒﾀﾙ", ferric_audio: "ｻﾝｶﾃﾂ" },
   "rf.placement": { after_tape: "ﾃｰﾌﾟ ﾉ ｱﾄ", before_tape: "ﾃｰﾌﾟ ﾉ ﾏｴ", both: "ﾘｮｳﾎｳ" },
-  "decoder.yc_separation": { notch: "ﾉｯﾁ", comb: "ｸｼｶﾞﾀ", comb3d: "3ｼﾞｹﾞﾝ" },
+  "decoder.yc_separation": { notch: "ﾉｯﾁ", comb: "ｸｼｶﾞﾀ", comb_adaptive: "ﾃｷｵｳｸｼｶﾞﾀ", adaptive2d: "2ｼﾞｹﾞﾝﾃｷｵｳ", comb3d: "3ｼﾞｹﾞﾝ" },
   "output.deinterlace": {
     weave: "WEAVE",
     bob: "BOB",

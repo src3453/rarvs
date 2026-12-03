@@ -339,6 +339,9 @@ impl Decoder {
         let comb_lag: u64 = if pal { crate::pal::COMB_LAG_LINES } else { 1 };
         let use_3d = p.yc_separation == YcSeparation::Comb3d && !separate;
         let use_comb = p.yc_separation == YcSeparation::Comb;
+        let use_adaptive = matches!(p.yc_separation, YcSeparation::Adaptive2d | YcSeparation::CombAdaptive);
+        // 水平 BPF (縦の相関が弱いところ) も使う 3 方向の切り替え
+        let adaptive_full = p.yc_separation == YcSeparation::Adaptive2d;
         // フレームくし形の相手: 副搬送波が 180° ずれた同じ位置のライン
         // (NTSC は 1 フレーム = 525 ライン前、PAL は 2 フレーム = 1250 ライン前で V の符号も揃う)
         let frame_lag = s.frame_total_lines as u64 * if pal { crate::pal::FRAME_LAG_FRAMES } else { 1 };
@@ -359,7 +362,9 @@ impl Decoder {
             let (chunk_aligned, chunk_aligned_c, tail, frame_mem) =
                 (&self.chunk_aligned, &self.chunk_aligned_c, &self.tail, &self.frame_mem);
             let aligned_line = |sl: u64| -> Option<&[f32]> {
-                if sl >= start {
+                if sl >= end {
+                    None
+                } else if sl >= start {
                     let i = (sl - start) as usize;
                     Some(&chunk_aligned[i * ls..(i + 1) * ls])
                 } else if sl >= valid_from && start - sl <= tail.cap as u64 {
@@ -381,7 +386,9 @@ impl Decoder {
                     YcLine::Separate(&chunk_aligned_c[i * ls..(i + 1) * ls])
                 } else if let Some(xf) = frame_ref {
                     YcLine::Frame(xf, prev)
-                } else if let (true, Some(prev)) = (use_comb || use_3d, prev) {
+                } else if let (true, Some(prev), Some(next)) = (use_adaptive, prev, aligned_line(sl + comb_lag)) {
+                    YcLine::Adaptive(prev, next, adaptive_full)
+                } else if let (true, Some(prev)) = (use_comb || use_3d || use_adaptive, prev) {
                     YcLine::Comb(prev)
                 } else {
                     YcLine::Notch
@@ -400,7 +407,7 @@ impl Decoder {
                     let xs = &chunk_aligned[i0 * ls..(i0 + nl) * ls];
                     // 8 本そろって同じ方式 (3 次元以外) なら 8 レーンでまとめて回す
                     let uniform = nl == LANES && seps.iter().all(|m| std::mem::discriminant(m) == std::mem::discriminant(&seps[0]));
-                    if x8 && uniform && !matches!(seps[0], YcLine::Frame(..)) {
+                    if x8 && uniform && !matches!(seps[0], YcLine::Frame(..) | YcLine::Adaptive(..)) {
                         let mode = match seps[0] {
                             YcLine::Separate(_) => YcX8::Separate(&chunk_aligned_c[i0 * ls..(i0 + nl) * ls]),
                             YcLine::Comb(_) => YcX8::Comb(std::array::from_fn(|l| match seps[l] {
@@ -528,9 +535,11 @@ impl Decoder {
         let (active_start, active_end) = (s.active_start, s.active_end());
         // 輝度遅延線: 実機は色の経路 (バンドパス + 復調後のローパス) の遅れに合わせて輝度を遅らせる。
         // ここでは同じだけ色を前へ出す
-        let luma_delay = if separate || use_comb || use_3d { 0.0 } else { notch.group_delay(1e3, s.fs) };
+        let luma_delay = if separate || use_comb || use_3d || use_adaptive { 0.0 } else { notch.group_delay(1e3, s.fs) };
+        // 2 次元適応型は対称な FIR だけで色を取り出すので、バンドパスの遅れはない
+        let bp_delay = if use_adaptive && !separate { 0.0 } else { c_bp.group_delay(s.fsc, s.fs) };
         // I/Q 復調では帯域の広い (遅れの小さい) I を遅延線で Q に揃える。ここではそれぞれの遅れだけ前へ出す
-        let lead = |lp: &Cascade| (c_bp.group_delay(s.fsc, s.fs) + lp.group_delay(1e3, s.fs) - luma_delay).round().max(0.0) as usize;
+        let lead = |lp: &Cascade| (bp_delay + lp.group_delay(1e3, s.fs) - luma_delay).round().max(0.0) as usize;
         let (lead_a, lead_b) = (lead(&c_lp_a), lead(&c_lp_b));
         let (chroma, line_refs) = (&self.chroma, &self.line_refs);
         let geom = DetGeom { ls, active_start, active_end, lead_a, lead_b };
@@ -993,6 +1002,8 @@ enum YcLine<'a> {
     Frame(&'a [f32], Option<&'a [f32]>),
     /// ラインくし形: 相手のライン
     Comb(&'a [f32]),
+    /// 2 次元適応型: 上 (前) と下 (後) の相手のライン、水平 BPF も使うか
+    Adaptive(&'a [f32], &'a [f32], bool),
     Notch,
 }
 
@@ -1027,6 +1038,7 @@ fn yc_separate_line(
             }
         }
         YcLine::Frame(xf, prev) => separate_3d(x, xf, prev, y, c, c_bp, motion_thr),
+        YcLine::Adaptive(up, down, full) => separate_2d_adaptive(up, x, down, y, c, full),
         YcLine::Comb(prev) => {
             let mut bp = c_bp;
             for n in 0..ls {
@@ -1109,6 +1121,83 @@ x8_kernel! {
                 }
             }
         }
+    }
+}
+
+/// 2 次元適応型 Y/C 分離の重み付け係数 (大橋ほか「2 次元適応型 YC 分離フィルタの開発」テレビ学技報 14(66), 1990 の a〜d, α, β)
+mod adaptive2d {
+    /// DCV に足す輝度の垂直非相関 DYV1 の重み (a)
+    pub const A: f32 = 0.5;
+    /// DYH に足す 4 サンプル離れた原信号の差 DYH2 の重み (b)
+    pub const B: f32 = 0.5;
+    /// DCH に足す輝度の水平非相関 DYH1 の重み (c)
+    pub const C: f32 = 0.5;
+    /// DYV に足す上下のラインの原信号の差 DYV2 の重み (d)
+    pub const D: f32 = 0.5;
+    /// 垂直非相関の判定 DCV > α·DYH
+    pub const ALPHA: f32 = 1.0;
+    /// 水平非相関の判定 DCH > β·DYV
+    pub const BETA: f32 = 1.0;
+}
+
+/// 2 次元適応型 Y/C 分離 (1 ライン)。
+///
+/// 4fsc で標本化した信号では、同じライン上の 2 サンプル隣と、くし形の相手のライン (上下) とで副搬送波が逆相になる。
+/// これを使った 3 タップの FIR で
+/// - 水平 BPF `(-S[m-2] + 2S[m] - S[m+2]) / 4`: 縦に色が変わる横縞 (縦の相関が弱い) 向け
+/// - 垂直 BPF `(-S[n-1] + 2S[n] - S[n+1]) / 4`: 横に色が変わる縦縞 (横の相関が弱い) 向け。
+///   横方向に帯域を削らないので、縦の境目で色が取り切れずに輝度へ残るドットが出ない
+/// - 水平×垂直 BPF: どちらにも相関の強い (平坦な) 部分向け
+///
+/// を作り、色と輝度それぞれの縦・横の非相関エネルギーを比べて画素ごとに切り替える。輝度は Y = S - C。
+/// どれも左右・上下に対称なので遅れはない。
+///
+/// `full` が偽なら水平 BPF は使わず、垂直 BPF と水平×垂直 BPF だけを切り替える (適応くし形)。
+/// 縦に色が変わる境目では上下のラインで色が打ち消し合わず、輝度にドットが残る
+fn separate_2d_adaptive(up: &[f32], x: &[f32], down: &[f32], y: &mut [f32], c: &mut [f32], full: bool) {
+    use adaptive2d::*;
+    let n = x.len();
+    let at = |v: &[f32], i: isize| v[i.clamp(0, n as isize - 1) as usize];
+    // 水平 BPF (色) と水平 LPF (輝度)
+    let hh = |v: &[f32], i: isize| 0.25 * (2.0 * at(v, i) - at(v, i - 2) - at(v, i + 2));
+    let hl = |v: &[f32], i: isize| 0.25 * (2.0 * at(v, i) + at(v, i - 2) + at(v, i + 2));
+    // 垂直 BPF (色) と垂直 LPF (輝度)
+    let vh = |i: isize| 0.25 * (2.0 * at(x, i) - at(up, i) - at(down, i));
+    let vl = |i: isize| 0.25 * (2.0 * at(x, i) + at(up, i) + at(down, i));
+    for m in 0..n as isize {
+        // 垂直非相関: 色の上下の差 (上下のラインは同相) と輝度の上下の差
+        let dcv1 = (hh(up, m) - hh(down, m)).abs();
+        let yhl = hl(x, m);
+        let dyv1 = (yhl - hl(up, m)).abs().max((yhl - hl(down, m)).abs());
+        let dcv = dcv1.max(A * dyv1);
+        // 水平非相関: 輝度の左右の差と、4 サンプル (同相) 離れた原信号の差
+        let yvl = vl(m);
+        let dyh1 = (yvl - vl(m - 2)).abs().max((yvl - vl(m + 2)).abs());
+        let dyh = dyh1.max(B * (at(x, m - 2) - at(x, m + 2)).abs());
+        // 色の左右の差 (1 周期ずつ左右、同相) と輝度の上下の差
+        let dch = (vh(m - 4) - vh(m + 4)).abs().max(C * dyh1);
+        let dyv = dyv1.max(D * (at(up, m) - at(down, m)).abs());
+
+        let v_uncorr = full && dcv > ALPHA * dyh;
+        let h_uncorr = dch > BETA * dyv;
+        let cc = match (v_uncorr, h_uncorr) {
+            // 縦の相関が弱い: 水平 BPF
+            (true, false) => hh(x, m),
+            // 横の相関が弱い: 垂直 BPF
+            (false, true) => vh(m),
+            // 両方: 相関の弱さの度合いの大きい方
+            (true, true) => {
+                if dcv * dyv >= dch * dyh {
+                    hh(x, m)
+                } else {
+                    vh(m)
+                }
+            }
+            // どちらも相関が強い: 水平×垂直 BPF
+            (false, false) => 0.25 * (2.0 * vh(m) - vh(m - 2) - vh(m + 2)),
+        };
+        c[m as usize] = cc;
+        y[m as usize] = x[m as usize] - cc;
     }
 }
 
