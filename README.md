@@ -3,7 +3,7 @@
 [English](README.en.md) | 日本語
 
 磁気テープ (VHS) の記録・再生をシミュレートして映像を劣化させるツール。
-旧 Python 版 (`rarvs.py`) を Rust + Tauri で書き直したもの。
+旧 Python 版 (`obsolete/vhs_next.py`) を Rust + Tauri で書き直したもの。
 
 NTSC-CRT などの既存プロジェクトは主に NTSC のエンコード/デコードと CRT 表示を扱う。
 このプロジェクトは、その間に入る **磁気テープの記録・再生経路** を物理的にモデル化することに重点を置く。
@@ -31,7 +31,7 @@ src-tauri                  Tauri バックエンド (入力・処理スレッド
                  Cargo package: rarvs-gui
 src               Svelte フロントエンド (プレビュー・パラメータ UI)
 integrations      Blender アドオン、Unity URP/HDRP パッケージ、OpenFX プラグイン
-rarvs.py          旧実装 (参照用)
+obsolete/vhs_next.py       旧実装 (参照用)
 ```
 
 ### 信号の流れ
