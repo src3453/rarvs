@@ -198,6 +198,21 @@ pub enum YcSeparation {
     Comb3d,
 }
 
+/// 3 次元 Y/C 分離で動きを検出した部分に使う 2 次元の分離方式
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub enum MotionFallback {
+    /// ラインくし形 (くし形 + 水平バンドパス)。縦縞の境目にもドットが出る
+    #[default]
+    #[serde(rename = "comb")]
+    Comb,
+    /// 適応くし形。縦縞の境目のドットは消えるが、横縞の境目のドットは残る
+    #[serde(rename = "comb_adaptive")]
+    CombAdaptive,
+    /// 2 次元適応型 (水平・垂直・水平×垂直 BPF の切り替え)
+    #[serde(rename = "adaptive2d")]
+    Adaptive2d,
+}
+
 /// 基準白 (色温度)。SMPTE 170M は D65、日本の NTSC は 9300 K + 27 MPCD
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub enum WhitePoint {
@@ -319,6 +334,8 @@ pub struct DecoderParams {
     /// 3 次元 Y/C 分離の動き適応 (動き検出でラインくし形へ切り替える)。切ると常にフレームくし形になり、
     /// 動く部分の輪郭に前のフレームの絵が色の縞・二重像として残る
     pub motion_adaptive: bool,
+    /// 3 次元 Y/C 分離で動きを検出した部分 (と、画面バッファがたまる前) に使う 2 次元の分離方式
+    pub motion_fallback: MotionFallback,
     /// 3 次元 Y/C 分離の画面バッファ (フレームメモリ) のビット数。同期先端〜ピークを量子化する。
     /// 少ないと静止部分でもフレーム間差に量子化誤差が出て、色と輝度に細かい雑音・等高線が乗る。0 で量子化しない
     pub frame_buffer_bits: u32,
@@ -408,6 +425,7 @@ impl Default for DecoderParams {
             yc_separation: YcSeparation::Notch,
             motion_threshold_ire: 3.0,
             motion_adaptive: true,
+            motion_fallback: MotionFallback::Comb,
             frame_buffer_bits: 8,
             chroma_bw_mhz: 1.3,
             luma_shelf_db: 0.0,

@@ -379,6 +379,7 @@ const labels: Record<string, string> = {
   "decoder.dnr_motion_threshold_ire": "DNR: motion threshold",
   "decoder.nr_bits": "NR ADC/DAC bits (0 = no quantization)",
   "decoder.motion_adaptive": "3D: motion adaptive",
+  "decoder.motion_fallback": "3D: separation in moving areas",
   "decoder.motion_threshold_ire": "3D: motion threshold",
   "decoder.frame_buffer_bits": "3D: frame buffer bits (0 = none)",
   "decoder.chroma_bw_mhz": "Chroma bandwidth",
@@ -655,6 +656,11 @@ const options: Record<string, Record<string, string>> = {
     comb_adaptive: "Adaptive comb (dots on horizontal edges)",
     adaptive2d: "2D adaptive (H / V / diagonal switched)",
     comb3d: "3D (frame buffer)",
+  },
+  "decoder.motion_fallback": {
+    comb: "Comb",
+    comb_adaptive: "Adaptive comb",
+    adaptive2d: "2D adaptive",
   },
   "decoder.setup": {
     auto: "System default (NTSC 7.5 / PAL 0 IRE)",

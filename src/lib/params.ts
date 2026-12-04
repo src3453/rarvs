@@ -204,6 +204,7 @@ export type Params = {
     yc_separation: "notch" | "comb" | "comb_adaptive" | "adaptive2d" | "comb3d";
     motion_threshold_ire: number;
     motion_adaptive: boolean;
+    motion_fallback: "comb" | "comb_adaptive" | "adaptive2d";
     frame_buffer_bits: number;
     chroma_bw_mhz: number;
     luma_shelf_db: number;
@@ -1178,6 +1179,14 @@ export const groups: Group[] = [
         ],
       },
       b("decoder.motion_adaptive", "3D: 動き適応"),
+      {
+        kind: "select", path: "decoder.motion_fallback", label: "3D: 動き部分の分離",
+        options: [
+          { value: "comb", label: "くし形" },
+          { value: "comb_adaptive", label: "適応くし形" },
+          { value: "adaptive2d", label: "2 次元適応" },
+        ],
+      },
       r("decoder.motion_threshold_ire", "3D: 動き検出しきい値", 0.5, 20, 0.5, "IRE"),
       r("decoder.frame_buffer_bits", "3D: バッファのビット数 (0 = なし)", 0, 12, 1, "bit"),
       r("decoder.chroma_bw_mhz", "色差帯域", 0.2, 3, 0.05, "MHz"),
@@ -1827,8 +1836,12 @@ export const help: Record<string, string> = {
     "3 次元は画面バッファ (フレームメモリ) に持った前のフレーム (NTSC 1 フレーム / PAL 2 フレーム前) と比べるので、" +
     "静止部分ではクロスカラーもにじみもほぼ出ない。テープ再生のように時間軸や色の位相がフレームごとに揺れると効きが落ちる。",
   "decoder.motion_adaptive":
-    "3 次元 Y/C 分離の動き適応。動きを検出した部分だけラインくし形に切り替える。" +
+    "3 次元 Y/C 分離の動き適応。動きを検出した部分だけ 2 次元の分離 (「3D: 動き部分の分離」で選ぶ) に切り替える。" +
     "切ると常にフレームくし形になり、動く部分に前のフレームの絵が色の縞・二重像として残る。",
+  "decoder.motion_fallback":
+    "3 次元 Y/C 分離で動きを検出した部分 (と、画面バッファがたまる前) に使う 2 次元の分離方式。" +
+    "くし形は縦縞・横縞どちらの色の境目にもドットが出る。適応くし形は縦縞の境目のドットが消え、横縞の境目のドットは残る。" +
+    "2 次元適応は水平・垂直・水平×垂直のバンドパスを切り替え、どちらの境目のドットも抑える。",
   "decoder.motion_threshold_ire":
     "3 次元 Y/C 分離で動きとみなすフレーム間差。小さいと雑音でもラインくし形に逃げ、大きいと動く部分にクロスカラーの残像が出る。",
   "decoder.frame_buffer_bits":
@@ -2253,6 +2266,7 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
   "decoder.teletext_program": analogRx,
   "decoder.teletext_page": analogRx,
   "decoder.motion_adaptive": comb3d,
+  "decoder.motion_fallback": (p) => comb3d(p) && p.decoder.motion_adaptive,
   "decoder.motion_threshold_ire": (p) => comb3d(p) && p.decoder.motion_adaptive,
   "decoder.frame_buffer_bits": comb3d,
   "decoder.ynr_strength": analogTape,

@@ -24,7 +24,7 @@
 use rarvs_core::filter::{Biquad, Cascade, fractional_shift};
 use crate::frame::{Field, RgbaFrame};
 use crate::nr::NoiseReduction;
-use crate::params::{ChromaDemod, DecoderParams, YcSeparation};
+use crate::params::{ChromaDemod, DecoderParams, MotionFallback, YcSeparation};
 use crate::raster;
 use crate::timing::*;
 use rarvs_cc::CaptionDecoder;
@@ -339,9 +339,16 @@ impl Decoder {
         let comb_lag: u64 = if pal { crate::pal::COMB_LAG_LINES } else { 1 };
         let use_3d = p.yc_separation == YcSeparation::Comb3d && !separate;
         let use_comb = p.yc_separation == YcSeparation::Comb;
-        let use_adaptive = matches!(p.yc_separation, YcSeparation::Adaptive2d | YcSeparation::CombAdaptive);
+        // 3 次元の動き部分 (と画面バッファがたまる前) に使う 2 次元の方式
+        let fallback_adaptive = match p.motion_fallback {
+            MotionFallback::Comb => None,
+            MotionFallback::CombAdaptive => Some(false),
+            MotionFallback::Adaptive2d => Some(true),
+        };
+        let fb_adaptive_3d = use_3d && fallback_adaptive.is_some();
+        let use_adaptive = matches!(p.yc_separation, YcSeparation::Adaptive2d | YcSeparation::CombAdaptive) || fb_adaptive_3d;
         // 水平 BPF (縦の相関が弱いところ) も使う 3 方向の切り替え
-        let adaptive_full = p.yc_separation == YcSeparation::Adaptive2d;
+        let adaptive_full = if use_3d { fallback_adaptive == Some(true) } else { p.yc_separation == YcSeparation::Adaptive2d };
         // フレームくし形の相手: 副搬送波が 180° ずれた同じ位置のライン
         // (NTSC は 1 フレーム = 525 ライン前、PAL は 2 フレーム = 1250 ライン前で V の符号も揃う)
         let frame_lag = s.frame_total_lines as u64 * if pal { crate::pal::FRAME_LAG_FRAMES } else { 1 };
@@ -385,7 +392,9 @@ impl Decoder {
                 if separate {
                     YcLine::Separate(&chunk_aligned_c[i * ls..(i + 1) * ls])
                 } else if let Some(xf) = frame_ref {
-                    YcLine::Frame(xf, prev)
+                    // 動き部分を 2 次元適応で分離するなら、下の相手のラインも渡す
+                    let next = fb_adaptive_3d.then(|| aligned_line(sl + comb_lag)).flatten();
+                    YcLine::Frame(xf, prev, next.map(|n| (n, adaptive_full)))
                 } else if let (true, Some(prev), Some(next)) = (use_adaptive, prev, aligned_line(sl + comb_lag)) {
                     YcLine::Adaptive(prev, next, adaptive_full)
                 } else if let (true, Some(prev)) = (use_comb || use_3d || use_adaptive, prev) {
@@ -537,6 +546,7 @@ impl Decoder {
         // ここでは同じだけ色を前へ出す
         let luma_delay = if separate || use_comb || use_3d || use_adaptive { 0.0 } else { notch.group_delay(1e3, s.fs) };
         // 2 次元適応型は対称な FIR だけで色を取り出すので、バンドパスの遅れはない
+        // (3 次元で動き部分を 2 次元適応にしたときも、フレームくし形と合わせて遅れのない FIR だけになる)
         let bp_delay = if use_adaptive && !separate { 0.0 } else { c_bp.group_delay(s.fsc, s.fs) };
         // I/Q 復調では帯域の広い (遅れの小さい) I を遅延線で Q に揃える。ここではそれぞれの遅れだけ前へ出す
         let lead = |lp: &Cascade| (bp_delay + lp.group_delay(1e3, s.fs) - luma_delay).round().max(0.0) as usize;
@@ -999,7 +1009,8 @@ enum YcLine<'a> {
     /// S 映像: C の信号 (Y/C 分離は要らない)
     Separate(&'a [f32]),
     /// 3 次元: フレームメモリのライン (と、ラインくし形の相手)
-    Frame(&'a [f32], Option<&'a [f32]>),
+    /// (動き部分を 2 次元適応で分離するなら、下の相手のラインと水平 BPF も使うか)
+    Frame(&'a [f32], Option<&'a [f32]>, Option<(&'a [f32], bool)>),
     /// ラインくし形: 相手のライン
     Comb(&'a [f32]),
     /// 2 次元適応型: 上 (前) と下 (後) の相手のライン、水平 BPF も使うか
@@ -1037,7 +1048,7 @@ fn yc_separate_line(
                 c[n] = bp.process(xc[n]);
             }
         }
-        YcLine::Frame(xf, prev) => separate_3d(x, xf, prev, y, c, c_bp, motion_thr),
+        YcLine::Frame(xf, prev, next) => separate_3d(x, xf, prev, next, y, c, c_bp, motion_thr),
         YcLine::Adaptive(up, down, full) => separate_2d_adaptive(up, x, down, y, c, full),
         YcLine::Comb(prev) => {
             let mut bp = c_bp;
@@ -1205,13 +1216,16 @@ fn separate_2d_adaptive(up: &[f32], x: &[f32], down: &[f32], y: &mut [f32], c: &
 ///
 /// - フレームくし形: 静止部分では `x - xf` が色だけの 2 倍になるので C = (x - xf) / 2、Y = (x + xf) / 2。
 ///   帯域を削らないので、細かい輝度の模様もクロスカラーにならず、色の縦のにじみもない
-/// - 動き検出: フレーム間差から副搬送波 (fsc とその付近) を落とした低域成分の大きさ。
+/// - 動き検出: フレーム間差から副搬送波 (fsc と色の側帯波) を落とした低域成分の大きさ。
 ///   静止部分では色の差だけになり 0 に近く、動く部分では輝度の差が残る
-/// - 動きの量に応じて、ラインくし形 (`prev` がなければバンドパス) の C と混ぜる
+/// - 動きの量に応じて、ラインくし形 (`prev` がなければバンドパス) の C と混ぜる。
+///   `next` があれば、ラインくし形の代わりに 2 次元適応型 ([`separate_2d_adaptive`]) の C と混ぜる
+#[allow(clippy::too_many_arguments)]
 fn separate_3d(
     x: &[f32],
     xf: &[f32],
     prev: Option<&[f32]>,
+    next: Option<(&[f32], bool)>,
     y: &mut [f32],
     c: &mut [f32],
     c_bp: Cascade,
@@ -1226,16 +1240,20 @@ fn separate_3d(
         }
         return;
     };
-    // フレーム間差を 4 サンプル (副搬送波 1 周期) の箱形フィルタ 2 段 (三角窓 7 タップ、fsc と 2fsc に零点) で
-    // 低域だけにし、その絶対値を y に一時的に置く
-    const TRI: [f32; 7] = [1.0, 2.0, 3.0, 4.0, 3.0, 2.0, 1.0];
+    // フレーム間差を 4・6・8 サンプルの箱形フィルタ 3 段 (16 タップ。3.58 / 2.39 / 1.79 MHz に零点) で
+    // 低域だけにし、その絶対値を y に一時的に置く。
+    // 静止部分のフレーム間差は色 (2C) だけだが、色の境目では副搬送波の側帯波 (fsc ± 1.3 MHz ほど) が広がる。
+    // fsc と 2fsc にしか零点のない低域フィルタでは側帯波が漏れ、境目の色の変わり方 (位相の向き) によっては
+    // 動きと誤って判定し、静止画でもラインくし形に切り替わってドットが出る。2〜5 MHz を 1.2% 以下に抑える
+    const LP: [f32; 16] = [1.0, 3.0, 6.0, 10.0, 14.0, 18.0, 21.0, 23.0, 23.0, 21.0, 18.0, 14.0, 10.0, 6.0, 3.0, 1.0];
+    const LP_SUM: f32 = 192.0;
     for n in 0..n_len {
         let mut acc = 0.0;
-        for (k, w) in TRI.iter().enumerate() {
-            let i = (n + k).saturating_sub(3).min(n_len - 1);
+        for (k, w) in LP.iter().enumerate() {
+            let i = (n + k).saturating_sub(7).min(n_len - 1);
             acc += w * (x[i] - xf[i]);
         }
-        y[n] = (acc / 16.0).abs();
+        y[n] = (acc / LP_SUM).abs();
     }
     // 動きの量を横に広げて (±6 サンプルの最大値) c に置く。境目でぱらつかないように
     const R: usize = 6;
@@ -1244,13 +1262,23 @@ fn separate_3d(
         let hi = (n + R + 1).min(n_len);
         c[n] = y[lo..hi].iter().cloned().fold(0.0, f32::max);
     }
+    // 動き部分の 2 次元適応型の C (上下の相手がそろうときだけ)
+    let c_2d = match (prev, next) {
+        (Some(up), Some((down, full))) => {
+            let (mut y2, mut c2) = (vec![0.0; n_len], vec![0.0; n_len]);
+            separate_2d_adaptive(up, x, down, &mut y2, &mut c2, full);
+            Some(c2)
+        }
+        _ => None,
+    };
     let mut bp = c_bp;
     for n in 0..n_len {
-        // 0: 静止 (フレームくし形)、1: 動き (ラインくし形)
+        // 0: 静止 (フレームくし形)、1: 動き (ラインくし形 / 2 次元適応)
         let k = ((c[n] - thr) / thr).clamp(0.0, 1.0);
-        let c2 = match prev {
-            Some(pv) => bp.process(0.5 * (x[n] - pv[n])),
-            None => bp.process(x[n]),
+        let c2 = match (&c_2d, prev) {
+            (Some(c2d), _) => c2d[n],
+            (None, Some(pv)) => bp.process(0.5 * (x[n] - pv[n])),
+            (None, None) => bp.process(x[n]),
         };
         let c3 = 0.5 * (x[n] - xf[n]);
         let cc = c3 + k * (c2 - c3);

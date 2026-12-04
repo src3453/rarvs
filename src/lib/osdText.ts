@@ -312,6 +312,7 @@ export const controlLabels: Record<string, string> = {
 
   "decoder.yc_separation": "Y/C ﾌﾞﾝﾘ",
   "decoder.motion_adaptive": "3D ｳｺﾞｷﾃｷｵｳ",
+  "decoder.motion_fallback": "3D ｳｺﾞｷ ﾌﾞﾝﾘ",
   "decoder.motion_threshold_ire": "3D ｳｺﾞｷ ｼｷｲ",
   "decoder.frame_buffer_bits": "3D ﾊﾞｯﾌｧ ﾋﾞｯﾄ",
   "decoder.chroma_bw_mhz": "ｼｷｻ ﾀｲｲｷ",
@@ -438,6 +439,7 @@ export const optionLabels: Record<string, Record<string, string>> = {
   "tape.magnetic_media": { cobalt: "ｺﾊﾞﾙﾄ", high_cobalt: "ｺｳ Hc ｺﾊﾞﾙﾄ", metal_particle: "ﾒﾀﾙ", ferric_audio: "ｻﾝｶﾃﾂ" },
   "rf.placement": { after_tape: "ﾃｰﾌﾟ ﾉ ｱﾄ", before_tape: "ﾃｰﾌﾟ ﾉ ﾏｴ", both: "ﾘｮｳﾎｳ" },
   "decoder.yc_separation": { notch: "ﾉｯﾁ", comb: "ｸｼｶﾞﾀ", comb_adaptive: "ﾃｷｵｳｸｼｶﾞﾀ", adaptive2d: "2ｼﾞｹﾞﾝﾃｷｵｳ", comb3d: "3ｼﾞｹﾞﾝ" },
+  "decoder.motion_fallback": { comb: "ｸｼｶﾞﾀ", comb_adaptive: "ﾃｷｵｳｸｼｶﾞﾀ", adaptive2d: "2ｼﾞｹﾞﾝﾃｷｵｳ" },
   "output.deinterlace": {
     weave: "WEAVE",
     bob: "BOB",

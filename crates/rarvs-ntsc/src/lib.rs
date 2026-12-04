@@ -331,6 +331,50 @@ mod tests {
         assert!(ca_h > comb_h * 0.6, "horizontal stripes: adaptive comb should keep the dots, {ca_h} vs comb {comb_h}");
     }
 
+    /// 3 次元 Y/C 分離の動き部分の方式: 横へ流れる縦縞 (全体が動き) の境目のドットは
+    /// 適応くし形・2 次元適応にするとラインくし形より少なくなる
+    #[test]
+    fn comb3d_motion_fallback() {
+        use params::MotionFallback::*;
+        let s = Params::default().standard.spec();
+        let (w, h) = s.image_size();
+        let cols: [[u8; 3]; 6] = [[200, 40, 40], [40, 200, 40], [40, 40, 200], [230, 200, 30], [30, 200, 220], [220, 40, 200]];
+        let stripes = |shift: usize| {
+            let mut f = RgbFrame::new(w, h);
+            for (i, px) in f.data.chunks_exact_mut(3).enumerate() {
+                px.copy_from_slice(&cols[((i % w + shift) / 24) % cols.len()]);
+            }
+            f
+        };
+        let dots = |fb: params::MotionFallback| {
+            let mut p = Params::default();
+            p.tape.enabled = false;
+            p.decoder.clocks.chroma.offset_ppm = 0.0;
+            p.decoder.yc_separation = params::YcSeparation::Comb3d;
+            p.decoder.motion_fallback = fb;
+            let mut pl = Pipeline::new(p);
+            for f in 0..10 {
+                pl.process_field(&stripes(f * 5));
+            }
+            let (ow, oh) = pl.output_size();
+            // このフィールドの行だけを見る (もう一方のフィールドの行は前の位置の絵)
+            let row0 = oh / 4 + (oh / 4 + pl.field_index() as usize + 1) % 2;
+            let luma = |r: usize, c: usize| pixel(&pl, r, c).iter().sum::<i32>() as f64 / 3.0;
+            let (mut sum, mut n) = (0.0, 0.0);
+            for r in (row0..oh * 3 / 4).step_by(2) {
+                for c in ow / 4..ow * 3 / 4 {
+                    // 同じフィールドの上下 (2 行おき) と左右の平均との差
+                    let nb = 0.25 * (luma(r - 2, c) + luma(r + 2, c) + luma(r, c - 1) + luma(r, c + 1));
+                    sum += (luma(r, c) - nb).abs();
+                    n += 1.0;
+                }
+            }
+            sum / n
+        };
+        let (comb, ca, a2) = (dots(Comb), dots(CombAdaptive), dots(Adaptive2d));
+        assert!(ca < comb * 0.5 && a2 < comb * 0.5, "moving stripes: comb {comb} adaptive comb {ca} 2d {a2}");
+    }
+
     /// 3 次元 Y/C 分離: 静止画では色が保たれ、ラインごとに変わる細かい輝度の模様もクロスカラーにならない。
     /// 急に絵が変わっても (動き検出でラインくし形に切り替わり) 前の色が残らない
     #[test]
@@ -392,6 +436,22 @@ mod tests {
             let row = h / 2 + (pl.field_index() as usize - 1) % 2;
             let got = pixel(&pl, row, w / 2);
             assert!(got[2] > 150 && got[0] < 90, "pal={pal}: after cut got {got:?}");
+
+            // 静止したカラーバー: 色の境目 (側帯波の広がる所) も動きと誤判定せず、動き適応なしと同じ出力になる
+            // (以前はイエロー|シアン、赤|青の境目だけラインくし形に切り替わり、ドットが出ていた)
+            let bars = rarvs_composite::pattern::color_bars(s);
+            let render_bars = |adaptive: bool| {
+                let mut q = p.clone();
+                q.decoder.motion_adaptive = adaptive;
+                let mut pl = Pipeline::new(q);
+                for _ in 0..10 {
+                    pl.process_field(&bars);
+                }
+                pl.output().data.clone()
+            };
+            let (on, off) = (render_bars(true), render_bars(false));
+            let worst = on.iter().zip(&off).map(|(a, b)| (*a as i32 - *b as i32).abs()).max().unwrap();
+            assert!(worst <= 2, "pal={pal}: still color bars differ from frame comb by {worst}");
 
             // 動き適応なし: 静止画は正しく出る
             let mut q = p.clone();

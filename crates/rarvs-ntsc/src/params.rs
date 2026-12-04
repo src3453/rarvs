@@ -7,7 +7,7 @@ pub use crate::timing::TvStandard;
 pub use rarvs_composite::params::{
     ChromaDemod, ChromaSampling, ClockParams, DEFAULT_JTES_PAGES, DecoderParams, EncoderParams,
     OsdMode, OsdParams, ReceiverClocks, SignalElementParams, SignalParams, TeletextSystem,
-    VbiParams, WhitePoint, YcSeparation,
+    MotionFallback, VbiParams, WhitePoint, YcSeparation,
 };
 pub use rarvs_core::aspect::{AspectMode, ScreenAspect};
 pub use rarvs_core::config::Setup;
