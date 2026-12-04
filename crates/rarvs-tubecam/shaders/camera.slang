@@ -62,8 +62,8 @@ public struct CameraGpuParams
     public float kneeSlope;
     public float whiteClip;
     public float cameraGamma;
-    public float pad1;
-    public float pad2;
+    public float burnLimit;   // 焼き付きで落ちる感度の上限
+    public float cometRelease;// 読み残した分を次の読み出しで取り出す割合
 }
 
 /// 撮像管 1 本ぶんの値 (rarvs_tubecam::camera::Tube から管ごとに決まる値をホストが計算したもの)。48 バイト
@@ -91,6 +91,7 @@ public struct CamPixel
     public float4 hyst;  // ヒステリシス
     public float4 burn;  // 焼き付き (感度低下率)
     public float4 sig;   // 読み出した信号 (プリアンプ後)
+    public float4 excess; // 蓄積電荷のうちビーム電流制限で読み残した分
 }
 
 /// 真空管プリアンプの動作点 (白レベル比)
@@ -349,6 +350,7 @@ void camTarget(uint3 tid : SV_DispatchThreadID)
         {
             st.trap[c] = i;
             st.burn[c] = 0.0;
+            st.excess[c] = 0.0;
             // 定常状態: 読み出し直前の電荷 Q は Q²/(Q+K) = 2i を満たす
             float qeq = i + sqrt(i * i + 2.0 * i * kc);
             float residual = max(qeq - 2.0 * i, 0.0);
@@ -363,16 +365,19 @@ void camTarget(uint3 tid : SV_DispatchThreadID)
 
         // 焼き付き: 強い光で感度が落ち、ゆっくり戻る
         float b = st.burn[c] + t.burnRate * max(f - 0.6, 0.0) - p.burnRecovery * st.burn[c];
-        st.burn[c] = clamp(b, 0.0, 0.95);
+        st.burn[c] = clamp(b, 0.0, p.burnLimit);
 
         float q = min(st.q[c] + ie, t.qsat);
         if (readLine)
         {
             // 容量性残像 (低照度ほど読み残す) とビーム電流制限 (コメットテール)
-            float rd = min(kc > 0.0 ? q * q / (q + kc) : q, t.beam);
+            // 前に読み残した分は一部ずつしか取り出せない
+            float want = kc > 0.0 ? q * q / (q + kc) : q;
+            float rd = min(want - (1.0 - p.cometRelease) * min(st.excess[c], want), t.beam);
             q -= rd;
             if (p.act != 0)
                 q = min(q, p.actLevel);
+            st.excess[c] = max(min(want - rd, q), 0.0);
             float s = rd * 0.5 - t.black;
             // ヒステリシス (遊び演算子 + 緩和)
             float hw = p.hysteresis;

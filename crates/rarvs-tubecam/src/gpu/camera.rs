@@ -60,8 +60,8 @@ pub struct CameraGpuParams {
     pub knee_slope: f32,
     pub white_clip: f32,
     pub camera_gamma: f32,
-    pub pad1: f32,
-    pub pad2: f32,
+    pub burn_limit: f32,
+    pub comet_release: f32,
 }
 
 const _: () = assert!(std::mem::size_of::<CameraGpuParams>() == 144);
@@ -86,8 +86,8 @@ pub struct TubeGpu {
 
 const _: () = assert!(std::mem::size_of::<TubeGpu>() == 48);
 
-/// `CamPixel` の大きさ (float4 × 5)
-const STATE_BYTES: u64 = 80;
+/// `CamPixel` の大きさ (float4 × 6)
+const STATE_BYTES: u64 = 96;
 
 impl CameraGpuParams {
     /// フィールドに依らない係数を CPU 版 (camera.rs の optics / target / process_amp) と同じ式で求める
@@ -116,6 +116,8 @@ impl CameraGpuParams {
             act_level: p.act_level.max(0.1) * 2.0,
             bias: p.bias_light.max(0.0),
             burn_recovery: p.burn_recovery.max(0.0) / field_rate,
+            burn_limit: p.burn_limit.clamp(0.0, 0.95),
+            comet_release: p.comet_release.clamp(0.05, 1.0),
             hysteresis: p.hysteresis.max(0.0),
             h_relax: 1.0 - (-1.0f32 / p.hysteresis_fields.max(0.1)).exp(),
             amp_cp: cp,

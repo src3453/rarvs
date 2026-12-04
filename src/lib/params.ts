@@ -59,12 +59,14 @@ export type Params = {
     bias_light: number;
     beam_current: number;
     target_saturation: number;
+    comet_release: number;
     act: boolean;
     act_level: number;
     hysteresis: number;
     hysteresis_fields: number;
     burn_rate: number;
     burn_recovery: number;
+    burn_limit: number;
     blemishes: number;
     amp_drive: number;
     amp_asymmetry: number;
@@ -788,12 +790,14 @@ export const groups: Group[] = [
       r("camera.bias_light", "バイアス光", 0, 0.2, 0.002),
       r("camera.beam_current", "ビーム電流", 0.5, 6, 0.05, "×白"),
       r("camera.target_saturation", "ターゲット飽和", 1, 40, 0.5, "×白"),
+      r("camera.comet_release", "コメットテール読み出し率", 0.05, 1, 0.01),
       b("camera.act", "ACT (アンチコメットテール)"),
       r("camera.act_level", "ACT レベル", 0.5, 5, 0.05, "×白"),
       r("camera.hysteresis", "ヒステリシス幅", 0, 0.2, 0.002),
       r("camera.hysteresis_fields", "ヒステリシス緩和", 1, 300, 1, "field"),
       r("camera.burn_rate", "焼き付き速度", 0, 1, 0.005, "/s"),
       r("camera.burn_recovery", "焼き付き回復", 0, 0.5, 0.005, "/s"),
+      r("camera.burn_limit", "焼き付き上限", 0, 0.95, 0.01),
       r("camera.blemishes", "しみ・きず", 0, 200, 1),
     ],
   },
@@ -1614,12 +1618,14 @@ export const help: Record<string, string> = {
   "camera.bias_light": "ターゲットに一様な光を当てて暗部の残像を減らす (バイアス光)。黒レベルは差し引かれる。",
   "camera.beam_current": "1 回の走査で読み出せる電荷の上限 (白レベル比)。これを超える明るい部分は読み残され、動くと彗星のような尾 (コメットテール) を引く。",
   "camera.target_saturation": "ターゲットに溜められる電荷の上限。大きいほど強いハイライトの尾が長くなる。",
+  "camera.comet_release": "ビーム電流を超えて読み残した分を、次の読み出しで取り出す割合。小さいほどコメットテールが長く尾を引き、大きいほど早く消える。",
   "camera.act": "ACT 管: 帰線期間に過大な電荷を放電してコメットテールを短くする。",
   "camera.act_level": "ACT が放電を始める電荷のレベル。",
   "camera.hysteresis": "ターゲットのヒステリシス。明→暗と暗→明で残る値が異なり、動いた後に薄い像が残る。",
   "camera.hysteresis_fields": "ヒステリシスの残りが解ける時定数。",
   "camera.burn_rate": "明るい部分の感度が落ちて像が焼き付く速さ。カメラを動かすと前の像が暗く残る。",
   "camera.burn_recovery": "焼き付きが回復する速さ。",
+  "camera.burn_limit": "焼き付きで落ちる感度の上限。小さいほど焼き付きが薄い。0 で焼き付きなし。",
   "camera.blemishes": "ターゲットのしみ (黒い点) と白きず。管ごとに別の場所に出るので色が付く。",
   "camera.amp_drive": "初段の真空管プリアンプの非線形性の強さ。0 で線形。",
   "camera.amp_asymmetry": "正側と負側の飽和の非対称性。正で明部、負で暗部がより圧縮される (偶数次ひずみ)。",

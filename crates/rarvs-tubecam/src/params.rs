@@ -39,6 +39,9 @@ pub struct CameraParams {
     pub beam_current: f32,
     /// ターゲットに蓄えられる電荷の上限 (白レベル比)
     pub target_saturation: f32,
+    /// ビーム電流制限で読み残した分を次の読み出しで取り出す割合 (0.05..1)。
+    /// 小さいほどコメットテールが長く残る。1 で読めるだけ読む (尾は頭打ちのまま急に消える)
+    pub comet_release: f32,
     /// ACT (アンチコメットテール): 帰線期間に過大な電荷を放電する
     pub act: bool,
     /// ACT が働き始めるレベル (白レベル比)
@@ -51,6 +54,8 @@ pub struct CameraParams {
     pub burn_rate: f32,
     /// 焼き付きが回復する速さ [/秒]
     pub burn_recovery: f32,
+    /// 焼き付きで落ちる感度の上限 (0..0.95)。0 で焼き付きなし
+    pub burn_limit: f32,
     /// ターゲットのしみ・きず (ブレミッシュ) の数
     pub blemishes: u32,
 
@@ -99,12 +104,14 @@ impl Default for CameraParams {
             bias_light: 0.0,
             beam_current: 2.0,
             target_saturation: 12.0,
+            comet_release: 0.4,
             act: false,
             act_level: 1.5,
             hysteresis: 0.0,
             hysteresis_fields: 30.0,
             burn_rate: 0.02,
             burn_recovery: 0.05,
+            burn_limit: 0.3,
             blemishes: 0,
             amp_drive: 0.3,
             amp_asymmetry: 0.4,

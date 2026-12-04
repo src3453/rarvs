@@ -27,7 +27,7 @@ namespace Rarvs
         private static readonly string[] FieldKernels = { "camTarget", "camProcess" };
 
         private const float AmpBias = 0.35f;
-        private const int StateStride = 5 * 4 * sizeof(float);
+        private const int StateStride = 6 * 4 * sizeof(float);
         private const int MaxFieldsPerFrame = 8;
 
         /// <summary>Same layout as CameraGpuParams in camera.slang (36 scalars, 144 bytes).</summary>
@@ -42,7 +42,7 @@ namespace Rarvs
             public float burnRecovery, hysteresis, hRelax, ampCp;
             public float ampCn, ampF0, ampScale, procGain;
             public float noise, aperture, knee, kneeSlope;
-            public float whiteClip, cameraGamma, pad1, pad2;
+            public float whiteClip, cameraGamma, burnLimit, cometRelease;
         }
 
         /// <summary>Same layout as TubeGpu in camera.slang (12 floats, 48 bytes).</summary>
@@ -101,6 +101,8 @@ namespace Rarvs
             [Range(0.05f, 10f)] public float beam_current = 2f;
             [Tooltip("Charge the target can hold (relative to white).")]
             [Range(1f, 50f)] public float target_saturation = 12f;
+            [Tooltip("Share of the charge left behind by the beam limit that each later scan reads out. Lower leaves longer comet tails.")]
+            [Range(0.05f, 1f)] public float comet_release = 0.4f;
             [Tooltip("Anti-comet-tail: discharge excess charge during retrace.")]
             public bool act;
             [Tooltip("Charge level at which ACT starts discharging (relative to white).")]
@@ -113,6 +115,8 @@ namespace Rarvs
             [Range(0f, 5f)] public float burn_rate = 0.02f;
             [Tooltip("Burn-in recovery rate per second.")]
             [Range(0f, 5f)] public float burn_recovery = 0.05f;
+            [Tooltip("Largest sensitivity loss burn-in can reach (0 = no burn-in).")]
+            [Range(0f, 0.95f)] public float burn_limit = 0.3f;
             [Tooltip("Number of blemishes (dark stains and white spots) on the targets.")]
             [Range(0, 200)] public uint blemishes;
 
@@ -377,6 +381,8 @@ namespace Rarvs
                 actLevel = Math.Max(p.act_level, 0.1f) * 2f,
                 bias = Math.Max(p.bias_light, 0f),
                 burnRecovery = Math.Max(p.burn_recovery, 0f) / fieldRate,
+                burnLimit = Math.Min(Math.Max(p.burn_limit, 0f), 0.95f),
+                cometRelease = Math.Min(Math.Max(p.comet_release, 0.05f), 1f),
                 hysteresis = Math.Max(p.hysteresis, 0f),
                 hRelax = 1f - MathF.Exp(-1f / Math.Max(p.hysteresis_fields, 0.1f)),
                 ampCp = cp,

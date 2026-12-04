@@ -20,10 +20,11 @@
 //!   1 回で読み切れない。読み出し量を `q²/(q+K)` とし、低照度ほど読み残し (残像) が増える。
 //!   バイアス光で底上げすると改善する。
 //! - ビーム電流制限: 1 回の読み出しは `beam` 以下。強い光が当たった部分は読み切れず、
-//!   被写体が動いた後も数フレームにわたって白く残る (コメットテール)。
+//!   被写体が動いた後も数フレームにわたって残る (コメットテール)。読み残した分は次からは
+//!   一部ずつしか取り出せないので、尾は白く頭打ちになったあと滑らかに薄れて消える。
 //!   ACT は帰線期間に一定以上の電荷を放電して尾を短くする。
 //! - 光導電性残像: トラップの捕獲・放出による遅い応答 (一次遅れ、立ち上がりと減衰で時定数が異なる)。
-//! - 焼き付き: 明るい光が当たり続けた部分の感度が徐々に落ち、ゆっくり回復する。
+//! - 焼き付き: 明るい光が当たり続けた部分の感度が徐々に落ち、ゆっくり回復する。低下は `burn_limit` で頭打ち。
 //! - ヒステリシス: 画素ごとの遊び (バックラッシュ) 演算子。明→暗と暗→明で残る値が変わり、時間とともに解ける。
 //!
 //! 3 本の撮像管はシードから決まる個体差 (γ・感度・残像・暗電流・ビーム電流・焼き付きやすさ・
@@ -176,6 +177,8 @@ pub struct CameraSim {
     tmp: Vec<f32>,
     /// ターゲットの蓄積電荷
     q: [Vec<f32>; 3],
+    /// 蓄積電荷のうち、ビーム電流制限で読み残した分
+    excess: [Vec<f32>; 3],
     /// 光導電性残像のトラップ状態
     trap: [Vec<f32>; 3],
     /// ヒステリシスの状態
@@ -207,6 +210,7 @@ impl CameraSim {
             .iter_mut()
             .chain(&mut self.flux)
             .chain(&mut self.q)
+            .chain(&mut self.excess)
             .chain(&mut self.trap)
             .chain(&mut self.hyst)
             .chain(&mut self.burn)
@@ -390,6 +394,8 @@ impl CameraSim {
         let field_rate = self.field_rate.0;
         let burn_rate = p.burn_rate.max(0.0) * t.burn / field_rate;
         let burn_rec = p.burn_recovery.max(0.0) / field_rate;
+        let burn_limit = p.burn_limit.clamp(0.0, 0.95);
+        let comet_release = p.comet_release.clamp(0.05, 1.0);
         let hw = p.hysteresis.max(0.0);
         let h_relax = 1.0 - (-1.0f32 / p.hysteresis_fields.max(0.1)).exp();
         let amp = Amp::new(p.amp_drive, p.amp_asymmetry);
@@ -403,8 +409,9 @@ impl CameraSim {
             .zip(self.hyst[c].par_chunks_mut(w))
             .zip(self.burn[c].par_chunks_mut(w))
             .zip(self.sig[c].par_chunks_mut(w))
+            .zip(self.excess[c].par_chunks_mut(w))
             .enumerate()
-            .for_each(|(y, ((((qr, tr), hr), br), sr))| {
+            .for_each(|(y, (((((qr, tr), hr), br), sr), er))| {
                 let read_line = y & 1 == parity;
                 let base = y * w;
                 for x in 0..w {
@@ -413,6 +420,7 @@ impl CameraSim {
                     if prime {
                         tr[x] = i;
                         br[x] = 0.0;
+                        er[x] = 0.0;
                         // 定常状態: 読み出し直前の電荷 Q は Q²/(Q+K) = 2i を満たす
                         let qeq = i + (i * i + 2.0 * i * kc).sqrt();
                         let residual = (qeq - 2.0 * i).max(0.0);
@@ -427,15 +435,18 @@ impl CameraSim {
 
                     // 焼き付き: 強い光で感度が落ち、ゆっくり戻る
                     let b = br[x] + burn_rate * (f - 0.6).max(0.0) - burn_rec * br[x];
-                    br[x] = b.clamp(0.0, 0.95);
+                    br[x] = b.clamp(0.0, burn_limit);
 
                     let mut q = (qr[x] + ie).min(qsat);
                     if read_line {
-                        let rd = if kc > 0.0 { q * q / (q + kc) } else { q }.min(beam);
+                        // 前に読み残した分は一部ずつしか取り出せない
+                        let want = if kc > 0.0 { q * q / (q + kc) } else { q };
+                        let rd = (want - (1.0 - comet_release) * er[x].min(want)).min(beam);
                         q -= rd;
                         if let Some(l) = act {
                             q = q.min(l);
                         }
+                        er[x] = (want - rd).min(q).max(0.0);
                         let s = rd * 0.5 - black;
                         // ヒステリシス (遊び演算子 + 緩和)
                         let hv = if prime { s } else { hr[x].clamp(s - hw, s + hw) };
@@ -670,6 +681,86 @@ mod tests {
             b.process(CameraInput::Linear(&lin), &p, 3, f);
         }
         assert_eq!(a.output().unwrap().data, b.output().unwrap().data);
+    }
+
+    /// コメットテールは頭打ちのあと段階的に薄れる (一定の白が続いて急に消えない)
+    #[test]
+    fn comet_tail_fades_gradually() {
+        let mut cam = CameraSim::default();
+        let mut p = quiet();
+        p.capacitive_lag = 0.0;
+        p.photo_lag = 0.0;
+        p.camera_gamma = 1.0;
+        p.knee = 10.0;
+        p.white_clip = 10.0;
+        let mut on = LinearFrame::new(16, 8);
+        on.data.fill(16.0);
+        let off = LinearFrame::new(16, 8);
+        for f in 0..20 {
+            cam.process(CameraInput::Linear(&on), &p, 1, f);
+        }
+        let mut levels = Vec::new();
+        for f in 20..60u64 {
+            cam.process(CameraInput::Linear(&off), &p, 1, f);
+            if f & 1 == 0 {
+                levels.push(cam.output().unwrap().data[0]);
+            }
+        }
+        assert!(levels.windows(2).all(|w| w[1] <= w[0] + 1e-5), "{levels:?}");
+        // 消え際の中間の明るさが何フレームも続く
+        let mid = levels.iter().filter(|&&v| v > 0.05 && v < 1.0).count();
+        assert!(mid >= 3, "{levels:?}");
+    }
+
+    /// comet_release が小さいほど尾が長く残る
+    #[test]
+    fn comet_release_sets_tail_length() {
+        let tail = |release: f32| {
+            let mut cam = CameraSim::default();
+            let mut p = quiet();
+            p.comet_release = release;
+            p.camera_gamma = 1.0;
+            let mut on = LinearFrame::new(16, 8);
+            on.data.fill(16.0);
+            let off = LinearFrame::new(16, 8);
+            for f in 0..20 {
+                cam.process(CameraInput::Linear(&on), &p, 1, f);
+            }
+            (20..120u64)
+                .filter(|&f| {
+                    cam.process(CameraInput::Linear(&off), &p, 1, f);
+                    f & 1 == 0 && cam.output().unwrap().data[0] > 0.08
+                })
+                .count()
+        };
+        let (slow, mid, fast) = (tail(0.15), tail(0.4), tail(1.0));
+        assert!(slow > mid && mid > fast, "slow {slow} mid {mid} fast {fast}");
+    }
+
+    /// 焼き付きによる感度低下は burn_limit で頭打ちになる
+    #[test]
+    fn burn_in_is_limited() {
+        let after_burn = |limit: f32| {
+            let mut cam = CameraSim::default();
+            let mut p = quiet();
+            p.burn_rate = 5.0;
+            p.burn_recovery = 0.0;
+            p.burn_limit = limit;
+            let mut on = LinearFrame::new(16, 8);
+            on.data.fill(4.0);
+            let mut gray = LinearFrame::new(16, 8);
+            gray.data.fill(0.5);
+            for f in 0..120 {
+                cam.process(CameraInput::Linear(&on), &p, 1, f);
+            }
+            for f in 120..160 {
+                cam.process(CameraInput::Linear(&gray), &p, 1, f);
+            }
+            cam.burn[1][0]
+        };
+        assert!((after_burn(0.2) - 0.2).abs() < 1e-5);
+        assert_eq!(after_burn(0.0), 0.0);
+        assert!(after_burn(0.95) > 0.9);
     }
 
     /// HDR なら白を超える光源が 8 bit (白で頭打ち) より長いコメットテールを引く
