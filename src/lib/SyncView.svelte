@@ -568,19 +568,19 @@
   <section class="syncview">
     <header>
       <span class="seg" role="group" aria-label={t("sync.range", "表示範囲")}>
-        <button class:on={!frame} onclick={() => (frame = false)} title={t("sync.oneField", "1 フィールドぶん見せる")}>1V</button>
-        <button class:on={frame} onclick={() => (frame = true)} title={t("sync.oneFrame", "1 フレーム (2 フィールド) ぶん見せる")}>2V</button>
+        <button class:on={!frame} onclick={() => (frame = false)} data-tip={t("sync.oneField", "1 フィールドぶん見せる")}>1V</button>
+        <button class:on={frame} onclick={() => (frame = true)} data-tip={t("sync.oneFrame", "1 フレーム (2 フィールド) ぶん見せる")}>2V</button>
       </span>
       <span class="seg" role="group" aria-label={t("sync.anchor", "揃えるフィールド")}>
-        <button class:on={anchor === "f1"} onclick={() => (anchor = "f1")} title={t("sync.f1.title", "第 1 フィールドの垂直同期で揃える (毎回同じ絵になる)")}>F1</button>
-        <button class:on={anchor === "f2"} onclick={() => (anchor = "f2")} title={t("sync.f2.title", "第 2 フィールドの垂直同期で揃える")}>F2</button>
-        <button class:on={anchor === "either"} onclick={() => (anchor = "either")} title={t("sync.either.title", "新しい方の垂直同期で揃える (更新ごとに第 1・第 2 フィールドが入れ替わる)")}>{t("sync.either", "交互")}</button>
+        <button class:on={anchor === "f1"} onclick={() => (anchor = "f1")} data-tip={t("sync.f1.title", "第 1 フィールドの垂直同期で揃える (毎回同じ絵になる)")}>F1</button>
+        <button class:on={anchor === "f2"} onclick={() => (anchor = "f2")} data-tip={t("sync.f2.title", "第 2 フィールドの垂直同期で揃える")}>F2</button>
+        <button class:on={anchor === "either"} onclick={() => (anchor = "either")} data-tip={t("sync.either.title", "新しい方の垂直同期で揃える (更新ごとに第 1・第 2 フィールドが入れ替わる)")}>{t("sync.either", "交互")}</button>
       </span>
       <span class="seg" role="group" aria-label={t("sync.sync", "同期")}>
-        <button class:on={sync} onclick={() => (sync = true)} title={t("sync.vsync.title", "信号の垂直同期で縦を揃える")}>VSYNC</button>
-        <button class:on={!sync} onclick={() => (sync = false)} title={t("sync.freeRun.title", "同期を取らない (最新の信号の末尾に合わせる)")}>{t("sync.freeRun", "フリーラン")}</button>
+        <button class:on={sync} onclick={() => (sync = true)} data-tip={t("sync.vsync.title", "信号の垂直同期で縦を揃える")}>VSYNC</button>
+        <button class:on={!sync} onclick={() => (sync = false)} data-tip={t("sync.freeRun.title", "同期を取らない (最新の信号の末尾に合わせる)")}>{t("sync.freeRun", "フリーラン")}</button>
       </span>
-      <label title={t("sync.lineLength.title", "1 行のサンプル数。ずらすと水平同期の帯が斜めになる (ホイールで ±0.1、Shift で ±1、Ctrl で ±0.01)")}>
+      <label data-tip={t("sync.lineLength.title", "1 行のサンプル数。ずらすと水平同期の帯が斜めになる (ホイールで ±0.1、Shift で ±1、Ctrl で ±0.01)")}>
         {t("sync.lineLength", "ライン長")}
         <button class="step" onclick={() => setSlant(slant - 0.1)} aria-label={t("sync.shorter", "短く")}>◀</button>
         <input
@@ -592,7 +592,7 @@
         <button class="step" onclick={() => setSlant(slant + 0.1)} aria-label={t("sync.longer", "長く")}>▶</button>
         <span class="num">{fh.toFixed(2)} Hz</span>
       </label>
-      <label class="slider" title={t("sync.phase.title", "横の位置 (ダブルクリックで 0)")}>
+      <label class="slider" data-tip={t("sync.phase.title", "横の位置 (ダブルクリックで 0)")}>
         {t("sync.phase", "位相")}
         <input
           type="range"
@@ -604,11 +604,11 @@
           ondblclick={() => setPhase(0)}
         />
       </label>
-      <label title={t("sync.margin.title", "垂直同期の前後に見せるライン数")}>
+      <label data-tip={t("sync.margin.title", "垂直同期の前後に見せるライン数")}>
         {t("sync.margin", "余白")}
         <input type="number" min="0" max="50" step="1" bind:value={preLines} class="short" />
       </label>
-      <label title={t("sync.update.title", "表示の更新の速さ")}>
+      <label data-tip={t("sync.update.title", "表示の更新の速さ")}>
         {t("sync.update", "更新")}
         <select bind:value={fps}>
           <option value={5}>5 fps</option>
@@ -619,19 +619,19 @@
         </select>
       </label>
       <span class="presets">
-        <button onclick={autoPhase} title={t("sync.autoPhase.title", "水平同期が左端に来るように横の位置を合わせる")}>Phase</button>
-        <button onclick={autoSlant} title={t("sync.autoSlant.title", "水平同期の帯の傾きからライン長を合わせる")}>Slant</button>
-        <button onclick={() => setSlant(0)} title={t("sync.nominal.title", "ライン長を規格の値に戻す")}>{t("sync.nominal", "規定長")}</button>
+        <button onclick={autoPhase} data-tip={t("sync.autoPhase.title", "水平同期が左端に来るように横の位置を合わせる")}>Phase</button>
+        <button onclick={autoSlant} data-tip={t("sync.autoSlant.title", "水平同期の帯の傾きからライン長を合わせる")}>Slant</button>
+        <button onclick={() => setSlant(0)} data-tip={t("sync.nominal.title", "ライン長を規格の値に戻す")}>{t("sync.nominal", "規定長")}</button>
       </span>
       {#if last}
         <span class="lock" class:locked={last.lock === 1} class:hold={last.lock === 2}
-          title={last.lock === 2 ? t("sync.hold.title", "垂直同期を見失ったので、最後に揃えた位置を保っています") : ""}
+          data-tip={last.lock === 2 ? t("sync.hold.title", "垂直同期を見失ったので、最後に揃えた位置を保っています") : ""}
           >{last.lock === 1 ? t("sync.locked", "● V ロック") : last.lock === 2 ? t("sync.hold", "◐ 保持") : t("sync.free", "○ フリーラン")}</span
         >
       {/if}
     </header>
     <div class="levels">
-      <label title={t("sync.color.title", "色の付け方")}>
+      <label data-tip={t("sync.color.title", "色の付け方")}>
         {t("sync.color", "色")}
         <select bind:value={palette}>
           <option value="bipolar">{t("sync.bipolar", "± (帰線で分ける)")}</option>
@@ -640,24 +640,24 @@
           <option value="rainbow">{t("sync.rainbow", "レインボー")}</option>
         </select>
       </label>
-      <label title={t("sync.low.title", "表示範囲の下端 [IRE] (これより低いところは下端の色)")}>
+      <label data-tip={t("sync.low.title", "表示範囲の下端 [IRE] (これより低いところは下端の色)")}>
         {t("sync.low", "下")}
         <input type="number" step="1" value={levelLo} onchange={(e) => setLevels(Number((e.target as HTMLInputElement).value), levelHi)} class="short" />
       </label>
-      <div class="legend" title={t("sync.legend.title", "色とレベルの対応 (白い線が 0 IRE = 帰線レベル)")}>
+      <div class="legend" data-tip={t("sync.legend.title", "色とレベルの対応 (白い線が 0 IRE = 帰線レベル)")}>
         <canvas bind:this={legend}></canvas>
         {#if zeroAt > 0 && zeroAt < 100}<span class="zero" style:left="{zeroAt}%"></span>{/if}
       </div>
-      <label title={t("sync.high.title", "表示範囲の上端 [IRE] (これより高いところは上端の色)")}>
+      <label data-tip={t("sync.high.title", "表示範囲の上端 [IRE] (これより高いところは上端の色)")}>
         {t("sync.high", "上")}
         <input type="number" step="1" value={levelHi} onchange={(e) => setLevels(levelLo, Number((e.target as HTMLInputElement).value))} class="short" />
       </label>
       <span class="presets">
         {#each LEVEL_PRESETS as p (p.labelKey)}
-          <button class:on={levelLo === p.lo && levelHi === p.hi} onclick={() => setLevels(p.lo, p.hi)} title={t(p.titleKey, p.jaTitle)}>{t(p.labelKey, p.ja)}</button>
+          <button class:on={levelLo === p.lo && levelHi === p.hi} onclick={() => setLevels(p.lo, p.hi)} data-tip={t(p.titleKey, p.jaTitle)}>{t(p.labelKey, p.ja)}</button>
         {/each}
-        <button onclick={autoLevels} title={t("sync.auto.title", "今の画像のレベルの分布に合わせる")}>{t("sync.auto", "自動")}</button>
-        <button class:on={invert} onclick={() => (invert = !invert)} title={t("sync.invert.title", "色を反転")}>{t("sync.invert", "反転")}</button>
+        <button onclick={autoLevels} data-tip={t("sync.auto.title", "今の画像のレベルの分布に合わせる")}>{t("sync.auto", "自動")}</button>
+        <button class:on={invert} onclick={() => (invert = !invert)} data-tip={t("sync.invert.title", "色を反転")}>{t("sync.invert", "反転")}</button>
       </span>
     </div>
     <!-- svelte-ignore a11y_no_static_element_interactions -->

@@ -139,7 +139,7 @@ export const chrome: Record<string, string> = {
   "crt.filter": "Filter",
   "crt.reset": "Reset to preset",
   "crt.tooltip": "{help}\n(double-click for the default)",
-  "crt.markup.tooltip": "{help}\n(Alt+double-click to restore the default text)",
+  "crt.markup.tooltip": "(Alt+double-click to restore the default text)",
   "crt.noPreset": "Not selected",
   "defaults.dblclick": "(double-click for the default)",
 

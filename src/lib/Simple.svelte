@@ -178,7 +178,7 @@
 <div class="presets">
   <span>{t("simple.presets", "プリセット")}</span>
   {#each simplePresets as name (name)}
-    <button onclick={() => onApplyPreset(name)} title={pPreset(name)}>{pPreset(name)}</button>
+    <button onclick={() => onApplyPreset(name)} data-tip={pPreset(name)}>{pPreset(name)}</button>
   {/each}
 </div>
 
@@ -362,7 +362,7 @@
 </div>
 
 {#snippet knob(k: Knob)}
-  <label class="knob" title={knobTitle(k)}>
+  <label class="knob" data-tip={knobTitle(k)}>
     <span class="kname">{t(k.label, k.ja)}</span>
     <input
       type="range"
@@ -393,7 +393,7 @@
           <input
             type="checkbox"
             checked={params.tape.luma_model === "fm"}
-            title={t("simple.accuracy.fm.title", "変調→伝送路→復調を計算する（簡易ノイズモデルより遅いが正確）")}
+            data-tip={t("simple.accuracy.fm.title", "変調→伝送路→復調を計算する（簡易ノイズモデルより遅いが正確）")}
             onchange={(e) => (params.tape.luma_model = (e.target as HTMLInputElement).checked ? "fm" : "simple")}
           />
           {t("simple.accuracy.fm", "FM 実変調")}

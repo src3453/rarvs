@@ -547,16 +547,16 @@
 <section class="scopes" class:open hidden={!open}>
   <header>
     {#if open}
-      <select bind:value={mode} title={t("scopes.mode.title", "波形の表示")}>
+      <select bind:value={mode} data-tip={t("scopes.mode.title", "波形の表示")}>
         <option value="luma">{t("scopes.luma", "輝度 (Y)")}</option>
         <option value="parade">{t("scopes.parade", "RGB パレード")}</option>
       </select>
       {#if mode === "parade"}
-        <button class="parade-rgb" class:on={paradeRGB} onclick={() => (paradeRGB = !paradeRGB)} title={t("scopes.paradeRGB.title", "パレードの線を R/G/B それぞれの色で描く")}>
+        <button class="parade-rgb" class:on={paradeRGB} onclick={() => (paradeRGB = !paradeRGB)} data-tip={t("scopes.paradeRGB.title", "パレードの線を R/G/B それぞれの色で描く")}>
           {t("scopes.paradeRGB", "RGB カラー")}
         </button>
       {/if}
-      <label title={t("scopes.persistence.title", "蛍光面の残光 (見た目の明るさが 1/10 に落ちるまでの時間)")}>
+      <label data-tip={t("scopes.persistence.title", "蛍光面の残光 (見た目の明るさが 1/10 に落ちるまでの時間)")}>
         {t("scopes.persistence", "残光")}
         <select bind:value={persistence}>
           <option value={0}>{t("osc.none", "なし")}</option>
@@ -568,7 +568,7 @@
           <option value={-1}>{t("osc.infinite", "無限")}</option>
         </select>
       </label>
-      <label title={t("scopes.update.title", "表示を更新する速さ")}>
+      <label data-tip={t("scopes.update.title", "表示を更新する速さ")}>
         {t("scopes.update", "更新")}
         <select bind:value={fps}>
           <option value={5}>5 fps</option>
@@ -579,7 +579,7 @@
           <option value={60}>60 fps</option>
         </select>
       </label>
-      <label class="slider" title={t("scopes.intensity.title", "ビームの明るさ (ダブルクリックで既定値)")}>
+      <label class="slider" data-tip={t("scopes.intensity.title", "ビームの明るさ (ダブルクリックで既定値)")}>
         {t("scopes.intensity", "輝度")}
         <input
           type="range"
@@ -591,7 +591,7 @@
           ondblclick={() => (intensity = 1)}
         />
       </label>
-      <label class="slider" title={t("scopes.focus.title", "ビームの太さ (ダブルクリックで既定値)")}>
+      <label class="slider" data-tip={t("scopes.focus.title", "ビームの太さ (ダブルクリックで既定値)")}>
         {t("scopes.focus", "フォーカス")}
         <input
           type="range"
@@ -602,10 +602,10 @@
           ondblclick={() => (focus = 1.3)}
         />
       </label>
-      <button class="bloom" class:on={bloom} onclick={() => (bloom = !bloom)} title={t("scopes.bloom.title", "光のにじみ (ブルーム) を掛ける")}>
+      <button class="bloom" class:on={bloom} onclick={() => (bloom = !bloom)} data-tip={t("scopes.bloom.title", "光のにじみ (ブルーム) を掛ける")}>
         {t("scopes.bloom", "ブルーム")}
       </button>
-      <button onclick={clearScreen} title={t("scopes.clear.title", "表示を消す")}>{t("scopes.clear", "消去")}</button>
+      <button onclick={clearScreen} data-tip={t("scopes.clear.title", "表示を消す")}>{t("scopes.clear", "消去")}</button>
     {/if}
   </header>
   {#if open}

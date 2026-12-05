@@ -14,6 +14,7 @@
   import ScopeOverlay from "#lib/ScopeOverlay.svelte";
   import Immersive from "#lib/Immersive.svelte";
   import Menu from "#lib/Menu.svelte";
+  import Tooltip from "#lib/Tooltip.svelte";
   import Simple from "#lib/Simple.svelte";
   import { macroBase, macroValues, setStandard, setTapeFormat } from "#lib/simple.ts";
   import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -769,6 +770,8 @@
   {#each segments(text, hit?.labelHits ?? []) as seg}{#if seg.hit}<mark>{seg.t}</mark>{:else}{seg.t}{/if}{/each}
 {/snippet}
 
+<Tooltip />
+
 {#if immersive && params}
   <Immersive
     {params}
@@ -797,10 +800,10 @@
   <section class="stage">
     <div class="toolbar">
       <div class="mode-switch" role="group" aria-label={t("mode.title", "表示モード")}>
-        <button class:on={simpleMode} aria-pressed={simpleMode} onclick={() => (simpleMode = true)} title={t("mode.title", "表示モード")}>
+        <button class:on={simpleMode} aria-pressed={simpleMode} onclick={() => (simpleMode = true)} data-tip={t("mode.title", "表示モード")}>
           {t("mode.simple", "かんたん")}
         </button>
-        <button class:on={!simpleMode} aria-pressed={!simpleMode} onclick={() => (simpleMode = false)} title={t("mode.title", "表示モード")}>
+        <button class:on={!simpleMode} aria-pressed={!simpleMode} onclick={() => (simpleMode = false)} data-tip={t("mode.title", "表示モード")}>
           {t("mode.detail", "詳細")}
         </button>
       </div>
@@ -815,18 +818,18 @@
         {#snippet children(close)}
           <div class="head">
             {t("camera.heading", "カメラ")}
-            <button class="small" onclick={() => run(refreshCameras)} title={t("camera.refresh", "カメラ一覧を更新")}>⟳</button>
+            <button class="small" onclick={() => run(refreshCameras)} data-tip={t("camera.refresh", "カメラ一覧を更新")} aria-label={t("camera.refresh", "カメラ一覧を更新")}>⟳</button>
           </div>
           <div class="list">
             {#each cameras as c (c)}
-              <button class="item" class:current={c === camera} title={c} onclick={() => { camera = c; close(); openCamera(); }}>{c}</button>
+              <button class="item" class:current={c === camera} data-tip={c} data-tip-plain onclick={() => { camera = c; close(); openCamera(); }}>{c}</button>
             {:else}
               <div class="empty">{t("camera.empty", "カメラが見つかりません")}</div>
             {/each}
           </div>
           <div class="sep"></div>
           <label class="field">{t("camera.interpolation", "補間方式")}
-            <select bind:value={cameraScaling} title={t("camera.interpolation.title", "カメラの拡大・縮小の補間方式")}>
+            <select bind:value={cameraScaling} data-tip={t("camera.interpolation.title", "カメラの拡大・縮小の補間方式")}>
               {#each SCALINGS as m (m.value)}<option value={m.value}>{m.label}</option>{/each}
             </select>
           </label>
@@ -836,11 +839,11 @@
         {#snippet children(close)}
           <div class="head">
             {windowsLoading ? t("window.searching", "ウィンドウを探しています…") : t("window.heading", "ウィンドウ")}
-            <button class="small" onclick={refreshWindows} title={t("window.refresh", "ウィンドウ一覧を更新")}>⟳</button>
+            <button class="small" onclick={refreshWindows} data-tip={t("window.refresh", "ウィンドウ一覧を更新")} aria-label={t("window.refresh", "ウィンドウ一覧を更新")}>⟳</button>
           </div>
           <div class="list">
             {#each windows as w, i (i)}
-              <button class="item" class:current={w.title === windowTitle} title={w.title} onclick={() => { close(); openWindow(w.title, w.hwnd); }}>
+              <button class="item" class:current={w.title === windowTitle} data-tip={w.title} data-tip-plain onclick={() => { close(); openWindow(w.title, w.hwnd); }}>
                 <span class="title">{w.title}</span><span class="sub">{w.width}×{w.height}</span>
               </button>
             {:else}
@@ -848,15 +851,15 @@
             {/each}
           </div>
           <div class="sep"></div>
-          <label class="field" title={t("window.audio.title", "ウィンドウのアプリ (と子プロセス) の音声を取り込み、テープの音声処理に通して録画にも入れる")}>
+          <label class="field" data-tip={t("window.audio.title", "ウィンドウのアプリ (と子プロセス) の音声を取り込み、テープの音声処理に通して録画にも入れる")}>
             <input type="checkbox" bind:checked={windowAudio} /> {t("window.audio", "音声も取り込む")}
           </label>
           {#if windowAudio}
-            <label class="field" title={t("window.monitor.title", "処理した音声を既定の出力デバイスで鳴らす。元の音と重なるときは、アプリの出力先を別のデバイスにするか、こちらを切る")}>
+            <label class="field" data-tip={t("window.monitor.title", "処理した音声を既定の出力デバイスで鳴らす。元の音と重なるときは、アプリの出力先を別のデバイスにするか、こちらを切る")}>
               <input type="checkbox" bind:checked={windowMonitor} /> {t("window.monitor", "処理した音をスピーカーで鳴らす")}
             </label>
             {#if windowMonitor}
-              <label class="field" title={t("window.volume.title", "スピーカーの音量。録画の音声には掛からない")}>
+              <label class="field" data-tip={t("window.volume.title", "スピーカーの音量。録画の音声には掛からない")}>
                 {t("window.volume", "モニター音量")}
                 <input class="volume" type="range" min="0" max="1" step="0.01" bind:value={monitorVolume} aria-label={t("window.volume", "モニター音量")} />
               </label>
@@ -872,12 +875,12 @@
             </div>
           {/if}
           <label class="field">{t("window.interpolation", "補間方式")}
-            <select bind:value={windowScaling} title={t("window.interpolation.title", "ウィンドウキャプチャの拡大・縮小の補間方式")}>
+            <select bind:value={windowScaling} data-tip={t("window.interpolation.title", "ウィンドウキャプチャの拡大・縮小の補間方式")}>
               {#each SCALINGS as m (m.value)}<option value={m.value}>{m.label}</option>{/each}
             </select>
           </label>
           {#if windowTitle}
-            <button class="item" onclick={() => { close(); openWindow(); }} title={t("window.reopen.title", "今の設定で開き直す")}>
+            <button class="item" onclick={() => { close(); openWindow(); }} data-tip={t("window.reopen.title", "今の設定で開き直す")}>
               {t("window.reopen", "「{title}」を開き直す", { title: windowTitle })}
             </button>
           {/if}
@@ -889,7 +892,7 @@
           <button
             class="item"
             class:current={panelTab === "perf"}
-            title={t("graph.history.title", "処理時間の推移を画面下のパネルに表示する")}
+            data-tip={t("graph.history.title", "処理時間の推移を画面下のパネルに表示する")}
             onclick={() => {
               close();
               panelTab = panelTab === "perf" ? null : "perf";
@@ -899,7 +902,7 @@
             {#if panelTab === "perf"}<span class="sub">✓</span>{/if}
           </button>
           <div class="sep"></div>
-          <label class="field" title={t("graph.interval.title", "パフォーマンス値と時系列を取得する間隔")}>
+          <label class="field" data-tip={t("graph.interval.title", "パフォーマンス値と時系列を取得する間隔")}>
             {t("graph.interval", "更新間隔")}
             <select
               value={perfIntervalMs}
@@ -912,7 +915,7 @@
       </Menu>
       <button onclick={openFile}>{t("toolbar.openFile", "ファイルを開く…")}</button>
       <span class="spacer"></span>
-      <label class="lang" title={t("language.title", "表示言語。最初は OS の言語に合わせる")}>
+      <label class="lang" data-tip={t("language.title", "表示言語。最初は OS の言語に合わせる")}>
         <select
           value={i18n.preference}
           onchange={(e) => i18n.setPreference((e.target as HTMLSelectElement).value as "auto" | "ja" | "en")}
@@ -927,7 +930,7 @@
         {stats?.recording ? t("toolbar.stop", "■ 録画停止") : t("toolbar.record", "● 録画")}
       </button>
       <button onclick={startExport} disabled={!!exporting}>{t("toolbar.export", "動画を書き出し…")}</button>
-      <button onclick={() => setImmersive(true)} title={t("toolbar.immersive.title", "UI を隠して全画面にし、デッキのメニュー表示 (OSD) で操作する (F11)")}>{t("toolbar.immersive", "イマーシブ")}</button>
+      <button onclick={() => setImmersive(true)} data-tip={t("toolbar.immersive.title", "UI を隠して全画面にし、デッキのメニュー表示 (OSD) で操作する (F11)")}>{t("toolbar.immersive", "イマーシブ")}</button>
     </div>
 
     <div class="screen">
@@ -937,11 +940,11 @@
 
     {#if playback?.duration != null}
       <div class="playbar">
-        <button class="small" onclick={() => seekTo(0)} title={t("playback.restart", "先頭から再生")} aria-label={t("playback.restart", "先頭から再生")}>⏮</button>
+        <button class="small" onclick={() => seekTo(0)} data-tip={t("playback.restart", "先頭から再生")} aria-label={t("playback.restart", "先頭から再生")}>⏮</button>
         <button
           class="small"
           onclick={togglePlayback}
-          title={`${playback.paused ? t("playback.play", "再生") : t("playback.pause", "一時停止")} (Space)`}
+          data-tip={`${playback.paused ? t("playback.play", "再生") : t("playback.pause", "一時停止")} (Space)`}
           aria-label={playback.paused ? t("playback.play", "再生") : t("playback.pause", "一時停止")}
         >{playback.paused ? "▶" : "❚❚"}</button>
         <input
@@ -956,7 +959,7 @@
           onchange={(e) => seekTo(Number((e.target as HTMLInputElement).value))}
         />
         <span class="time">{fmtTime(seekPos ?? playback.position)} / {fmtTime(playback.duration)}</span>
-        <label class="volume" title={t("playback.volume.title", "スピーカーの音量。録画・書き出しの音声には掛からない")}>
+        <label class="volume" data-tip={t("playback.volume.title", "スピーカーの音量。録画・書き出しの音声には掛からない")}>
           <span>{t("playback.volume", "音量")}</span>
           <input type="range" min="0" max="1" step="0.01" bind:value={monitorVolume} aria-label={t("playback.volume", "音量")} />
         </label>
@@ -970,12 +973,12 @@
             role="tab"
             class:on={panelTab === tab.id}
             aria-selected={panelTab === tab.id}
-            title={t(tab.title, tab.titleJa)}
+            data-tip={t(tab.title, tab.titleJa)}
             onclick={() => (panelTab = panelTab === tab.id ? null : tab.id)}>{t(tab.label, tab.ja)}</button
           >
         {/each}
         {#if panelTab}
-          <button class="tab-close" onclick={() => (panelTab = null)} title={t("panel.close", "パネルを閉じる")}>▾</button>
+          <button class="tab-close" onclick={() => (panelTab = null)} data-tip={t("panel.close", "パネルを閉じる")} aria-label={t("panel.close", "パネルを閉じる")}>▾</button>
         {/if}
       </div>
       <Scopes bind:this={scopes} standard={params?.standard ?? "ntsc"} open={panelTab === "scopes"} />
@@ -988,16 +991,16 @@
       <span>{sourceName(stats?.source ?? "…")}</span>
       {#if stats}
         {#if stats.muse}
-          <span title={t("status.switch.title", "入力のフレーム数と、ハイビジョンの経路で処理できたフレーム数 (処理が追いつかないと入力より少ない)")}>
+          <span data-tip={t("status.switch.title", "入力のフレーム数と、ハイビジョンの経路で処理できたフレーム数 (処理が追いつかないと入力より少ない)")}>
             {[params?.muse.enabled ? t("status.muse", "MUSE ({gpu})", { gpu: stats.muse_gpu ? "GPU" : "CPU" }) : "", params?.wvhs.enabled ? t("status.wvhs", "W-VHS") : "", params?.dvd.enabled ? t("status.dvd", "DVD-Video ({codec})", { codec: params?.dvd.video === "mpeg1" ? "MPEG-1" : "MPEG-2" }) : "", params?.vcd.enabled ? t("status.vcd", "Video CD") : ""]
               .filter(Boolean)
               .join(" → ")}
             {stats.muse_fps.toFixed(1)} / {stats.fields_per_sec.toFixed(1)} {t("status.frames", "frames/s")}
           </span>
         {:else}
-          {#if stats.dvd}<span title={t("status.dvd.title", "{codec} の符号化 → ディスク → 復号 → プレイヤー接続", { codec: params?.dvd.video === "mpeg1" ? "MPEG-1" : "MPEG-2" })}>DVD-Video ({params?.dvd.video === "mpeg1" ? "MPEG-1" : "MPEG-2"}{stats.dvd_gpu ? " / GPU" : ""})</span>{/if}
-          {#if stats.ld}<span title={t("status.ld.title", "CAV/CLV の読み出し → ビデオ FM → VBI → 欠陥 → 受像機")}>LaserDisc ({stats.ld_label}) · {stats.ld_dropouts} {t("status.ld.dropouts", "dropouts")}</span>{/if}
-          {#if stats.vcd}<span title={t("status.vcd.title", "MPEG-1 の符号化 → System 多重化 → CD-ROM XA セクター → 復号")}>Video CD (MPEG-1)</span>{/if}
+          {#if stats.dvd}<span data-tip={t("status.dvd.title", "{codec} の符号化 → ディスク → 復号 → プレイヤー接続", { codec: params?.dvd.video === "mpeg1" ? "MPEG-1" : "MPEG-2" })}>DVD-Video ({params?.dvd.video === "mpeg1" ? "MPEG-1" : "MPEG-2"}{stats.dvd_gpu ? " / GPU" : ""})</span>{/if}
+          {#if stats.ld}<span data-tip={t("status.ld.title", "CAV/CLV の読み出し → ビデオ FM → VBI → 欠陥 → 受像機")}>LaserDisc ({stats.ld_label}) · {stats.ld_dropouts} {t("status.ld.dropouts", "dropouts")}</span>{/if}
+          {#if stats.vcd}<span data-tip={t("status.vcd.title", "MPEG-1 の符号化 → System 多重化 → CD-ROM XA セクター → 復号")}>Video CD (MPEG-1)</span>{/if}
           <span>{stats.fields_per_sec.toFixed(1)} {t("status.fields", "fields/s")}</span>
         {/if}
         <div class="perf-display">
@@ -1011,7 +1014,7 @@
           </span>
           <div
             class="perf-chart"
-            title={t("status.perf.title", "各区間は更新間隔あたりの 1 フィールド平均処理時間。上限は方式から換算した1フィールド分 ({ms} ms)。", { ms: fieldBudgetMs.toFixed(2) })}
+            data-tip={t("status.perf.title", "各区間は更新間隔あたりの 1 フィールド平均処理時間。上限は方式から換算した1フィールド分 ({ms} ms)。", { ms: fieldBudgetMs.toFixed(2) })}
             role="img"
             aria-label={t("status.perf.aria", "1フィールドの平均処理時間 {ms} ms、上限 {budget} ms", { ms: performanceTotalMs.toFixed(2), budget: fieldBudgetMs.toFixed(2) })}
           >
@@ -1021,7 +1024,7 @@
                   class="perf-segment"
                   style:background={PERF_COLORS[segment.key]}
                   style={`flex: 0 0 ${(segment.ms / fieldBudgetMs) * 100}%`}
-                  title={`${segment.label}: ${segment.ms.toFixed(2)} ms`}
+                  data-tip={`${segment.label}: ${segment.ms.toFixed(2)} ms`}
                   aria-hidden="true"
                 ></span>
               {/each}
@@ -1032,7 +1035,7 @@
           </div>
         </div>
         {#if stats.codec_q != null && stats.codec_kbit != null}
-          <span title={t("status.codec.title", "キャプチャ圧縮の量子化スケールと直前フレームの符号量")}>
+          <span data-tip={t("status.codec.title", "キャプチャ圧縮の量子化スケールと直前フレームの符号量")}>
             {t("status.codec", "q {q} · {kbit} kbit/frame", { q: stats.codec_q.toFixed(1), kbit: stats.codec_kbit.toFixed(0) })}
           </span>
         {/if}
@@ -1091,7 +1094,7 @@
           bind:value={paramQuery}
           oninput={onSearchInput}
           onkeydown={onSearchKey}
-          title={t("search.title", "名前・説明・パスで曖昧検索。空白区切りで AND。Enter で最初の一致へ、Esc で消去")}
+          data-tip={t("search.title", "名前・説明・パスで曖昧検索。空白区切りで AND。Enter で最初の一致へ、Esc で消去")}
         />
         {#if searching}<span class="count" class:none={matchCount === 0}>{t("search.count", "{n} 件", { n: matchCount })}</span>{/if}
       </div>
@@ -1105,7 +1108,7 @@
                 <p class="path-head">{c.alt ? t("pathSwitch.alt", "代替経路") : t("pathSwitch.chain", "VHS / NTSC の経路")}</p>
               {/if}
               {@const off = !isActive(params, c.path)}
-              <label class="row check" class:off title={pHelp(c.path, help[c.path] ?? "")}>
+              <label class="row check" class:off data-tip={pHelp(c.path, help[c.path] ?? "")}>
                 <input
                   type="checkbox"
                   disabled={off}
@@ -1138,7 +1141,7 @@
             {#if shown(hits, c.path)}
             <div class="ctl" class:hit>
             {#if c.kind === "range"}
-              <label class="row" class:off title={pHelp(c.path, help[c.path] ?? "")}>
+              <label class="row" class:off data-tip={pHelp(c.path, help[c.path] ?? "")}>
                 <span class="name">{@render label(pLabel(c.path, c.label), hit)}</span>
                 <input
                   type="range"
@@ -1149,12 +1152,12 @@
                   value={getPath(params, c.path)}
                   oninput={(e) => setPath(params, c.path, Number((e.target as HTMLInputElement).value))}
                   ondblclick={() => defaults && setPath(params, c.path, getPath(defaults, c.path))}
-                  title={`${pHelp(c.path, help[c.path] ?? "")}\n${t("defaults.dblclick", "(ダブルクリックで既定値)")}`.trim()}
+                  data-tip={`${pHelp(c.path, help[c.path] ?? "")}\n${t("defaults.dblclick", "(ダブルクリックで既定値)")}`.trim()}
                 />
                 <span class="val">{fmt(getPath(params, c.path), c.step)}{c.unit ? ` ${pUnit(c.unit)}` : ""}</span>
               </label>
             {:else if c.kind === "bool"}
-              <label class="row check" class:off title={pHelp(c.path, help[c.path] ?? "")}>
+              <label class="row check" class:off data-tip={pHelp(c.path, help[c.path] ?? "")}>
                 <input
                   type="checkbox"
                   disabled={off}
@@ -1164,7 +1167,7 @@
                 <span>{@render label(pLabel(c.path, c.label), hit)}</span>
               </label>
             {:else if c.kind === "text"}
-              <label class="row" class:off title={pHelp(c.path, help[c.path] ?? "")}>
+              <label class="row" class:off data-tip={pHelp(c.path, help[c.path] ?? "")}>
                 <span class="name">{@render label(pLabel(c.path, c.label), hit)}</span>
                 <input
                   class="wide"
@@ -1176,7 +1179,7 @@
                 />
               </label>
             {:else if c.kind === "font"}
-              <div class="row" class:off title={pHelp(c.path, help[c.path] ?? "")}>
+              <div class="row" class:off data-tip={pHelp(c.path, help[c.path] ?? "")}>
                 <span class="name">{@render label(pLabel(c.path, c.label), hit)}</span>
                 <input
                   type="text"
@@ -1186,15 +1189,15 @@
                   onchange={(e) => setPath(params, c.path, (e.target as HTMLInputElement).value.trim())}
                 />
                 <span class="btns">
-                  <button class="small" disabled={off} onclick={() => pickFont(c.path)} title={t("font.pick", "フォントファイルを選ぶ")}>…</button>
-                  <button class="small" disabled={off} onclick={() => setPath(params, c.path, "")} title={t("font.internal.title", "内蔵 VCR-JP フォントに戻す")}>{t("font.internal", "内蔵")}</button>
+                  <button class="small" disabled={off} onclick={() => pickFont(c.path)} data-tip={t("font.pick", "フォントファイルを選ぶ")} aria-label={t("font.pick", "フォントファイルを選ぶ")}>…</button>
+                  <button class="small" disabled={off} onclick={() => setPath(params, c.path, "")} data-tip={t("font.internal.title", "内蔵 VCR-JP フォントに戻す")}>{t("font.internal", "内蔵")}</button>
                 </span>
               </div>
               {#if fontStatus && !off}
                 <p class="note" class:err={fontStatus.error}>{fontStatus.text}</p>
               {/if}
             {:else if c.kind === "markup"}
-              <label class="stack" class:off title={pHelp(c.path, help[c.path] ?? "")}>
+              <label class="stack" class:off data-tip={pHelp(c.path, help[c.path] ?? "")}>
                 <span class="name">{@render label(pLabel(c.path, c.label), hit)}</span>
                 <textarea
                   rows="6"
@@ -1205,11 +1208,11 @@
                   ondblclick={(e) => {
                     if (e.altKey && defaults) setPath(params, c.path, getPath(defaults, c.path));
                   }}
-                  title={`${pHelp(c.path, help[c.path] ?? "")}\n${t("crt.markup.tooltip", "(Alt+ダブルクリックで既定の内容に戻す)")}`.trim()}
+                  data-tip={`${pHelp(c.path, help[c.path] ?? "")}\n${t("crt.markup.tooltip", "(Alt+ダブルクリックで既定の内容に戻す)")}`.trim()}
                 ></textarea>
               </label>
             {:else}
-              <label class="row" class:off title={pHelp(c.path, help[c.path] ?? "")}>
+              <label class="row" class:off data-tip={pHelp(c.path, help[c.path] ?? "")}>
                 <span class="name">{@render label(pLabel(c.path, c.label), hit)}</span>
                 <select
                   disabled={off}
@@ -1247,11 +1250,11 @@
             placeholder={t("crt.noPreset", "未選択")}
             value={params.crt.preset}
             onchange={(e) => params && (params.crt.preset = (e.target as HTMLInputElement).value.trim())}
-            title={params.crt.preset}
+            data-tip={params.crt.preset} data-tip-plain
           />
           <span class="btns">
-            <button class="small" onclick={pickCrtPreset} title={t("crt.pick", ".slangp を選ぶ")}>…</button>
-            <button class="small" onclick={() => invoke("reload_crt")} title={t("crt.reload", "シェーダーを読み直す")}>⟳</button>
+            <button class="small" onclick={pickCrtPreset} data-tip={t("crt.pick", ".slangp を選ぶ")} aria-label={t("crt.pick", ".slangp を選ぶ")}>…</button>
+            <button class="small" onclick={() => invoke("reload_crt")} data-tip={t("crt.reload", "シェーダーを読み直す")} aria-label={t("crt.reload", "シェーダーを読み直す")}>⟳</button>
           </span>
         </div>
         <label class="row" class:off={!params.crt.enabled} class:hit={crtHits.rows.has("height")}>
@@ -1278,14 +1281,14 @@
                 class="small"
                 onclick={() => params && (params.crt.params = {})}
                 disabled={Object.keys(params.crt.params).length === 0}
-                title={t("crt.reset", "すべてプリセットの値に戻す")}>{t("crt.reset", "既定に戻す")}</button
+                data-tip={t("crt.reset", "すべてプリセットの値に戻す")}>{t("crt.reset", "既定に戻す")}</button
               >
             </div>
             {#each crtVisible as p (p.id)}
               {#if p.min === p.max}
                 <p class="crt-head">{p.description}</p>
               {:else}
-                <label class="row" class:off={!params.crt.enabled} class:hit={crtHits.params.has(p.id)} title={`${p.id}\n${t("defaults.dblclick", "(ダブルクリックで既定値)")}`}>
+                <label class="row" class:off={!params.crt.enabled} class:hit={crtHits.params.has(p.id)} data-tip={`${p.id}\n${t("defaults.dblclick", "(ダブルクリックで既定値)")}`}>
                   <span class="name" class:changed={p.id in params.crt.params}>{@render label(p.description, crtHits.params.get(p.id))}</span>
                   <input
                     type="range"

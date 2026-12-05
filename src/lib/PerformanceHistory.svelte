@@ -248,7 +248,7 @@
     </header>
     <div class="legend">
       {#each PERF_KEYS as key, i (key)}
-        <span class="chip" title={labels[key] ?? key}>
+        <span class="chip" data-tip={labels[key] ?? key}>
           <i style:background={PERF_COLORS[key]}></i>
           {labels[key] ?? key}
           <b>{fmt(shown?.ms[i] ?? 0)}</b>

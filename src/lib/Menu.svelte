@@ -40,7 +40,7 @@
 <svelte:document onpointerdown={onDocPointer} onkeydown={onKey} />
 
 <div class="menu" bind:this={root}>
-  <button class="trigger" class:on={open} {title} aria-haspopup="menu" aria-expanded={open} onclick={toggle}>
+  <button class="trigger" class:on={open} data-tip={title} aria-haspopup="menu" aria-expanded={open} onclick={toggle}>
     {label} <span class="caret">▾</span>
   </button>
   {#if open}

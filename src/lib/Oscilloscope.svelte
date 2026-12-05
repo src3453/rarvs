@@ -630,7 +630,7 @@
 <section class="osc" class:open hidden={!open}>
   <header>
     {#if open}
-      <label title={t("osc.line.title", "表示を始めるライン番号 (ホイールでも変えられる。Shift で 10 ライン)")}>
+      <label data-tip={t("osc.line.title", "表示を始めるライン番号 (ホイールでも変えられる。Shift で 10 ライン)")}>
         {t("osc.line", "ライン")}
         <button class="step" onclick={() => setLine(line - 1)} aria-label={t("osc.prevLine", "前のライン")}>◀</button>
         <input
@@ -643,7 +643,7 @@
         <button class="step" onclick={() => setLine(line + 1)} aria-label={t("osc.nextLine", "次のライン")}>▶</button>
       </label>
       <span class="what">{lineLabel(standard, line)}</span>
-      <select bind:value={span} title={t("osc.span.title", "表示するライン数")}>
+      <select bind:value={span} data-tip={t("osc.span.title", "表示するライン数")}>
         <option value="1">1H</option>
         <option value="2">2H</option>
         <option value="3">3H</option>
@@ -651,17 +651,17 @@
         <option value="22">{t("osc.span.blanking", "22H (帰線区間)")}</option>
         <option value="v">{t("osc.span.field", "1V (フィールド)")}</option>
       </select>
-      <select bind:value={filter} title={t("osc.filter.title", "波形モニタのフィルタ")}>
+      <select bind:value={filter} data-tip={t("osc.filter.title", "波形モニタのフィルタ")}>
         <option value="flat">FLAT</option>
         <option value="lpass">{t("osc.filter.lpass", "LPASS (輝度)")}</option>
         <option value="chroma">CHROMA (+50 IRE)</option>
       </select>
       <span class="seg" role="group" aria-label={t("osc.displayMode", "表示方式")}>
-        <button class:on={mode === "analog"} onclick={() => (mode = "analog")} title={t("osc.analog.title", "CRT のビームを再現 (残光・輝度・フォーカス)")}>{t("osc.analog", "アナログ")}</button>
-        <button class:on={mode === "dso"} onclick={() => (mode = "dso")} title={t("osc.dso.title", "デジタルオシロ風。最新のフィールドを細い線で描く (CRT エミュレーションなし)")}>DSO</button>
+        <button class:on={mode === "analog"} onclick={() => (mode = "analog")} data-tip={t("osc.analog.title", "CRT のビームを再現 (残光・輝度・フォーカス)")}>{t("osc.analog", "アナログ")}</button>
+        <button class:on={mode === "dso"} onclick={() => (mode = "dso")} data-tip={t("osc.dso.title", "デジタルオシロ風。最新のフィールドを細い線で描く (CRT エミュレーションなし)")}>DSO</button>
       </span>
       {#if mode === "analog"}
-      <label title={t("osc.persistence.title", "蛍光面の残光 (見た目の明るさが 1/10 に落ちるまでの時間)")}>
+      <label data-tip={t("osc.persistence.title", "蛍光面の残光 (見た目の明るさが 1/10 に落ちるまでの時間)")}>
         {t("osc.persistence", "残光")}
         <select bind:value={persistence}>
           <option value={0}>{t("osc.none", "なし")}</option>
@@ -673,7 +673,7 @@
           <option value={-1}>{t("osc.infinite", "無限")}</option>
         </select>
       </label>
-      <label title={t("osc.update.title", "表示の更新の速さ。残光があれば間のフィールドもすべて積み重ねる")}>
+      <label data-tip={t("osc.update.title", "表示の更新の速さ。残光があれば間のフィールドもすべて積み重ねる")}>
         {t("osc.update", "更新")}
         <select bind:value={fps}>
           <option value={5}>5 fps</option>
@@ -684,7 +684,7 @@
           <option value={60}>60 fps</option>
         </select>
       </label>
-      <label class="slider" title={t("osc.intensity.title", "ビームの明るさ (ダブルクリックで既定値)")}>
+      <label class="slider" data-tip={t("osc.intensity.title", "ビームの明るさ (ダブルクリックで既定値)")}>
         {t("osc.intensity", "輝度")}
         <input
           type="range"
@@ -696,7 +696,7 @@
           ondblclick={() => (intensity = 1)}
         />
       </label>
-      <label class="slider" title={t("osc.focus.title", "ビームの太さ (ダブルクリックで既定値)")}>
+      <label class="slider" data-tip={t("osc.focus.title", "ビームの太さ (ダブルクリックで既定値)")}>
         {t("osc.focus", "フォーカス")}
         <input
           type="range"
@@ -707,9 +707,9 @@
           ondblclick={() => (focus = 1.3)}
         />
       </label>
-      <button class="bloom" class:on={bloom} onclick={() => (bloom = !bloom)} title={t("osc.bloom.title", "光のにじみ (ブルーム) を掛ける")}>{t("osc.bloom", "ブルーム")}</button>
+      <button class="bloom" class:on={bloom} onclick={() => (bloom = !bloom)} data-tip={t("osc.bloom.title", "光のにじみ (ブルーム) を掛ける")}>{t("osc.bloom", "ブルーム")}</button>
       {:else}
-      <label class="slider" title={t("osc.lineWidth.title", "線の太さ (ダブルクリックで既定値)")}>
+      <label class="slider" data-tip={t("osc.lineWidth.title", "線の太さ (ダブルクリックで既定値)")}>
         {t("osc.lineWidth", "線幅")}
         <input
           type="range"
@@ -724,13 +724,13 @@
       </label>
       {/if}
       <span class="presets">
-        <button onclick={() => { setLine(standard === "ntsc" ? 1 : 309); span = "22"; }} title={t("osc.vblank.title", "垂直帰線区間")}>{t("osc.vblank", "V 帰線")}</button>
+        <button onclick={() => { setLine(standard === "ntsc" ? 1 : 309); span = "22"; }} data-tip={t("osc.vblank.title", "垂直帰線区間")}>{t("osc.vblank", "V 帰線")}</button>
         {#if standard === "ntsc"}
-          <button onclick={() => { setLine(21); span = "1"; }} title={t("osc.captions.title", "ライン 21 の字幕")}>{t("osc.captions", "字幕")}</button>
+          <button onclick={() => { setLine(21); span = "1"; }} data-tip={t("osc.captions.title", "ライン 21 の字幕")}>{t("osc.captions", "字幕")}</button>
         {/if}
-        <button onclick={() => { setLine(17); span = "2"; }} title={t("osc.vits.title", "挿入試験信号")}>{t("osc.vits", "VITS")}</button>
-        <button onclick={clearScreen} title={t("osc.clear.title", "表示を消す")}>{t("osc.clear", "消去")}</button>
-        <button class:on={overlay} onclick={() => (overlay = !overlay)} title={t("osc.onPicture.title", "見ているラインをデコード画面に重ねて表示する")}>{t("osc.onPicture", "画面に表示")}</button>
+        <button onclick={() => { setLine(17); span = "2"; }} data-tip={t("osc.vits.title", "挿入試験信号")}>{t("osc.vits", "VITS")}</button>
+        <button onclick={clearScreen} data-tip={t("osc.clear.title", "表示を消す")}>{t("osc.clear", "消去")}</button>
+        <button class:on={overlay} onclick={() => (overlay = !overlay)} data-tip={t("osc.onPicture.title", "見ているラインをデコード画面に重ねて表示する")}>{t("osc.onPicture", "画面に表示")}</button>
       </span>
     {/if}
   </header>
