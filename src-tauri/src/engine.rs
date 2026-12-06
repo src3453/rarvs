@@ -1867,6 +1867,12 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             }
         }
 
+        // 書き出し中はプレビューを止めて、書き出し処理に CPU/GPU を譲る
+        if shared.export_cancel.lock().unwrap().is_some() {
+            std::thread::sleep(Duration::from_millis(20));
+            continue;
+        }
+
         // ---- 入力 ----
         // 動画ファイルを一時停止しているあいだは入力を読まない。
         // 止めているフレームは、パラメータ・メニュー・CRT シェーダーが変わったときと

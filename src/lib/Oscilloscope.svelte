@@ -8,6 +8,7 @@
   import { CrtBeam } from "#lib/crtBeam.ts";
   import { locale, t } from "#lib/i18n.svelte.ts";
   import { scopeView } from "#lib/scopeView.svelte.ts";
+  import Icon from "#lib/Icon.svelte";
 
   type Standard = "ntsc" | "pal";
   let { standard = "ntsc" as Standard, open = false } = $props();
@@ -632,7 +633,7 @@
     {#if open}
       <label data-tip={t("osc.line.title", "表示を始めるライン番号 (ホイールでも変えられる。Shift で 10 ライン)")}>
         {t("osc.line", "ライン")}
-        <button class="step" onclick={() => setLine(line - 1)} aria-label={t("osc.prevLine", "前のライン")}>◀</button>
+        <button class="step" onclick={() => setLine(line - 1)} aria-label={t("osc.prevLine", "前のライン")}><Icon name="chevron_left" /></button>
         <input
           type="number"
           min="1"
@@ -640,7 +641,7 @@
           value={line}
           onchange={(e) => setLine(Number((e.target as HTMLInputElement).value))}
         />
-        <button class="step" onclick={() => setLine(line + 1)} aria-label={t("osc.nextLine", "次のライン")}>▶</button>
+        <button class="step" onclick={() => setLine(line + 1)} aria-label={t("osc.nextLine", "次のライン")}><Icon name="chevron_right" /></button>
       </label>
       <span class="what">{lineLabel(standard, line)}</span>
       <select bind:value={span} data-tip={t("osc.span.title", "表示するライン数")}>

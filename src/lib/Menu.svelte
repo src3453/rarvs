@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
+  import Icon from "#lib/Icon.svelte";
 
   // ツールバーのポップアップメニュー。外側のクリックか Esc で閉じる
   let {
@@ -41,7 +42,7 @@
 
 <div class="menu" bind:this={root}>
   <button class="trigger" class:on={open} data-tip={title} aria-haspopup="menu" aria-expanded={open} onclick={toggle}>
-    {label} <span class="caret">▾</span>
+    {label} <span class="caret"><Icon name="expand_more" size="1em" /></span>
   </button>
   {#if open}
     <div class="pop" class:right={align === "right"} role="menu">

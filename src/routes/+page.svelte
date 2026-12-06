@@ -7,6 +7,7 @@
   import { groups, help, getPath, setPath, isActive, presets, applyDiff, retarget, setDvdCodec, pathSwitches, type Params, type Standard, type TapeFormat } from "#lib/params.ts";
   import { i18n, pGroupNote, pGroupTitle, pHelp, pLabel, pOption, pPreset, pUnit, sourceName, t } from "#lib/i18n.svelte.ts";
   import Scopes from "#lib/Scopes.svelte";
+  import Icon from "#lib/Icon.svelte";
   import Oscilloscope from "#lib/Oscilloscope.svelte";
   import SyncView from "#lib/SyncView.svelte";
   import PerformanceHistory from "#lib/PerformanceHistory.svelte";
@@ -432,7 +433,11 @@
   }
 
   async function startExport() {
-    const input = await open({ filters: [{ name: t("dialog.video", "動画"), extensions: VIDEO_EXTS }] });
+    // 手順 1/2: 変換元の動画 (既存ファイル) を選ぶ。出力ファイル名は次のダイアログで指定する
+    const input = await open({
+      title: t("dialog.export.input", "書き出し 1/2: 変換元の動画ファイルを選択 (出力先は次の画面で指定)"),
+      filters: [{ name: t("dialog.video", "動画"), extensions: VIDEO_EXTS }],
+    });
     if (typeof input !== "string") return;
     const muse = !!params?.muse.enabled;
     const wvhs = !!params?.wvhs.enabled;
@@ -440,6 +445,7 @@
     const ld = !!params?.ld.enabled;
     const vcd = !!params?.vcd.enabled;
     const output = await save({
+      title: t("dialog.export.output", "書き出し 2/2: 保存先のファイル名を指定"),
       defaultPath: input.replace(/\.[^.\\/]+$/, "") + (muse ? "_muse.mp4" : wvhs ? "_wvhs.mp4" : ld ? "_ld.mp4" : dvd ? (params?.dvd.video === "mpeg1" ? "_dvd-mpeg1.mp4" : "_dvd.mp4") : vcd ? "_vcd.mp4" : "_vhs.mp4"),
       filters: wvhs && !muse
         ? [{ name: t("dialog.mp4", "MP4"), extensions: ["mp4"] }]
@@ -818,7 +824,7 @@
         {#snippet children(close)}
           <div class="head">
             {t("camera.heading", "カメラ")}
-            <button class="small" onclick={() => run(refreshCameras)} data-tip={t("camera.refresh", "カメラ一覧を更新")} aria-label={t("camera.refresh", "カメラ一覧を更新")}>⟳</button>
+            <button class="small" onclick={() => run(refreshCameras)} data-tip={t("camera.refresh", "カメラ一覧を更新")} aria-label={t("camera.refresh", "カメラ一覧を更新")}><Icon name="refresh" /></button>
           </div>
           <div class="list">
             {#each cameras as c (c)}
@@ -839,7 +845,7 @@
         {#snippet children(close)}
           <div class="head">
             {windowsLoading ? t("window.searching", "ウィンドウを探しています…") : t("window.heading", "ウィンドウ")}
-            <button class="small" onclick={refreshWindows} data-tip={t("window.refresh", "ウィンドウ一覧を更新")} aria-label={t("window.refresh", "ウィンドウ一覧を更新")}>⟳</button>
+            <button class="small" onclick={refreshWindows} data-tip={t("window.refresh", "ウィンドウ一覧を更新")} aria-label={t("window.refresh", "ウィンドウ一覧を更新")}><Icon name="refresh" /></button>
           </div>
           <div class="list">
             {#each windows as w, i (i)}
@@ -899,7 +905,7 @@
             }}
           >
             {t("graph.history", "時系列を表示")}
-            {#if panelTab === "perf"}<span class="sub">✓</span>{/if}
+            {#if panelTab === "perf"}<span class="sub"><Icon name="check" size="1em" /></span>{/if}
           </button>
           <div class="sep"></div>
           <label class="field" data-tip={t("graph.interval.title", "パフォーマンス値と時系列を取得する間隔")}>
@@ -926,27 +932,38 @@
           <option value="en">English</option>
         </select>
       </label>
-      <button class:rec={!!stats?.recording} onclick={toggleRecording}>
-        {stats?.recording ? t("toolbar.stop", "■ 録画停止") : t("toolbar.record", "● 録画")}
+      <button class:rec={!!stats?.recording} onclick={toggleRecording} data-tip={t("toolbar.record.title", "いまプレビューに映っている映像 (カメラ・ウィンドウ・再生中の動画) をリアルタイムで録画する")}>
+        <Icon name={stats?.recording ? "stop" : "fiber_manual_record"} />
+        {stats?.recording ? t("toolbar.stop", "録画停止") : t("toolbar.record", "録画")}
       </button>
-      <button onclick={startExport} disabled={!!exporting}>{t("toolbar.export", "動画を書き出し…")}</button>
+      <button onclick={startExport} disabled={!!exporting} data-tip={t("toolbar.export.title", "既存の動画ファイルを選び、全フレームに劣化処理を掛けて別ファイルに書き出す (リアルタイムではなく、プレビューとは独立して処理)。映っている映像をそのまま録るなら「録画」")}>{t("toolbar.export", "動画を書き出し…")}</button>
       <button onclick={() => setImmersive(true)} data-tip={t("toolbar.immersive.title", "UI を隠して全画面にし、デッキのメニュー表示 (OSD) で操作する (F11)")}>{t("toolbar.immersive", "イマーシブ")}</button>
     </div>
 
     <div class="screen">
       <canvas bind:this={canvas} width="754" height="480" style:--ar={screenAspect}></canvas>
       <ScopeOverlay target={canvasEl} hidden={immersive} />
+      {#if exporting}
+        <div class="export-overlay">
+          <div class="export-title">{t("export.overlay.title", "動画を書き出し中…")}</div>
+          <progress max="100" value={exporting.total ? Math.min(100, (exporting.done / exporting.total) * 100) : undefined}></progress>
+          <div class="export-detail">
+            {#if exporting.total}{((exporting.done / exporting.total) * 100).toFixed(0)}% ({exporting.done} / {exporting.total} fields){:else}{exporting.done} fields{/if}
+          </div>
+          <button onclick={() => invoke("cancel_export")}>{t("status.cancel", "中止")}</button>
+        </div>
+      {/if}
     </div>
 
     {#if playback?.duration != null}
       <div class="playbar">
-        <button class="small" onclick={() => seekTo(0)} data-tip={t("playback.restart", "先頭から再生")} aria-label={t("playback.restart", "先頭から再生")}>⏮</button>
+        <button class="small" onclick={() => seekTo(0)} data-tip={t("playback.restart", "先頭から再生")} aria-label={t("playback.restart", "先頭から再生")}><Icon name="skip_previous" /></button>
         <button
           class="small"
           onclick={togglePlayback}
           data-tip={`${playback.paused ? t("playback.play", "再生") : t("playback.pause", "一時停止")} (Space)`}
           aria-label={playback.paused ? t("playback.play", "再生") : t("playback.pause", "一時停止")}
-        >{playback.paused ? "▶" : "❚❚"}</button>
+        ><Icon name={playback.paused ? "play_arrow" : "pause"} /></button>
         <input
           class="seek"
           type="range"
@@ -978,7 +995,7 @@
           >
         {/each}
         {#if panelTab}
-          <button class="tab-close" onclick={() => (panelTab = null)} data-tip={t("panel.close", "パネルを閉じる")} aria-label={t("panel.close", "パネルを閉じる")}>▾</button>
+          <button class="tab-close" onclick={() => (panelTab = null)} data-tip={t("panel.close", "パネルを閉じる")} aria-label={t("panel.close", "パネルを閉じる")}><Icon name="expand_more" /></button>
         {/if}
       </div>
       <Scopes bind:this={scopes} standard={params?.standard ?? "ntsc"} open={panelTab === "scopes"} />
@@ -1189,7 +1206,7 @@
                   onchange={(e) => setPath(params, c.path, (e.target as HTMLInputElement).value.trim())}
                 />
                 <span class="btns">
-                  <button class="small" disabled={off} onclick={() => pickFont(c.path)} data-tip={t("font.pick", "フォントファイルを選ぶ")} aria-label={t("font.pick", "フォントファイルを選ぶ")}>…</button>
+                  <button class="small" disabled={off} onclick={() => pickFont(c.path)} data-tip={t("font.pick", "フォントファイルを選ぶ")} aria-label={t("font.pick", "フォントファイルを選ぶ")}><Icon name="more_horiz" /></button>
                   <button class="small" disabled={off} onclick={() => setPath(params, c.path, "")} data-tip={t("font.internal.title", "内蔵 VCR-JP フォントに戻す")}>{t("font.internal", "内蔵")}</button>
                 </span>
               </div>
@@ -1253,8 +1270,8 @@
             data-tip={params.crt.preset} data-tip-plain
           />
           <span class="btns">
-            <button class="small" onclick={pickCrtPreset} data-tip={t("crt.pick", ".slangp を選ぶ")} aria-label={t("crt.pick", ".slangp を選ぶ")}>…</button>
-            <button class="small" onclick={() => invoke("reload_crt")} data-tip={t("crt.reload", "シェーダーを読み直す")} aria-label={t("crt.reload", "シェーダーを読み直す")}>⟳</button>
+            <button class="small" onclick={pickCrtPreset} data-tip={t("crt.pick", ".slangp を選ぶ")} aria-label={t("crt.pick", ".slangp を選ぶ")}><Icon name="more_horiz" /></button>
+            <button class="small" onclick={() => invoke("reload_crt")} data-tip={t("crt.reload", "シェーダーを読み直す")} aria-label={t("crt.reload", "シェーダーを読み直す")}><Icon name="refresh" /></button>
           </span>
         </div>
         <label class="row" class:off={!params.crt.enabled} class:hit={crtHits.rows.has("height")}>
@@ -1777,5 +1794,28 @@
   }
   main.immersive .screen {
     padding: 0;
+  }
+  .export-overlay {
+    position: absolute;
+    inset: 0;
+    z-index: 10;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    background: rgba(0, 0, 0, 0.8);
+    color: #fff;
+  }
+  .export-overlay progress {
+    width: min(60%, 480px);
+    height: 14px;
+  }
+  .export-title {
+    font-size: 1.1em;
+  }
+  .export-detail {
+    font-variant-numeric: tabular-nums;
+    opacity: 0.8;
   }
 </style>

@@ -7,6 +7,7 @@
   import { onDestroy, untrack } from "svelte";
   import { imageRow } from "#lib/scopeView.svelte.ts";
   import { locale, t } from "#lib/i18n.svelte.ts";
+  import Icon from "#lib/Icon.svelte";
 
   type Standard = "ntsc" | "pal";
   let { standard = "ntsc" as Standard, open = false } = $props();
@@ -582,14 +583,14 @@
       </span>
       <label data-tip={t("sync.lineLength.title", "1 行のサンプル数。ずらすと水平同期の帯が斜めになる (ホイールで ±0.1、Shift で ±1、Ctrl で ±0.01)")}>
         {t("sync.lineLength", "ライン長")}
-        <button class="step" onclick={() => setSlant(slant - 0.1)} aria-label={t("sync.shorter", "短く")}>◀</button>
+        <button class="step" onclick={() => setSlant(slant - 0.1)} aria-label={t("sync.shorter", "短く")}><Icon name="chevron_left" /></button>
         <input
           type="number"
           step="0.01"
           value={width.toFixed(2)}
           onchange={(e) => setSlant(Number((e.target as HTMLInputElement).value) - ls)}
         />
-        <button class="step" onclick={() => setSlant(slant + 0.1)} aria-label={t("sync.longer", "長く")}>▶</button>
+        <button class="step" onclick={() => setSlant(slant + 0.1)} aria-label={t("sync.longer", "長く")}><Icon name="chevron_right" /></button>
         <span class="num">{fh.toFixed(2)} Hz</span>
       </label>
       <label class="slider" data-tip={t("sync.phase.title", "横の位置 (ダブルクリックで 0)")}>
