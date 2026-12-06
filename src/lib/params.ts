@@ -284,6 +284,7 @@ export type Params = {
     sample_rate_hz: number;
     bits: number;
     mono: boolean;
+    digital_adpcm: boolean;
     digital_error_rate: number;
     digital_burst_ms: number;
     digital_frame_ms: number;
@@ -1406,6 +1407,7 @@ export const groups: Group[] = [
       r("audio.sample_rate_hz", "ADC サンプリング", 8000, 48000, 1000, "Hz"),
       r("audio.bits", "ADC ビット数", 4, 24, 1, "bit"),
       b("audio.mono", "モノラル"),
+      b("audio.digital_adpcm", "ADPCM 圧縮"),
       r("audio.digital_error_rate", "誤りの頻度", 0, 5, 0.01, "/s"),
       r("audio.digital_burst_ms", "誤りの長さ (平均)", 10, 1000, 10, "ms"),
       r("audio.digital_frame_ms", "音声フレーム長", 5, 100, 1, "ms"),
@@ -2090,9 +2092,10 @@ export const help: Record<string, string> = {
   "audio.hum_db": "電源ハム (グラウンドループによるブーン音) の量。",
   "audio.hum_hz": "電源周波数。東日本 50 Hz、西日本・北米 60 Hz。",
   "audio.agc": "自動録音レベルの強さ。音量のポンピングや無音部のノイズの持ち上がりが起きる。",
-  "audio.sample_rate_hz": "キャプチャ ADC のサンプリング周波数。低いほど高音がこもる。",
+  "audio.sample_rate_hz": "ADC のサンプリング周波数。低いほど高音がこもる。デジタル音声でも効く。",
   "audio.bits": "キャプチャ ADC の量子化ビット数。少ないほど量子化ノイズが増える。",
   "audio.mono": "音声をモノラルにまとめる。",
+  "audio.digital_adpcm": "IMA ADPCM (1 サンプル 4 bit) で圧縮・復号する。ADC のサンプリング周波数・ビット数の後に掛かり、大きな音ほど荒い量子化ノイズと粒状感が乗る。サンプリング周波数を下げると電話・ゲーム機のような音になる。",
   "audio.digital_error_rate":
     "デジタル音声で誤り訂正しきれない誤りが起きる頻度 (回/秒)。デジタルは少しずつ劣化せず、誤りがなければ完全にきれいで、起きたところだけ突然壊れる。",
   "audio.digital_burst_ms": "1 回の誤りが続く時間の平均。音声フレーム単位で始まり、終わる。",
@@ -2336,8 +2339,7 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
   "audio.hum_db": (p) => p.audio.mode !== "digital",
   "audio.hum_hz": (p) => p.audio.mode !== "digital",
   "audio.agc": (p) => p.audio.mode !== "digital",
-  "audio.sample_rate_hz": (p) => p.audio.mode !== "digital",
-  "audio.bits": (p) => p.audio.mode !== "digital",
+  "audio.digital_adpcm": (p) => p.audio.mode === "digital",
   "audio.digital_error_rate": (p) => p.audio.mode === "digital",
   "audio.digital_burst_ms": (p) => p.audio.mode === "digital",
   "audio.digital_frame_ms": (p) => p.audio.mode === "digital",

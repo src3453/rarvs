@@ -371,6 +371,8 @@ pub struct AudioParams {
     pub mono: bool,
 
     // --- デジタル音声 (mode = Digital) ---
+    /// IMA ADPCM (4 bit) で圧縮・復号する。ADC のサンプリング周波数・ビット数の後に掛かる
+    pub digital_adpcm: bool,
     /// 訂正しきれない誤りの頻度 [回/秒]
     pub digital_error_rate: f32,
     /// 1 回の誤りが続く時間の平均 [ms]
@@ -416,6 +418,7 @@ impl Default for AudioParams {
             sample_rate_hz: 48000.0,
             bits: 16,
             mono: false,
+            digital_adpcm: false,
             digital_error_rate: 0.4,
             digital_burst_ms: 90.0,
             digital_frame_ms: 32.0,

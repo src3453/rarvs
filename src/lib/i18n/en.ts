@@ -475,6 +475,7 @@ const labels: Record<string, string> = {
   "audio.hifi_preemphasis_us": "FM pre-emphasis",
   "audio.hifi_deviation_khz": "FM deviation",
   "audio.hifi_compand": "FM compander",
+  "audio.digital_adpcm": "ADPCM compression",
   "audio.digital_error_rate": "Error rate",
   "audio.digital_burst_ms": "Error length (mean)",
   "audio.digital_frame_ms": "Audio frame length",

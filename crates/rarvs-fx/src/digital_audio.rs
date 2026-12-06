@@ -26,6 +26,59 @@ pub struct DigitalSettings {
     pub noise: f32,
 }
 
+const IMA_STEPS: [i32; 89] = [
+    7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73,
+    80, 88, 97, 107, 118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494,
+    544, 598, 658, 724, 796, 876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272, 2499,
+    2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358, 5894, 6484, 7132, 7845, 8630, 9493, 10442, 11487,
+    12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767,
+];
+const IMA_INDEX: [i32; 8] = [-1, -1, -1, -1, 2, 4, 6, 8];
+
+/// IMA ADPCM (1 サンプル 4 bit) の符号化と復号をつなげたもの。
+/// 差分を 4 bit に量子化して送り、受け側が同じ予測器で復元するので、出てくる音は
+/// 原音に粗い量子化ノイズ (大きな音ほど荒い) が乗ったものになる。
+#[derive(Clone, Copy, Default)]
+pub struct Adpcm {
+    pred: i32,
+    index: i32,
+}
+
+impl Adpcm {
+    pub fn process(&mut self, x: f32) -> f32 {
+        let target = (x.clamp(-1.0, 1.0) * 32767.0) as i32;
+        let step = IMA_STEPS[self.index as usize];
+        let mut diff = target - self.pred;
+        let mut code = 0i32;
+        if diff < 0 {
+            code = 8;
+            diff = -diff;
+        }
+        let mut t = step;
+        for bit in [4, 2, 1] {
+            if diff >= t {
+                code |= bit;
+                diff -= t;
+            }
+            t >>= 1;
+        }
+        // 復号 (符号化側の予測器と同じ式)
+        let mut dq = step >> 3;
+        if code & 4 != 0 {
+            dq += step;
+        }
+        if code & 2 != 0 {
+            dq += step >> 1;
+        }
+        if code & 1 != 0 {
+            dq += step >> 2;
+        }
+        self.pred = (self.pred + if code & 8 != 0 { -dq } else { dq }).clamp(-32768, 32767);
+        self.index = (self.index + IMA_INDEX[(code & 7) as usize]).clamp(0, 88);
+        self.pred as f32 / 32768.0
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Kind {
     Mute,
@@ -216,6 +269,16 @@ mod tests {
         let mut v = src.clone();
         DigitalGlitch::new(s, 48000, 1).process(&mut v);
         assert_eq!(v, src);
+    }
+
+    #[test]
+    fn adpcm_is_close_but_not_exact() {
+        let src: Vec<f32> = (0..4800).map(|i| 0.4 * (i as f32 * 0.07).sin()).collect();
+        let mut a = Adpcm::default();
+        let out: Vec<f32> = src.iter().map(|x| a.process(*x)).collect();
+        let err = src.iter().zip(&out).skip(200).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+        assert!(err < 0.05, "tracks signal: {err}");
+        assert!(src.iter().zip(&out).any(|(a, b)| (a - b).abs() > 1e-4), "should add quantization noise");
     }
 
     #[test]

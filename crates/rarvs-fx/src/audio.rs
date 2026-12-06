@@ -15,7 +15,7 @@
 //! 周辺機器:
 //!   電源ハム (グラウンドループ) → AGC (ポンピング) → ADC (サンプリング周波数・量子化) → モノラル化
 
-use crate::digital_audio::{DigitalGlitch, DigitalSettings};
+use crate::digital_audio::{Adpcm, DigitalGlitch, DigitalSettings};
 use crate::params::{AudioMode, AudioParams, HissColor};
 
 use rarvs_core::filter::{Biquad, Cascade};
@@ -401,6 +401,8 @@ pub struct AudioProcessor {
     drop_click: f32,
     /// デジタル音声 (mode = Digital) の誤り。あるときはアナログの処理を通さない
     digital: Option<DigitalGlitch>,
+    /// デジタル音声の ADPCM (左右別の予測器)
+    adpcm: [Adpcm; 2],
 }
 
 /// 音声処理が映像側から受け取る周辺条件。
@@ -544,6 +546,7 @@ impl AudioProcessor {
             radio,
             carrier,
             drop_click: 0.0,
+            adpcm: [Adpcm::default(); 2],
             digital: (p.mode == AudioMode::Digital).then(|| {
                 DigitalGlitch::new(
                     DigitalSettings {
@@ -571,10 +574,48 @@ impl AudioProcessor {
         (self.base_delay + self.head_delay).round() as usize
     }
 
+    /// デジタル音声の入口: ADC (サンプリング周波数・量子化) → ADPCM。
+    /// 標本化した時刻ごとに量子化と ADPCM を通し、次の標本まで保持する
+    fn adc_digital(&mut self, buf: &mut [f32]) {
+        let p = &self.p;
+        let fs = self.fs;
+        let sr = p.sample_rate_hz.clamp(2000.0, fs);
+        let resample = sr < fs * 0.99;
+        let quantize = p.bits < 24;
+        let levels = 2f32.powi(p.bits.clamp(2, 24) as i32 - 1);
+        if !resample && !quantize && !p.digital_adpcm {
+            return;
+        }
+        for frame in buf.chunks_exact_mut(2) {
+            self.hold_phase += sr / fs;
+            let take = !resample || self.hold_phase >= 1.0;
+            if take && resample {
+                self.hold_phase -= 1.0;
+            }
+            for (c, o) in frame.iter_mut().enumerate() {
+                let ch = &mut self.ch[c];
+                let mut v = if resample { ch.adc_pre.process(*o) } else { *o };
+                if take {
+                    if quantize {
+                        v = (v.clamp(-1.0, 1.0) * levels).round() / levels;
+                    }
+                    if p.digital_adpcm {
+                        v = self.adpcm[c].process(v);
+                    }
+                    ch.held = v;
+                }
+                *o = if resample { ch.adc_post.process(ch.held) } else { ch.held };
+            }
+        }
+    }
+
     /// インターリーブのステレオ f32 (−1..1) をその場で処理する
     pub fn process(&mut self, buf: &mut [f32]) {
-        if let Some(d) = self.digital.as_mut() {
-            d.process(buf);
+        if self.digital.is_some() {
+            self.adc_digital(buf);
+            if let Some(d) = self.digital.as_mut() {
+                d.process(buf);
+            }
             if self.p.mono {
                 for f in buf.chunks_exact_mut(2) {
                     let m = 0.5 * (f[0] + f[1]);

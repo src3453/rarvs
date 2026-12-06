@@ -138,6 +138,7 @@ export const help3: Record<string, string> = {
   "audio.sample_rate_hz": "Capture ADC sampling rate. Lower muffles highs.",
   "audio.bits": "Capture ADC quantization bits. Fewer increases quantization noise.",
   "audio.mono": "Sum audio to mono.",
+  "audio.digital_adpcm": "Compress and decode with IMA ADPCM (4 bits per sample), applied after the ADC sampling rate and bit depth. Adds coarse, grainy quantization noise that is worse on loud sounds; combine with a low sampling rate for a phone or game-console sound.",
   "audio.digital_error_rate": "How often uncorrectable errors hit digital audio (per second). Digital audio does not degrade gradually: it is perfectly clean until an error happens, then breaks suddenly.",
   "audio.digital_burst_ms": "Mean duration of one error. Errors start and end on audio-frame boundaries.",
   "audio.digital_frame_ms": "Audio frame length that errors align to. DVD AC-3 is 32 ms; DV is about 33 ms.",
