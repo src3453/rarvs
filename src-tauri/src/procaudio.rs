@@ -582,9 +582,9 @@ impl AudioChild {
     fn stop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
-        if let Some(t) = self.stderr_reader.take() {
-            let _ = t.join();
-        }
+        // 標準エラーの読み手は待たない: 同時に起動した別の ffmpeg が書き込み側のハンドルを引き継いでいると
+        // 終わらず、ここで音声スレッドが固まって、シークしても音が戻らなくなる
+        self.stderr_reader.take();
     }
 }
 
@@ -764,7 +764,9 @@ fn run_file(
         cur.stop();
     }
     let status = cur.child.wait();
-    if let Some(t) = cur.stderr_reader.take() {
+    if stopped {
+        cur.stderr_reader.take();
+    } else if let Some(t) = cur.stderr_reader.take() {
         let _ = t.join();
     }
     // 自分で止めた場合を除き、途中でデコードが失敗したら理由を画面に出す
@@ -1112,5 +1114,89 @@ mod tests {
         assert!(after_std > 0.01, "方式を変えると音が止まる {after_std}");
         assert!(after_mode > 0.01, "音声トラックを変えると音が止まる {after_mode}");
         assert!(after_seek > 0.01, "シークすると音が止まる {after_seek}");
+    }
+
+    /// 一時停止中にシークして再開しても音が戻る:
+    /// `cargo test -p rarvs-gui file_audio_after_paused_seek -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn file_audio_after_paused_seek() {
+        let dir = std::env::temp_dir();
+        let src = dir.join(format!("vhs_test_pseek_src_{}.mp4", std::process::id()));
+        let status = std::process::Command::new(crate::ffmpeg::ffmpeg_path())
+            .args([
+                "-hide_banner", "-loglevel", "error", "-y",
+                "-f", "lavfi", "-i", "testsrc=size=160x120:rate=30:duration=10",
+                "-f", "lavfi", "-i", "sine=frequency=440:duration=10",
+                "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-shortest",
+            ])
+            .arg(&src)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let engine = crate::engine::Engine::start();
+        engine
+            .open(crate::engine::SourceSpec::Stream(crate::ffmpeg::StreamSpec::File {
+                path: src.clone(),
+                looped: false,
+                realtime: true,
+                start: 0.0,
+                fit: Default::default(),
+            }))
+            .unwrap();
+        let cap = LiveAudio::start(std::process::id(), false, engine.shared.clone()).unwrap();
+        let path = dir.join(format!("vhs_test_pseek_cap_{}.wav", std::process::id()));
+        *cap.sink.lock().unwrap() = Some(WavSink::create(path.clone()).unwrap());
+        std::thread::sleep(Duration::from_millis(1000));
+        engine.set_paused(true).unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        engine.seek(3.0).unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        engine.set_paused(false).unwrap();
+        std::thread::sleep(Duration::from_millis(1500));
+        // 再生中に何度かシークする
+        for t in [5.0, 2.0, 7.0] {
+            engine.seek(t).unwrap();
+            std::thread::sleep(Duration::from_millis(700));
+        }
+        // 終端近くへシークしてから先頭へ
+        engine.seek(9.9).unwrap();
+        std::thread::sleep(Duration::from_millis(1500));
+        // 終わりで止まっているので、シークしてから再生する
+        engine.seek(1.0).unwrap();
+        engine.set_paused(false).unwrap();
+        std::thread::sleep(Duration::from_millis(1500));
+        let sink = cap.sink.lock().unwrap().take().unwrap();
+        let error = engine.shared.stats.lock().unwrap().error.clone();
+        drop(cap);
+        drop(engine);
+        let p = sink.finish().unwrap().expect("音声なし");
+        let bytes = std::fs::read(&p).unwrap();
+        let samples: Vec<f32> = bytes[44..]
+            .chunks_exact(4)
+            .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+            .collect();
+        let frames = samples.len() / 2;
+        let win = AUDIO_RATE as usize / 10;
+        let loudness = |start: usize| {
+            let end = (start + win).min(frames);
+            if start >= end {
+                return 0.0;
+            }
+            let s = &samples[start * 2..end * 2];
+            (s.iter().map(|x| x * x).sum::<f32>() / s.len() as f32).sqrt()
+        };
+        let _ = std::fs::remove_file(&src);
+        let _ = std::fs::remove_file(&p);
+        // 録音の終わりの 0.5 秒前 (シーク後の再生中) が鳴っている
+        let tail = loudness(frames.saturating_sub(AUDIO_RATE as usize / 2));
+        let resumed = loudness(AUDIO_RATE as usize * 14 / 5);
+        println!(
+            "captured {:.2} s: resumed {resumed:.4}, tail {tail:.4}, error {error:?}",
+            frames as f32 / AUDIO_RATE as f32
+        );
+        assert!(resumed > 0.01, "一時停止中のシーク後に再開しても音が出ない {resumed}");
+        assert!(tail > 0.01, "シークを繰り返すと音が止まる {tail}");
     }
 }
