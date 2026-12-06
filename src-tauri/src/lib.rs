@@ -1,4 +1,5 @@
 mod crt;
+mod debuglog;
 mod engine;
 mod ffmpeg;
 mod muse;
@@ -251,7 +252,17 @@ async fn get_composite(
 
 #[tauri::command]
 fn get_stats(engine: State<'_, Engine>) -> Stats {
-    engine.shared.stats.lock().unwrap().clone()
+    let stats = engine.shared.stats.lock().unwrap().clone();
+    // 画面に出るエラーが変わったらログにも残す
+    static LAST: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+    let mut last = LAST.lock().unwrap();
+    if *last != stats.error {
+        if let Some(e) = &stats.error {
+            debuglog::push("error", e);
+        }
+        *last = stats.error.clone();
+    }
+    stats
 }
 
 /// 統計をまとめる間隔 [ms] (GUI の「更新間隔」)
@@ -400,15 +411,37 @@ fn startup_mode(mode: State<'_, Option<StartupMode>>) -> Option<String> {
     mode.inner().as_ref().map(|m| m.as_str().to_owned())
 }
 
+/// デバッグコンソールに溜まっているログ (直近分)
+#[tauri::command]
+fn debug_log_snapshot() -> Vec<debuglog::LogLine> {
+    debuglog::snapshot()
+}
+
+#[tauri::command]
+fn debug_log_clear() {
+    debuglog::clear();
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let start_mode = parse_startup_mode(std::env::args().skip(1));
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        debuglog::push("panic", &info.to_string());
+        default_hook(info);
+    }));
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(Engine::start())
         .manage(start_mode)
+        .setup(|app| {
+            debuglog::init(app.handle().clone());
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
+            debug_log_snapshot,
+            debug_log_clear,
             get_params,
             default_params,
             set_params,

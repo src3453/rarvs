@@ -11,6 +11,7 @@
   import Oscilloscope from "#lib/Oscilloscope.svelte";
   import SyncView from "#lib/SyncView.svelte";
   import PerformanceHistory from "#lib/PerformanceHistory.svelte";
+  import DebugConsole from "#lib/DebugConsole.svelte";
   import { PERF_COLORS, PERF_INTERVALS, PERF_WINDOW_MS, perfMs, type PerfKey, type PerfSample } from "#lib/perf.ts";
   import ScopeOverlay from "#lib/ScopeOverlay.svelte";
   import Immersive from "#lib/Immersive.svelte";
@@ -126,12 +127,13 @@
   let canvasEl = $state<HTMLCanvasElement>();
   let scopes: Scopes | undefined = $state();
   // 画面の下のパネル (タブで 1 つだけ開く。開いているタブを押すと閉じる)
-  type PanelTab = "scopes" | "osc" | "sync" | "perf";
+  type PanelTab = "scopes" | "osc" | "sync" | "perf" | "debug";
   const PANEL_TABS = [
     { id: "scopes", label: "panels.scopes", ja: "スコープ", title: "panels.scopes.title", titleJa: "映像波形とベクトルスコープ" },
     { id: "osc", label: "panels.osc", ja: "オシロスコープ", title: "panels.osc.title", titleJa: "コンポジット信号をライン番号で選んで波形で見る" },
     { id: "sync", label: "panels.sync", ja: "生信号", title: "panels.sync.title", titleJa: "コンポジット信号をデコードせずに白黒の画像で見る (帰線区間・同期も含めて全部。垂直同期で揃える)" },
     { id: "perf", label: "panels.perf", ja: "パフォーマンス", title: "panels.perf.title", titleJa: "各処理の処理時間の推移 (直近 60 秒)" },
+    { id: "debug", label: "panels.debug", ja: "デバッグ", title: "panels.debug.title", titleJa: "ffmpeg の出力など、バックエンドのログ" },
   ] as const;
   const PANEL_KEY = "vhs-panel-tab";
   let panelTab = $state<PanelTab | null>(
@@ -1002,6 +1004,7 @@
       <Oscilloscope standard={params?.standard ?? "ntsc"} open={panelTab === "osc"} />
       <SyncView standard={params?.standard ?? "ntsc"} open={panelTab === "sync"} />
       <PerformanceHistory samples={perfHistory} budget={fieldBudgetMs} labels={perfLabels} open={panelTab === "perf"} />
+      <DebugConsole open={panelTab === "debug"} />
     </div>
 
     <div class="status">

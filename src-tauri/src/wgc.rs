@@ -343,10 +343,9 @@ impl Scaler {
         let mut stdout = child.stdout.take().unwrap();
         let stderr = child.stderr.take().unwrap();
         std::thread::spawn(move || {
-            let mut s = String::new();
-            let _ = std::io::BufReader::new(stderr).read_to_string(&mut s);
-            if !s.trim().is_empty() {
-                eprintln!("[ffmpeg window] {}", s.trim());
+            use std::io::BufRead;
+            for line in std::io::BufReader::new(stderr).lines().map_while(Result::ok) {
+                crate::debuglog::push("ffmpeg window", &line);
             }
         });
         std::thread::spawn(move || {
@@ -445,7 +444,7 @@ pub fn open_stream(
                     match Scaler::spawn((w, h), scaling, fit, fmt, tx.clone(), lossy) {
                         Ok(s) => scaler = Some(s),
                         Err(e) => {
-                            eprintln!("{e}");
+                            crate::debuglog::push("wgc", &e.to_string());
                             break;
                         }
                     }

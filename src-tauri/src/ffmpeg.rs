@@ -67,6 +67,7 @@ fn ffprobe_path() -> PathBuf {
 }
 
 pub(crate) fn command(program: &Path) -> Command {
+    crate::debuglog::push("spawn", &program.display().to_string());
     let mut c = Command::new(program);
     #[cfg(windows)]
     {
@@ -257,6 +258,7 @@ pub(crate) fn drain_stderr(stderr: ChildStderr, tail: Arc<Mutex<String>>) -> Joi
             match reader.read_line(&mut line) {
                 Ok(0) | Err(_) => break,
                 Ok(_) => {
+                    crate::debuglog::push("ffmpeg", &line);
                     let mut e = tail.lock().unwrap();
                     e.push_str(&line);
                     // 末尾 2 KiB だけ残す (文字境界を壊さない)
@@ -269,10 +271,6 @@ pub(crate) fn drain_stderr(stderr: ChildStderr, tail: Arc<Mutex<String>>) -> Joi
                     }
                 }
             }
-        }
-        let e = tail.lock().unwrap();
-        if !e.trim().is_empty() {
-            eprintln!("[ffmpeg] {}", e.trim());
         }
     })
 }
@@ -573,9 +571,13 @@ pub fn process_audio(
         ])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("ffmpeg を起動できません: {e}"))?;
+    let _stderr_reader = drain_stderr(
+        child.stderr.take().unwrap(),
+        Arc::new(Mutex::new(String::new())),
+    );
     let mut stdout = child.stdout.take().unwrap();
     let file = std::fs::File::create(wav).map_err(|e| format!("一時ファイルを作れません: {e}"))?;
     let mut out = std::io::BufWriter::new(file);
@@ -790,10 +792,9 @@ impl Recorder {
         let mut stdin = child.stdin.take().unwrap();
         let stderr = child.stderr.take().unwrap();
         std::thread::spawn(move || {
-            let mut s = String::new();
-            let _ = std::io::BufReader::new(stderr).read_to_string(&mut s);
-            if !s.trim().is_empty() {
-                eprintln!("[ffmpeg rec] {}", s.trim());
+            use std::io::BufRead;
+            for line in std::io::BufReader::new(stderr).lines().map_while(Result::ok) {
+                crate::debuglog::push("ffmpeg rec", &line);
             }
         });
         let (tx, rx) = sync_channel::<Vec<u8>>(8);

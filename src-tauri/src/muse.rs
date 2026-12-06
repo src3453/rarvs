@@ -122,11 +122,11 @@ fn gpu_context() -> Option<&'static GpuContext> {
     static GPU: OnceLock<Option<GpuContext>> = OnceLock::new();
     GPU.get_or_init(|| match GpuContext::new() {
         Ok(g) => {
-            eprintln!("MUSE: GPU {}", g.adapter_name);
+            crate::debuglog::push("muse", &format!("GPU {}", g.adapter_name));
             Some(g)
         }
         Err(e) => {
-            eprintln!("MUSE: GPU を使えないので CPU で処理する ({e})");
+            crate::debuglog::push("muse", &format!("GPU を使えないので CPU で処理する ({e})"));
             None
         }
     })
