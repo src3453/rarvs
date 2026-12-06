@@ -138,5 +138,11 @@ export const help3: Record<string, string> = {
   "audio.sample_rate_hz": "Capture ADC sampling rate. Lower muffles highs.",
   "audio.bits": "Capture ADC quantization bits. Fewer increases quantization noise.",
   "audio.mono": "Sum audio to mono.",
+  "audio.digital_error_rate": "How often uncorrectable errors hit digital audio (per second). Digital audio does not degrade gradually: it is perfectly clean until an error happens, then breaks suddenly.",
+  "audio.digital_burst_ms": "Mean duration of one error. Errors start and end on audio-frame boundaries.",
+  "audio.digital_frame_ms": "Audio frame length that errors align to. DVD AC-3 is 32 ms; DV is about 33 ms.",
+  "audio.digital_mute": "How likely an error is a mute: the frame is dropped, the sound skips, and a click appears at the edges.",
+  "audio.digital_repeat": "How likely an error is a repeat: the previous frame or a short fragment loops (stutter).",
+  "audio.digital_noise": "How likely an error is decode noise: a failed codeword is decoded anyway, giving crackling, buzzing bursts.",
   "audio.codec_kbps": "AAC bitrate on export. Lower increases compression noise.",
 };

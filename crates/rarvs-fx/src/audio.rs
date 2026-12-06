@@ -15,6 +15,7 @@
 //! 周辺機器:
 //!   電源ハム (グラウンドループ) → AGC (ポンピング) → ADC (サンプリング周波数・量子化) → モノラル化
 
+use crate::digital_audio::{DigitalGlitch, DigitalSettings};
 use crate::params::{AudioMode, AudioParams, HissColor};
 
 use rarvs_core::filter::{Biquad, Cascade};
@@ -398,6 +399,8 @@ pub struct AudioProcessor {
     carrier: f32,
     /// ドロップアウト開始時のクリック (減衰する)
     drop_click: f32,
+    /// デジタル音声 (mode = Digital) の誤り。あるときはアナログの処理を通さない
+    digital: Option<DigitalGlitch>,
 }
 
 /// 音声処理が映像側から受け取る周辺条件。
@@ -541,6 +544,20 @@ impl AudioProcessor {
             radio,
             carrier,
             drop_click: 0.0,
+            digital: (p.mode == AudioMode::Digital).then(|| {
+                DigitalGlitch::new(
+                    DigitalSettings {
+                        error_rate: p.digital_error_rate,
+                        burst_ms: p.digital_burst_ms,
+                        frame_ms: p.digital_frame_ms,
+                        mute: p.digital_mute,
+                        repeat: p.digital_repeat,
+                        noise: p.digital_noise,
+                    },
+                    sample_rate,
+                    env.seed,
+                )
+            }),
             mag: MagneticTransfer::audio(env.magnetic_model, env.magnetic_media, p.bias_level),
             p,
         }
@@ -548,11 +565,25 @@ impl AudioProcessor {
 
     /// ワウフラッタの遅延線による遅れ [サンプル]。書き出し時に頭を詰めるのに使う
     pub fn latency(&self) -> usize {
+        if self.digital.is_some() {
+            return 0;
+        }
         (self.base_delay + self.head_delay).round() as usize
     }
 
     /// インターリーブのステレオ f32 (−1..1) をその場で処理する
     pub fn process(&mut self, buf: &mut [f32]) {
+        if let Some(d) = self.digital.as_mut() {
+            d.process(buf);
+            if self.p.mono {
+                for f in buf.chunks_exact_mut(2) {
+                    let m = 0.5 * (f[0] + f[1]);
+                    f[0] = m;
+                    f[1] = m;
+                }
+            }
+            return;
+        }
         let p = &self.p;
         let fs = self.fs;
         let linear = p.mode == AudioMode::Linear;

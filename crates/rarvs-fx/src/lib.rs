@@ -7,6 +7,7 @@
 pub mod audio;
 pub mod capture;
 pub mod deinterlace;
+pub mod digital_audio;
 pub mod params;
 pub mod rf;
 pub mod tbc;

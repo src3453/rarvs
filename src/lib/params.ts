@@ -259,7 +259,7 @@ export type Params = {
   };
   audio: {
     enabled: boolean;
-    mode: "linear" | "hifi";
+    mode: "linear" | "hifi" | "digital";
     low_cut_hz: number;
     high_cut_hz: number;
     tape_speed: number;
@@ -284,6 +284,12 @@ export type Params = {
     sample_rate_hz: number;
     bits: number;
     mono: boolean;
+    digital_error_rate: number;
+    digital_burst_ms: number;
+    digital_frame_ms: number;
+    digital_mute: number;
+    digital_repeat: number;
+    digital_noise: number;
     codec_kbps: number;
   };
   output: {
@@ -1366,6 +1372,7 @@ export const groups: Group[] = [
         options: [
           { value: "linear", label: "リニア (ノーマル, ステレオ)" },
           { value: "hifi", label: "Hi-Fi (ステレオ)" },
+          { value: "digital", label: "デジタル (DV / DVD)" },
         ],
       },
       r("audio.low_cut_hz", "低域カット", 20, 400, 1, "Hz"),
@@ -1399,6 +1406,12 @@ export const groups: Group[] = [
       r("audio.sample_rate_hz", "ADC サンプリング", 8000, 48000, 1000, "Hz"),
       r("audio.bits", "ADC ビット数", 4, 24, 1, "bit"),
       b("audio.mono", "モノラル"),
+      r("audio.digital_error_rate", "誤りの頻度", 0, 5, 0.01, "/s"),
+      r("audio.digital_burst_ms", "誤りの長さ (平均)", 10, 1000, 10, "ms"),
+      r("audio.digital_frame_ms", "音声フレーム長", 5, 100, 1, "ms"),
+      r("audio.digital_mute", "無音 (音飛び) の重み", 0, 1, 0.01),
+      r("audio.digital_repeat", "繰り返しの重み", 0, 1, 0.01),
+      r("audio.digital_noise", "復号ノイズの重み", 0, 1, 0.01),
       r("audio.codec_kbps", "AAC ビットレート", 16, 320, 8, "kbps"),
     ],
   },
@@ -2080,6 +2093,13 @@ export const help: Record<string, string> = {
   "audio.sample_rate_hz": "キャプチャ ADC のサンプリング周波数。低いほど高音がこもる。",
   "audio.bits": "キャプチャ ADC の量子化ビット数。少ないほど量子化ノイズが増える。",
   "audio.mono": "音声をモノラルにまとめる。",
+  "audio.digital_error_rate":
+    "デジタル音声で誤り訂正しきれない誤りが起きる頻度 (回/秒)。デジタルは少しずつ劣化せず、誤りがなければ完全にきれいで、起きたところだけ突然壊れる。",
+  "audio.digital_burst_ms": "1 回の誤りが続く時間の平均。音声フレーム単位で始まり、終わる。",
+  "audio.digital_frame_ms": "誤りが始まる・終わる単位の音声フレームの長さ。DVD の AC-3 は 32 ms、DV はおよそ 33 ms。",
+  "audio.digital_mute": "誤りが「無音」になる起きやすさ。フレームを捨てて音が飛び、前後でブツッとクリックが出る。",
+  "audio.digital_repeat": "誤りが「繰り返し」になる起きやすさ。直前のフレームや短い断片を回し続けて「ダダダダ」となる。",
+  "audio.digital_noise": "誤りが「復号ノイズ」になる起きやすさ。復号に失敗した符号語がバリバリ・ザーという音になる。",
   "audio.codec_kbps": "書き出し時の AAC ビットレート。低いほど圧縮ノイズが増える。",
 };
 
@@ -2307,6 +2327,23 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
 
   // 音声
   "audio.": (p) => p.audio.enabled,
+  // アナログ回路の項目 (デジタル音声では使わない)
+  "audio.drive_db": (p) => p.audio.mode !== "digital",
+  "audio.warmth": (p) => p.audio.mode !== "digital",
+  "audio.wow_pct": (p) => p.audio.mode !== "digital",
+  "audio.flutter_pct": (p) => p.audio.mode !== "digital",
+  "audio.dropout_rate": (p) => p.audio.mode !== "digital",
+  "audio.hum_db": (p) => p.audio.mode !== "digital",
+  "audio.hum_hz": (p) => p.audio.mode !== "digital",
+  "audio.agc": (p) => p.audio.mode !== "digital",
+  "audio.sample_rate_hz": (p) => p.audio.mode !== "digital",
+  "audio.bits": (p) => p.audio.mode !== "digital",
+  "audio.digital_error_rate": (p) => p.audio.mode === "digital",
+  "audio.digital_burst_ms": (p) => p.audio.mode === "digital",
+  "audio.digital_frame_ms": (p) => p.audio.mode === "digital",
+  "audio.digital_mute": (p) => p.audio.mode === "digital",
+  "audio.digital_repeat": (p) => p.audio.mode === "digital",
+  "audio.digital_noise": (p) => p.audio.mode === "digital",
   "audio.low_cut_hz": (p) => p.audio.mode === "linear",
   "audio.high_cut_hz": (p) => p.audio.mode === "linear",
   "audio.tape_speed": (p) => p.audio.mode === "linear",
@@ -2606,6 +2643,14 @@ export const presets: { name: string; diff: DeepPartial<Params> }[] = [
     diff: { tape: { format: "dv" }, output: { connection: "s_video" }, audio: { enabled: false } },
   },
   {
+    name: "MiniDV の音飛び・復号ノイズ",
+    diff: {
+      tape: { format: "dv" }, encoder: { enabled: false },
+      dv: { noise_rate: 3, noise_length: 30, noise_density: 0.08, ecc_miss: 0.15, burst_rate: 0.5, head_clog_rate: 1 },
+      audio: { enabled: true, mode: "digital", digital_error_rate: 0.8, digital_burst_ms: 70, digital_frame_ms: 33 },
+    },
+  },
+  {
     name: "劣化した MiniDV テープ",
     diff: {
       tape: { format: "dv" }, encoder: { enabled: false },
@@ -2696,6 +2741,16 @@ export const presets: { name: string; diff: DeepPartial<Params> }[] = [
         enabled: true, output: "component", read_error_rate: 3, scratch_rate: 1.5,
         scratch_length: 300, scratch_density: 0.5, ecc: false, concealment: true,
       },
+    },
+  },
+  {
+    name: "傷ついた DVD の音飛び",
+    diff: {
+      dvd: {
+        enabled: true, output: "component", read_error_rate: 3, scratch_rate: 1.5,
+        scratch_length: 300, scratch_density: 0.5, ecc: false, concealment: true,
+      },
+      audio: { enabled: true, mode: "digital", digital_error_rate: 0.6, digital_burst_ms: 120, digital_frame_ms: 32 },
     },
   },
   {

@@ -126,6 +126,7 @@
     "capture.chroma_subsampling:444": "4:4:4",
     "audio.mode:linear": "LINEAR",
     "audio.mode:hifi": "HI-FI",
+    "audio.mode:digital": "DIGITAL",
   };
 
   function osdOptionName(c: Control & { kind: "select" }, v: string): string {

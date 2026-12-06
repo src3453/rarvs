@@ -302,6 +302,9 @@ pub enum AudioMode {
     Linear,
     /// 回転ヘッドによる Hi-Fi (FM 深層記録) 音声: ステレオ・広帯域だがヘッド切替バズが出る
     Hifi,
+    /// デジタル音声 (DV・DVD など): 少しずつは劣化せず、誤り訂正しきれなかったフレームだけが
+    /// 無音・繰り返し・復号ノイズになる。アナログ用のパラメータは使わない
+    Digital,
 }
 
 /// 音声の劣化 (テープ → 再生機 → キャプチャ)
@@ -366,6 +369,20 @@ pub struct AudioParams {
     pub bits: u32,
     /// モノラルにする
     pub mono: bool,
+
+    // --- デジタル音声 (mode = Digital) ---
+    /// 訂正しきれない誤りの頻度 [回/秒]
+    pub digital_error_rate: f32,
+    /// 1 回の誤りが続く時間の平均 [ms]
+    pub digital_burst_ms: f32,
+    /// 音声フレームの長さ [ms] (誤りはこの単位で始まり、終わる)
+    pub digital_frame_ms: f32,
+    /// 誤りの種類の重み: フレームを捨てて無音になる
+    pub digital_mute: f32,
+    /// 誤りの種類の重み: 直前の音を繰り返す
+    pub digital_repeat: f32,
+    /// 誤りの種類の重み: 復号に失敗してノイズになる
+    pub digital_noise: f32,
     /// 書き出し時の AAC ビットレート [kbps] (低いほど圧縮ノイズ)
     pub codec_kbps: u32,
 }
@@ -399,6 +416,12 @@ impl Default for AudioParams {
             sample_rate_hz: 48000.0,
             bits: 16,
             mono: false,
+            digital_error_rate: 0.4,
+            digital_burst_ms: 90.0,
+            digital_frame_ms: 32.0,
+            digital_mute: 1.0,
+            digital_repeat: 1.0,
+            digital_noise: 0.6,
             codec_kbps: 192,
         }
     }
