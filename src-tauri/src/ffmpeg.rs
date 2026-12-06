@@ -312,6 +312,11 @@ pub struct FrameStream {
     /// ffmpeg の標準エラーの末尾 (失敗の理由を画面に出すため)
     stderr: Arc<Mutex<String>>,
     stderr_reader: Option<JoinHandle<()>>,
+    /// 再生時計で出す動画ファイルの開始位置 [秒]。Some なら `-re` を使わず、エンジンが再生時計に合わせて
+    /// フレームを出す (ffmpeg の実時間待ちは起動の遅れや処理落ちのあとに追いつこうとして固まったり倍速になる)
+    pub clock_start: Option<f64>,
+    /// これまでに受け取ったフレーム数 (再生時計との突き合わせ用)
+    pub frames: u64,
 }
 
 impl FrameStream {
@@ -352,6 +357,8 @@ impl FrameStream {
             eof: Arc::new(AtomicBool::new(false)),
             stderr: Arc::new(Mutex::new(String::new())),
             stderr_reader: None,
+            clock_start: None,
+            frames: 0,
         }
     }
 
@@ -384,6 +391,7 @@ impl FrameStream {
             );
         }
         let (iw, ih) = fmt.size;
+        let mut clock_start = None;
         let mut cmd = command(&ffmpeg_path());
         cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin"]);
         match spec {
@@ -426,7 +434,9 @@ impl FrameStream {
                 if *start > 0.0 {
                     cmd.args(["-ss", &format!("{start:.3}")]);
                 }
-                if *realtime {
+                if *realtime && !*looped {
+                    clock_start = Some(*start);
+                } else if *realtime {
                     cmd.arg("-re");
                 }
                 if *looped {
@@ -456,6 +466,8 @@ impl FrameStream {
         let stderr_tail = Arc::new(Mutex::new(String::new()));
         let stderr_reader = drain_stderr(stderr, stderr_tail.clone());
 
+        // 再生時計で出す入力は、読み手が受け取るまで ffmpeg を待たせる (フレームを捨てない)
+        let lossy = lossy && clock_start.is_none();
         let (tx, rx) = sync_channel::<RgbFrame>(2);
         let eof = Arc::new(AtomicBool::new(false));
         let eof_reader = eof.clone();
@@ -496,6 +508,8 @@ impl FrameStream {
             eof,
             stderr: stderr_tail,
             stderr_reader: Some(stderr_reader),
+            clock_start,
+            frames: 0,
         })
     }
 }

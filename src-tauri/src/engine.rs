@@ -355,6 +355,14 @@ impl Playback {
         self.since = None;
     }
 
+    /// 再生中なら、位置の基準を今に取り直す (ffmpeg の起動待ちで動画が遅れないように、最初のフレームが届いたときに呼ぶ)
+    fn reanchor(&mut self, t: f64) {
+        if self.since.is_some() {
+            self.base = t;
+            self.since = Some(Instant::now());
+        }
+    }
+
     fn play_from(&mut self, t: f64) {
         self.base = t;
         self.since = Some(Instant::now());
@@ -1537,6 +1545,8 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
     let mut last_input: Option<RgbFrame> = None;
     // 一時停止中に MUSE へ流す残りフレーム数 (復号が 1 フレーム遅れるため)
     let mut muse_render = 0u32;
+    // 映像が長さより先に終わった (音声だけが残っている)。最後のフレームを出したまま、再生時計が長さに着くまで待つ
+    let mut holding_tail = false;
     let (mut window_start, mut window_count) = (Instant::now(), 0u32);
 
     loop {
@@ -1549,6 +1559,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             };
             match cmd {
                 Cmd::Open(new_spec, reply) => {
+                    holding_tail = false;
                     // 先に古いソースを閉じる (同じカメラを開き直す場合のため)
                     source = Source::Still(rarvs_composite::pattern::color_bars(tv));
                     spec = SourceSpec::Pattern;
@@ -1604,6 +1615,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                     let _ = reply.send(r);
                 }
                 Cmd::SetPaused(paused, reply) => {
+                    holding_tail = false;
                     let r = (|| -> Result<(), String> {
                         let (duration, playing, at) = {
                             let p = shared.playback.lock().unwrap();
@@ -1660,6 +1672,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                     let _ = reply.send(r);
                 }
                 Cmd::Seek(seconds, reply) => {
+                    holding_tail = false;
                     let r = (|| -> Result<(), String> {
                         let (duration, playing) = {
                             let p = shared.playback.lock().unwrap();
@@ -1895,6 +1908,22 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                 continue;
             }
         }
+        if holding_tail {
+            let (duration, position) = {
+                let p = shared.playback.lock().unwrap();
+                (p.duration, p.position())
+            };
+            if duration.is_none_or(|d| position >= d - 0.02) {
+                holding_tail = false;
+                stop_audio(&mut audio, &mut recorder, &shared);
+                let mut p = shared.playback.lock().unwrap();
+                p.base = p.duration.unwrap_or(position);
+                p.since = None;
+                drop(p);
+                frozen_fields = 0;
+                continue;
+            }
+        }
         let mut pace = || {
             // 静止画はフィールド周波数 (NTSC なら 59.94 Hz、MUSE なら 30 Hz のフレーム) で流す
             let now = Instant::now();
@@ -1924,6 +1953,23 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             }
             Source::Stream(s) => match s.rx.recv_timeout(Duration::from_millis(100)) {
                 Ok(f) => {
+                    // 動画ファイルは再生時計に合わせて出す: 早く届いたら待ち、遅れていたら捨てて追いつく
+                    if let Some(t0) = s.clock_start {
+                        let n = s.frames;
+                        s.frames += 1;
+                        let period = video_format(tv, muse_on).period().as_secs_f64();
+                        let pts = t0 + n as f64 * period;
+                        if n == 0 {
+                            shared.playback.lock().unwrap().reanchor(t0);
+                        }
+                        let pos = shared.playback.lock().unwrap().position();
+                        if pos < pts {
+                            std::thread::sleep(Duration::from_secs_f64((pts - pos).min(0.1)));
+                        } else if pos - pts > period * 4.0 {
+                            last_input = Some(f);
+                            continue;
+                        }
+                    }
                     // 一時停止したときに絵を止められるよう、最後のフレームは手元に残す
                     last_input = Some(f);
                     EngineInput::Rgb(last_input.as_ref().unwrap())
@@ -1940,6 +1986,16 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                     if matches!(spec, SourceSpec::Stream(StreamSpec::File { .. }))
                         && (ended || duration.is_some_and(|d| position + 0.5 >= d))
                     {
+                        // 映像が長さより先に終わった (音声のほうが長い): 最後のフレームのまま長さまで待つ
+                        if ended && duration.is_some_and(|d| position + 0.3 < d) {
+                            holding_tail = true;
+                            source = match last_input.take() {
+                                Some(f) => Source::Frozen(f),
+                                None => Source::Still(rarvs_composite::pattern::color_bars(tv)),
+                            };
+                            frozen_fields = 0;
+                            continue;
+                        }
                         stop_audio(&mut audio, &mut recorder, &shared);
                         // 長さが分からないファイルは、最後まで読めた位置を長さにする
                         let end = duration.unwrap_or(position.max(0.05));
@@ -1972,7 +2028,12 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                     continue;
                 }
             },
-            Source::Frozen(f) => EngineInput::Rgb(f),
+            Source::Frozen(f) => {
+                if holding_tail {
+                    pace();
+                }
+                EngineInput::Rgb(f)
+            }
         };
 
         // ---- MUSE ----
