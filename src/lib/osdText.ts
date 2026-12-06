@@ -416,6 +416,7 @@ export const controlLabels: Record<string, string> = {
   "audio.hifi_deviation_khz": "FM ﾍﾝｲ",
   "audio.hifi_compand": "FM ｺﾝﾊﾟﾝﾀﾞ",
   "audio.digital_adpcm": "ADPCM",
+  "audio.digital_adpcm_bits": "ADPCM ﾋﾞｯﾄ",
   "audio.digital_error_rate": "ｱﾔﾏﾘ ﾋﾝﾄﾞ",
   "audio.digital_burst_ms": "ｱﾔﾏﾘ ﾅｶﾞｻ",
   "audio.digital_frame_ms": "ﾌﾚｰﾑ ﾅｶﾞｻ",

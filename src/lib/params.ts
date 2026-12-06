@@ -285,6 +285,7 @@ export type Params = {
     bits: number;
     mono: boolean;
     digital_adpcm: boolean;
+    digital_adpcm_bits: number;
     digital_error_rate: number;
     digital_burst_ms: number;
     digital_frame_ms: number;
@@ -1408,6 +1409,7 @@ export const groups: Group[] = [
       r("audio.bits", "ADC ビット数", 4, 24, 1, "bit"),
       b("audio.mono", "モノラル"),
       b("audio.digital_adpcm", "ADPCM 圧縮"),
+      r("audio.digital_adpcm_bits", "ADPCM ビット数", 3, 4, 1, "bit"),
       r("audio.digital_error_rate", "誤りの頻度", 0, 5, 0.01, "/s"),
       r("audio.digital_burst_ms", "誤りの長さ (平均)", 10, 1000, 10, "ms"),
       r("audio.digital_frame_ms", "音声フレーム長", 5, 100, 1, "ms"),
@@ -2096,6 +2098,7 @@ export const help: Record<string, string> = {
   "audio.bits": "キャプチャ ADC の量子化ビット数。少ないほど量子化ノイズが増える。",
   "audio.mono": "音声をモノラルにまとめる。",
   "audio.digital_adpcm": "IMA ADPCM (1 サンプル 4 bit) で圧縮・復号する。ADC のサンプリング周波数・ビット数の後に掛かり、大きな音ほど荒い量子化ノイズと粒状感が乗る。サンプリング周波数を下げると電話・ゲーム機のような音になる。",
+  "audio.digital_adpcm_bits": "IMA ADPCM の 1 サンプルあたりのビット数。4 bit が標準、3 bit は更に粗く、ざらついた音になる。",
   "audio.digital_error_rate":
     "デジタル音声で誤り訂正しきれない誤りが起きる頻度 (回/秒)。デジタルは少しずつ劣化せず、誤りがなければ完全にきれいで、起きたところだけ突然壊れる。",
   "audio.digital_burst_ms": "1 回の誤りが続く時間の平均。音声フレーム単位で始まり、終わる。",
@@ -2331,15 +2334,14 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
   // 音声
   "audio.": (p) => p.audio.enabled,
   // アナログ回路の項目 (デジタル音声では使わない)
-  "audio.drive_db": (p) => p.audio.mode !== "digital",
   "audio.warmth": (p) => p.audio.mode !== "digital",
   "audio.wow_pct": (p) => p.audio.mode !== "digital",
   "audio.flutter_pct": (p) => p.audio.mode !== "digital",
   "audio.dropout_rate": (p) => p.audio.mode !== "digital",
   "audio.hum_db": (p) => p.audio.mode !== "digital",
   "audio.hum_hz": (p) => p.audio.mode !== "digital",
-  "audio.agc": (p) => p.audio.mode !== "digital",
   "audio.digital_adpcm": (p) => p.audio.mode === "digital",
+  "audio.digital_adpcm_bits": (p) => p.audio.mode === "digital" && p.audio.digital_adpcm,
   "audio.digital_error_rate": (p) => p.audio.mode === "digital",
   "audio.digital_burst_ms": (p) => p.audio.mode === "digital",
   "audio.digital_frame_ms": (p) => p.audio.mode === "digital",

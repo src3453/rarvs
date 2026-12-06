@@ -34,6 +34,8 @@ const IMA_STEPS: [i32; 89] = [
     12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767,
 ];
 const IMA_INDEX: [i32; 8] = [-1, -1, -1, -1, 2, 4, 6, 8];
+/// 3 bit 版 (大きさ 2 bit) のステップ調整。4 bit 版より選べる段数が少ないので速めに追従する
+const IMA_INDEX_3: [i32; 4] = [-1, -1, 2, 4];
 
 /// IMA ADPCM (1 サンプル 4 bit) の符号化と復号をつなげたもの。
 /// 差分を 4 bit に量子化して送り、受け側が同じ予測器で復元するので、出てくる音は
@@ -45,7 +47,11 @@ pub struct Adpcm {
 }
 
 impl Adpcm {
-    pub fn process(&mut self, x: f32) -> f32 {
+    /// `bits` は 1 サンプルあたりの符号長 (3 または 4)
+    pub fn process(&mut self, x: f32, bits: u32) -> f32 {
+        if bits <= 3 {
+            return self.process3(x);
+        }
         let target = (x.clamp(-1.0, 1.0) * 32767.0) as i32;
         let step = IMA_STEPS[self.index as usize];
         let mut diff = target - self.pred;
@@ -75,6 +81,37 @@ impl Adpcm {
         }
         self.pred = (self.pred + if code & 8 != 0 { -dq } else { dq }).clamp(-32768, 32767);
         self.index = (self.index + IMA_INDEX[(code & 7) as usize]).clamp(0, 88);
+        self.pred as f32 / 32768.0
+    }
+}
+
+impl Adpcm {
+    /// 3 bit: 符号 1 bit + 大きさ 2 bit。差分は step の 1/4 〜 7/4 倍までしか動けない
+    fn process3(&mut self, x: f32) -> f32 {
+        let target = (x.clamp(-1.0, 1.0) * 32767.0) as i32;
+        let step = IMA_STEPS[self.index as usize];
+        let mut diff = target - self.pred;
+        let mut code = 0i32;
+        if diff < 0 {
+            code = 4;
+            diff = -diff;
+        }
+        if diff >= step {
+            code |= 2;
+            diff -= step;
+        }
+        if diff >= step >> 1 {
+            code |= 1;
+        }
+        let mut dq = step >> 2;
+        if code & 2 != 0 {
+            dq += step;
+        }
+        if code & 1 != 0 {
+            dq += step >> 1;
+        }
+        self.pred = (self.pred + if code & 4 != 0 { -dq } else { dq }).clamp(-32768, 32767);
+        self.index = (self.index + IMA_INDEX_3[(code & 3) as usize]).clamp(0, 88);
         self.pred as f32 / 32768.0
     }
 }
@@ -275,9 +312,14 @@ mod tests {
     fn adpcm_is_close_but_not_exact() {
         let src: Vec<f32> = (0..4800).map(|i| 0.4 * (i as f32 * 0.07).sin()).collect();
         let mut a = Adpcm::default();
-        let out: Vec<f32> = src.iter().map(|x| a.process(*x)).collect();
+        let out: Vec<f32> = src.iter().map(|x| a.process(*x, 4)).collect();
         let err = src.iter().zip(&out).skip(200).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
         assert!(err < 0.05, "tracks signal: {err}");
+        // 3 bit は 4 bit より粗い
+        let mut a3 = Adpcm::default();
+        let out3: Vec<f32> = src.iter().map(|x| a3.process(*x, 3)).collect();
+        let rms = |o: &[f32]| (src.iter().zip(o).skip(200).map(|(a, b)| (a - b).powi(2)).sum::<f32>()).sqrt();
+        assert!(rms(&out3) < 0.5 && rms(&out3) > rms(&out), "3-bit coarser: {} vs {}", rms(&out3), rms(&out));
         assert!(src.iter().zip(&out).any(|(a, b)| (a - b).abs() > 1e-4), "should add quantization noise");
     }
 

@@ -583,10 +583,27 @@ impl AudioProcessor {
         let resample = sr < fs * 0.99;
         let quantize = p.bits < 24;
         let levels = 2f32.powi(p.bits.clamp(2, 24) as i32 - 1);
-        if !resample && !quantize && !p.digital_adpcm {
+        let gain = db(p.drive_db);
+        let agc = p.agc.clamp(0.0, 1.0);
+        let (atk, rel) = (
+            1.0 - (-1.0 / (0.005 * fs)).exp(),
+            1.0 - (-1.0 / (0.4 * fs)).exp(),
+        );
+        let adpcm_bits = p.digital_adpcm_bits.clamp(3, 4);
+        if !resample && !quantize && !p.digital_adpcm && agc <= 0.0 && (gain - 1.0).abs() < 1e-4 {
             return;
         }
         for frame in buf.chunks_exact_mut(2) {
+            // 録音レベル: デジタルはフルスケールを超えるとそのまま頭が潰れる
+            let mut x = [(frame[0] * gain).clamp(-1.0, 1.0), (frame[1] * gain).clamp(-1.0, 1.0)];
+            if agc > 0.0 {
+                let lvl = 0.5 * (x[0].abs() + x[1].abs());
+                self.agc_env += (lvl - self.agc_env) * if lvl > self.agc_env { atk } else { rel };
+                let want = (0.25 / self.agc_env.max(1e-4)).clamp(0.3, 10.0).powf(agc);
+                self.agc_gain += (want - self.agc_gain) * (1.0 / (0.05 * fs));
+                x = [(x[0] * self.agc_gain).clamp(-1.0, 1.0), (x[1] * self.agc_gain).clamp(-1.0, 1.0)];
+            }
+            frame.copy_from_slice(&x);
             self.hold_phase += sr / fs;
             let take = !resample || self.hold_phase >= 1.0;
             if take && resample {
@@ -600,7 +617,7 @@ impl AudioProcessor {
                         v = (v.clamp(-1.0, 1.0) * levels).round() / levels;
                     }
                     if p.digital_adpcm {
-                        v = self.adpcm[c].process(v);
+                        v = self.adpcm[c].process(v, adpcm_bits);
                     }
                     ch.held = v;
                 }
