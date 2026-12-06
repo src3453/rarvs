@@ -78,6 +78,45 @@ pub fn ffmpeg_path() -> PathBuf {
         .unwrap_or_else(|| "ffmpeg".into())
 }
 
+/// 録画・書き出しの映像コーデック。既定は AV1 (LGPL 版 ffmpeg に入っている libsvtav1)。
+/// H.264 は libx264 (GPL) が要るので、同梱の ffmpeg では使えない。GPL 版の ffmpeg を選んだときに選ぶ
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VideoCodec {
+    #[default]
+    Av1,
+    H264,
+}
+
+impl VideoCodec {
+    fn args(self) -> &'static [&'static str] {
+        match self {
+            Self::Av1 => &[
+                "-c:v", "libsvtav1", "-preset", "10", "-crf", "24", "-pix_fmt", "yuv420p",
+            ],
+            Self::H264 => &[
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p",
+            ],
+        }
+    }
+}
+
+static VIDEO_CODEC: Mutex<VideoCodec> = Mutex::new(VideoCodec::Av1);
+
+pub fn set_video_codec(c: VideoCodec) {
+    *VIDEO_CODEC.lock().unwrap() = c;
+}
+
+/// 実際に使うコーデック。H.264 を選んでいても、ffmpeg に libx264 が無ければ AV1 にする
+pub fn video_codec() -> VideoCodec {
+    let c = *VIDEO_CODEC.lock().unwrap();
+    if c == VideoCodec::H264 && !has_encoder("libx264") {
+        crate::debuglog::push("rec", "libx264 が無いので AV1 で録画します");
+        return VideoCodec::Av1;
+    }
+    c
+}
+
 /// 設定画面に出す ffmpeg の情報
 #[derive(serde::Serialize)]
 pub struct FfmpegInfo {
@@ -87,6 +126,34 @@ pub struct FfmpegInfo {
     pub custom: Option<String>,
     /// 同梱の ffmpeg があるか
     pub bundled: bool,
+    /// libx264 (H.264) を使えるか。自前の GPL 版 ffmpeg のときに true になる
+    pub h264: bool,
+    /// libsvtav1 (AV1) を使えるか
+    pub av1: bool,
+}
+
+/// `ffmpeg -encoders` の結果を、パスごとに覚えておく
+fn has_encoder(name: &str) -> bool {
+    static CACHE: Mutex<Vec<(PathBuf, String)>> = Mutex::new(Vec::new());
+    let path = ffmpeg_path();
+    let mut cache = CACHE.lock().unwrap();
+    let list = match cache.iter().find(|(p, _)| *p == path) {
+        Some((_, l)) => l.clone(),
+        None => {
+            let l = command(&path)
+                .args(["-hide_banner", "-encoders"])
+                .stdin(Stdio::null())
+                .output()
+                .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+                .unwrap_or_default();
+            // 起動できなかったときは覚えない (パスを直したあとに調べ直せるように)
+            if !l.is_empty() {
+                cache.push((path.clone(), l.clone()));
+            }
+            l
+        }
+    };
+    list.split_whitespace().any(|w| w == name)
 }
 
 pub fn ffmpeg_info() -> FfmpegInfo {
@@ -94,6 +161,8 @@ pub fn ffmpeg_info() -> FfmpegInfo {
         active: ffmpeg_path().display().to_string(),
         custom: custom_ffmpeg().map(|p| p.display().to_string()),
         bundled: bundled("ffmpeg").is_some(),
+        h264: has_encoder("libx264"),
+        av1: has_encoder("libsvtav1"),
     }
 }
 
@@ -817,9 +886,7 @@ impl Recorder {
             let dw = (oh * ax / ay + 1) & !1;
             cmd.args(["-vf", &format!("scale={dw}:{oh}:flags=bicubic,setsar=1")]);
         }
-        cmd.args([
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p",
-        ]);
+        cmd.args(video_codec().args());
         cmd.arg(path);
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::null())

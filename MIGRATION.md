@@ -30,25 +30,19 @@ ffprobe は、使う ffmpeg と同じフォルダーのものを使います。�
 ## 開発者の方
 
 1. 最新のコードを取得します。
-2. `ffmpeg-static` のインストールスクリプトを許可します (npm がスクリプトを止める設定のとき)。
-
-   ```powershell
-   npm install-scripts approve ffmpeg-static
-   ```
-
-3. 依存を入れ直します。`ffmpeg-static` が既に入っていてスクリプトが走らなかったときは、`npm rebuild ffmpeg-static` を実行します。
+2. 依存を入れ直します。`ffmpeg-static` / `ffprobe-static` は使わなくなったので、承認の設定は不要です。
 
    ```powershell
    npm install
    ```
 
-4. 同梱用のバイナリーを用意します。`src-tauri/binaries/` に `ffmpeg-<target triple>[.exe]` と `ffprobe-<target triple>[.exe]` ができます。
+3. 同梱用のバイナリーを用意します。`src-tauri/binaries/` に `ffmpeg-<target triple>[.exe]` と `ffprobe-<target triple>[.exe]` ができます。
 
    ```powershell
    npm run prepare:ffmpeg
    ```
 
-5. 通常どおり `npm run tauri dev` / `npm run tauri build` を実行します。この手順は `beforeDevCommand` / `beforeBuildCommand` からも自動で呼ばれます。
+4. 通常どおり `npm run tauri dev` / `npm run tauri build` を実行します。この手順は `beforeDevCommand` / `beforeBuildCommand` からも自動で呼ばれます。
 
 ### 注意
 
@@ -56,8 +50,14 @@ ffprobe は、使う ffmpeg と同じフォルダーのものを使います。�
 - `externalBin` のファイルが無いと、`cargo build` / `cargo check` / `cargo test` も失敗します。クローン直後や `npm ci` の後は、先に `npm run prepare:ffmpeg` を実行してください。
 - 別のターゲット向けにビルドするときは、環境変数 `TAURI_ENV_TARGET_TRIPLE` を設定します。未設定なら `rustc -vV` のホストが使われます。
 - バイナリーは配置済みなら取り直されません。更新するときは `src-tauri/binaries/` を消してから再実行します。
-- CI (GitHub Actions) は `npm ci` の後に `tauri build` を実行するので、ffmpeg-static のスクリプトを許可しておく必要があります。npm の設定でスクリプトを止めている場合は、`package.json` の許可設定をコミットしてください。
+- CI (GitHub Actions) は `npm ci` の後に `tauri build` を実行し、その中で GitHub から取得します。
 
-## 同梱バイナリーのライセンス
+## LGPL 版 ffmpeg と映像コーデック
 
-`ffmpeg-static` / `ffprobe-static` が配る ffmpeg は、GPL を含むビルドです。配布するときは、各パッケージのライセンス表記に従ってください。
+- 同梱するのは [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds) の `lgpl` ビルドです。libx264 などの GPL ライブラリを含みません。
+- そのため録画・書き出しの既定の映像コーデックを **H.264 から AV1 (libsvtav1)** に変えました。出力は mp4 コンテナーのままです。AV1 は再生できるプレーヤーが限られます。
+- H.264 で書き出したいときは、設定メニューで libx264 入りの ffmpeg を選び、「映像コーデック」を H.264 にします。選んだ ffmpeg に libx264 があるときだけ、この選択肢が有効になります (設定メニューを開くたびに調べます)。H.264 を選んでいても libx264 が無い ffmpeg では、AV1 で録画します。GPL 版を自分で用意して使うぶんには、アプリのライセンスには影響しません。
+- 取得は `scripts/prepare-ffmpeg.mjs` が行い、同じリリースの `checksums.sha256` で検証します。対応は Windows と Linux (x64 / arm64) です。
+- **macOS には LGPL の配布元が無いので同梱しません。** PATH 上の ffmpeg か、設定で選んだ ffmpeg を使います。`externalBin` は `tauri.windows.conf.json` と `tauri.linux.conf.json` にだけ書いてあります。
+- 配布するときは、LGPL の表記 (ffmpeg の入手元とライセンス) をアプリや配布物に載せてください。
+- 同梱ビルドに libsvtav1 が入っていることは、取得後に `ffmpeg -encoders` で確認してください。

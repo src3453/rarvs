@@ -90,6 +90,12 @@ fn set_ffmpeg_path(path: Option<String>) -> ffmpeg::FfmpegInfo {
     ffmpeg::ffmpeg_info()
 }
 
+/// 録画・書き出しの映像コーデック
+#[tauri::command]
+fn set_video_codec(codec: ffmpeg::VideoCodec) {
+    ffmpeg::set_video_codec(codec);
+}
+
 #[tauri::command]
 fn get_ffmpeg_info() -> ffmpeg::FfmpegInfo {
     ffmpeg::ffmpeg_info()
@@ -460,6 +466,7 @@ pub fn run() {
             set_menu_osd,
             set_ffmpeg_path,
             get_ffmpeg_info,
+            set_video_codec,
             list_cameras,
             list_windows,
             open_source,

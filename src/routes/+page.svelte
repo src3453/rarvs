@@ -324,7 +324,7 @@
   // ---- ffmpeg の場所 (設定メニュー) ----
   // 選んだパスは localStorage に残し、起動時にバックエンドへ渡す。空なら内蔵 → PATH の順で探す
   const FFMPEG_KEY = "vhs-ffmpeg-path";
-  type FfmpegInfo = { active: string; custom: string | null; bundled: boolean };
+  type FfmpegInfo = { active: string; custom: string | null; bundled: boolean; h264: boolean; av1: boolean };
   let ffmpegInfo = $state<FfmpegInfo | null>(null);
   async function applyFfmpeg(path: string | null) {
     try {
@@ -351,6 +351,23 @@
   function resetFfmpeg() {
     applyFfmpeg(null).catch((e) => console.error(e));
   }
+  const CODEC_KEY = "vhs-video-codec";
+  let videoCodec = $state<"av1" | "h264">(
+    (() => {
+      try {
+        if (localStorage.getItem(CODEC_KEY) === "h264") return "h264";
+      } catch {}
+      return "av1";
+    })(),
+  );
+  function setVideoCodec(c: "av1" | "h264") {
+    videoCodec = c;
+    try {
+      localStorage.setItem(CODEC_KEY, c);
+    } catch {}
+    invoke("set_video_codec", { codec: c }).catch((e) => console.error(e));
+  }
+  invoke("set_video_codec", { codec: untrack(() => videoCodec) }).catch((e) => console.error(e));
   {
     let saved: string | null = null;
     try {
@@ -967,6 +984,13 @@
           {#if ffmpegInfo?.custom}
             <button class="item" onclick={resetFfmpeg}>{t("settings.ffmpeg.reset", "既定に戻す")}</button>
           {/if}
+          <label class="field" data-tip={t("settings.codec.title", "録画・書き出しの映像コーデック。内蔵の ffmpeg は LGPL 版で libx264 を含まないので、H.264 は GPL 版の ffmpeg を選んだときだけ使える")}>
+            {t("settings.codec", "映像コーデック")}
+            <select value={videoCodec} onchange={(e) => setVideoCodec((e.target as HTMLSelectElement).value as "av1" | "h264")}>
+              <option value="av1">AV1</option>
+              <option value="h264" disabled={ffmpegInfo != null && !ffmpegInfo.h264}>H.264 (libx264){ffmpegInfo && !ffmpegInfo.h264 ? t("settings.codec.unavailable", " — この ffmpeg には無い") : ""}</option>
+            </select>
+          </label>
         {/snippet}
       </Menu>
       <button onclick={openFile}>{t("toolbar.openFile", "ファイルを開く…")}</button>
