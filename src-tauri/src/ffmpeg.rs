@@ -48,20 +48,59 @@ impl VideoFormat {
     }
 }
 
+/// 設定で選ばれた ffmpeg のパス (None なら内蔵 → PATH の順で探す)
+static CUSTOM_FFMPEG: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+const EXE_SUFFIX: &str = if cfg!(windows) { ".exe" } else { "" };
+
+/// 設定の ffmpeg パスを変える。空文字や None で既定 (内蔵) に戻す
+pub fn set_custom_ffmpeg(path: Option<String>) {
+    let p = path.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    *CUSTOM_FFMPEG.lock().unwrap() = p.map(PathBuf::from);
+}
+
+pub fn custom_ffmpeg() -> Option<PathBuf> {
+    CUSTOM_FFMPEG.lock().unwrap().clone()
+}
+
+/// ビルドで同梱した実行ファイル (実行ファイルと同じフォルダー) を探す
+fn bundled(name: &str) -> Option<PathBuf> {
+    let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
+    let p = dir.join(format!("{name}{EXE_SUFFIX}"));
+    p.is_file().then_some(p)
+}
+
+/// 使う ffmpeg: 設定 → 環境変数 VHS_FFMPEG → 同梱 → PATH 上の `ffmpeg`
 pub fn ffmpeg_path() -> PathBuf {
-    std::env::var_os("VHS_FFMPEG")
-        .map(PathBuf::from)
+    custom_ffmpeg()
+        .or_else(|| std::env::var_os("VHS_FFMPEG").map(PathBuf::from))
+        .or_else(|| bundled("ffmpeg"))
         .unwrap_or_else(|| "ffmpeg".into())
+}
+
+/// 設定画面に出す ffmpeg の情報
+#[derive(serde::Serialize)]
+pub struct FfmpegInfo {
+    /// いま使われるパス
+    pub active: String,
+    /// 設定で選ばれたパス (既定なら None)
+    pub custom: Option<String>,
+    /// 同梱の ffmpeg があるか
+    pub bundled: bool,
+}
+
+pub fn ffmpeg_info() -> FfmpegInfo {
+    FfmpegInfo {
+        active: ffmpeg_path().display().to_string(),
+        custom: custom_ffmpeg().map(|p| p.display().to_string()),
+        bundled: bundled("ffmpeg").is_some(),
+    }
 }
 
 fn ffprobe_path() -> PathBuf {
     let ff = ffmpeg_path();
     match ff.parent().filter(|p| !p.as_os_str().is_empty()) {
-        Some(dir) => dir.join(if cfg!(windows) {
-            "ffprobe.exe"
-        } else {
-            "ffprobe"
-        }),
+        Some(dir) => dir.join(format!("ffprobe{EXE_SUFFIX}")),
         None => "ffprobe".into(),
     }
 }

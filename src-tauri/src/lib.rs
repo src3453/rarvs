@@ -83,6 +83,18 @@ fn set_menu_osd(engine: State<'_, Engine>, markup: Option<String>) {
     engine.set_menu(markup);
 }
 
+/// 設定の ffmpeg パス。None / 空で既定 (内蔵 → PATH) に戻す
+#[tauri::command]
+fn set_ffmpeg_path(path: Option<String>) -> ffmpeg::FfmpegInfo {
+    ffmpeg::set_custom_ffmpeg(path);
+    ffmpeg::ffmpeg_info()
+}
+
+#[tauri::command]
+fn get_ffmpeg_info() -> ffmpeg::FfmpegInfo {
+    ffmpeg::ffmpeg_info()
+}
+
 #[tauri::command]
 async fn list_cameras() -> Result<Vec<String>, String> {
     ffmpeg::list_cameras()
@@ -446,6 +458,8 @@ pub fn run() {
             default_params,
             set_params,
             set_menu_osd,
+            set_ffmpeg_path,
+            get_ffmpeg_info,
             list_cameras,
             list_windows,
             open_source,

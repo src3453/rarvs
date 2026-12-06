@@ -321,6 +321,44 @@
     perfHistory = next;
   }
 
+  // ---- ffmpeg の場所 (設定メニュー) ----
+  // 選んだパスは localStorage に残し、起動時にバックエンドへ渡す。空なら内蔵 → PATH の順で探す
+  const FFMPEG_KEY = "vhs-ffmpeg-path";
+  type FfmpegInfo = { active: string; custom: string | null; bundled: boolean };
+  let ffmpegInfo = $state<FfmpegInfo | null>(null);
+  async function applyFfmpeg(path: string | null) {
+    try {
+      if (path) localStorage.setItem(FFMPEG_KEY, path);
+      else localStorage.removeItem(FFMPEG_KEY);
+    } catch {}
+    ffmpegInfo = await invoke<FfmpegInfo>("set_ffmpeg_path", { path });
+  }
+  async function refreshFfmpeg() {
+    try {
+      ffmpegInfo = await invoke<FfmpegInfo>("get_ffmpeg_info");
+    } catch (e) {
+      console.error(e);
+    }
+  }
+  async function chooseFfmpeg() {
+    const path = await open({
+      multiple: false,
+      title: t("settings.ffmpeg.dialog", "ffmpeg の実行ファイルを選ぶ"),
+      filters: navigator.userAgent.includes("Windows") ? [{ name: "ffmpeg", extensions: ["exe"] }] : undefined,
+    });
+    if (typeof path === "string") await applyFfmpeg(path).catch((e) => console.error(e));
+  }
+  function resetFfmpeg() {
+    applyFfmpeg(null).catch((e) => console.error(e));
+  }
+  {
+    let saved: string | null = null;
+    try {
+      saved = localStorage.getItem(FFMPEG_KEY);
+    } catch {}
+    applyFfmpeg(saved).catch((e) => console.error(e));
+  }
+
   const VIDEO_EXTS = ["mp4", "mkv", "mov", "avi", "webm", "m4v", "mpg", "ts"];
   const IMAGE_EXTS = ["png", "jpg", "jpeg", "bmp", "webp", "exr"];
 
@@ -894,7 +932,7 @@
           {/if}
         {/snippet}
       </Menu>
-      <Menu label={t("toolbar.graph", "グラフ")} title={t("toolbar.graph.title", "パフォーマンスの時系列と更新間隔")}>
+      <Menu label={t("toolbar.settings", "設定")} title={t("toolbar.settings.title", "グラフの表示・更新間隔と ffmpeg の場所")} onopen={refreshFfmpeg}>
         {#snippet children(close)}
           <div class="head">{t("graph.heading", "パフォーマンス")}</div>
           <button
@@ -919,6 +957,16 @@
               {#each PERF_INTERVALS as ms (ms)}<option value={ms}>{ms >= 1000 ? `${ms / 1000} s` : `${ms} ms`}</option>{/each}
             </select>
           </label>
+          <div class="sep"></div>
+          <div class="head">ffmpeg</div>
+          <div class="field ffmpeg-path" data-tip={t("settings.ffmpeg.title", "カメラ・動画の読み込みと録画・書き出しに使う ffmpeg。既定はアプリに内蔵のもので、内蔵が無いときは PATH 上の ffmpeg を使う")}>
+            <span class="ffmpeg-active">{ffmpegInfo?.custom ? t("settings.ffmpeg.custom", "指定したパス") : ffmpegInfo?.bundled ? t("settings.ffmpeg.bundled", "内蔵 (既定)") : t("settings.ffmpeg.path", "PATH 上の ffmpeg")}</span>
+            <code>{ffmpegInfo?.active ?? ""}</code>
+          </div>
+          <button class="item" onclick={chooseFfmpeg}>{t("settings.ffmpeg.choose", "ffmpeg を選ぶ…")}</button>
+          {#if ffmpegInfo?.custom}
+            <button class="item" onclick={resetFfmpeg}>{t("settings.ffmpeg.reset", "既定に戻す")}</button>
+          {/if}
         {/snippet}
       </Menu>
       <button onclick={openFile}>{t("toolbar.openFile", "ファイルを開く…")}</button>

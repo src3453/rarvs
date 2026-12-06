@@ -51,3 +51,6 @@ __pycache__/
 *.mdb
 *.opendb
 *.VC.db
+
+# 同梱する ffmpeg (scripts/prepare-ffmpeg.mjs が用意する)
+/src-tauri/binaries/

@@ -150,6 +150,17 @@
     flex: 1;
     min-width: 0;
   }
+  .pop :global(.field.ffmpeg-path) {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    max-width: 320px;
+    white-space: normal;
+  }
+  .pop :global(.ffmpeg-path code) {
+    overflow-wrap: anywhere;
+    font-size: 11px;
+  }
   .pop :global(.empty) {
     padding: 5px 8px;
     color: var(--muted);
