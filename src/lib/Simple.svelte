@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { numeric } from "#lib/numeric.ts";
   import {
     applyMacro,
     chainSignals,
@@ -366,6 +367,7 @@
     <span class="kname">{t(k.label, k.ja)}</span>
     <input
       type="range"
+      use:numeric
       min="0"
       max="100"
       step="1"

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { numeric } from "#lib/numeric.ts";
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { open, save } from "@tauri-apps/plugin-dialog";
@@ -826,7 +827,9 @@
 
   function fmt(v: number, step: number) {
     const d = step >= 1 ? 0 : Math.min(4, Math.ceil(-Math.log10(step)));
-    return v.toFixed(d);
+    // Shift の微調整 (刻みの 1/10) で出る桁は、あれば表示する
+    const f = v.toFixed(d + 1);
+    return f.endsWith("0") ? v.toFixed(d) : f;
   }
 </script>
 
@@ -1240,6 +1243,7 @@
                 <span class="name">{@render label(pLabel(c.path, c.label), hit)}</span>
                 <input
                   type="range"
+                  use:numeric
                   disabled={off}
                   min={c.min}
                   max={c.max}
@@ -1387,6 +1391,7 @@
                   <span class="name" class:changed={p.id in params.crt.params}>{@render label(p.description, crtHits.params.get(p.id))}</span>
                   <input
                     type="range"
+                    use:numeric
                     disabled={!params.crt.enabled}
                     min={p.min}
                     max={p.max}
