@@ -23,6 +23,7 @@
 
   type Stats = {
     source: string;
+    video_path?: string | null;
     fields_per_sec: number;
     camera_ms: number;
     encode_ms: number;
@@ -491,7 +492,9 @@
 
   async function startExport() {
     // 手順 1/2: 変換元の動画 (既存ファイル) を選ぶ。出力ファイル名は次のダイアログで指定する
-    const input = await open({
+    // すでに動画を読み込んでいるなら、その動画をそのまま入力にする
+    const loaded = stats?.video_path ?? null;
+    const input = loaded ?? await open({
       title: t("dialog.export.input", "書き出し 1/2: 変換元の動画ファイルを選択 (出力先は次の画面で指定)"),
       filters: [{ name: t("dialog.video", "動画"), extensions: VIDEO_EXTS }],
     });

@@ -277,6 +277,8 @@ pub struct FrameSlot {
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Stats {
     pub source: String,
+    /// 読み込み中の動画ファイルのパス (動画以外なら None)。書き出しの入力の既定に使う
+    pub video_path: Option<String>,
     pub fields_per_sec: f32,
     pub camera_ms: f32,
     pub encode_ms: f32,
@@ -1532,6 +1534,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
     let mut spec = SourceSpec::Pattern;
     let mut source = Source::Still(rarvs_composite::pattern::color_bars(tv));
     shared.stats.lock().unwrap().source = source_name(&SourceSpec::Pattern);
+    shared.stats.lock().unwrap().video_path = None;
     let mut recorder: Option<Recording> = None;
     let mut audio: Option<SourceAudio> = None;
     let mut next_deadline = Instant::now();
@@ -1578,6 +1581,10 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                         shared.playback.lock().unwrap().open(duration, is_file);
                         let mut st = shared.stats.lock().unwrap();
                         st.source = source_name(&new_spec);
+                        st.video_path = match &new_spec {
+                            SourceSpec::Stream(StreamSpec::File { path, .. }) => Some(path.to_string_lossy().into_owned()),
+                            _ => None,
+                        };
                         st.error = None;
                         spec = new_spec;
                     });
@@ -1833,6 +1840,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                                 let mut st = shared.stats.lock().unwrap();
                                 st.error = Some(e);
                                 st.source = source_name(&SourceSpec::Pattern);
+                                st.video_path = None;
                                 spec = SourceSpec::Pattern;
                             }
                         }
@@ -1872,6 +1880,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                             st.error = Some(e);
                             if !is_file {
                                 st.source = source_name(&SourceSpec::Pattern);
+                                st.video_path = None;
                                 spec = SourceSpec::Pattern;
                             }
                         }
@@ -2020,6 +2029,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                         format!("入力が終了しました: {tail}")
                     });
                     st.source = source_name(&SourceSpec::Pattern);
+                    st.video_path = None;
                     drop(st);
                     stop_audio(&mut audio, &mut recorder, &shared);
                     source = Source::Still(rarvs_composite::pattern::color_bars(tv));
