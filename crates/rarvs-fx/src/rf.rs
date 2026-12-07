@@ -97,6 +97,7 @@ impl RfSim {
         let delay = (p.ghost_delay_us.max(0.0) * 1e-6 * fs).max(0.0);
         let (d0, dfrac) = (delay.floor() as usize, delay.fract());
         let gain = p.ghost_gain;
+        let norm = 1.0 / (1.0 + gain.abs());
         let snow_lp = Cascade::butter_lowpass_at(2, s.video_bw_hz, fs);
         let snow_norm = (0.5 * fs / s.video_bw_hz).sqrt() * p.snow_ire;
         let (index, frame, parity) = (field.index, field.frame, field.parity);
@@ -147,19 +148,12 @@ impl RfSim {
                     if gain != 0.0 && i > d0 {
                         let a = src[i - d0];
                         let b = src[i - d0 - 1];
-                        // 反射波は映像信号の範囲 (同期先端〜白) を超えられない。白側・同期側の
-                        // 余裕を超えたぶんは頭打ちにし、ゴーストで信号がレベル過多にならないようにする
-                        let echo = gain * (a + (b - a) * dfrac);
-                        let headroom = if echo > 0.0 {
-                            (s.ire.white - v).max(0.0)
-                        } else {
-                            (s.ire.sync - v).min(0.0)
-                        };
-                        v += if echo > 0.0 {
-                            echo.min(headroom)
-                        } else {
-                            echo.max(headroom)
-                        };
+                        // 直接波 + 反射波の合成は、ブランキングを基準にした振幅が (1+|gain|) 倍になる。
+                        // 実機では AGC が全体を元のレベルに戻すので、(1+|gain|) で割って正規化する。
+                        // 単純加算だと平坦部がゴーストの分だけ明るくなって白で飽和してしまう
+                        let blank = s.ire.blank;
+                        let echo = gain * (a + (b - a) * dfrac - blank);
+                        v = blank + (v - blank + echo) * norm;
                     }
                     let t = t0 + n as f64;
                     if p.interference_ire > 0.0 {
@@ -503,11 +497,12 @@ mod tests {
             if i == 1 {
                 let line = f.line(100);
                 let ghosted = line[half + delay - 2];
-                let want = s.ire.black + 0.5 * s.ire.white;
+                let bl = s.ire.blank;
+                let want = bl + (s.ire.black - bl + 0.5 * (s.ire.white - bl)) / 1.5;
                 assert!((ghosted - want).abs() < 1e-3, "{ghosted} vs {want}");
-                // 白の上には足せない
+                // 白の平坦部はレベルが変わらない
                 let bright = line[half - delay - 2];
-                assert!(bright <= s.ire.white + 1e-3, "{bright}");
+                assert!((bright - s.ire.white).abs() < 1e-3, "{bright}");
             }
         }
     }
