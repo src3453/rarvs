@@ -39,6 +39,9 @@ pub struct Params {
     /// 垂直帰線区間 (VBI) に重畳するデータ・試験信号
     pub vbi: VbiParams,
     pub tape: TapeParams,
+    /// 追加ダビング回数 (0 = 通常)。再生したコンポジット信号をデコードせず次のデッキへ録画・再生することを
+    /// この回数だけ繰り返し、VHS の多重コピーを再現する。同期信号の劣化も世代ごとに積み重なる
+    pub dubs: u32,
     /// DV の記録・再生 (tape.format が DV / Digital8 のとき)
     pub dv: DvParams,
     /// DVD-Video の MPEG-2/MPEG-1 記録・再生とプレイヤー接続

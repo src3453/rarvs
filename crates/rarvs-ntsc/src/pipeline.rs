@@ -21,6 +21,11 @@ use std::time::{Duration, Instant};
 /// 放送受信側の RF の乱数系列をデッキ→テレビ側と分けるための値
 const RF_BROADCAST_SEED: u64 = 0x5246_4252_4f41_4443;
 
+/// 追加ダビング回数の上限
+pub const MAX_DUBS: u32 = 15;
+/// 世代ごとの乱数シードの間隔
+const DUB_SEED_STEP: u64 = 0x9E37_79B9_7F4A_7C15;
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct StageTimings {
     /// 入力映像の画質調整
@@ -46,6 +51,9 @@ pub struct Pipeline {
     camera: CameraSim,
     field: Field,
     tape: TapeSim,
+    /// 2 世代目以降のダビング用デッキ (テープ・TBC)。コンポジット信号のまま次のテープへ通す
+    dub_tapes: Vec<TapeSim>,
+    dub_tbcs: Vec<Tbc>,
     /// DV の記録・再生 (デジタルのフォーマットのとき、アナログのテープの代わり)
     dv: DvSim,
     tbc: Tbc,
@@ -82,6 +90,8 @@ impl Pipeline {
             camera,
             field: Field::new(std),
             tape: TapeSim::new(std),
+            dub_tapes: Vec::new(),
+            dub_tbcs: Vec::new(),
             dv: DvSim::new(DvFormat {
                 active_width: std.active_width,
                 frame_lines: std.frame_lines(),
@@ -301,10 +311,28 @@ impl Pipeline {
             // アナログのテープは再生時に Y/C を分けて出す
             self.field.set_separate(svideo);
             if p.tape.enabled && !digital {
-                self.tape.process(&mut self.field, &p.tape, &p.transport, p.seed);
-                // 再生機の TBC (デッキの OSD はその後で重ねる)
-                if p.tbc.enabled {
-                    self.tbc.process(&mut self.field, &p.tbc, p.seed);
+                // 多重コピー: 再生したコンポジット信号をデコードせず、そのまま次のデッキで録画・再生する。
+                // 同期信号・バースト・時間軸の乱れが世代ごとに積み重なる。途中の世代はコンポジットで受け渡し、
+                // 最後の世代だけ接続 (S 端子など) に従う
+                let gens = 1 + p.dubs.min(MAX_DUBS) as usize;
+                let std = self.field.std;
+                self.dub_tapes.resize_with(gens - 1, || TapeSim::new(std));
+                self.dub_tbcs.resize_with(gens - 1, || Tbc::new(std));
+                for g in 0..gens {
+                    let last = g + 1 == gens;
+                    self.field.set_separate(svideo && last);
+                    // 世代ごとに別の乱数列 (ドロップアウトや揺れは毎回違う)
+                    let seed = p.seed ^ (g as u64).wrapping_mul(DUB_SEED_STEP);
+                    let (tape, tbc) = if g == 0 {
+                        (&mut self.tape, &mut self.tbc)
+                    } else {
+                        (&mut self.dub_tapes[g - 1], &mut self.dub_tbcs[g - 1])
+                    };
+                    tape.process(&mut self.field, &p.tape, &p.transport, seed);
+                    // 再生機の TBC (デッキの OSD はその後で重ねる)
+                    if p.tbc.enabled {
+                        tbc.process(&mut self.field, &p.tbc, seed);
+                    }
                 }
             }
             // デッキ OSD は再生信号に同期してテープ後の出力へ混ぜる。後段の RF・復調処理は受ける。
@@ -448,4 +476,30 @@ fn write_field(src: &VideoFrame, parity: u8, out: &mut RgbaFrame) {
             o[3] = 255;
         }
     });
+}
+
+#[cfg(test)]
+mod dub_tests {
+    use super::*;
+
+    fn run(dubs: u32) -> Vec<u8> {
+        let mut p = Pipeline::new(Params { dubs, ..Params::default() });
+        let (w, h) = p.input_size();
+        let mut img = RgbFrame::new(w, h);
+        for (i, px) in img.data.chunks_exact_mut(3).enumerate() {
+            let x = (i % w) / 40 % 2 == 0;
+            px.fill(if x { 230 } else { 30 });
+        }
+        for _ in 0..4 {
+            p.process_field(&img);
+        }
+        p.output().data.clone()
+    }
+
+    #[test]
+    fn dubbing_accumulates_degradation() {
+        let (a, b, c) = (run(0), run(0), run(3));
+        assert_eq!(a, b, "same params must be deterministic");
+        assert_ne!(a, c, "extra dubs must change the output");
+    }
 }

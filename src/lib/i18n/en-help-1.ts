@@ -118,6 +118,8 @@ export const help1: Record<string, string> = {
   "image.fit": "How the image is fitted to the 4:3 screen. “Original size” keeps image pixels and pans to see beyond the screen. “Dot-clock locked” places each pixel at an integer number of 4fsc samples × integer lines without interpolation (640 wide → 1 sample, 320 wide → 2 samples) and aligns horizontal position to the subcarrier period; for CGA / Apple II artifact colors.",
   "source.fit":
     "How camera, video file and window capture are fitted to the screen. Stretch ignores the aspect ratio and fills the screen; Keep aspect preserves the source shape and fills the rest with black; Original size keeps the source pixels, crops the overflow at the center and surrounds a smaller picture with black. Changing it reopens the open input (a video resumes from its current position).",
+  dubs:
+    "Repeats record and playback on another deck, passing the composite signal straight through without decoding. 0 is normal (one generation). The random state differs per generation, so dropouts and jitter vary, and sync, burst, resolution and color losses accumulate. Has no effect on digital (DV) recording.",
   ntsc_228:
     "Makes each NTSC line 228 cycles (912 samples) instead of 227.5, matching non-standard computer output such as CGA and Apple II. Because the subcarrier phase no longer alternates per line, pixel-stripe artifact colors stay the same on every line. Comb and 3D Y/C separation remove the color (as on real comb-filter TVs), so watch with the notch/trap.",
   "image.pixel_phase": "Samples to shift the dot-clock-locked image right. Each step changes the subcarrier phase by 90°, shifting artifact-color hue.",
