@@ -843,6 +843,7 @@ fn camProcess(@builtin(global_invocation_id) tid_6 : vec3<u32>)
     var _S71 : i32 = min(x_8 + i32(1), w_6 - i32(1));
     var _S72 : u32 = hash32_0(((p_7.seedLo_0) ^ ((hash32_0(p_7.seedHi_0 + u32(1663821227))))));
     var outv_1 : vec4<f32> = vec4<f32>(0.0f, 0.0f, 0.0f, 1.0f);
+    var sv_0 : vec3<f32> = vec3<f32>(0.0f);
     var c_6 : i32 = i32(0);
     loop
     {
@@ -874,18 +875,36 @@ fn camProcess(@builtin(global_invocation_id) tid_6 : vec3<u32>)
         {
             v_4 = v_3;
         }
-        var v_5 : f32 = v_4 * p_7.procGain_0;
-        var v_6 : f32;
-        if((v_5 > (p_7.knee_0)))
+        sv_0[c_6] = v_4 * p_7.procGain_0;
+        c_6 = c_6 + i32(1);
+    }
+    var m_0 : f32 = max(sv_0.x, max(sv_0.y, sv_0.z));
+    sv_0 = max(sv_0, vec3<f32>(0.0f));
+    var compressed_0 : f32 = m_0;
+    if((m_0 > (p_7.knee_0)))
+    {
+        compressed_0 = p_7.knee_0 + (m_0 - p_7.knee_0) * p_7.kneeSlope_0;
+    }
+    var top_0 : f32 = min(compressed_0, p_7.whiteClip_0);
+    if((m_0 > top_0) && (m_0 > 0.0f))
+    {
+        var s_0 : f32 = top_0 / m_0;
+        var t_0 : f32 = 1.0f - s_0;
+        sv_0 = sv_0 * s_0;
+        sv_0 = sv_0 + (vec3<f32>(top_0) - sv_0) * t_0;
+    }
+    var c_7 : i32 = i32(0);
+    loop
+    {
+        if((c_7 < i32(3)))
         {
-            v_6 = p_7.knee_0 + (v_5 - p_7.knee_0) * p_7.kneeSlope_0;
         }
         else
         {
-            v_6 = v_5;
+            break;
         }
-        outv_1[c_6] = powSafe_0(max(min(v_6, p_7.whiteClip_0), 0.0f), p_7.cameraGamma_0);
-        c_6 = c_6 + i32(1);
+        outv_1[c_7] = powSafe_0(sv_0[c_7], p_7.cameraGamma_0);
+        c_7 = c_7 + i32(1);
     }
     textureStore((camOutput_0), (vec2<u32>(u32(x_8), u32(y_9))), (outv_1));
     return;

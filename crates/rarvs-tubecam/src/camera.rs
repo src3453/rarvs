@@ -492,16 +492,41 @@ impl CameraSim {
                         v += noise * (0.35 * n + 0.75 * (n - prev));
                         prev = n;
                     }
-                    let mut v = v * gain;
-                    if v > knee {
-                        v = knee + (v - knee) * slope;
-                    }
-                    // スーパーホワイト (白 = 1.0 を超える分) はそのまま信号に残す
-                    row[x * 3 + c] = v.min(clip).max(0.0).powf(cg);
+                    row[x * 3 + c] = v * gain;
+                }
+            }
+            // ニー・クリップは 3 管の最大値を基準に掛ける (色相を保ち、過大な光は白へ寄る)
+            for px in row.chunks_exact_mut(3) {
+                let v = highlight([px[0], px[1], px[2]], knee, slope, clip);
+                for c in 0..3 {
+                    px[c] = v[c].powf(cg);
                 }
             }
         });
     }
+}
+
+/// ニー + ホワイトクリップを RGB 一括で掛ける。
+///
+/// チャンネルごとに切ると、白飛びした明るい光源の尾が R/G/B の原色に分かれて見える。
+/// そこで最大チャンネルにニー・クリップをかけ、他の色は同じ比率で縮める。
+/// さらに圧縮した割合だけ白 (クリップ値) へ寄せる: 光が強いほど尾の色は飽和して白くなる。
+/// 圧縮が掛からない範囲 (最大値 <= ニー) では入力をそのまま返す。
+#[inline]
+fn highlight(v: [f32; 3], knee: f32, slope: f32, clip: f32) -> [f32; 3] {
+    let m = v[0].max(v[1]).max(v[2]);
+    let mut out = [v[0].max(0.0), v[1].max(0.0), v[2].max(0.0)];
+    let compressed = if m > knee { knee + (m - knee) * slope } else { m };
+    let top = compressed.min(clip);
+    if m > top && m > 0.0 {
+        let s = top / m;
+        let t = 1.0 - s;
+        for o in &mut out {
+            let scaled = *o * s;
+            *o = scaled + (top - scaled) * t;
+        }
+    }
+    out
 }
 
 /// 真空管プリアンプの正負非対称な飽和特性。黒 (0) と白 (1) が動かないよう正規化してある

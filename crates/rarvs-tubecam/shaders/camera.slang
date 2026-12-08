@@ -435,6 +435,7 @@ void camProcess(uint3 tid : SV_DispatchThreadID)
     int xr = min(x + 1, w - 1);
     uint seedKey = hash32(p.seedLo ^ hash32(p.seedHi + 0x632be5abu));
     float4 outv = float4(0.0, 0.0, 0.0, 1.0);
+    float3 sv = float3(0.0);
     [unroll]
     for (int c = 0; c < 3; c++)
     {
@@ -449,11 +450,22 @@ void camProcess(uint3 tid : SV_DispatchThreadID)
             float prev = x > 0 ? gaussian(lineKey + uint(x - 1) * 0x85ebca6bu) : 0.0;
             v += p.noise * (0.35 * n + 0.75 * (n - prev));
         }
-        v *= p.procGain;
-        if (v > p.knee)
-            v = p.knee + (v - p.knee) * p.kneeSlope;
-        // スーパーホワイト (白 = 1.0 を超える分) はそのまま信号に残す
-        outv[c] = powSafe(max(min(v, p.whiteClip), 0.0), p.cameraGamma);
+        sv[c] = v * p.procGain;
     }
+    // ニー・クリップは 3 管の最大値を基準に掛ける (色相を保ち、過大な光は白へ寄る)
+    float m = max(sv.x, max(sv.y, sv.z));
+    sv = max(sv, float3(0.0));
+    float compressed = m > p.knee ? p.knee + (m - p.knee) * p.kneeSlope : m;
+    float top = min(compressed, p.whiteClip);
+    if (m > top && m > 0.0)
+    {
+        float s = top / m;
+        float t = 1.0 - s;
+        sv = sv * s;
+        sv = sv + (float3(top) - sv) * t;
+    }
+    [unroll]
+    for (int c = 0; c < 3; c++)
+        outv[c] = powSafe(sv[c], p.cameraGamma);
     camOutput.Store(uint2(x, y), outv);
 }
