@@ -530,6 +530,7 @@ const labels: Record<string, string> = {
   "capture.chroma_subsampling": "Chroma subsampling",
   "audio.mode": "Audio track",
   "audio.video_sync": "Share defects with video",
+  "audio.rf_sync": "Noise follows RF level",
 };
 
 const options: Record<string, Record<string, string>> = {

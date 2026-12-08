@@ -97,6 +97,7 @@ impl Params {
             magnetic_model: self.tape.magnetic_model,
             magnetic_media: self.tape.magnetic_media,
             video: self.video_link(),
+            rf: (self.rf.enabled && !self.hd()).then_some(self.rf),
         }
     }
 
@@ -712,6 +713,11 @@ mod tests {
         let link = p.audio_env().video.expect("VHS shares defects with audio");
         assert_eq!(link.defects.tracking_error, p.transport.tracking_error);
         assert!(link.head_switch_frac > 0.5 && link.head_switch_frac < 1.0);
+        assert!(p.audio_env().rf.is_none(), "RF off: no reception noise");
+        p.rf.enabled = true;
+        p.rf.snow_ire = 7.0;
+        assert_eq!(p.audio_env().rf.map(|r| r.snow_ire), Some(7.0));
+        p.rf.enabled = false;
         p.tape.format = TapeFormat::Dv;
         assert!(p.audio_env().video.is_none(), "digital recording has its own error model");
         p.tape.format = TapeFormat::Vhs;

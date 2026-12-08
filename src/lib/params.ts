@@ -261,6 +261,7 @@ export type Params = {
     enabled: boolean;
     mode: "linear" | "hifi" | "digital";
     video_sync: boolean;
+    rf_sync: boolean;
     low_cut_hz: number;
     high_cut_hz: number;
     tape_speed: number;
@@ -1388,6 +1389,7 @@ export const groups: Group[] = [
         ],
       },
       b("audio.video_sync", "映像と欠陥を共有"),
+      b("audio.rf_sync", "RF のレベルに連動したノイズ"),
       r("audio.low_cut_hz", "低域カット", 20, 400, 1, "Hz"),
       r("audio.high_cut_hz", "高域カット", 2000, 20000, 100, "Hz"),
       r("audio.tape_speed", "テープ速度 (SP 比)", 0.2, 1.5, 0.01),
@@ -2081,6 +2083,9 @@ export const help: Record<string, string> = {
   "audio.video_sync":
     "映像と音声は同じテープに記録されているので、テープの欠陥は両方に同じ時刻に出る。オンにすると、映像のトラッキングずれ・しわ・ドロップアウト・ワウ・ヘッド切替を音声にも反映する " +
     "(Hi-Fi はノイズバーが通る瞬間にキャリアが落ちてノイズが増え、リニアはしわやドロップアウトでこもる)。音声だけの「ドロップアウト」は使わなくなる。映像のテープを通さないとき・デジタル音声では無効。",
+  "audio.rf_sync":
+    "RF (放送受信・RF 接続) を通すとき、映像のスノーと同じ受信状態で FM 音声のノイズを足す。スノー量・受信レベル (AGC 有効時はフラッターも) に応じて、サーというヒスが増える。" +
+    "電波が弱くて C/N が閾値を割ると、パチパチというクリックが出る (スノーが非常に多いとき)。放送受信はテープに録音され、RF 接続はテレビ側の出口に乗る。",
   "audio.low_cut_hz": "リニアトラックの低域カットオフ。大きいほど低音が痩せる。",
   "audio.high_cut_hz": "リニアトラックの録音・再生アンプの高域カットオフ。テープ速度とヘッドによる損失はこれとは別に掛かる。",
   "audio.tape_speed":
@@ -2355,6 +2360,7 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
   "audio.flutter_pct": (p) => p.audio.mode !== "digital",
   "audio.dropout_rate": (p) => p.audio.mode !== "digital" && !p.audio.video_sync,
   "audio.video_sync": (p) => p.audio.mode !== "digital",
+  "audio.rf_sync": (p) => p.rf.enabled,
   "audio.hum_db": (p) => p.audio.mode !== "digital",
   "audio.hum_hz": (p) => p.audio.mode !== "digital",
   "audio.digital_adpcm": (p) => p.audio.mode === "digital",

@@ -70,7 +70,7 @@ fn soft_clip(x: f32, max: f32) -> f32 {
 }
 
 /// 受信レベルの揺れ [dB]: 飛行機フラッター。ドップラーで周波数がゆっくり変わる
-fn flutter(p: &RfParams, t: f64) -> f32 {
+pub(crate) fn flutter(p: &RfParams, t: f64) -> f32 {
     use std::f64::consts::TAU;
     if p.flutter_db == 0.0 {
         return 0.0;
@@ -269,7 +269,7 @@ impl RfSim {
 }
 
 #[inline]
-fn db_to_lin(db: f32) -> f32 {
+pub(crate) fn db_to_lin(db: f32) -> f32 {
     10f32.powf(db / 20.0)
 }
 

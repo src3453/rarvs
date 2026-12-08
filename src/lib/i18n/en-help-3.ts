@@ -111,6 +111,9 @@ export const help3: Record<string, string> = {
   "audio.video_sync":
     "Video and audio are recorded on the same tape, so tape defects hit both at the same moment. When on, the video's tracking error, creases, dropouts, wow and head switching also show up in the audio " +
     "(Hi-Fi loses carrier and gets noisy as the noise bar passes; linear goes dull on creases and dropouts). The audio-only dropout rate is not used. Off when the video does not go through tape, and for digital audio.",
+  "audio.rf_sync":
+    "When the video goes through RF (broadcast reception or RF connection), add FM sound noise from the same reception state as the snow. Hiss rises with the snow amount and the signal level (including flutter when AGC is on). " +
+    "When C/N falls below the FM threshold (very heavy snow), crackling clicks appear. Broadcast noise is recorded onto the tape; RF-connection noise is added at the TV end.",
   "audio.mode":
     "Linear: fixed-head normal audio. The two sides are separate tracks; narrowband, with hiss and wow/flutter.\nHi-Fi: rotating-head FM audio. Actual 1.3/1.7 MHz (NTSC) and 1.4/1.8 MHz (PAL) carriers are generated, passed through RF noise and carrier loss, then demodulated with I/Q phase detection. Stereo and wideband, but with head-switch buzz.",
   "audio.low_cut_hz": "Linear-track low cutoff. Higher thins the bass.",

@@ -16,7 +16,8 @@
 //!   電源ハム (グラウンドループ) → AGC (ポンピング) → ADC (サンプリング周波数・量子化) → モノラル化
 
 use crate::digital_audio::{Adpcm, DigitalGlitch, DigitalSettings};
-use crate::params::{AudioMode, AudioParams, HissColor};
+use crate::params::{AudioMode, AudioParams, HissColor, RfParams};
+use crate::rf::{db_to_lin, flutter};
 
 use rarvs_core::filter::{Biquad, Cascade};
 use rarvs_core::rng::Rng;
@@ -408,6 +409,116 @@ pub struct AudioProcessor {
     adpcm: [Adpcm; 2],
     /// 映像と共有するテープの欠陥 (`video_sync` が有効で映像との結びつきがあるとき)
     shared: Option<Shared>,
+    /// 放送受信 (テープの前) のノイズ: 録音される。RF 接続 (テープの後) のノイズ: 再生の出口に乗る
+    rf_before: Option<RfNoise>,
+    rf_after: Option<RfNoise>,
+}
+
+/// 放送の FM 音声 (NTSC 4.5 MHz ±25 kHz・PAL ±50 kHz) の検波後に乗る受信ノイズ。
+///
+/// 映像のスノーと同じ受信機入口の雑音なので、映像と同じ式で実効スノー量
+/// (`snow_ire` ÷ 受信レベル。AGC 有効時はフラッターも含む) を求める。
+/// 映像の C/N (同期先端 140 IRE に対するスノー rms) から、音声搬送波の C/N を
+/// 帯域幅比 (映像 4.2 MHz / 音声 15 kHz) と音声搬送波の低さ (−13 dB) で換算し、
+/// FM の S/N = 1.5 β² · C/N (全偏移の正弦波) で出力ノイズの rms を決める。
+/// ノイズは三角雑音 (周波数に比例して増える) をディエンファシスしたもの。
+/// IF の C/N が閾値 (約 10 dB) を割るとクリックが出る
+struct RfNoise {
+    p: RfParams,
+    /// 映像の時刻に合わせる起点 [秒]
+    start: f64,
+    /// 音声の FM 偏移 [kHz] とディエンファシスの時定数
+    beta: f32,
+    deemph_a: f32,
+    /// 整形した単位ノイズの rms の逆数
+    norm: f32,
+    /// 現在の出力ノイズ rms (満振幅 = 1) とクリックの頻度 [回/サンプル]
+    sigma: f32,
+    click_p: f32,
+    prev: [f32; 3],
+    lp: [f32; 3],
+    /// クリックの尾 (ディエンファシスで減衰する)
+    click: f32,
+    click_decay: f32,
+}
+
+impl RfNoise {
+    fn new(p: RfParams, standard: TvStandard, fs: f32, start: f64) -> Self {
+        let (dev_khz, tau) = match standard {
+            TvStandard::Ntsc => (25.0, 75e-6),
+            TvStandard::Pal => (50.0, 50e-6),
+        };
+        let mut s = Self {
+            p,
+            start,
+            beta: dev_khz / 15.0,
+            deemph_a: 1.0 - (-1.0 / (tau * fs)).exp(),
+            norm: 1.0,
+            sigma: 0.0,
+            click_p: 0.0,
+            prev: [0.0; 3],
+            lp: [0.0; 3],
+            click: 0.0,
+            click_decay: (-1.0 / (tau * fs)).exp(),
+        };
+        // 整形後のノイズの rms を測って正規化する (クリックなし)
+        let mut rng = Rng::new(0x5EED);
+        let n = 20000;
+        let mut acc = 0.0;
+        for i in 0..n {
+            let v = s.shape(rng.normal(), 0);
+            if i > 2000 {
+                acc += v * v;
+            }
+        }
+        s.norm = 1.0 / (acc / (n - 2000) as f32).sqrt().max(1e-6);
+        s.prev = [0.0; 3];
+        s.lp = [0.0; 3];
+        s
+    }
+
+    /// 白色雑音 → 微分 (三角雑音) → ディエンファシス
+    #[inline]
+    fn shape(&mut self, white: f32, k: usize) -> f32 {
+        let d = white - self.prev[k];
+        self.prev[k] = white;
+        self.lp[k] += (d - self.lp[k]) * self.deemph_a;
+        self.lp[k]
+    }
+
+    /// 時刻 t [秒] の受信状態から、ノイズの大きさとクリックの頻度を更新する
+    fn update(&mut self, t: f64, fs: f32) {
+        let p = &self.p;
+        // 映像と同じ: AGC が有効なら受信レベルで、雑音・妨害が相対的に増減する
+        let lv = if p.agc_enabled { db_to_lin(p.signal_db + flutter(p, self.start + t)) } else { 1.0 };
+        let snow = (p.snow_ire / lv).max(1e-4);
+        let cnr_b = (140.0 / snow).powi(2) * 14.0;
+        let snr_out = 1.5 * self.beta * self.beta * cnr_b;
+        self.sigma = (0.707 / snr_out.sqrt()).min(0.7);
+        // IF (約 80 kHz) の C/N。閾値を割るとゼロ交差のクリックが出る
+        let cnr_if = cnr_b * (15.0 / 80.0);
+        self.click_p = 3000.0 * (-cnr_if).exp() / fs;
+    }
+
+    /// 3 つのノイズ (主チャンネル・左右の差) とクリックからステレオのノイズを作る
+    fn frame(&mut self, rng: &mut Rng) -> [f32; 2] {
+        if self.sigma <= 0.0 {
+            return [0.0; 2];
+        }
+        if rng.uniform() < self.click_p {
+            // 検波器の出力に現れる 2π のとび。ディエンファシスを通って尾を引く
+            self.click += (if rng.uniform() < 0.5 { -1.0 } else { 1.0 }) * (0.3 + 0.5 * rng.uniform());
+        }
+        self.click *= self.click_decay;
+        let m = self.shape(rng.normal(), 0) * self.norm;
+        let l = self.shape(rng.normal(), 1) * self.norm;
+        let r = self.shape(rng.normal(), 2) * self.norm;
+        // 主チャンネルのノイズが左右に共通で、ステレオ副チャンネルのぶんが独立
+        [
+            self.sigma * (0.8 * m + 0.6 * l) + self.click,
+            self.sigma * (0.8 * m + 0.6 * r) + self.click,
+        ]
+    }
 }
 
 /// 映像と共有する欠陥を読むための状態
@@ -442,6 +553,8 @@ pub struct AudioEnvironment {
     pub magnetic_media: MagneticMedia,
     /// 同じテープに記録された映像との結びつき。`None` なら音声だけで独立に劣化させる
     pub video: Option<VideoLink>,
+    /// RF (放送受信・RF 接続) の設定。有効なら、受信レベルに連動した FM 音声のノイズを足す
+    pub rf: Option<RfParams>,
 }
 
 /// 映像と音声が同じテープの同じ欠陥を共有するための、映像側の情報。
@@ -476,8 +589,21 @@ impl Default for AudioEnvironment {
             magnetic_model: MagneticModel::Tanh,
             magnetic_media: MagneticMedia::Cobalt,
             video: None,
+            rf: None,
         }
     }
+}
+
+fn rf_noise(env: &AudioEnvironment, p: &AudioParams, fs: f32, before: bool) -> Option<RfNoise> {
+    let rf = env.rf.filter(|_| p.rf_sync)?;
+    let on = if before {
+        // デジタル音声はテープの前に放送を受信する経路がない
+        rf.placement.before_tape() && p.mode != AudioMode::Digital
+    } else {
+        rf.placement.after_tape()
+    };
+    let start = env.video.map_or(0.0, |v| v.start_field as f64 / v.defects.field_rate as f64);
+    on.then(|| RfNoise::new(rf, env.standard, fs, start))
 }
 
 impl AudioProcessor {
@@ -628,6 +754,8 @@ impl AudioProcessor {
                 )
             }),
             mag: MagneticTransfer::audio(env.magnetic_model, env.magnetic_media, p.bias_level),
+            rf_before: rf_noise(env, &p, fs, true),
+            rf_after: rf_noise(env, &p, fs, false),
             shared,
             p,
         }
@@ -700,6 +828,24 @@ impl AudioProcessor {
             if let Some(d) = self.digital.as_mut() {
                 d.process(buf);
             }
+            // デジタル音声でも、RF 接続 (デッキ → テレビ) のノイズは出口に乗る
+            if self.rf_after.is_some() {
+                let fs = self.fs;
+                for frame in buf.chunks_exact_mut(2) {
+                    let t = self.t as f64 / fs as f64;
+                    if self.t & 31 == 0 {
+                        if let Some(n) = self.rf_after.as_mut() {
+                            n.update(t, fs);
+                        }
+                    }
+                    self.t += 1;
+                    if let Some(n) = self.rf_after.as_mut() {
+                        let v = n.frame(&mut self.rng);
+                        frame[0] += v[0];
+                        frame[1] += v[1];
+                    }
+                }
+            }
             if self.p.mono {
                 for f in buf.chunks_exact_mut(2) {
                     let m = 0.5 * (f[0] + f[1]);
@@ -771,6 +917,20 @@ impl AudioProcessor {
             // ---- 入力・録音 ----
             // リニアトラックも左右を別々のトラックとして扱う (ステレオ。
             // モノラルにまとめるときは最後の `p.mono` で行う)
+            // 放送受信のノイズは録音される (テープの経路を通る)
+            if self.t & 31 == 1 {
+                if let Some(n) = self.rf_before.as_mut() {
+                    n.update(t_exact, fs);
+                }
+                if let Some(n) = self.rf_after.as_mut() {
+                    n.update(t_exact, fs);
+                }
+            }
+            if let Some(n) = self.rf_before.as_mut() {
+                let v = n.frame(&mut self.rng);
+                frame[0] += v[0];
+                frame[1] += v[1];
+            }
             let (mut l, mut r) = (frame[0], frame[1]);
             if linear {
                 l = mag.transfer(l * drive) * drive_norm;
@@ -961,6 +1121,13 @@ impl AudioProcessor {
                 let (a, b) = (out[0], out[1]);
                 out[0] = a + 0.03 * b;
                 out[1] = b + 0.03 * a;
+            }
+
+            // RF 接続 (デッキ → テレビ) のノイズは再生の出口に乗る
+            if let Some(n) = self.rf_after.as_mut() {
+                let v = n.frame(&mut self.rng);
+                out[0] += v[0];
+                out[1] += v[1];
             }
 
             // ---- AGC (キャプチャ機器 / VCR の自動レベル調整) ----
@@ -1558,6 +1725,98 @@ mod tests {
         let mut a = sine(48000.0, 1000.0, 48000, 0.3);
         let mut b = a.clone();
         AudioProcessor::new(&p, &linked(cfg), 48000).process(&mut a);
+        AudioProcessor::new(&p, &AudioEnvironment::default(), 48000).process(&mut b);
+        assert_eq!(a, b);
+    }
+
+    // ---- RF のレベルに連動した FM 音声ノイズ ----
+
+    fn rf_env(snow: f32, placement: crate::params::RfPlacement) -> AudioEnvironment {
+        let mut rf = RfParams::default();
+        rf.enabled = true;
+        rf.snow_ire = snow;
+        rf.placement = placement;
+        AudioEnvironment { rf: Some(rf), ..AudioEnvironment::default() }
+    }
+
+    /// 他のノイズを切って、無音を通したときの出力 (ステレオ)
+    fn rf_silence(env: &AudioEnvironment, mode: AudioMode, secs: usize) -> Vec<f32> {
+        let mut p = AudioParams::default();
+        p.mode = mode;
+        p.dropout_rate = 0.0;
+        p.hiss_db = -90.0;
+        p.hifi_rf_noise_db = -120.0;
+        p.hifi_buzz = 0.0;
+        p.hum_db = -90.0;
+        let mut v = vec![0f32; 48000 * 2 * secs];
+        AudioProcessor::new(&p, env, 48000).process(&mut v);
+        v
+    }
+
+    /// スノーが大きいほど音声ノイズも大きくなる (FM の S/N = C/N に比例: スノー 4 倍でノイズも約 4 倍)。
+    /// 標準のスノー 3 IRE では TV 音声らしい −50 dBFS 前後
+    #[test]
+    fn rf_noise_follows_snow_level() {
+        use crate::params::RfPlacement::AfterTape;
+        let level = |snow: f32| rms(&rf_silence(&rf_env(snow, AfterTape), AudioMode::Linear, 2)[9600..]);
+        let (a, b) = (level(3.0), level(12.0));
+        let db_a = 20.0 * a.log10();
+        assert!(db_a > -62.0 && db_a < -42.0, "snow 3 IRE gives {db_a} dBFS");
+        assert!((b / a / 4.0 - 1.0).abs() < 0.15, "ratio {}", b / a);
+        // スノーがなければノイズもない
+        assert!(rms(&rf_silence(&rf_env(0.0, AfterTape), AudioMode::Linear, 1)) < 1e-4);
+    }
+
+    /// 受信レベルが下がる (AGC 有効・signal_db が負) と、映像のスノーと同じだけ音声ノイズも増える
+    #[test]
+    fn rf_noise_rises_when_signal_weakens() {
+        use crate::params::RfPlacement::AfterTape;
+        let mut env = rf_env(3.0, AfterTape);
+        let base = rms(&rf_silence(&env, AudioMode::Linear, 2)[9600..]);
+        let mut rf = env.rf.unwrap();
+        rf.agc_enabled = true;
+        rf.signal_db = -12.0;
+        env.rf = Some(rf);
+        let weak = rms(&rf_silence(&env, AudioMode::Linear, 2)[9600..]);
+        assert!((weak / base / 3.98 - 1.0).abs() < 0.15, "ratio {}", weak / base);
+    }
+
+    /// C/N が閾値を割ると FM 検波のクリックが出る (パチパチ: 大きなピークが散発する)
+    #[test]
+    fn rf_noise_clicks_below_threshold() {
+        use crate::params::RfPlacement::AfterTape;
+        let peak = |snow: f32| {
+            rf_silence(&rf_env(snow, AfterTape), AudioMode::Linear, 2)[9600..]
+                .iter()
+                .fold(0f32, |m, v| m.max(v.abs()))
+        };
+        assert!(peak(3.0) < 0.05, "no clicks at a normal level: {}", peak(3.0));
+        assert!(peak(100.0) > 0.25, "clicks expected near threshold: {}", peak(100.0));
+    }
+
+    /// 放送受信 (テープの前) のノイズも、RF 接続 (テープの後) のノイズも出る。Hi-Fi でも、デジタル音声でも (後ろだけ)
+    #[test]
+    fn rf_noise_by_placement() {
+        use crate::params::RfPlacement::*;
+        for mode in [AudioMode::Linear, AudioMode::Hifi] {
+            for pl in [BeforeTape, AfterTape, Both] {
+                let r = rms(&rf_silence(&rf_env(8.0, pl), mode, 2)[9600..]);
+                assert!(r > 1e-4, "{mode:?} {pl:?}: {r}");
+            }
+        }
+        assert!(rms(&rf_silence(&rf_env(8.0, AfterTape), AudioMode::Digital, 2)) > 1e-4);
+        assert!(rms(&rf_silence(&rf_env(8.0, BeforeTape), AudioMode::Digital, 2)) < 1e-6);
+    }
+
+    /// `rf_sync` を切る・RF を通さないときは変わらない
+    #[test]
+    fn rf_noise_can_be_disabled() {
+        use crate::params::RfPlacement::AfterTape;
+        let mut p = AudioParams::default();
+        p.rf_sync = false;
+        let mut a = sine(48000.0, 1000.0, 48000, 0.3);
+        let mut b = a.clone();
+        AudioProcessor::new(&p, &rf_env(20.0, AfterTape), 48000).process(&mut a);
         AudioProcessor::new(&p, &AudioEnvironment::default(), 48000).process(&mut b);
         assert_eq!(a, b);
     }

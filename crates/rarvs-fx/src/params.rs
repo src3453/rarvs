@@ -149,7 +149,7 @@ pub enum AgcMode {
 }
 
 /// RF 接続 (VCR の RF モジュレータ → テレビ、または放送受信) のチューナ経由の劣化
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct RfParams {
     pub enabled: bool,
@@ -317,6 +317,10 @@ pub struct AudioParams {
     /// 同じ時刻に音声にも出る (Hi-Fi は搬送波の低下、リニアはこもりとレベル低下)。
     /// 音声だけの乱数のドロップアウト (`dropout_rate`) は使わない。映像のテープを通さないときは無効
     pub video_sync: bool,
+    /// RF (放送受信・RF 接続) を通すとき、受信レベルに連動した FM 音声のノイズを足す。
+    /// 映像のスノーと同じ C/N から FM 検波後の S/N を求め (三角雑音・ディエンファシス)、
+    /// 弱電界・フラッターで C/N が閾値を割るとパチパチというクリックが出る
+    pub rf_sync: bool,
 
     // --- テープ ---
     /// リニアトラックの低域カットオフ [Hz]
@@ -401,6 +405,7 @@ impl Default for AudioParams {
             enabled: true,
             mode: AudioMode::Linear,
             video_sync: true,
+            rf_sync: true,
             low_cut_hz: 80.0,
             high_cut_hz: 10000.0,
             tape_speed: 1.0,
