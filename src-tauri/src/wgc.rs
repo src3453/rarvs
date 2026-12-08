@@ -307,7 +307,7 @@ impl Scaler {
         scaling: ScalingMethod,
         fit: rarvs_ntsc::params::SourceFit,
         fmt: VideoFormat,
-        tx: SyncSender<RgbFrame>,
+        tx: SyncSender<crate::ffmpeg::StreamFrame>,
         lossy: bool,
     ) -> Result<Self, String> {
         let (iw, ih) = fmt.size;
@@ -355,7 +355,7 @@ impl Scaler {
                 if stdout.read_exact(&mut buf).is_err() {
                     break;
                 }
-                let frame = RgbFrame::from_raw(iw, ih, buf).unwrap();
+                let frame = crate::ffmpeg::StreamFrame::Rgb(RgbFrame::from_raw(iw, ih, buf).unwrap());
                 let r = if lossy {
                     !matches!(tx.try_send(frame), Err(TrySendError::Disconnected(_)))
                 } else {
@@ -407,7 +407,7 @@ pub fn open_stream(
         return Err("クロップ幅と高さは 1 以上にしてください".into());
     }
     let capture = WindowCapture::start(handle)?;
-    let (tx, rx) = sync_channel::<RgbFrame>(2);
+    let (tx, rx) = sync_channel::<crate::ffmpeg::StreamFrame>(2);
     let stop = Arc::new(AtomicBool::new(false));
     let stop2 = stop.clone();
     let thread = std::thread::Builder::new()
@@ -505,7 +505,7 @@ mod tests {
         let mut n = 0;
         let mut last = None;
         while t.elapsed() < Duration::from_secs(2) {
-            if let Ok(f) = stream.rx.recv_timeout(Duration::from_millis(500)) {
+            if let Ok(f) = stream.rx.recv_timeout(Duration::from_millis(500)).map(crate::ffmpeg::StreamFrame::into_rgb) {
                 n += 1;
                 last = Some(f);
             }

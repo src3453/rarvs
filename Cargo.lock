@@ -3692,6 +3692,7 @@ dependencies = [
  "rarvs-core",
  "rarvs-dvdvideo",
  "rarvs-fx",
+ "rarvs-hdr",
  "rarvs-ld",
  "rarvs-muse",
  "rarvs-ntsc",
@@ -3707,6 +3708,15 @@ dependencies = [
  "wgpu",
  "windows",
  "windows-core",
+]
+
+[[package]]
+name = "rarvs-hdr"
+version = "0.1.0"
+dependencies = [
+ "rarvs-core",
+ "rayon",
+ "serde",
 ]
 
 [[package]]

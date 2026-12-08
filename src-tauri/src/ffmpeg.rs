@@ -10,7 +10,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use rarvs_ntsc::{RgbFrame, Standard};
+use rarvs_hdr::{HdrConfig, HdrConverter, HdrFormat};
+use rarvs_ntsc::{LinearFrame, RgbFrame, Standard};
 use rarvs_ntsc::params::SourceFit;
 
 /// 入出力する映像の形式 (画像サイズ・周波数・表示の縦横比)。
@@ -251,6 +252,43 @@ fn parse_duration_line(text: &str) -> Option<f64> {
     Some(h * 3600.0 + m * 60.0 + s)
 }
 
+/// 入力ストリームが出すフレーム。HDR 映像はシーンリニアの f32 のまま運ぶ
+pub enum StreamFrame {
+    Rgb(RgbFrame),
+    /// HDR 映像を Rec.709 のリニア光にしたもの (基準白 = 1.0、それを超える光も残す)
+    Linear(LinearFrame),
+}
+
+impl StreamFrame {
+    /// 8 bit の絵にする (HDR は基準白で打ち切る。HDR を扱えない経路向け)
+    pub fn into_rgb(self) -> RgbFrame {
+        match self {
+            Self::Rgb(f) => f,
+            Self::Linear(f) => f.to_rgb(),
+        }
+    }
+}
+
+/// 動画ファイルの映像が HDR (PQ / HLG) なら、その形式。ffprobe で `color_transfer` などを読む
+pub fn probe_hdr(path: &Path) -> Option<HdrFormat> {
+    let out = command(&ffprobe_path())
+        .args([
+            "-v", "error", "-select_streams", "v:0", "-show_entries",
+            "stream=color_transfer,color_primaries", "-of", "default=nw=1",
+        ])
+        .arg(path)
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let get = |key: &str| {
+        text.lines()
+            .find_map(|l| l.strip_prefix(key).and_then(|v| v.strip_prefix('=')))
+            .unwrap_or("")
+    };
+    HdrFormat::from_tags(get("color_transfer"), get("color_primaries"))
+}
+
 #[derive(Clone, Debug, serde::Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum StreamSpec {
@@ -409,7 +447,7 @@ fn read_frame(stdout: &mut impl Read, buf: &mut [u8]) -> std::io::Result<bool> {
 /// ffmpeg からフレームを読み出すストリーム
 pub struct FrameStream {
     child: Option<Child>,
-    pub rx: Receiver<RgbFrame>,
+    pub rx: Receiver<StreamFrame>,
     _reader: Option<JoinHandle<()>>,
     /// 入力を止めるためのもの (ウィンドウキャプチャ)。捨てると止まる
     _guard: Option<Box<dyn Send>>,
@@ -454,7 +492,7 @@ impl FrameStream {
     /// `lossy` = true なら処理が追いつかないとき古いフレームを捨てる (ライブ向け)。
     /// フレームはテレビ方式 `tv` のフィールド周波数・画像サイズに変換して読み出す。
     /// ffmpeg 以外で作った入力から
-    pub(crate) fn from_parts(rx: Receiver<RgbFrame>, guard: Box<dyn Send>) -> Self {
+    pub(crate) fn from_parts(rx: Receiver<StreamFrame>, guard: Box<dyn Send>) -> Self {
         Self {
             child: None,
             rx,
@@ -498,6 +536,14 @@ impl FrameStream {
         }
         let (iw, ih) = fmt.size;
         let mut clock_start = None;
+        // HDR の動画ファイルは 16 bit のまま受け取り、float のリニア光に変換する (トーンマップはしない)
+        let hdr = match spec {
+            StreamSpec::File { path, .. } => probe_hdr(path),
+            _ => None,
+        };
+        if let Some(f) = hdr {
+            crate::debuglog::push("hdr", &format!("HDR 入力: {f:?}"));
+        }
         let mut cmd = command(&ffmpeg_path());
         cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin"]);
         match spec {
@@ -557,7 +603,14 @@ impl FrameStream {
             scale_filter(fit, fmt.size, fmt.aspect, scaling)
         );
         cmd.args([
-            "-an", "-vf", &vf, "-pix_fmt", "rgb24", "-f", "rawvideo", "-",
+            "-an",
+            "-vf",
+            &vf,
+            "-pix_fmt",
+            if hdr.is_some() { HdrFormat::FFMPEG_PIX_FMT } else { "rgb24" },
+            "-f",
+            "rawvideo",
+            "-",
         ]);
         cmd.stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -574,11 +627,12 @@ impl FrameStream {
 
         // 再生時計で出す入力は、読み手が受け取るまで ffmpeg を待たせる (フレームを捨てない)
         let lossy = lossy && clock_start.is_none();
-        let (tx, rx) = sync_channel::<RgbFrame>(2);
+        let (tx, rx) = sync_channel::<StreamFrame>(2);
         let eof = Arc::new(AtomicBool::new(false));
         let eof_reader = eof.clone();
+        let converter = hdr.map(|f| HdrConverter::new(f, HdrConfig::default()));
         let reader = std::thread::spawn(move || {
-            let size = iw * ih * 3;
+            let size = iw * ih * if converter.is_some() { 6 } else { 3 };
             let mut got_frame = false;
             loop {
                 let mut buf = vec![0u8; size];
@@ -592,7 +646,10 @@ impl FrameStream {
                     Err(_) => break,
                 }
                 got_frame = true;
-                let frame = RgbFrame::from_raw(iw, ih, buf).unwrap();
+                let frame = match &converter {
+                    Some(c) => StreamFrame::Linear(c.convert_rgb48le(iw, ih, &buf).unwrap()),
+                    None => StreamFrame::Rgb(RgbFrame::from_raw(iw, ih, buf).unwrap()),
+                };
                 let r = if lossy {
                     match tx.try_send(frame) {
                         Err(TrySendError::Disconnected(_)) => Err(()),
@@ -1013,7 +1070,8 @@ mod tests {
             let f = stream
                 .rx
                 .recv_timeout(std::time::Duration::from_secs(10))
-                .unwrap();
+                .unwrap()
+                .into_rgb();
             assert_eq!((f.width, f.height), fmt.size);
             f
         };
@@ -1091,5 +1149,30 @@ mod tests {
             "{text}"
         );
         let _ = std::fs::remove_file(&wav);
+    }
+
+    /// 環境変数 HDR_SAMPLE の HDR 動画を読み、float のリニア光になっているか確かめる
+    #[test]
+    fn hdr_file_becomes_linear() {
+        let Some(path) = std::env::var_os("HDR_SAMPLE") else { return };
+        let path = PathBuf::from(path);
+        let hdr = probe_hdr(&path).expect("HDR と判定できない");
+        println!("{hdr:?}");
+        let tv = rarvs_ntsc::TvStandard::Ntsc.spec();
+        let spec = StreamSpec::File {
+            path,
+            looped: false,
+            realtime: false,
+            start: 3.0,
+            fit: SourceFit::Contain,
+        };
+        let stream = FrameStream::open(&spec, false, VideoFormat::of(tv)).unwrap();
+        let f = stream.rx.recv_timeout(std::time::Duration::from_secs(20)).unwrap();
+        let StreamFrame::Linear(l) = f else { panic!("Linear のはず") };
+        let max = l.data.iter().cloned().fold(0f32, f32::max);
+        let mean = l.data.iter().sum::<f32>() / l.data.len() as f32;
+        println!("max={max} mean={mean}");
+        assert!(l.data.iter().all(|v| v.is_finite() && *v >= 0.0));
+        assert!(max > 1.0, "基準白を超える光が残っていない");
     }
 }

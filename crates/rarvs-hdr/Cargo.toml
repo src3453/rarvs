@@ -1,0 +1,11 @@
+[package]
+name = "rarvs-hdr"
+description = "HDR video (PQ / HLG, BT.2020 / P3) to scene-linear float conversion for RARVS"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rarvs-core = { path = "../rarvs-core" }
+rayon.workspace = true
+serde.workspace = true

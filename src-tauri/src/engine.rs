@@ -671,6 +671,7 @@ fn peek_frame(
     stream
         .rx
         .recv_timeout(Duration::from_secs(5))
+        .map(crate::ffmpeg::StreamFrame::into_rgb)
         .map_err(|_| "シーク先のフレームを読めません".to_string())
 }
 
@@ -897,7 +898,7 @@ fn export(
     let mut pipeline = Pipeline::new(params);
     let mut aspect_rgba = RgbaFrame::new(0, 0);
     let mut done = 0u64;
-    for frame in stream.rx.iter() {
+    for frame in stream.rx.iter().map(crate::ffmpeg::StreamFrame::into_rgb) {
         if cancel.load(Ordering::Relaxed) {
             drop(rec);
             let _ = std::fs::remove_file(output);
@@ -976,7 +977,7 @@ fn export_vcd(
     let mut aspect_rgba = RgbaFrame::new(0, 0);
     let mut input = rarvs_ntsc::VideoFrame::new(w, h);
     let mut n = 0u64;
-    for frame in stream.rx.iter() {
+    for frame in stream.rx.iter().map(crate::ffmpeg::StreamFrame::into_rgb) {
         if cancel.load(Ordering::Relaxed) {
             drop(rec);
             let _ = std::fs::remove_file(output);
@@ -1060,7 +1061,7 @@ fn export_ld(
     let mut aspect_rgba = RgbaFrame::new(0, 0);
     let mut input = rarvs_ntsc::VideoFrame::new(w, h);
     let mut n = 0u64;
-    for frame in stream.rx.iter() {
+    for frame in stream.rx.iter().map(crate::ffmpeg::StreamFrame::into_rgb) {
         if cancel.load(Ordering::Relaxed) {
             drop(rec);
             let _ = std::fs::remove_file(output);
@@ -1158,7 +1159,7 @@ fn export_dvd(
     let mut aspect_rgba = RgbaFrame::new(0, 0);
     let mut input = rarvs_ntsc::VideoFrame::new(w, h);
     let mut n = 0u64;
-    for frame in stream.rx.iter() {
+    for frame in stream.rx.iter().map(crate::ffmpeg::StreamFrame::into_rgb) {
         if cancel.load(Ordering::Relaxed) {
             drop(rec);
             let _ = std::fs::remove_file(output);
@@ -1265,7 +1266,7 @@ fn export_raw(
     )?;
     let mut pipeline = Pipeline::new(params);
     let mut done = 0u64;
-    for frame in stream.rx.iter() {
+    for frame in stream.rx.iter().map(crate::ffmpeg::StreamFrame::into_rgb) {
         if cancel.load(Ordering::Relaxed) {
             drop(writer);
             let _ = std::fs::remove_file(output);
@@ -1347,7 +1348,7 @@ fn export_muse(
     };
     let mut done = 0u64;
     let mut last = None;
-    for frame in stream.rx.iter() {
+    for frame in stream.rx.iter().map(crate::ffmpeg::StreamFrame::into_rgb) {
         if cancel.load(Ordering::Relaxed) {
             drop(push);
             drop(rec);
@@ -1414,7 +1415,7 @@ fn export_muse_signal(
     };
     let mut done = 0u64;
     let mut last = None;
-    for frame in stream.rx.iter() {
+    for frame in stream.rx.iter().map(crate::ffmpeg::StreamFrame::into_rgb) {
         if cancel.load(Ordering::Relaxed) {
             drop(w);
             let _ = std::fs::remove_file(output);
@@ -1546,6 +1547,8 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
     let mut paused_dirty = false;
     // 最後に読んだ入力フレーム (一時停止したら、この絵を止めて出す)
     let mut last_input: Option<RgbFrame> = None;
+    // HDR 動画の現在のフレーム (float のリニア光。`last_input` には一時停止用に 8 bit 版を残す)
+    let mut live_linear: Option<rarvs_ntsc::LinearFrame>;
     // 一時停止中に MUSE へ流す残りフレーム数 (復号が 1 フレーム遅れるため)
     let mut muse_render = 0u32;
     // 映像が長さより先に終わった (音声だけが残っている)。最後のフレームを出したまま、再生時計が長さに着くまで待つ
@@ -1961,7 +1964,11 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                 }
             }
             Source::Stream(s) => match s.rx.recv_timeout(Duration::from_millis(100)) {
-                Ok(f) => {
+                Ok(sf) => {
+                    let (f, lin) = match sf {
+                        crate::ffmpeg::StreamFrame::Rgb(f) => (f, None),
+                        crate::ffmpeg::StreamFrame::Linear(l) => (l.to_rgb(), Some(l)),
+                    };
                     // 動画ファイルは再生時計に合わせて出す: 早く届いたら待ち、遅れていたら捨てて追いつく
                     if let Some(t0) = s.clock_start {
                         let n = s.frames;
@@ -1981,7 +1988,11 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                     }
                     // 一時停止したときに絵を止められるよう、最後のフレームは手元に残す
                     last_input = Some(f);
-                    EngineInput::Rgb(last_input.as_ref().unwrap())
+                    live_linear = lin;
+                    match live_linear.as_ref() {
+                        Some(l) => EngineInput::Linear(l),
+                        None => EngineInput::Rgb(last_input.as_ref().unwrap()),
+                    }
                 }
                 Err(RecvTimeoutError::Timeout) => continue,
                 Err(RecvTimeoutError::Disconnected) => {
