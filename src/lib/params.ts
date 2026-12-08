@@ -260,6 +260,7 @@ export type Params = {
   audio: {
     enabled: boolean;
     mode: "linear" | "hifi" | "digital";
+    video_sync: boolean;
     low_cut_hz: number;
     high_cut_hz: number;
     tape_speed: number;
@@ -1386,6 +1387,7 @@ export const groups: Group[] = [
           { value: "digital", label: "デジタル (DV / DVD)" },
         ],
       },
+      b("audio.video_sync", "映像と欠陥を共有"),
       r("audio.low_cut_hz", "低域カット", 20, 400, 1, "Hz"),
       r("audio.high_cut_hz", "高域カット", 2000, 20000, 100, "Hz"),
       r("audio.tape_speed", "テープ速度 (SP 比)", 0.2, 1.5, 0.01),
@@ -2076,6 +2078,9 @@ export const help: Record<string, string> = {
   "audio.mode":
     "リニア: 固定ヘッドのノーマル音声。左右を別トラックとして扱う狭帯域の音で、ヒスやワウフラッタがある。\n" +
     "Hi-Fi: 回転ヘッドの FM 音声。1.3/1.7 MHz (NTSC)・1.4/1.8 MHz (PAL) の搬送波を実際に生成し、テープの RF 雑音とキャリア低下を経て I/Q 検波で復調する。ステレオ・広帯域だがヘッド切替バズが出る。",
+  "audio.video_sync":
+    "映像と音声は同じテープに記録されているので、テープの欠陥は両方に同じ時刻に出る。オンにすると、映像のトラッキングずれ・しわ・ドロップアウト・ワウ・ヘッド切替を音声にも反映する " +
+    "(Hi-Fi はノイズバーが通る瞬間にキャリアが落ちてノイズが増え、リニアはしわやドロップアウトでこもる)。音声だけの「ドロップアウト」は使わなくなる。映像のテープを通さないとき・デジタル音声では無効。",
   "audio.low_cut_hz": "リニアトラックの低域カットオフ。大きいほど低音が痩せる。",
   "audio.high_cut_hz": "リニアトラックの録音・再生アンプの高域カットオフ。テープ速度とヘッドによる損失はこれとは別に掛かる。",
   "audio.tape_speed":
@@ -2348,7 +2353,8 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
   "audio.warmth": (p) => p.audio.mode !== "digital",
   "audio.wow_pct": (p) => p.audio.mode !== "digital",
   "audio.flutter_pct": (p) => p.audio.mode !== "digital",
-  "audio.dropout_rate": (p) => p.audio.mode !== "digital",
+  "audio.dropout_rate": (p) => p.audio.mode !== "digital" && !p.audio.video_sync,
+  "audio.video_sync": (p) => p.audio.mode !== "digital",
   "audio.hum_db": (p) => p.audio.mode !== "digital",
   "audio.hum_hz": (p) => p.audio.mode !== "digital",
   "audio.digital_adpcm": (p) => p.audio.mode === "digital",

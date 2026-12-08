@@ -46,21 +46,34 @@ crate::simd::x8_kernel! {
 }
 
 const STREAM_PATH: u64 = 1;
-const STREAM_DROPOUT: u64 = 2;
 const STREAM_TRANSPORT: u64 = 3;
-const STREAM_DAMAGE: u64 = 5;
 const STREAM_DROPOUT_NOISE: u64 = 6;
 
-/// しわの中心でテープが浮く量 [m]。VHS の中心搬送波でおよそ −30 dB
-const CREASE_SPACING: f32 = 0.85e-6;
-/// 目詰まりでヘッドのギャップに付いた汚れの厚み [m] (ひどい側 / 軽い側の範囲)
-const CLOG_SPACING_FULL: f32 = 0.95e-6;
-const CLOG_SPACING_PARTIAL: (f32, f32) = (0.2e-6, 0.7e-6);
 /// ドロップアウトの縁 (スペーシングが立ち上がるまで) の長さ [サンプル]
 pub use rarvs_tape::tape::DROPOUT_EDGE;
 
 /// ドロップアウト: [開始, 終了) [サンプル] と、その間のスペーシング [m]
 pub use rarvs_tape::Dropout;
+pub use rarvs_tape::defects::{DefectConfig, DefectReader, DefectTimeline};
+
+/// 映像のテープ設定から、音声と共有する欠陥タイムラインの設定を作る
+pub fn defect_config(tp: &TapeParams, tr: &TransportParams, s: &Standard) -> DefectConfig {
+    DefectConfig {
+        raster_lines: s.raster_lines,
+        line_samples: s.line_samples,
+        field_rate: s.field_rate,
+        tracking_error: tr.tracking_error,
+        tracking_speed: tr.tracking_speed,
+        crease_rate: tp.crease_rate,
+        crease_fields: tp.crease_fields,
+        head_clog_rate: tp.head_clog_rate,
+        dropout_rate: tp.dropout_rate,
+        dropout_length: tp.dropout_length,
+        dropout_depth_um: tp.dropout_depth_um,
+        writing_speed_mps: tp.writing_speed_mps.max(0.1),
+        f_mid_hz: 0.5 * (tp.fm_sync_mhz + tp.fm_white_mhz) * 1e6,
+    }
+}
 
 /// スペーシング損失を見積もるための値 (フィールドごとに作る)
 #[derive(Clone, Copy)]
@@ -106,12 +119,8 @@ impl SpacingModel {
 pub struct TapeSim {
     y_buf: Vec<f32>,
     c_buf: Vec<f32>,
-    /// トラッキングずれによる RF レベル (周波数によらない、1 = 正常)
-    rf_track: Vec<f32>,
-    /// しわ・目詰まりによるラインごとの余分なスペーシング [m]
-    line_spacing: Vec<f32>,
-    /// 実効の RF レベル (トラッキング × 中心搬送波でのスペーシング損失)。ノイズ・ドロップアウト・時間軸の乱れの目安
-    rf_level: Vec<f32>,
+    /// テープの欠陥 (トラッキングずれ・しわ・目詰まり・ドロップアウト)。音声と共有するタイムラインと同じもの
+    defects: DefectTimeline,
     offsets: Vec<f32>,
     /// ジッタのランダムウォーク状態 (フィールドをまたいで連続)
     jitter_state: f32,
@@ -121,12 +130,6 @@ pub struct TapeSim {
     v_state: f32,
     /// 次のヘッドの信号の遅れ [ライン] (ヘッド切替から先、次のフィールドの垂直同期を含む部分に掛ける)
     v_next: Option<usize>,
-    /// 進行中のしわ: (残りフィールド数, 中心ライン, 1 フィールドあたりの移動量, 帯の高さ)
-    crease: Option<(f32, f32, f32, f32)>,
-    /// ヘッド目詰まりの残りフィールド数
-    clog_left: f32,
-    /// ラインごとのドロップアウト (区間とスペーシング)
-    drops: Vec<Vec<Dropout>>,
     /// 直前のフィールドの再生信号 (垂直揺れでストリームの前のラインが入ってくるとき使う) と、その偶奇
     prev_y: Vec<f32>,
     prev_c: Vec<f32>,
@@ -227,17 +230,12 @@ impl TapeSim {
         Self {
             y_buf: vec![0.0; n],
             c_buf: vec![0.0; n],
-            rf_track: vec![1.0; s.raster_lines],
-            line_spacing: vec![0.0; s.raster_lines],
-            rf_level: vec![1.0; s.raster_lines],
+            defects: DefectTimeline::new(s.raster_lines),
             offsets: vec![0.0; s.raster_lines],
             jitter_state: 0.0,
             switch_wander: 0.0,
             v_state: 0.0,
             v_next: None,
-            crease: None,
-            clog_left: 0.0,
-            drops: vec![Vec::new(); s.raster_lines],
             prev_y: vec![0.0; n],
             prev_c: vec![0.0; n],
             prev_parity: None,
@@ -252,77 +250,12 @@ impl TapeSim {
             *self = Self::new(field.std);
         }
         let sm = SpacingModel::new(tp, field.std);
-        self.compute_rf_level(field, tp, tr, seed, &sm);
+        // 欠陥のタイムラインを進める (音声も同じ設定・シードで同じ欠陥を再生する)。
         // ドロップアウトはスペーシングの急な広がり。Fm モデルでは RF の損失として FM 復調に通す
-        self.plan_dropouts(field, tp, seed);
+        self.defects.step(&defect_config(tp, tr, field.std), seed, field.index, field.parity);
         self.signal_path(field, tp, seed, &sm);
         self.apply_dropouts(field, tp, seed, &sm);
         self.transport(field, tr, seed);
-    }
-
-    /// ライン毎の再生 RF レベル: トラッキングずれ (周波数によらない) と、しわ・目詰まりのスペーシング
-    fn compute_rf_level(&mut self, field: &Field, tp: &TapeParams, tr: &TransportParams, seed: u64, sm: &SpacingModel) {
-        let te = tr.tracking_error.clamp(0.0, 1.0);
-        let band_h = 24.0;
-        let period = field.std.raster_lines as f32 + 2.0 * band_h;
-        let center = (field.index as f32 * tr.tracking_speed).rem_euclid(period) - band_h;
-        for (l, rf) in self.rf_track.iter_mut().enumerate() {
-            let d = (l as f32 - center) / band_h;
-            let bump = (-d * d * 2.0).exp();
-            // トラッキングがずれると全体の RF もいくらか落ちる
-            *rf = (1.0 - te * (0.3 + 0.7 * bump)).max(0.02);
-        }
-        self.line_spacing.fill(0.0);
-        self.damage(field, tp, seed);
-        for ((rf, &track), &d) in self.rf_level.iter_mut().zip(&self.rf_track).zip(&self.line_spacing) {
-            *rf = (track * sm.loss(sm.f_mid, d)).max(1e-3);
-        }
-    }
-
-    /// しわ・ヘッド目詰まりのイベントを進め、ラインごとのスペーシングに足す
-    fn damage(&mut self, field: &Field, tp: &TapeParams, seed: u64) {
-        let mut rng = Rng::derive(seed, field.index, 0, STREAM_DAMAGE);
-        let s = field.std;
-        let per_field = |per_min: f32| (per_min / 60.0 / s.field_rate).clamp(0.0, 1.0);
-
-        if self.crease.is_none() && rng.uniform() < per_field(tp.crease_rate) {
-            let len = tp.crease_fields.max(1.0) * (0.5 + rng.uniform());
-            let center = rng.uniform() * s.raster_lines as f32;
-            // しわはテープを斜めに横切るので、再生中は画面上をゆっくり上下に流れる
-            let drift = (rng.uniform() - 0.5) * 3.0;
-            let height = 4.0 + rng.uniform() * 14.0;
-            self.crease = Some((len, center, drift, height));
-        }
-        if let Some((left, center, drift, height)) = self.crease.as_mut() {
-            // 出始めと終わりは弱い
-            let env = (*left / 3.0).min(1.0);
-            // しわの山でテープがヘッドから浮く
-            for (l, sp) in self.line_spacing.iter_mut().enumerate() {
-                let d = (l as f32 - *center).abs() / *height;
-                if d < 1.5 {
-                    let depth = env * (1.0 - (d / 1.5).powi(2)) * (0.7 + 0.3 * rng.uniform());
-                    *sp += CREASE_SPACING * depth;
-                }
-            }
-            *center += *drift + rng.normal() * 0.7;
-            *left -= 1.0;
-            if *left <= 0.0 {
-                self.crease = None;
-            }
-        }
-
-        if self.clog_left <= 0.0 && rng.uniform() < per_field(tp.head_clog_rate) {
-            self.clog_left = 3.0 + rng.exponential(12.0);
-        }
-        if self.clog_left > 0.0 {
-            // ギャップに付いた汚れの厚みがスペーシングになる。片側ヘッドだけ詰まることが多いので、フィールドごとに程度が変わる
-            let (lo, hi) = CLOG_SPACING_PARTIAL;
-            let d = if field.parity == 0 { CLOG_SPACING_FULL } else { lo + (hi - lo) * rng.uniform() };
-            for sp in self.line_spacing.iter_mut() {
-                *sp += d;
-            }
-            self.clog_left -= 1.0;
-        }
     }
 
     fn signal_path(&mut self, field: &Field, tp: &TapeParams, seed: u64, sm: &SpacingModel) {
@@ -379,8 +312,8 @@ impl TapeSim {
         // (再生側の AGC/ACC がレベルを戻すとノイズが持ち上がる)
         let base_spacing = tp.head_spacing_um.max(0.0) * 1e-6;
         let sm = *sm;
-        let drops = &self.drops;
-        let (rf_track, line_spacing) = (&self.rf_track, &self.line_spacing);
+        let drops = &self.defects.drops;
+        let (rf_track, line_spacing) = (&self.defects.rf_track, &self.defects.line_spacing);
 
         // 帯域制限した白色雑音の rms を 1 に戻す係数
         let luma_noise_norm = (0.5 * fs / (tp.luma_bw_mhz * 1e6)).sqrt();
@@ -392,7 +325,7 @@ impl TapeSim {
         let luma_path = rec_notch.group_delay(1e3, fs) + rec_lp.group_delay(1e3, fs);
         let delay = tp.chroma_delay_samples - (chroma_path - luma_path).round().max(0.0) as i32;
         let (parity, frame, index) = (field.parity, field.frame, field.index);
-        let rf_level = &self.rf_level;
+        let rf_level = &self.defects.rf_level;
 
         if let Some(fm) = &fm {
             // ---- Fm モデル: 記録する輝度と色をラインごとに作り、FM の伝送は 8 ラインずつまとめて回す ----
@@ -550,28 +483,6 @@ impl TapeSim {
             });
     }
 
-    /// ラインごとのドロップアウトを決める。ドロップアウトはテープの傷・磁性体の欠け・ゴミでテープが
-    /// ヘッドから浮くこと (スペーシングの急な広がり) として扱う。浅いものは白い部分だけが崩れ、深いものは RF が消える
-    fn plan_dropouts(&mut self, field: &Field, tp: &TapeParams, seed: u64) {
-        let ls = field.std.line_samples;
-        for (l, segs) in self.drops.iter_mut().enumerate() {
-            segs.clear();
-            if tp.dropout_rate <= 0.0 {
-                continue;
-            }
-            let mut rng = Rng::derive(seed, field.index, l as u64, STREAM_DROPOUT);
-            let rf = self.rf_level[l];
-            let prob = (tp.dropout_rate * (1.0 + 30.0 * (1.0 - rf))).min(1.0);
-            while segs.len() < 3 && rng.uniform() < prob {
-                let start = (rng.uniform() * ls as f32) as usize;
-                let len = rng.exponential(tp.dropout_length * (1.0 + 2.0 * (1.0 - rf))) as usize + 2;
-                // 浮きの量: 最低でも平均の 0.3 倍、裾の長い分布 (平均 1.3 倍)
-                let depth = tp.dropout_depth_um.max(0.0) * 1e-6 * (0.3 + rng.exponential(1.0));
-                segs.push((start, (start + len).min(ls), depth));
-            }
-        }
-    }
-
     /// ドロップアウトの再生側の処理。
     ///
     /// - RF レベルが DOC のしきい値 (中心搬送波で `doc_threshold_db`) より落ちたところは RF の欠落として検出し、
@@ -584,12 +495,12 @@ impl TapeSim {
         let ls = field.std.line_samples;
         let fm = tp.luma_model == LumaModel::Fm;
         for l in 0..field.std.raster_lines {
-            if self.drops[l].is_empty() {
+            if self.defects.drops[l].is_empty() {
                 continue;
             }
             let mut rng = Rng::derive(seed, field.index, l as u64, STREAM_DROPOUT_NOISE);
-            let rf = self.rf_level[l];
-            for &(start, end, depth) in &self.drops[l] {
+            let rf = self.defects.rf_level[l];
+            for &(start, end, depth) in &self.defects.drops[l] {
                 let level = rf * sm.loss(sm.f_mid, depth);
                 let detected = -20.0 * level.max(1e-9).log10() >= tp.doc_threshold_db;
                 let cu_loss = sm.loss(sm.f_cu, depth);
@@ -645,7 +556,7 @@ impl TapeSim {
                 let f = ((l - hs_start + 1) as f32 / hs_lines.max(1.0)).min(1.5);
                 off += tr.head_switch_offset * f * f;
             }
-            let rf = self.rf_level[l];
+            let rf = self.defects.rf_level[l];
             off += (1.0 - rf) * 6.0 * rng.normal();
             self.offsets[l] = off;
         }
@@ -703,5 +614,40 @@ impl TapeSim {
         std::mem::swap(&mut self.y_buf, &mut self.prev_y);
         std::mem::swap(&mut self.c_buf, &mut self.prev_c);
         self.prev_parity = Some(field.parity);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 音声が読む欠陥のタイムラインは、映像の `TapeSim` が実際に使ったものと同じになる
+    #[test]
+    fn audio_reader_sees_what_tapesim_used() {
+        let mut tp = TapeParams::default();
+        tp.dropout_rate = 0.02;
+        tp.crease_rate = 600.0;
+        tp.head_clog_rate = 300.0;
+        let mut tr = TransportParams::default();
+        tr.tracking_error = 0.6;
+        let seed = 42;
+        let std: &'static Standard = &NTSC;
+        let cfg = defect_config(&tp, &tr, std);
+        let mut sim = TapeSim::new(std);
+        let mut field = Field::new(std);
+        let mut reader = DefectReader::new(cfg, seed, 0, 1.0);
+        let mut seen_drop = false;
+        for i in 0..60u64 {
+            field.set_index(i);
+            sim.process(&mut field, &tp, &tr, seed);
+            // フィールド i の各ラインの中ほどの時刻で、音声側と映像側の RF レベルを比べる
+            for l in (0..std.raster_lines).step_by(13) {
+                let t = (i as f64 + (l as f64 + 0.5) / std.raster_lines as f64) / std.field_rate as f64;
+                let st = reader.at(t, 0.0);
+                assert_eq!(st.rf, sim.defects.rf_level[l], "field {i} line {l}");
+                seen_drop |= !sim.defects.drops[l].is_empty();
+            }
+        }
+        assert!(seen_drop);
     }
 }

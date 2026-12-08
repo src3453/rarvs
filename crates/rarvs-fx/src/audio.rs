@@ -23,9 +23,12 @@ use rarvs_core::rng::Rng;
 use rarvs_core::timing::TvStandard;
 use rarvs_magnetic_core::magnetic::MagneticTransfer;
 use rarvs_magnetic_core::{MagneticMedia, MagneticModel};
-use rarvs_tape::tape::head::{Fir, design_fir, playback_loss};
+use rarvs_tape::defects::{DefectConfig, DefectReader};
+use rarvs_tape::tape::head::{Fir, design_fir, playback_loss, spacing_loss};
 use std::f32::consts::TAU;
 
+/// Hi-Fi FM 音声の搬送波の周波数の目安 [Hz] (テープのスペーシング損失の見積もりに使う)
+const HIFI_CARRIER_HZ: f32 = 1.5e6;
 const DELAY_LEN: usize = 1 << 15;
 /// 再生ヘッドの損失の FIR の長さ
 const HEAD_TAPS: usize = 255;
@@ -403,6 +406,22 @@ pub struct AudioProcessor {
     digital: Option<DigitalGlitch>,
     /// デジタル音声の ADPCM (左右別の予測器)
     adpcm: [Adpcm; 2],
+    /// 映像と共有するテープの欠陥 (`video_sync` が有効で映像との結びつきがあるとき)
+    shared: Option<Shared>,
+}
+
+/// 映像と共有する欠陥を読むための状態
+struct Shared {
+    link: VideoLink,
+    reader: DefectReader,
+    /// 固定ヘッドのテープ走行速度 [m/s]
+    tape_v: f32,
+    /// 前のサンプルのフィールド内の位置 (ヘッド切替の通過の検出)
+    prev_phase: f32,
+    /// 映像のワウの位相 [rad] ではなく時刻から直接求めるための共通の遅延振幅 [サンプル]
+    wow_amp: f32,
+    /// 前のサンプルがドロップアウトの中だったか (傷に入った瞬間のクリックの検出)
+    prev_drop: bool,
 }
 
 /// 音声処理が映像側から受け取る周辺条件。
@@ -421,6 +440,30 @@ pub struct AudioEnvironment {
     pub tracking_error: f32,
     pub magnetic_model: MagneticModel,
     pub magnetic_media: MagneticMedia,
+    /// 同じテープに記録された映像との結びつき。`None` なら音声だけで独立に劣化させる
+    pub video: Option<VideoLink>,
+}
+
+/// 映像と音声が同じテープの同じ欠陥を共有するための、映像側の情報。
+///
+/// 映像も音声も同じテープに記録されているので、トラッキングずれ・しわ・ドロップアウトは
+/// 同じ時刻に両方へ効く。欠陥のタイムラインは映像の `TapeSim` と同じ設定・同じシードから
+/// 再生するので、映像でノイズバーが通る瞬間に Hi-Fi 音声のキャリアも落ちる。
+/// 音声のサンプル 0 は映像のフィールド `start_field` の頭に合わせる
+#[derive(Clone, Copy, Debug)]
+pub struct VideoLink {
+    /// 欠陥タイムラインの設定 (映像のテープ設定と同じ値)
+    pub defects: DefectConfig,
+    /// 映像の時間軸のワウ (走行系の速度むら) の振幅 [秒] と周波数 [Hz]。
+    /// キャプスタンの速度むらなので、映像の水平ずれと音のピッチ揺れは同じ波形になる
+    pub wow_s: f32,
+    pub wow_hz: f32,
+    /// ヘッド切替がフィールド内のどこで起きるか (0..1)。Hi-Fi のヘッド切替バズはここに合わせる
+    pub head_switch_frac: f32,
+    /// 音声のサンプル 0 に対応する映像のフィールド番号
+    pub start_field: u64,
+    /// 回転ヘッドの書き込み速度 [m/s] (固定ヘッドの傷の通過時間の見積もりに使う)
+    pub head_speed_mps: f32,
 }
 
 impl Default for AudioEnvironment {
@@ -432,6 +475,7 @@ impl Default for AudioEnvironment {
             tracking_error: 0.0,
             magnetic_model: MagneticModel::Tanh,
             magnetic_media: MagneticMedia::Cobalt,
+            video: None,
         }
     }
 }
@@ -499,7 +543,28 @@ impl AudioProcessor {
         };
         let fm = [FmPath::new(&p, fs); 2];
         let radio = FmCarrier::new(&p, env.standard, fs);
-        let carrier = (1.0 - 0.85 * env.tracking_error.clamp(0.0, 1.0)).clamp(0.05, 1.0);
+        // 映像と共有する欠陥があれば、トラッキングずれは時々刻々の RF レベルとして読む
+        // (静的なキャリア低下は使わない)。デジタル音声は別の誤りモデルなので共有しない
+        let shared = match env.video {
+            Some(link) if p.video_sync && p.mode != AudioMode::Digital => {
+                let tape_v = sp_speed(env.standard) * p.tape_speed.clamp(0.05, 4.0);
+                let stretch = if linear { link.head_speed_mps / tape_v } else { 1.0 };
+                Some(Shared {
+                    link,
+                    reader: DefectReader::new(link.defects, env.seed, link.start_field, stretch),
+                    tape_v,
+                    prev_phase: 0.0,
+                    wow_amp: link.wow_s * fs,
+                    prev_drop: false,
+                })
+            }
+            _ => None,
+        };
+        let carrier = if shared.is_some() {
+            1.0
+        } else {
+            (1.0 - 0.85 * env.tracking_error.clamp(0.0, 1.0)).clamp(0.05, 1.0)
+        };
 
         // ワウ (≒0.6 Hz) とフラッタ (キャプスタン・ピンチローラ由来の数 Hz〜十数 Hz) の遅延振幅
         // 速度偏差 pct [%] の正弦波 → 遅延振幅 A = pct / 100 / (2π f)
@@ -510,7 +575,8 @@ impl AudioProcessor {
         let fl_amp = std::array::from_fn(|i| {
             p.flutter_pct.max(0.0) / 100.0 * speed_scale * fl_w[i] / (TAU * fl_f[i]) * fs
         });
-        let base_delay = (wow_amp + fl_amp.iter().sum::<f32>()) * 1.5 + 0.002 * fs;
+        let shared_wow = shared.as_ref().map_or(0.0, |s| s.wow_amp.abs());
+        let base_delay = (wow_amp + shared_wow + fl_amp.iter().sum::<f32>()) * 1.5 + 0.002 * fs;
         let mut rng = Rng::new(env.seed ^ 0xA0D10);
         let flutter_phase = std::array::from_fn(|_| rng.uniform() * TAU);
 
@@ -562,6 +628,7 @@ impl AudioProcessor {
                 )
             }),
             mag: MagneticTransfer::audio(env.magnetic_model, env.magnetic_media, p.bias_level),
+            shared,
             p,
         }
     }
@@ -691,12 +758,14 @@ impl AudioProcessor {
         let resample = sr < fs * 0.99;
         let levels = 2f32.powi(p.bits.clamp(2, 24) as i32 - 1);
         let quantize = p.bits < 24;
-        let dropout_prob = p.dropout_rate.max(0.0) / fs;
+        // 映像と共有する欠陥があるときは、音声だけの乱数のドロップアウトは使わない
+        let dropout_prob = if self.shared.is_some() { 0.0 } else { p.dropout_rate.max(0.0) / fs };
         let field_period = fs / self.field_rate;
         let glitch_len = (0.0006 * fs) as u32;
 
         for frame in buf.chunks_exact_mut(2) {
             let t = self.t as f32 / fs;
+            let t_exact = self.t as f64 / fs as f64;
             self.t += 1;
 
             // ---- 入力・録音 ----
@@ -714,6 +783,16 @@ impl AudioProcessor {
             for k in 0..3 {
                 let f = [6.3f32, 9.7, 13.1][k];
                 d += self.flutter_amp[k] * (TAU * f * t + self.flutter_phase[k]).sin();
+            }
+            // 映像と共有する走行系の速度むら: 映像の水平ずれ (wow_samples) と同じ時刻・同じ波形
+            let mut tape = None;
+            if let Some(sh) = self.shared.as_mut() {
+                let st = sh.reader.at(t_exact, 1.0 / fs as f64);
+                if sh.wow_amp != 0.0 {
+                    let tv = sh.link.start_field as f64 / sh.link.defects.field_rate as f64 + t_exact;
+                    d += sh.wow_amp * (std::f64::consts::TAU * sh.link.wow_hz as f64 * tv).sin() as f32;
+                }
+                tape = Some(st);
             }
             let w = self.write;
             self.write = (w + 1) & (DELAY_LEN - 1);
@@ -746,15 +825,55 @@ impl AudioProcessor {
                 }
                 self.dropout.0 -= 1;
             }
+            // 共有のドロップアウト・しわ: テープとヘッドの間隔 d が広がると、波長の短い (周波数の高い) 信号から
+            // 先に e^{-2π f d / v} で落ちる。リニアは固定ヘッドで、テープ表面の傷 (しわ・ドロップアウト) だけを受ける。
+            // Hi-Fi は映像と同じ回転ヘッドなので、トラッキングずれ・目詰まりも含めた搬送波の低下になる
+            let mut dull_a = 1.0 - 0.95 * do_dull;
+            let mut shared_carrier = 1.0;
+            if let (Some(st), Some(sh)) = (tape, self.shared.as_mut()) {
+                let in_drop = st.dropout > 0.0 || st.tape_dropout > 0.0;
+                if linear {
+                    let spacing = st.tape_spacing + st.tape_dropout;
+                    if spacing > 0.0 {
+                        do_gain = spacing_loss(1000.0, sh.tape_v, spacing);
+                        // 振幅が 1/√2 になる周波数 f = ln√2 · v / (2π d) を 1 次ローパスの折れ点にする
+                        let fc = 0.0552 * sh.tape_v / spacing;
+                        dull_a = (1.0 - (-TAU * fc / fs).exp()).clamp(0.02, 1.0);
+                    }
+                } else {
+                    let spacing = st.spacing + st.dropout;
+                    shared_carrier =
+                        (st.track * spacing_loss(HIFI_CARRIER_HZ, sh.link.head_speed_mps, spacing)).clamp(0.0, 1.0);
+                    // FM はキャリアが切れる瞬間にクリックが出る
+                    if st.dropout > 0.0 && !sh.prev_drop && shared_carrier < 0.5 {
+                        self.drop_click = 0.8 + 0.4 * self.rng.uniform();
+                    }
+                }
+                sh.prev_drop = in_drop;
+            }
             self.drop_click *= click_decay;
 
             // ---- Hi-Fi ヘッド切替 ----
             let mut glitch = 0.0;
             let mut glitch_mute = 1.0;
             if !linear && self.buzz > 0.0 {
-                self.switch_left -= 1.0;
-                if self.switch_left <= 0.0 {
-                    self.switch_left += field_period;
+                let switched = if let Some(sh) = self.shared.as_mut() {
+                    // 映像のヘッド切替と同じ位置 (フィールドの下端近く) で起こす
+                    let pos = t_exact * sh.link.defects.field_rate as f64;
+                    let phase = (pos - pos.floor()) as f32;
+                    let hit = sh.prev_phase < sh.link.head_switch_frac && phase >= sh.link.head_switch_frac;
+                    sh.prev_phase = phase;
+                    hit
+                } else {
+                    self.switch_left -= 1.0;
+                    if self.switch_left <= 0.0 {
+                        self.switch_left += field_period;
+                        true
+                    } else {
+                        false
+                    }
+                };
+                if switched {
                     self.glitch_left = glitch_len;
                     self.glitch_sign = -self.glitch_sign;
                 }
@@ -768,7 +887,7 @@ impl AudioProcessor {
 
             // Hi-Fi のキャリアはドロップアウトとトラッキングずれで弱る。
             // FM 復調はキャリアが弱いほどノイズが増える (しきい値効果)
-            let carrier = if linear { 1.0 } else { self.carrier * do_gain };
+            let carrier = if linear { 1.0 } else { self.carrier * do_gain * shared_carrier };
 
             let hum_v = if hum > 0.0 {
                 let ph = TAU * p.hum_hz * t;
@@ -795,8 +914,7 @@ impl AudioProcessor {
                     ch.delay[w] = x;
                     let mut y = read_hermite(&ch.delay, w, d);
                     // ドロップアウトでヘッドとテープが離れると高域が抜ける
-                    let a = 1.0 - 0.95 * do_dull;
-                    ch.dull += (y - ch.dull) * a;
+                    ch.dull += (y - ch.dull) * dull_a;
                     y = ch.dull * do_gain * glitch_mute + glitch;
                     if hiss > 0.0 {
                         // テープヒス: 選んだ色の雑音に帯域制限を掛け、量をゆっくり揺らす
@@ -1288,5 +1406,159 @@ mod tests {
         let e = t.elapsed().as_secs_f64();
         println!("10 s of Hi-Fi audio in {e:.3} s = {:.1}x realtime", 10.0 / e);
         assert!(v.iter().all(|x| x.is_finite()));
+    }
+
+    // ---- 映像と共有するテープの欠陥 ----
+
+    fn video_cfg() -> DefectConfig {
+        DefectConfig {
+            raster_lines: 263,
+            line_samples: 910,
+            field_rate: 60_000.0 / 1001.0,
+            tracking_error: 0.0,
+            tracking_speed: 1.5,
+            crease_rate: 0.0,
+            crease_fields: 8.0,
+            head_clog_rate: 0.0,
+            dropout_rate: 0.0,
+            dropout_length: 40.0,
+            dropout_depth_um: 0.8,
+            writing_speed_mps: 5.8,
+            f_mid_hz: 3.9e6,
+        }
+    }
+
+    fn linked(cfg: DefectConfig) -> AudioEnvironment {
+        AudioEnvironment {
+            video: Some(VideoLink {
+                defects: cfg,
+                wow_s: 0.0,
+                wow_hz: 8.0,
+                head_switch_frac: 0.97,
+                start_field: 0,
+                head_speed_mps: cfg.writing_speed_mps,
+            }),
+            ..AudioEnvironment::default()
+        }
+    }
+
+    /// 映像のノイズバーが通るフィールド内の位置で、Hi-Fi の搬送波が落ちて復調ノイズが増える。
+    /// 無音を通したときの 1 ms ごとの出力 rms が、映像側と同じタイムラインの RF レベルと逆相関する
+    #[test]
+    fn hifi_noise_follows_video_rf_level() {
+        let mut cfg = video_cfg();
+        cfg.tracking_error = 0.9;
+        let mut p = AudioParams::default();
+        p.mode = AudioMode::Hifi;
+        p.hifi_buzz = 0.0;
+        p.hum_db = -90.0;
+        let env = linked(cfg);
+        let fs = 48000usize;
+        let mut buf = vec![0f32; fs * 2 * 2];
+        AudioProcessor::new(&p, &env, fs as u32).process(&mut buf);
+
+        let win = 48;
+        let mut reader = DefectReader::new(cfg, env.seed, 0, 1.0);
+        let (mut lo, mut hi) = (Vec::new(), Vec::new());
+        for w in 4..(buf.len() / 2 / win) {
+            let t = (w * win + win / 2) as f64 / fs as f64;
+            let rf = reader.at(t, 0.0).track;
+            let e = buf[w * win * 2..(w + 1) * win * 2].iter().map(|v| v * v).sum::<f32>() / (win * 2) as f32;
+            if rf < 0.3 {
+                lo.push(e);
+            } else if rf > 0.7 {
+                hi.push(e);
+            }
+        }
+        assert!(lo.len() > 20 && hi.len() > 20, "{} {}", lo.len(), hi.len());
+        let mean = |v: &[f32]| v.iter().sum::<f32>() / v.len() as f32;
+        assert!(mean(&lo) > 3.0 * mean(&hi), "noise in bar {} vs clean {}", mean(&lo), mean(&hi));
+    }
+
+    /// 映像のしわが固定ヘッドの位置 (画面の上端) を通る間、リニア音声は高域が抜ける。
+    /// 目詰まり (回転ヘッドだけの欠陥) はリニア音声に影響しない
+    #[test]
+    fn linear_track_loses_treble_in_crease_but_not_in_clog() {
+        let fs = 48000usize;
+        let secs = 6;
+        let mut p = AudioParams::default();
+        p.dropout_rate = 0.0;
+        p.hiss_db = -90.0;
+        p.wow_pct = 0.0;
+        p.flutter_pct = 0.0;
+        let run = |cfg: DefectConfig, seed: u64| {
+            let mut env = linked(cfg);
+            env.seed = seed;
+            let mut v = sine(fs as f32, 6000.0, fs * secs, 0.2);
+            AudioProcessor::new(&p, &env, fs as u32).process(&mut v);
+            v
+        };
+        let mut crease = video_cfg();
+        crease.crease_rate = 3000.0;
+        crease.crease_fields = 100.0;
+
+        // しわが固定ヘッドの位置を通っているフィールドを持つシードを探す
+        let field_s = 1.0 / crease.field_rate as f64;
+        let (seed, hit): (u64, Vec<usize>) = (0..64u64)
+            .map(|seed| {
+                let mut r = DefectReader::new(crease, seed, 0, 1.0);
+                let hit = (1..(secs as f64 / field_s) as usize - 1)
+                    .filter(|&f| r.at((f as f64 + 0.5) * field_s, 0.0).tape_spacing > 0.4e-6)
+                    .collect::<Vec<_>>();
+                (seed, hit)
+            })
+            .find(|(_, hit)| hit.len() >= 3)
+            .expect("a crease crossing the audio head");
+        let (clean, dull) = (run(video_cfg(), seed), run(crease, seed));
+        let in_fields = |v: &[f32]| {
+            let e: f32 = hit
+                .iter()
+                .map(|&f| {
+                    let a = ((f as f64 * field_s) * fs as f64) as usize + 200;
+                    let b = (((f + 1) as f64 * field_s) * fs as f64) as usize;
+                    rms(&v[a * 2..b * 2])
+                })
+                .sum();
+            e / hit.len() as f32
+        };
+        assert!(in_fields(&dull) < 0.8 * in_fields(&clean), "{} vs {}", in_fields(&dull), in_fields(&clean));
+
+        // 目詰まりは固定ヘッドに効かない
+        let mut clog = video_cfg();
+        clog.head_clog_rate = 3000.0;
+        let (a, b) = (run(clog, seed), clean);
+        assert!((rms(&a[20000..]) / rms(&b[20000..]) - 1.0).abs() < 0.02);
+    }
+
+    /// 映像のドロップアウトは音声にも出る。リニアでは同じ傷でも固定ヘッドの上をゆっくり通るので長く続く
+    #[test]
+    fn video_dropouts_reach_the_audio() {
+        let mut cfg = video_cfg();
+        cfg.dropout_rate = 0.05;
+        let mut p = AudioParams::default();
+        p.dropout_rate = 0.0;
+        p.hiss_db = -90.0;
+        p.wow_pct = 0.0;
+        p.flutter_pct = 0.0;
+        let mut v = sine(48000.0, 4000.0, 48000 * 2, 0.2);
+        let mut clean = v.clone();
+        AudioProcessor::new(&p, &linked(cfg), 48000).process(&mut v);
+        AudioProcessor::new(&p, &AudioEnvironment::default(), 48000).process(&mut clean);
+        assert!(rms(&v[20000..]) < 0.9 * rms(&clean[20000..]));
+    }
+
+    /// `video_sync` を切る・映像との結びつきがないときは、従来どおり音声だけで劣化する
+    #[test]
+    fn unlinked_audio_is_unchanged() {
+        let mut cfg = video_cfg();
+        cfg.dropout_rate = 0.05;
+        cfg.tracking_error = 0.9;
+        let mut p = AudioParams::default();
+        p.video_sync = false;
+        let mut a = sine(48000.0, 1000.0, 48000, 0.3);
+        let mut b = a.clone();
+        AudioProcessor::new(&p, &linked(cfg), 48000).process(&mut a);
+        AudioProcessor::new(&p, &AudioEnvironment::default(), 48000).process(&mut b);
+        assert_eq!(a, b);
     }
 }

@@ -96,7 +96,27 @@ impl Params {
             tracking_error: self.transport.tracking_error,
             magnetic_model: self.tape.magnetic_model,
             magnetic_media: self.tape.magnetic_media,
+            video: self.video_link(),
         }
+    }
+
+    /// 映像のテープと音声が欠陥を共有するための情報。アナログのテープを通すときだけ (ハイビジョン経路・デジタル記録は別の誤りモデル)
+    fn video_link(&self) -> Option<rarvs_fx::audio::VideoLink> {
+        if !self.tape.enabled || self.tape.format.is_digital() || self.hd() {
+            return None;
+        }
+        let s = self.tv();
+        let hs_lines = self.transport.head_switch_lines as f32;
+        let active_end = (s.active_raster_index(0) + s.field_lines) as f32;
+        Some(rarvs_fx::audio::VideoLink {
+            defects: crate::tape::defect_config(&self.tape, &self.transport, s),
+            // 映像の wow_samples は NTSC/PAL の標本化周波数での遅れ [サンプル]
+            wow_s: self.transport.wow_samples / s.fs,
+            wow_hz: self.transport.wow_hz,
+            head_switch_frac: ((active_end - hs_lines) / s.raster_lines as f32).clamp(0.0, 1.0),
+            start_field: 0,
+            head_speed_mps: self.tape.writing_speed_mps.max(0.1),
+        })
     }
 }
 
@@ -683,6 +703,21 @@ pub struct SourceParams {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 映像と音声が同じテープの欠陥を共有できるのは、アナログのテープを通すときだけ
+    #[test]
+    fn audio_shares_defects_only_through_analog_tape() {
+        let mut p = Params::default();
+        p.tape.enabled = true;
+        let link = p.audio_env().video.expect("VHS shares defects with audio");
+        assert_eq!(link.defects.tracking_error, p.transport.tracking_error);
+        assert!(link.head_switch_frac > 0.5 && link.head_switch_frac < 1.0);
+        p.tape.format = TapeFormat::Dv;
+        assert!(p.audio_env().video.is_none(), "digital recording has its own error model");
+        p.tape.format = TapeFormat::Vhs;
+        p.tape.enabled = false;
+        assert!(p.audio_env().video.is_none(), "no tape, no shared defects");
+    }
 
     #[test]
     fn params_include_ld_in_serde_roundtrip() {

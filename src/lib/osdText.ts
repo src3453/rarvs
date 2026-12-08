@@ -398,6 +398,7 @@ export const controlLabels: Record<string, string> = {
 
   "audio.enabled": "ｵﾝｾｲ ｶｺｳ",
   "audio.mode": "ｵﾝｾｲ ﾄﾗｯｸ",
+  "audio.video_sync": "ｴｲｿﾞｳﾄ ｷｮｳﾕｳ",
   "audio.low_cut_hz": "ﾃｲｲｷ ｶｯﾄ",
   "audio.high_cut_hz": "ｺｳｲｷ ｶｯﾄ",
   "audio.tape_speed": "ﾃｰﾌﾟ ｿｸﾄﾞ",

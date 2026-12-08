@@ -1,5 +1,6 @@
 //! Format-neutral FM recording channel and head spacing loss.
 
+pub mod defects;
 pub mod tape;
 
 pub use rarvs_core::{filter, rng, simd, timing};

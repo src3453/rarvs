@@ -529,6 +529,7 @@ const labels: Record<string, string> = {
   "capture.levels": "Levels",
   "capture.chroma_subsampling": "Chroma subsampling",
   "audio.mode": "Audio track",
+  "audio.video_sync": "Share defects with video",
 };
 
 const options: Record<string, Record<string, string>> = {

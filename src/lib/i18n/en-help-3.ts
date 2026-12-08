@@ -108,6 +108,9 @@ export const help3: Record<string, string> = {
   "capture.rate_control": "Rate-control response. Higher makes quality “breathe” per scene.",
   "capture.frame_drop_rate": "Probability of a dropped frame (repeating the previous one).",
   "audio.enabled": "Applies degradation to the audio track when playing video files and on export.",
+  "audio.video_sync":
+    "Video and audio are recorded on the same tape, so tape defects hit both at the same moment. When on, the video's tracking error, creases, dropouts, wow and head switching also show up in the audio " +
+    "(Hi-Fi loses carrier and gets noisy as the noise bar passes; linear goes dull on creases and dropouts). The audio-only dropout rate is not used. Off when the video does not go through tape, and for digital audio.",
   "audio.mode":
     "Linear: fixed-head normal audio. The two sides are separate tracks; narrowband, with hiss and wow/flutter.\nHi-Fi: rotating-head FM audio. Actual 1.3/1.7 MHz (NTSC) and 1.4/1.8 MHz (PAL) carriers are generated, passed through RF noise and carrier loss, then demodulated with I/Q phase detection. Stereo and wideband, but with head-switch buzz.",
   "audio.low_cut_hz": "Linear-track low cutoff. Higher thins the bass.",

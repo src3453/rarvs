@@ -313,6 +313,10 @@ pub enum AudioMode {
 pub struct AudioParams {
     pub enabled: bool,
     pub mode: AudioMode,
+    /// 映像と同じテープの欠陥を共有する。映像のトラッキングずれ・しわ・ドロップアウト・ワウ・ヘッド切替が
+    /// 同じ時刻に音声にも出る (Hi-Fi は搬送波の低下、リニアはこもりとレベル低下)。
+    /// 音声だけの乱数のドロップアウト (`dropout_rate`) は使わない。映像のテープを通さないときは無効
+    pub video_sync: bool,
 
     // --- テープ ---
     /// リニアトラックの低域カットオフ [Hz]
@@ -396,6 +400,7 @@ impl Default for AudioParams {
         Self {
             enabled: true,
             mode: AudioMode::Linear,
+            video_sync: true,
             low_cut_hz: 80.0,
             high_cut_hz: 10000.0,
             tape_speed: 1.0,
