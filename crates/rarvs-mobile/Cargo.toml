@@ -1,0 +1,19 @@
+[package]
+name = "rarvs-mobile"
+description = "Camera-app bindings (JNI) for the VHS signal simulator"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+rarvs-ntsc = { path = "../rarvs-ntsc", default-features = false }
+rarvs-fx = { path = "../rarvs-fx" }
+rayon.workspace = true
+jni = "0.22"
+serde_json.workspace = true
+
+[[example]]
+name = "bench"
