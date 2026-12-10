@@ -9,7 +9,8 @@ object Native {
     }
 
     external fun defaultParams(): String
-    external fun create(paramsJson: String): Long
+    /** [offline] is for video files: no overlap, so no picture is a frame late. */
+    external fun create(paramsJson: String, offline: Boolean): Long
     external fun destroy(handle: Long)
     external fun setParams(handle: Long, paramsJson: String)
     external fun disturb(handle: Long, amount: Float)
@@ -18,7 +19,15 @@ object Native {
         handle: Long, y: ByteBuffer, u: ByteBuffer, v: ByteBuffer,
         yRowStride: Int, uvRowStride: Int, uvPixelStride: Int,
         width: Int, height: Int, rotation: Int, mirror: Boolean,
-        timestampNs: Long, output: ByteBuffer,
+        limitedRange: Boolean, timestampNs: Long, output: ByteBuffer,
+    ): Boolean
+
+    /** Scale an RGBA picture into the planes of an encoder input image. */
+    external fun toYuv(
+        picture: ByteBuffer, srcWidth: Int, srcHeight: Int,
+        y: ByteBuffer, u: ByteBuffer, v: ByteBuffer,
+        yRowStride: Int, yPixelStride: Int, uvRowStride: Int, uvPixelStride: Int,
+        width: Int, height: Int,
     ): Boolean
 
     external fun frameStats(handle: Long): String

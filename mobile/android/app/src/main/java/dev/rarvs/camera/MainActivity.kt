@@ -1,7 +1,6 @@
 package dev.rarvs.camera
 
 import android.Manifest
-import android.annotation.SuppressLint
 import android.app.AlertDialog
 import android.content.ContentUris
 import android.content.Intent
@@ -22,8 +21,6 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.inputmethod.EditorInfo
 import android.view.WindowManager
-import android.webkit.JavascriptInterface
-import android.webkit.WebView
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
@@ -72,7 +69,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private var disturbance = 0f
 
     private lateinit var picture: VhsView
-    private lateinit var drawer: WebView
+    private lateinit var drawer: SettingsDrawer
     private lateinit var recButton: Button
     private lateinit var statsView: TextView
 
@@ -85,7 +82,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val params = prefs.getString("params", null) ?: Native.defaultParams()
-        worker.execute { handle = Native.create(params) }
+        worker.execute { handle = Native.create(params, false) }
         buildUi()
         onBackPressedDispatcher.addCallback(this) {
             if (drawer.visibility == View.VISIBLE) drawer.visibility = View.GONE else finish()
@@ -102,7 +99,6 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
-    @SuppressLint("SetJavaScriptEnabled") // only the bundled drawer page is loaded
     private fun buildUi() {
         picture = VhsView(this) { disturb(it) }
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
@@ -131,6 +127,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             button("TITLER") { editTitle() },
             recButton,
             button("PLAY") { showRecordings() },
+            button("EXPORT") { startActivity(Intent(this, ExportActivity::class.java)) },
         )
 
         // Beside the right buttons, where the drawer does not cover it.
@@ -148,12 +145,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         )
         setStats(prefs.getBoolean("stats", false))
 
-        drawer = WebView(this).apply {
-            settings.javaScriptEnabled = true
-            addJavascriptInterface(Bridge(), "Rarvs")
-            loadUrl("file:///android_asset/drawer/index.html")
-            visibility = View.GONE
-        }
+        drawer = SettingsDrawer(this) { apply(it) }.apply { visibility = View.GONE }
         // Next to the left buttons, so MENU still closes it and the picture stays in view.
         val width = minOf(dp(340), resources.displayMetrics.widthPixels / 2)
         root.addView(
@@ -169,18 +161,6 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         setTextColor(Color.WHITE)
         setBackgroundColor(Color.TRANSPARENT)
         setOnClickListener { onClick() }
-    }
-
-    /** Called by the drawer, on the WebView's own thread. */
-    private inner class Bridge {
-        @JavascriptInterface
-        fun defaults(): String = Native.defaultParams()
-
-        @JavascriptInterface
-        fun load(): String = prefs.getString("params", "") ?: ""
-
-        @JavascriptInterface
-        fun save(json: String) = apply(json)
     }
 
     private fun apply(json: String) {
@@ -251,7 +231,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         val ok = Native.pushFrame(
             handle, y.buffer, u.buffer, v.buffer,
             y.rowStride, u.rowStride, u.pixelStride,
-            image.width, image.height, image.imageInfo.rotationDegrees, mirror,
+            image.width, image.height, image.imageInfo.rotationDegrees, mirror, false,
             image.imageInfo.timestamp, buffer!!,
         )
         if (!ok) return
@@ -293,6 +273,13 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+
+    // The export screen has its own drawer; take over what was changed there.
+    override fun onRestart() {
+        super.onRestart()
+        prefs.getString("params", null)?.let { apply(it) }
+        drawer.reloadSettings()
+    }
 
     override fun onResume() {
         super.onResume()
@@ -415,7 +402,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             .put("markup", lines.joinToString("\n"))
             .put("start_datetime", SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date()))
         apply(params.toString())
-        drawer.evaluateJavascript("window.reload && window.reload()", null)
+        drawer.reloadSettings()
     }
 
     private fun showRecordings() {

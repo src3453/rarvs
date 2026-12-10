@@ -53,7 +53,7 @@ val rustBuilds = abis.map { (abi, triple) ->
         environment("CARGO_TARGET_${env.uppercase()}_LINKER", clang)
         environment("CC_$env", clang)
         environment("AR_$env", bin.resolve("llvm-ar" + if (windows) ".exe" else "").absolutePath)
-        commandLine("cargo", "build", "--release", "-p", "rarvs-mobile", "--target", triple)
+        commandLine("cargo", "build", "--release", "-p", "rarvs-mobile", "--features", "gpu", "--target", triple)
     }
     tasks.register<Copy>("copyRust_$abi") {
         dependsOn(build)

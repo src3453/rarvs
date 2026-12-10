@@ -8,11 +8,14 @@
 //! Only the stages listed in [`GpuSession::unsupported`] are available; the app
 //! falls back to the CPU session for anything else.
 
-use crate::session::{CameraImage, FrameStats};
+use crate::session::{CameraImage, FrameStats, disturbed, settle};
 use rarvs_ntsc::Params;
-use rarvs_ntsc::params::Connection;
+use rarvs_ntsc::params::{Connection, DecoderParams, OutputParams};
 use rarvs_ntsc::tape::gpu::GpuTape;
+use rarvs_composite::params::YcSeparation;
 use rarvs_composite::{CompositeParams, GpuComposite, GpuContext, wgpu};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 const WGSL: &str = include_str!("../generated/mobile.wgsl");
@@ -69,7 +72,12 @@ pub struct GpuSession {
     next_readback: usize,
     out: Vec<u8>,
     clock: Option<(i64, u64)>,
+    /// See [`crate::session::Session::disturb`].
+    disturbance: f32,
     stats: FrameStats,
+    /// Set by wgpu's error handler. The default one panics, and the release
+    /// build aborts on a panic.
+    error: Arc<AtomicBool>,
 }
 
 fn storage(binding: u32, read_only: bool) -> wgpu::BindGroupLayoutEntry {
@@ -89,6 +97,9 @@ impl GpuSession {
     /// Why `params` cannot run on the GPU, or None if it can.
     pub fn unsupported(p: &Params) -> Option<&'static str> {
         let tape = p.tape.enabled;
+        if p.ntsc_228 {
+            return Some("228-cycle lines");
+        }
         if p.input.enabled {
             return Some("input adjustment");
         }
@@ -110,7 +121,58 @@ impl GpuSession {
         if p.decoder.caption_display || p.decoder.teletext_display {
             return Some("caption display");
         }
+        if p.signal != Default::default() {
+            return Some("signal degradation");
+        }
+        let d = &p.decoder;
+        if !matches!(d.yc_separation, YcSeparation::Notch | YcSeparation::Comb) {
+            return Some("adaptive Y/C separation");
+        }
+        if d.ynr_strength != 0.0 || d.dnr_strength != 0.0 {
+            return Some("receiver noise reduction");
+        }
+        // Of the receiver clocks only the colour crystal offset is ported.
+        let mut clocks = DecoderParams::default().clocks;
+        clocks.chroma.offset_ppm = d.clocks.chroma.offset_ppm;
+        if d.clocks != clocks {
+            return Some("receiver clocks");
+        }
+        if p.encoder.white_point != d.white_point {
+            return Some("white point");
+        }
+        let output = OutputParams::default();
+        if p.output.deinterlace != output.deinterlace || p.output.deinterlace_params != output.deinterlace_params {
+            return Some("deinterlacing");
+        }
         None
+    }
+
+    /// Apply new parameters, keeping the pipelines. False if that needs a new
+    /// session (the standard changed, or [`Self::unsupported`]).
+    pub fn set_params(&mut self, params: Params) -> bool {
+        if Self::unsupported(&params).is_some() || !std::ptr::eq(self.params.tv(), params.tv()) {
+            return false;
+        }
+        self.composite.set_params(CompositeParams::new(params.standard, &params.encoder, &params.decoder));
+        self.composite.set_vbi(&self.gpu, Some(params.vbi.clone()));
+        // Kept while the tape is off, so that it resumes where it was, as on the CPU.
+        if params.tape.enabled && self.tape.is_none() {
+            self.tape = Some(GpuTape::new(&self.gpu, &self.composite, params.tv()));
+        }
+        self.params = params;
+        true
+    }
+
+    /// wgpu has reported an error; the pictures cannot be trusted any more.
+    pub fn failed(&self) -> bool {
+        self.error.load(Ordering::Relaxed)
+    }
+
+    /// As [`crate::session::Session::disturb`].
+    pub fn disturb(&mut self, amount: f32) {
+        if amount.is_finite() {
+            self.disturbance = self.disturbance.max(amount.clamp(0.0, 1.0));
+        }
     }
 
     pub fn new(params: Params) -> Result<Self, String> {
@@ -118,6 +180,12 @@ impl GpuSession {
             return Err(format!("not available on the GPU: {what}"));
         }
         let gpu = GpuContext::new()?;
+        let error = Arc::new(AtomicBool::new(false));
+        let flag = error.clone();
+        gpu.device.on_uncaptured_error(Arc::new(move |e| {
+            eprintln!("GPU error: {e}");
+            flag.store(true, Ordering::Relaxed);
+        }));
         let standard = params.standard;
         let s = standard.spec();
         let (w, h) = s.image_size();
@@ -195,7 +263,11 @@ impl GpuSession {
             view_formats: &[],
         });
         composite.set_input_texture(&rgb);
+        if error.load(Ordering::Relaxed) {
+            return Err("GPU setup failed".into());
+        }
         Ok(Self {
+            error,
             gpu,
             composite,
             tape,
@@ -215,6 +287,7 @@ impl GpuSession {
             next_readback: 0,
             out: vec![0; w * h * 4],
             clock: None,
+            disturbance: 0.0,
             stats: FrameStats::default(),
         })
     }
@@ -229,6 +302,8 @@ impl GpuSession {
     /// first picture is returned twice.
     pub fn set_overlap(&mut self, overlap: bool) -> Result<(), &'static str> {
         self.overlap = overlap;
+        // The next call waits for its own picture rather than repeat an old one.
+        self.primed = false;
         match self.pending.take() {
             Some((slot, index)) => self.read_back(slot, index),
             None => Ok(()),
@@ -248,6 +323,11 @@ impl GpuSession {
         }
         buffer.unmap();
         Ok(())
+    }
+
+    /// The picture the last [`Self::push_frame`] returned.
+    pub fn picture(&self) -> &[u8] {
+        &self.out
     }
 
     pub fn output_size(&self) -> (usize, usize) {
@@ -344,7 +424,7 @@ impl GpuSession {
     pub fn profile_field(&mut self) -> Option<Vec<(&'static str, f64)>> {
         let index = self.composite.field_index();
         let mut list = self.composite.profile_field(&self.gpu)?;
-        if let Some(tape) = self.tape.as_mut() {
+        if let Some(tape) = self.tape.as_mut().filter(|_| self.params.tape.enabled) {
             let p = &self.params;
             list.extend(tape.profile(&self.gpu, index, &p.tape, &p.transport, p.seed)?);
         }
@@ -354,9 +434,7 @@ impl GpuSession {
     /// Same contract as [`crate::session::Session::push_frame`], except that
     /// with [`Self::set_overlap`] the picture is one call late.
     pub fn push_frame(&mut self, image: &CameraImage, timestamp_ns: i64) -> Result<&[u8], &'static str> {
-        let (w, h) = (image.width, image.height);
-        let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
-        if !image.y.covers(w, h) || !image.u.covers(cw, ch) || !image.v.covers(cw, ch) {
+        if !image.is_complete() {
             return Err("camera plane is smaller than the image");
         }
         let started = Instant::now();
@@ -376,12 +454,23 @@ impl GpuSession {
         let fields = due.saturating_sub(done).min(MAX_FIELDS_PER_FRAME);
         let t_fields = Instant::now();
         let (tp, tr, seed) = (&self.params.tape, &self.params.transport, self.params.seed);
-        match self.tape.as_mut() {
+        match self.tape.as_mut().filter(|_| tp.enabled) {
             Some(tape) => {
-                let mut hook = |gpu: &GpuContext, cmd: &mut wgpu::CommandEncoder, index: u64| tape.encode(gpu, cmd, index, tp, tr, seed);
+                let disturbance = &mut self.disturbance;
+                let mut hook = |gpu: &GpuContext, cmd: &mut wgpu::CommandEncoder, index: u64| {
+                    let mut transport = tr.clone();
+                    disturbed(&mut transport, *disturbance);
+                    *disturbance = settle(*disturbance);
+                    tape.encode(gpu, cmd, index, tp, &transport, seed);
+                };
                 self.composite.run_fields(&self.gpu, fields as usize, None, Some(&mut hook));
             }
-            None => self.composite.run_fields(&self.gpu, fields as usize, None, None),
+            None => {
+                self.composite.run_fields(&self.gpu, fields as usize, None, None);
+                for _ in 0..fields {
+                    self.disturbance = settle(self.disturbance);
+                }
+            }
         }
         self.clock = Some((start, due.max(done)));
 
@@ -401,9 +490,12 @@ impl GpuSession {
             self.read_back(slot, index)?;
             self.primed = true;
         }
-        // The GPU stages are not split: everything after the conversion counts as decode.
+        if self.failed() {
+            return Err("GPU error");
+        }
         stats.fields = fields as u32;
-        stats.decode = t_fields.elapsed();
+        stats.on_gpu = true;
+        stats.gpu = t_fields.elapsed();
         self.stats = stats;
         Ok(&self.out)
     }
@@ -453,6 +545,73 @@ mod tests {
         // Turning it off reads back the frame still in flight.
         late.set_overlap(false).unwrap();
         assert!(late.out == previous.unwrap());
+    }
+
+    #[test]
+    fn settings_the_gpu_ignores_are_refused() {
+        assert_eq!(GpuSession::unsupported(&Params::default()), None);
+        let refused = |change: fn(&mut Params)| {
+            let mut p = Params::default();
+            change(&mut p);
+            GpuSession::unsupported(&p).is_some()
+        };
+        assert!(refused(|p| p.ntsc_228 = true));
+        assert!(refused(|p| p.input.enabled = true));
+        assert!(!refused(|p| p.signal.color_burst = Default::default()));
+        assert!(refused(|p| p.decoder.yc_separation = YcSeparation::Adaptive2d));
+        assert!(refused(|p| p.decoder.ynr_strength = 0.5));
+        assert!(refused(|p| p.decoder.clocks.horizontal.offset_ppm = 100.0));
+    }
+
+    /// Settings changed in place and a disturbance act as on the CPU.
+    #[test]
+    fn changed_settings_and_disturbance_match_cpu() {
+        let mut gpu = match GpuSession::new(Params::default()) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("skipping: {e}");
+                return;
+            }
+        };
+        let mut cpu = Session::new(Params::default());
+        let (y, u, v) = planes(640, 480);
+        let image = CameraImage {
+            y: Plane { data: &y, row_stride: 640, pixel_stride: 1 },
+            u: Plane { data: &u, row_stride: 320, pixel_stride: 1 },
+            v: Plane { data: &v, row_stride: 320, pixel_stride: 1 },
+            width: 640,
+            height: 480,
+            rotation: 0,
+            mirror: false,
+        };
+        let mut changed = Params::default();
+        changed.decoder.saturation = 0.3;
+        changed.tape.enabled = false;
+        let mut restored = Params::default();
+        restored.decoder.brightness = 0.1;
+        for i in 0..12 {
+            match i {
+                2 => {
+                    gpu.disturb(1.0);
+                    cpu.disturb(1.0);
+                }
+                6 => {
+                    assert!(gpu.set_params(changed.clone()));
+                    cpu.set_params(changed.clone());
+                }
+                9 => {
+                    assert!(gpu.set_params(restored.clone()));
+                    cpu.set_params(restored.clone());
+                }
+                _ => {}
+            }
+            let t = i * 33_366_667;
+            let a = cpu.push_frame(&image, t).unwrap().to_vec();
+            let b = gpu.push_frame(&image, t).unwrap();
+            let mean = a.iter().zip(b).map(|(x, y)| (*x as f64 - *y as f64).abs()).sum::<f64>() / a.len() as f64;
+            eprintln!("frame {i}: mean {mean:.3} LSB");
+            assert!(mean < 1.0, "frame {i}: mean {mean}");
+        }
     }
 
     /// The GPU session follows the CPU one: same picture size, and on a smooth

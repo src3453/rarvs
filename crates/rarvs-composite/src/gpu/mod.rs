@@ -405,6 +405,12 @@ impl GpuComposite {
         }
     }
 
+    /// パラメータを差し替える。テレビ方式は作ったときのままであること
+    pub fn set_params(&mut self, params: CompositeParams) {
+        self.params = params;
+        self.input_dirty = self.input.is_some();
+    }
+
     /// 出力画像の大きさ (有効映像の幅 × フレームの有効ライン数)
     pub fn output_size(&self) -> (usize, usize) {
         self.std.image_size()

@@ -35,6 +35,7 @@ class Profiler {
         if (seconds < 0.5) return null
         val text = buildString {
             append(line("FPS %.1f   fields %.1f/s", frames / seconds, sum("fields") / seconds))
+            append(line("   GPU %.0f%%", 100 * sum("onGpu") / frames))
             append(line("\nframe  %6.1f ms  max %.1f", sum(TOTAL) / frames, worst))
             for (key in STAGES) append(line("\n%-8s %6.2f", key, sum(key) / frames))
         }
@@ -55,7 +56,7 @@ class Profiler {
 
         /** Rows of the overlay, in processing order. */
         val STAGES = listOf(
-            "convert", "input", "camera", "encode", "tape", "rf", "decode", "capture",
+            "convert", "input", "camera", "encode", "tape", "rf", "decode", "capture", "gpu",
             "bitmap", "record", "draw",
         )
     }

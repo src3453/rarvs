@@ -1,6 +1,7 @@
 //! Platform-independent camera session: YUV camera frames in, VHS RGBA out.
 
 use rarvs_fx::audio::AudioProcessor;
+use rarvs_ntsc::params::TransportParams;
 use rarvs_ntsc::{Params, Pipeline, RgbFrame};
 use rayon::prelude::*;
 use std::time::{Duration, Instant};
@@ -49,6 +50,15 @@ pub struct CameraImage<'a> {
     pub rotation: u32,
     /// Mirror horizontally after rotating (front camera).
     pub mirror: bool,
+}
+
+impl CameraImage<'_> {
+    /// The planes cover the stated size (4:2:0).
+    pub(crate) fn is_complete(&self) -> bool {
+        let (w, h) = (self.width, self.height);
+        let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
+        self.y.covers(w, h) && self.u.covers(cw, ch) && self.v.covers(cw, ch)
+    }
 }
 
 /// Center-crop the upright camera image to 4:3 and scale it into `out`.
@@ -102,6 +112,27 @@ pub struct FrameStats {
     pub rf: Duration,
     pub decode: Duration,
     pub capture: Duration,
+    /// The frame was processed by [`crate::gpu::GpuSession`], which does not
+    /// split the stages: `gpu` covers the fields and the readback.
+    pub on_gpu: bool,
+    pub gpu: Duration,
+}
+
+/// Upset the tape transport by a disturbance of strength `d` (0 to 1).
+pub(crate) fn disturbed(t: &mut TransportParams, d: f32) {
+    if d > 0.0 {
+        t.tracking_error = t.tracking_error.max(0.8 * d);
+        t.tracking_speed += 12.0 * d;
+        t.jitter_samples += 5.0 * d * d;
+        t.vertical_jitter += 6.0 * d * d;
+        t.skew_samples += 24.0 * d;
+    }
+}
+
+/// The disturbance that remains after one field.
+pub(crate) fn settle(d: f32) -> f32 {
+    let d = d * DISTURBANCE_DECAY;
+    if d < 0.02 { 0.0 } else { d }
 }
 
 pub struct Session {
@@ -201,24 +232,14 @@ impl Session {
 
     fn apply(&mut self) {
         let mut p = self.params.clone();
-        let d = self.disturbance;
-        if d > 0.0 {
-            let t = &mut p.transport;
-            t.tracking_error = t.tracking_error.max(0.8 * d);
-            t.tracking_speed += 12.0 * d;
-            t.jitter_samples += 5.0 * d * d;
-            t.vertical_jitter += 6.0 * d * d;
-            t.skew_samples += 24.0 * d;
-        }
+        disturbed(&mut p.transport, self.disturbance);
         self.pipeline.set_params(p);
     }
 
     /// Feed one camera frame and return the picture as RGBA8. The number of
     /// simulated fields follows the camera timestamps.
     pub fn push_frame(&mut self, image: &CameraImage, timestamp_ns: i64) -> Result<&[u8], &'static str> {
-        let (w, h) = (image.width, image.height);
-        let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
-        if !image.y.covers(w, h) || !image.u.covers(cw, ch) || !image.v.covers(cw, ch) {
+        if !image.is_complete() {
             return Err("camera plane is smaller than the image");
         }
         let started = Instant::now();
@@ -245,10 +266,7 @@ impl Session {
             stats.decode += t.decode;
             stats.capture += t.capture;
             if self.disturbance > 0.0 {
-                self.disturbance *= DISTURBANCE_DECAY;
-                if self.disturbance < 0.02 {
-                    self.disturbance = 0.0;
-                }
+                self.disturbance = settle(self.disturbance);
                 self.apply();
             }
         }

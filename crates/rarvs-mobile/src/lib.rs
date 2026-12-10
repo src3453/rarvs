@@ -4,7 +4,9 @@
 //! Frames and audio cross the boundary as direct `ByteBuffer`s, without copies
 //! on the Java side. A handle must not be used after `destroy`.
 
+pub mod engine;
 pub mod session;
+pub mod yuv;
 #[cfg(feature = "gpu")]
 pub mod gpu;
 
@@ -13,13 +15,16 @@ use jni::objects::{JByteBuffer, JObject, JString};
 use jni::sys::{jboolean, jfloat, jint, jlong};
 use jni::{Env, EnvUnowned};
 use rarvs_ntsc::Params;
-use session::{CameraImage, Plane, Session, Sound};
+use engine::Engine;
+use session::{CameraImage, Plane, Sound};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 struct Handle {
-    video: Mutex<Session>,
+    video: Mutex<Engine>,
     /// Locked on its own, so the audio thread does not queue behind video.
     sound: Mutex<Sound>,
+    /// Full-range copies of the planes of a limited-range video frame.
+    expanded: Mutex<[Vec<u8>; 3]>,
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -34,7 +39,7 @@ unsafe fn state<'a>(handle: jlong) -> &'a Handle {
 
 /// # Safety
 /// As for [`state`].
-unsafe fn lock<'a>(handle: jlong) -> MutexGuard<'a, Session> {
+unsafe fn lock<'a>(handle: jlong) -> MutexGuard<'a, Engine> {
     locked(&unsafe { state(handle) }.video)
 }
 
@@ -70,11 +75,17 @@ pub extern "system" fn Java_dev_rarvs_camera_Native_create<'a>(
     mut env: EnvUnowned<'a>,
     _this: JObject<'a>,
     params_json: JString<'a>,
+    offline: jboolean,
 ) -> jlong {
     env.with_env(|env| -> Result<jlong, Error> {
         let params = parse(env, &params_json)?;
         let handle = Handle {
-            video: Mutex::new(Session::new(params.clone())),
+            video: Mutex::new(if offline {
+                Engine::offline(params.clone())
+            } else {
+                Engine::new(params.clone())
+            }),
+            expanded: Mutex::default(),
             sound: Mutex::new(Sound::new(params)),
         };
         Ok(Box::into_raw(Box::new(handle)) as jlong)
@@ -139,6 +150,7 @@ pub extern "system" fn Java_dev_rarvs_camera_Native_pushFrame<'a>(
     height: jint,
     rotation: jint,
     mirror: jboolean,
+    limited_range: jboolean,
     timestamp_ns: jlong,
     output: JByteBuffer<'a>,
 ) -> jboolean {
@@ -146,6 +158,17 @@ pub extern "system" fn Java_dev_rarvs_camera_Native_pushFrame<'a>(
         // SAFETY: the buffers are only used during this call.
         let (y, u, v, out) = unsafe {
             (bytes(env, &y)?, bytes(env, &u)?, bytes(env, &v)?, bytes(env, &output)?)
+        };
+        // SAFETY: live handle, see the module documentation.
+        let mut expanded = locked(&unsafe { state(handle) }.expanded);
+        let (y, u, v): (&[u8], &[u8], &[u8]) = if limited_range {
+            let [ey, eu, ev] = &mut *expanded;
+            yuv::expand_range(y, false, ey);
+            yuv::expand_range(u, true, eu);
+            yuv::expand_range(v, true, ev);
+            (ey, eu, ev)
+        } else {
+            (y, u, v)
         };
         let plane = |data, row: jint, pixel: jint| Plane {
             data,
@@ -196,6 +219,8 @@ pub extern "system" fn Java_dev_rarvs_camera_Native_frameStats<'a>(
             "rf": ms(s.rf),
             "decode": ms(s.decode),
             "capture": ms(s.capture),
+            "gpu": ms(s.gpu),
+            "onGpu": u8::from(s.on_gpu),
         });
         env.new_string(json.to_string())
     })
@@ -236,4 +261,47 @@ pub extern "system" fn Java_dev_rarvs_camera_Native_outputSize<'a>(
     // SAFETY: live handle, see the module documentation.
     let (w, h) = unsafe { lock(handle) }.output_size();
     ((w << 16) | h) as jint
+}
+
+/// Writes `picture` (RGBA8, `srcWidth` x `srcHeight`), scaled to `width` x
+/// `height`, into the planes of an encoder input image.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_rarvs_camera_Native_toYuv<'a>(
+    mut env: EnvUnowned<'a>,
+    _this: JObject<'a>,
+    picture: JByteBuffer<'a>,
+    src_width: jint,
+    src_height: jint,
+    y: JByteBuffer<'a>,
+    u: JByteBuffer<'a>,
+    v: JByteBuffer<'a>,
+    y_row_stride: jint,
+    y_pixel_stride: jint,
+    uv_row_stride: jint,
+    uv_pixel_stride: jint,
+    width: jint,
+    height: jint,
+) -> jboolean {
+    env.with_env(|env| -> Result<jboolean, Error> {
+        // SAFETY: the buffers are only used during this call. The U and V
+        // buffers of a semi-planar image overlap, but at different samples,
+        // and only one of them is written at a time.
+        let (picture, y, u, v) = unsafe {
+            (bytes(env, &picture)?, bytes(env, &y)?, bytes(env, &u)?, bytes(env, &v)?)
+        };
+        let plane = |data, row: jint, pixel: jint| yuv::PlaneMut {
+            data,
+            row_stride: row.max(0) as usize,
+            pixel_stride: pixel.max(0) as usize,
+        };
+        let mut planes = [
+            plane(y, y_row_stride, y_pixel_stride),
+            plane(u, uv_row_stride, uv_pixel_stride),
+            plane(v, uv_row_stride, uv_pixel_stride),
+        ];
+        let size = |v: jint| v.max(0) as usize;
+        Ok(yuv::rgba_to_yuv420(picture, (size(src_width), size(src_height)), &mut planes, (size(width), size(height)))
+            .is_ok())
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
 }
