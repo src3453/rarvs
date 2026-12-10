@@ -27,7 +27,7 @@ impl Plane<'_> {
         self.data[y * self.row_stride + x * self.pixel_stride]
     }
 
-    fn covers(&self, width: usize, height: usize) -> bool {
+    pub(crate) fn covers(&self, width: usize, height: usize) -> bool {
         width > 0
             && height > 0
             && (height - 1)

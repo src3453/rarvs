@@ -50,6 +50,26 @@ public struct Biquad
         return norm((1.0 - c) / 2.0, 1.0 - c, (1.0 - c) / 2.0, 1.0 + alpha, -2.0 * c, 1.0 - alpha);
     }
 
+    /// ハイシェルフ (RBJ、S = 1)。ほぼ 0 dB なら素通し
+    public static Biquad highShelfAt(float fc, float gainDb, float fs)
+    {
+        if (abs(gainDb) < 1e-4)
+            return identity();
+        float2 cs = w0(fc, fs);
+        float c = cs.x;
+        float a = pow(10.0, gainDb / 40.0);
+        float alpha = cs.y / 2.0 * 1.41421356237309504880;
+        float sa = 2.0 * sqrt(a) * alpha;
+        return norm(a * ((a + 1.0) + (a - 1.0) * c + sa),
+                    -2.0 * a * ((a - 1.0) + (a + 1.0) * c),
+                    a * ((a + 1.0) + (a - 1.0) * c - sa),
+                    (a + 1.0) - (a - 1.0) * c + sa,
+                    2.0 * ((a - 1.0) - (a + 1.0) * c),
+                    (a + 1.0) - (a - 1.0) * c - sa);
+    }
+
+    public bool isIdentity() { return b0 == 1.0 && b1 == 0.0 && b2 == 0.0 && a1 == 0.0 && a2 == 0.0; }
+
     public static Biquad bandpassAt(float fc, float q, float fs)
     {
         float2 cs = w0(fc, fs);

@@ -5,6 +5,8 @@
 //! on the Java side. A handle must not be used after `destroy`.
 
 pub mod session;
+#[cfg(feature = "gpu")]
+pub mod gpu;
 
 use jni::errors::{Error, ThrowRuntimeExAndDefault};
 use jni::objects::{JByteBuffer, JObject, JString};

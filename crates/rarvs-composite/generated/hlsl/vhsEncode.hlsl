@@ -36,9 +36,35 @@ struct CompositeParams_0
     uint palDelayLine_0;
     uint outputLinear_0;
     float vcxoOffsetHz_0;
+    float encBlack_0;
+    float burstLevel_0;
+    float txExp_0;
+    float decBlack_0;
+    float rxExp_0;
+    float chromaBwBMhz_0;
+    float lumaShelfMhz_0;
+    float lumaShelfDb_0;
+    float chromaShelfMhz_0;
+    float chromaShelfDb_0;
+    float mR0_0;
+    float mR1_0;
+    float mG0_0;
+    float mG1_0;
+    float mB0_0;
+    float mB1_0;
+    float vPeriod_0;
+    float vSyncWindow_0;
+    float vAlpha_0;
+    float verticalPosition_0;
+    uint startSlot_0;
+    uint validBefore_0;
+    uint reset_0;
+    uint pad0_0;
 };
 
 StructuredBuffer<CompositeParams_0 > paramBuffer : register(t0);
+
+StructuredBuffer<float > vbi : register(t2);
 
 RWStructuredBuffer<float4 > video : register(u1);
 
@@ -214,6 +240,17 @@ struct Standard_0
     int activeStart_0;
     int activeWidth_0;
     int fieldLines_0;
+    int frameTotalLines_0;
+    int rasterLines_0;
+    int rasterFirst0_0;
+    int rasterFirst1_0;
+    int activeFirst0_0;
+    int activeFirst1_0;
+    float vsyncLine0_0;
+    float vsyncLine1_0;
+    float eqWidth_0;
+    float serrationWidth_0;
+    float totalLinesPerField_0;
     Levels_0 ire_0;
 };
 
@@ -230,6 +267,17 @@ Standard_0 palStandard_0()
     s_1.activeStart_0 = int(186);
     s_1.activeWidth_0 = int(922);
     s_1.fieldLines_0 = int(288);
+    s_1.frameTotalLines_0 = int(625);
+    s_1.rasterLines_0 = int(313);
+    s_1.rasterFirst0_0 = int(6);
+    s_1.rasterFirst1_0 = int(318);
+    s_1.activeFirst0_0 = int(23);
+    s_1.activeFirst1_0 = int(336);
+    s_1.vsyncLine0_0 = 1.0f;
+    s_1.vsyncLine1_0 = 313.5f;
+    s_1.eqWidth_0 = 42.0f;
+    s_1.serrationWidth_0 = 83.0f;
+    s_1.totalLinesPerField_0 = 312.5f;
     s_1.ire_0.sync_0 = -42.857143402099609f;
     s_1.ire_0.blank_0 = 0.0f;
     s_1.ire_0.black_0 = 0.0f;
@@ -251,6 +299,17 @@ Standard_0 ntscStandard_0()
     s_2.activeStart_0 = int(135);
     s_2.activeWidth_0 = int(754);
     s_2.fieldLines_0 = int(240);
+    s_2.frameTotalLines_0 = int(525);
+    s_2.rasterLines_0 = int(263);
+    s_2.rasterFirst0_0 = int(10);
+    s_2.rasterFirst1_0 = int(272);
+    s_2.activeFirst0_0 = int(22);
+    s_2.activeFirst1_0 = int(285);
+    s_2.vsyncLine0_0 = 4.0f;
+    s_2.vsyncLine1_0 = 266.5f;
+    s_2.eqWidth_0 = 33.0f;
+    s_2.serrationWidth_0 = 67.0f;
+    s_2.totalLinesPerField_0 = 262.5f;
     s_2.ire_0.sync_0 = -40.0f;
     s_2.ire_0.blank_0 = 0.0f;
     s_2.ire_0.black_0 = 7.5f;
@@ -284,78 +343,576 @@ int ceilDiv_0(int a_0, int b_0)
     return _S12;
 }
 
-int Standard_linePhaseBase_0(Standard_0 this_9, int fieldLine_0, uint frame_0, uint parity_1)
+int Standard_rasterFirst_0(Standard_0 this_9, uint parity_1)
 {
-    if(this_9.pal_0)
+    int _S13;
+    if(parity_1 == 0U)
     {
-        return (int(3) * fieldLine_0 + int(3) * int(frame_0 & 3U) + int(3) * int(parity_1)) & int(3);
-    }
-    return (int(2) * fieldLine_0 + int(2) * int(frame_0 & 1U) + int(3) * int(parity_1)) & int(3);
-}
-
-float Standard_vSwitch_0(Standard_0 this_10, int fieldLine_1, uint frame_1, uint parity_2)
-{
-    if(!this_10.pal_0)
-    {
-        return 1.0f;
-    }
-    float _S13;
-    if(((fieldLine_1 + int(frame_1 & 1U) + int(parity_2)) & int(1)) == int(0))
-    {
-        _S13 = 1.0f;
+        _S13 = this_9.rasterFirst0_0;
     }
     else
     {
-        _S13 = -1.0f;
+        _S13 = this_9.rasterFirst1_0;
     }
     return _S13;
 }
 
-int Standard_activeEnd_0(Standard_0 this_11)
+uint Standard_streamLineLow_0(Standard_0 this_10, int raster_0, uint frame_0, uint parity_2)
 {
-    return this_11.activeStart_0 + this_11.activeWidth_0;
+    return frame_0 * uint(this_10.frameTotalLines_0) + uint(Standard_rasterFirst_0(this_10, parity_2) - int(1) + raster_0);
+}
+
+bool inRange_0(int n_0, int a_1, int b_1)
+{
+    bool _S14;
+    if(n_0 >= a_1)
+    {
+        _S14 = n_0 <= b_1;
+    }
+    else
+    {
+        _S14 = false;
+    }
+    return _S14;
+}
+
+bool bruchBlanked_0(uint frame_1, int n_1)
+{
+    bool even_0 = (frame_1 & 1U) == 0U;
+    bool _S15;
+    if(n_1 >= int(1))
+    {
+        _S15 = n_1 <= int(6);
+    }
+    else
+    {
+        _S15 = false;
+    }
+    if(_S15)
+    {
+        if(even_0)
+        {
+            _S15 = true;
+        }
+        else
+        {
+            _S15 = n_1 <= int(5);
+        }
+        return _S15;
+    }
+    if(n_1 >= int(310))
+    {
+        _S15 = n_1 <= int(319);
+    }
+    else
+    {
+        _S15 = false;
+    }
+    if(_S15)
+    {
+        if(even_0)
+        {
+            _S15 = n_1 <= int(318);
+        }
+        else
+        {
+            _S15 = n_1 >= int(311);
+        }
+        return _S15;
+    }
+    bool _S16 = n_1 >= int(622);
+    if(_S16)
+    {
+        _S15 = n_1 <= int(625);
+    }
+    else
+    {
+        _S15 = false;
+    }
+    if(_S15)
+    {
+        if(even_0)
+        {
+            _S15 = _S16;
+        }
+        else
+        {
+            _S15 = n_1 >= int(623);
+        }
+        return _S15;
+    }
+    return false;
+}
+
+struct LineDesc_0
+{
+    int number_0;
+    int half0_0;
+    int half1_0;
+    int video_0;
+    bool burst_1;
+    int imageRow_0;
+};
+
+LineDesc_0 lineDesc_0(Standard_0 s_3, uint frame_2, int n_2)
+{
+    LineDesc_0 d_0;
+    d_0.number_0 = n_2;
+    d_0.half0_0 = int(1);
+    d_0.half1_0 = int(0);
+    d_0.video_0 = int(1);
+    bool _S17 = !s_3.pal_0;
+    bool _S18;
+    if(_S17)
+    {
+        if(inRange_0(n_2, int(1), int(3)))
+        {
+            _S18 = true;
+        }
+        else
+        {
+            _S18 = inRange_0(n_2, int(7), int(9));
+        }
+        if(_S18)
+        {
+            _S18 = true;
+        }
+        else
+        {
+            _S18 = inRange_0(n_2, int(264), int(265));
+        }
+        if(_S18)
+        {
+            _S18 = true;
+        }
+        else
+        {
+            _S18 = inRange_0(n_2, int(270), int(271));
+        }
+        if(_S18)
+        {
+            d_0.half0_0 = int(2);
+            d_0.half1_0 = int(2);
+            d_0.video_0 = int(0);
+        }
+        else
+        {
+            if(inRange_0(n_2, int(4), int(6)))
+            {
+                _S18 = true;
+            }
+            else
+            {
+                _S18 = inRange_0(n_2, int(267), int(268));
+            }
+            if(_S18)
+            {
+                d_0.half0_0 = int(3);
+                d_0.half1_0 = int(3);
+                d_0.video_0 = int(0);
+            }
+            else
+            {
+                if(n_2 == int(266))
+                {
+                    d_0.half0_0 = int(2);
+                    d_0.half1_0 = int(3);
+                    d_0.video_0 = int(0);
+                }
+                else
+                {
+                    if(n_2 == int(269))
+                    {
+                        d_0.half0_0 = int(3);
+                        d_0.half1_0 = int(2);
+                        d_0.video_0 = int(0);
+                    }
+                    else
+                    {
+                        if(n_2 == int(272))
+                        {
+                            d_0.half0_0 = int(2);
+                            d_0.half1_0 = int(0);
+                            d_0.video_0 = int(0);
+                        }
+                        else
+                        {
+                            if(inRange_0(n_2, int(10), int(21)))
+                            {
+                                _S18 = true;
+                            }
+                            else
+                            {
+                                _S18 = inRange_0(n_2, int(273), int(284));
+                            }
+                            if(_S18)
+                            {
+                                d_0.video_0 = int(0);
+                            }
+                            else
+                            {
+                                if(n_2 == int(263))
+                                {
+                                    d_0.half1_0 = int(2);
+                                    d_0.video_0 = int(2);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    else
+    {
+        if(inRange_0(n_2, int(1), int(2)))
+        {
+            _S18 = true;
+        }
+        else
+        {
+            _S18 = inRange_0(n_2, int(314), int(315));
+        }
+        if(_S18)
+        {
+            d_0.half0_0 = int(3);
+            d_0.half1_0 = int(3);
+            d_0.video_0 = int(0);
+        }
+        else
+        {
+            if(n_2 == int(3))
+            {
+                d_0.half0_0 = int(3);
+                d_0.half1_0 = int(2);
+                d_0.video_0 = int(0);
+            }
+            else
+            {
+                if(n_2 == int(313))
+                {
+                    d_0.half0_0 = int(2);
+                    d_0.half1_0 = int(3);
+                    d_0.video_0 = int(0);
+                }
+                else
+                {
+                    if(inRange_0(n_2, int(4), int(5)))
+                    {
+                        _S18 = true;
+                    }
+                    else
+                    {
+                        _S18 = inRange_0(n_2, int(311), int(312));
+                    }
+                    if(_S18)
+                    {
+                        _S18 = true;
+                    }
+                    else
+                    {
+                        _S18 = inRange_0(n_2, int(316), int(317));
+                    }
+                    if(_S18)
+                    {
+                        _S18 = true;
+                    }
+                    else
+                    {
+                        _S18 = inRange_0(n_2, int(624), int(625));
+                    }
+                    if(_S18)
+                    {
+                        d_0.half0_0 = int(2);
+                        d_0.half1_0 = int(2);
+                        d_0.video_0 = int(0);
+                    }
+                    else
+                    {
+                        if(n_2 == int(318))
+                        {
+                            d_0.half0_0 = int(2);
+                            d_0.half1_0 = int(0);
+                            d_0.video_0 = int(0);
+                        }
+                        else
+                        {
+                            if(inRange_0(n_2, int(6), int(22)))
+                            {
+                                _S18 = true;
+                            }
+                            else
+                            {
+                                _S18 = inRange_0(n_2, int(319), int(335));
+                            }
+                            if(_S18)
+                            {
+                                d_0.video_0 = int(0);
+                            }
+                            else
+                            {
+                                if(n_2 == int(23))
+                                {
+                                    d_0.video_0 = int(3);
+                                }
+                                else
+                                {
+                                    if(n_2 == int(623))
+                                    {
+                                        d_0.half1_0 = int(2);
+                                        d_0.video_0 = int(2);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if((d_0.half0_0) == int(1))
+    {
+        if(_S17)
+        {
+            _S18 = true;
+        }
+        else
+        {
+            _S18 = !bruchBlanked_0(frame_2, n_2);
+        }
+    }
+    else
+    {
+        _S18 = false;
+    }
+    d_0.burst_1 = _S18;
+    d_0.imageRow_0 = int(-1);
+    int a0_1 = n_2 - s_3.activeFirst0_0;
+    int a1_2 = n_2 - s_3.activeFirst1_0;
+    if(a0_1 >= int(0))
+    {
+        _S18 = a0_1 < (s_3.fieldLines_0);
+    }
+    else
+    {
+        _S18 = false;
+    }
+    if(_S18)
+    {
+        d_0.imageRow_0 = int(2) * a0_1;
+    }
+    else
+    {
+        if(a1_2 >= int(0))
+        {
+            _S18 = a1_2 < (s_3.fieldLines_0);
+        }
+        else
+        {
+            _S18 = false;
+        }
+        if(_S18)
+        {
+            d_0.imageRow_0 = int(2) * a1_2 + int(1);
+        }
+    }
+    return d_0;
+}
+
+LineDesc_0 rasterLineDesc_0(Standard_0 s_4, uint frame_3, uint parity_3, int raster_1)
+{
+    int n_3 = Standard_rasterFirst_0(s_4, parity_3) + raster_1;
+    uint f_3;
+    int n_4;
+    if(n_3 > (s_4.frameTotalLines_0))
+    {
+        int n_5 = n_3 - s_4.frameTotalLines_0;
+        f_3 = frame_3 + 1U;
+        n_4 = n_5;
+    }
+    else
+    {
+        f_3 = frame_3;
+        n_4 = n_3;
+    }
+    return lineDesc_0(s_4, f_3, n_4);
+}
+
+int Standard_linePhaseBaseAt_0(Standard_0 this_11, uint streamLine_0)
+{
+    return int(((streamLine_0 & 3U) * uint((this_11.lineSamples_0) & int(3))) & 3U);
+}
+
+float Standard_vSwitchAt_0(Standard_0 this_12, uint streamLine_1)
+{
+    bool _S19;
+    if(!this_12.pal_0)
+    {
+        _S19 = true;
+    }
+    else
+    {
+        _S19 = (streamLine_1 & 1U) == 0U;
+    }
+    float _S20;
+    if(_S19)
+    {
+        _S20 = 1.0f;
+    }
+    else
+    {
+        _S20 = -1.0f;
+    }
+    return _S20;
+}
+
+int halfVideoSplit_0(Standard_0 s_5)
+{
+    int mid_0 = s_5.activeStart_0 + s_5.activeWidth_0 / int(2);
+    int _S21;
+    if(s_5.pal_0)
+    {
+        _S21 = max(int(3.8499998481711373e-05f * s_5.fs_7), mid_0);
+    }
+    else
+    {
+        _S21 = mid_0;
+    }
+    return _S21;
+}
+
+int Standard_activeEnd_0(Standard_0 this_13)
+{
+    return this_13.activeStart_0 + this_13.activeWidth_0;
+}
+
+int2 LineDesc_videoSpan_0(LineDesc_0 this_14, Standard_0 s_6)
+{
+    int mid_1 = halfVideoSplit_0(s_6);
+    if((this_14.video_0) == int(1))
+    {
+        return int2(s_6.activeStart_0, Standard_activeEnd_0(s_6));
+    }
+    if((this_14.video_0) == int(2))
+    {
+        return int2(s_6.activeStart_0, min(int(float(s_6.lineSamples_0) * 0.5f - 1.50000005305628292e-06f * s_6.fs_7), mid_1));
+    }
+    if((this_14.video_0) == int(3))
+    {
+        return int2(mid_1, Standard_activeEnd_0(s_6));
+    }
+    return int2(int(0), int(0));
+}
+
+float3 syncPulse_0(Standard_0 s_7, int kind_1, int half_0, float hEnd_0)
+{
+    float halfLine_0 = float(s_7.lineSamples_0) * 0.5f;
+    float t0_0 = float(half_0) * halfLine_0;
+    if(kind_1 == int(1))
+    {
+        return float3(t0_0, t0_0 + hEnd_0, 0.0f);
+    }
+    if(kind_1 == int(2))
+    {
+        return float3(t0_0, t0_0 + s_7.eqWidth_0, 0.0f);
+    }
+    if(kind_1 == int(3))
+    {
+        return float3(t0_0, t0_0 + halfLine_0 - s_7.serrationWidth_0, 1.0f);
+    }
+    return float3(t0_0, t0_0, 0.0f);
+}
+
+float coverage_0(int n_6, float a_2, float b_2)
+{
+    float x_3 = float(n_6);
+    return clamp(min(x_3 + 1.0f, b_2) - max(x_3, a_2), 0.0f, 1.0f);
+}
+
+float2 pulseCoverage_0(float3 p0_0, float3 p1_0, int n_7)
+{
+    float c0_0 = coverage_0(n_7, p0_0.x, p0_0.y);
+    float c1_0 = coverage_0(n_7, p1_0.x, p1_0.y);
+    bool _S22 = (p0_0.z) > 0.5f;
+    float _S23;
+    if(_S22)
+    {
+        _S23 = 0.0f;
+    }
+    else
+    {
+        _S23 = c0_0;
+    }
+    bool _S24 = (p1_0.z) > 0.5f;
+    float _S25;
+    if(_S24)
+    {
+        _S25 = 0.0f;
+    }
+    else
+    {
+        _S25 = c1_0;
+    }
+    float _S26 = _S23 + _S25;
+    if(_S22)
+    {
+        _S23 = c0_0;
+    }
+    else
+    {
+        _S23 = 0.0f;
+    }
+    if(_S24)
+    {
+        _S25 = c1_0;
+    }
+    else
+    {
+        _S25 = 0.0f;
+    }
+    return float2(_S26, _S23 + _S25);
 }
 
 float cos4_0(int k_0)
 {
-    float _S14;
+    float _S27;
     if(k_0 == int(0))
     {
-        _S14 = 1.0f;
+        _S27 = 1.0f;
     }
     else
     {
         if(k_0 == int(2))
         {
-            _S14 = -1.0f;
+            _S27 = -1.0f;
         }
         else
         {
-            _S14 = 0.0f;
+            _S27 = 0.0f;
         }
     }
-    return _S14;
+    return _S27;
 }
 
 float sin4_0(int k_1)
 {
-    float _S15;
+    float _S28;
     if(k_1 == int(1))
     {
-        _S15 = 1.0f;
+        _S28 = 1.0f;
     }
     else
     {
         if(k_1 == int(3))
         {
-            _S15 = -1.0f;
+            _S28 = -1.0f;
         }
         else
         {
-            _S15 = 0.0f;
+            _S28 = 0.0f;
         }
     }
-    return _S15;
+    return _S28;
 }
 
 float palBurstWave_0(float sv_0, int k_2)
@@ -366,45 +923,95 @@ float palBurstWave_0(float sv_0, int k_2)
 [numthreads(64, 1, 1)]
 void vhsEncode(uint3 tid_0 : SV_DispatchThreadID)
 {
-    Standard_0 s_3 = currentStandard_0();
-    int chunks_0 = ceilDiv_0(s_3.lineSamples_0, int(64));
+    Standard_0 s_8 = currentStandard_0();
+    int chunks_0 = ceilDiv_0(s_8.lineSamples_0, int(64));
     int l_0 = int(tid_0.x) / chunks_0;
     int chunk_0 = int(tid_0.x) % chunks_0;
-    if(l_0 >= (s_3.fieldLines_0))
+    if(l_0 >= (s_8.rasterLines_0))
     {
         return;
     }
+    CompositeParams_0 P_0 = params_0();
+    Levels_0 lv_0 = s_8.ire_0;
+    lv_0.black_0 = P_0.encBlack_0;
     float aBw_0;
-    if(s_3.pal_0)
+    if(s_8.pal_0)
     {
-        aBw_0 = params_0().uvBwMhz_0;
+        aBw_0 = P_0.uvBwMhz_0;
     }
     else
     {
-        aBw_0 = params_0().iBwMhz_0;
+        aBw_0 = P_0.iBwMhz_0;
     }
     float bBw_0;
-    if(s_3.pal_0)
+    if(s_8.pal_0)
     {
-        bBw_0 = params_0().uvBwMhz_0;
+        bBw_0 = P_0.uvBwMhz_0;
     }
     else
     {
-        bBw_0 = params_0().qBwMhz_0;
+        bBw_0 = P_0.qBwMhz_0;
     }
-    Cascade_1 _S16 = Cascade_butterLowpassAt_1(params_0().lumaBwMhz_0 * 1.0e+06f, s_3.fs_7);
-    Cascade_1 yLp_0 = _S16;
-    Cascade_0 _S17 = Cascade_butterLowpassAt_0(aBw_0 * 1.0e+06f, s_3.fs_7);
-    Cascade_0 iLp_0 = _S17;
-    Cascade_0 _S18 = Cascade_butterLowpassAt_0(bBw_0 * 1.0e+06f, s_3.fs_7);
-    Cascade_0 qLp_0 = _S18;
-    float yDelay_0 = Cascade_groupDelay_1(_S16, 1000.0f, s_3.fs_7);
-    int _S19 = int(max(round(Cascade_groupDelay_0(_S17, 1000.0f, s_3.fs_7) - yDelay_0), 0.0f));
-    int _S20 = int(max(round(Cascade_groupDelay_0(_S18, 1000.0f, s_3.fs_7) - yDelay_0), 0.0f));
+    Cascade_1 _S29 = Cascade_butterLowpassAt_1(P_0.lumaBwMhz_0 * 1.0e+06f, s_8.fs_7);
+    Cascade_1 yLp_0 = _S29;
+    Cascade_0 _S30 = Cascade_butterLowpassAt_0(aBw_0 * 1.0e+06f, s_8.fs_7);
+    Cascade_0 iLp_0 = _S30;
+    Cascade_0 _S31 = Cascade_butterLowpassAt_0(bBw_0 * 1.0e+06f, s_8.fs_7);
+    Cascade_0 qLp_0 = _S31;
+    float yDelay_0 = Cascade_groupDelay_1(_S29, 1000.0f, s_8.fs_7);
+    int _S32 = int(max(round(Cascade_groupDelay_0(_S30, 1000.0f, s_8.fs_7) - yDelay_0), 0.0f));
+    int _S33 = int(max(round(Cascade_groupDelay_0(_S31, 1000.0f, s_8.fs_7) - yDelay_0), 0.0f));
     int n0_0 = chunk_0 * int(64);
-    int _S21 = min(n0_0 + int(64), s_3.lineSamples_0);
-    int _S22 = max(int(0), n0_0 - max(Cascade_decaySamples_1(_S16, 9.99999997475242708e-07f), max(Cascade_decaySamples_0(_S17, 9.99999997475242708e-07f), Cascade_decaySamples_0(_S18, 9.99999997475242708e-07f))));
-    if(s_3.pal_0)
+    int _S34 = min(n0_0 + int(64), s_8.lineSamples_0);
+    int _S35 = max(int(0), n0_0 - max(Cascade_decaySamples_1(_S29, 9.99999997475242708e-07f), max(Cascade_decaySamples_0(_S30, 9.99999997475242708e-07f), Cascade_decaySamples_0(_S31, 9.99999997475242708e-07f))));
+    uint sl_0 = Standard_streamLineLow_0(s_8, l_0, P_0.frameNo_0, P_0.parity_0);
+    LineDesc_0 d_1 = rasterLineDesc_0(s_8, P_0.frameNo_0, P_0.parity_0, l_0);
+    int _S36 = Standard_linePhaseBaseAt_0(s_8, sl_0);
+    float _S37 = Standard_vSwitchAt_0(s_8, sl_0);
+    int2 span_0 = LineDesc_videoSpan_0(d_1, s_8);
+    bool inVideo_0;
+    if((d_1.imageRow_0) >= int(0))
+    {
+        inVideo_0 = ((d_1.imageRow_0) & int(1)) == int(P_0.parity_0);
+    }
+    else
+    {
+        inVideo_0 = false;
+    }
+    int imageLine_0;
+    if(inVideo_0)
+    {
+        imageLine_0 = d_1.imageRow_0 / int(2);
+    }
+    else
+    {
+        imageLine_0 = int(-1);
+    }
+    int2 _S38;
+    if(imageLine_0 >= int(0))
+    {
+        _S38 = int2(span_0.x, min(span_0.y, s_8.lineSamples_0));
+    }
+    else
+    {
+        _S38 = int2(int(0), int(0));
+    }
+    int _S39 = (int(2) * imageLine_0 + int(P_0.parity_0)) * s_8.activeWidth_0 - s_8.activeStart_0;
+    float _S40 = float(s_8.syncEnd_0);
+    float3 _S41 = syncPulse_0(s_8, d_1.half0_0, int(0), _S40);
+    float3 _S42 = syncPulse_0(s_8, d_1.half1_0, int(1), _S40);
+    int vbiSlot_0;
+    if((d_1.video_0) != int(1))
+    {
+        vbiSlot_0 = int(vbi.Load(l_0));
+    }
+    else
+    {
+        vbiSlot_0 = int(-1);
+    }
+    int vbiY_0 = s_8.rasterLines_0 + int(2) * vbiSlot_0 * s_8.lineSamples_0;
+    int _S43 = vbiY_0 + s_8.lineSamples_0;
+    if(s_8.pal_0)
     {
         aBw_0 = 0.0f;
     }
@@ -412,136 +1019,221 @@ void vhsEncode(uint3 tid_0 : SV_DispatchThreadID)
     {
         aBw_0 = 0.57595866918563843f;
     }
-    int _S23 = (int(2) * l_0 + int(params_0().parity_0)) * s_3.activeWidth_0 - s_3.activeStart_0;
-    int _S24 = Standard_linePhaseBase_0(s_3, l_0, params_0().frameNo_0, params_0().parity_0);
-    float _S25 = Standard_vSwitch_0(s_3, l_0, params_0().frameNo_0, params_0().parity_0);
-    float _S26 = s_3.ire_0.burst_0 * 0.70710676908493042f;
-    int _S27 = Standard_activeEnd_0(s_3);
-    int _S28 = l_0 * s_3.lineSamples_0;
+    float burstAmp_0 = lv_0.burst_0 * max(P_0.burstLevel_0, 0.0f);
+    float _S44 = burstAmp_0 * 0.70710676908493042f;
+    int _S45 = l_0 * s_8.lineSamples_0;
     float4 cosIq_0;
     float4 sinIq_0;
     cosIq_0[int(0)] = cos(aBw_0);
     sinIq_0[int(0)] = sin(aBw_0);
-    float a_1 = 1.5707963705062866f + aBw_0;
-    cosIq_0[int(1)] = cos(a_1);
-    sinIq_0[int(1)] = sin(a_1);
-    float a_2 = 3.1415927410125732f + aBw_0;
-    cosIq_0[int(2)] = cos(a_2);
-    sinIq_0[int(2)] = sin(a_2);
-    float a_3 = 4.7123889923095703f + aBw_0;
-    cosIq_0[int(3)] = cos(a_3);
-    sinIq_0[int(3)] = sin(a_3);
-    int n_0 = _S22;
+    float a_3 = 1.5707963705062866f + aBw_0;
+    cosIq_0[int(1)] = cos(a_3);
+    sinIq_0[int(1)] = sin(a_3);
+    float a_4 = 3.1415927410125732f + aBw_0;
+    cosIq_0[int(2)] = cos(a_4);
+    sinIq_0[int(2)] = sin(a_4);
+    float a_5 = 4.7123889923095703f + aBw_0;
+    cosIq_0[int(3)] = cos(a_5);
+    sinIq_0[int(3)] = sin(a_5);
+    int n_8 = _S35;
     for(;;)
     {
-        if(n_0 < _S21)
+        if(n_8 < _S34)
         {
         }
         else
         {
             break;
         }
-        float y_3;
-        float i_0;
-        float q_2;
-        bool _S29;
-        if(n_0 < (s_3.syncEnd_0))
+        float2 cov_0 = pulseCoverage_0(_S41, _S42, n_8);
+        bool _S46 = n_8 >= (span_0.x);
+        if(_S46)
         {
-            y_3 = s_3.ire_0.sync_0;
-            i_0 = 0.0f;
-            q_2 = 0.0f;
+            inVideo_0 = n_8 < (span_0.y);
         }
         else
         {
-            if(n_0 >= (s_3.activeStart_0))
+            inVideo_0 = false;
+        }
+        float _S47 = cov_0.x;
+        bool pulse_0;
+        if(_S47 > 0.0f)
+        {
+            pulse_0 = true;
+        }
+        else
+        {
+            pulse_0 = (cov_0.y) > 0.0f;
+        }
+        float y_3 = lv_0.blank_0;
+        float y_4;
+        bool _S48;
+        if(pulse_0)
+        {
+            y_4 = y_3 + (lv_0.sync_0 - lv_0.blank_0) * (_S47 + cov_0.y);
+        }
+        else
+        {
+            if(inVideo_0)
             {
-                _S29 = n_0 < _S27;
+                if(n_8 >= (_S38.x))
+                {
+                    _S48 = n_8 < (_S38.y);
+                }
+                else
+                {
+                    _S48 = false;
+                }
+                if(_S48)
+                {
+                    aBw_0 = video[_S39 + n_8].x;
+                }
+                else
+                {
+                    aBw_0 = lv_0.black_0;
+                }
+                y_4 = aBw_0;
             }
             else
             {
-                _S29 = false;
+                y_4 = y_3;
             }
-            if(_S29)
+        }
+        float i_0;
+        float q_2;
+        bool _S49;
+        if(!pulse_0)
+        {
+            int ni_0 = n_8 + _S32;
+            int _S50 = _S38.x;
+            if(ni_0 >= _S50)
             {
-                y_3 = video[_S23 + n_0].x;
-            }
-            else
-            {
-                y_3 = s_3.ire_0.blank_0;
-            }
-            int ni_0 = n_0 + _S19;
-            bool _S30;
-            if(ni_0 >= (s_3.activeStart_0))
-            {
-                _S30 = ni_0 < _S27;
+                _S48 = ni_0 < (_S38.y);
             }
             else
             {
-                _S30 = false;
+                _S48 = false;
             }
-            if(_S30)
+            if(_S48)
             {
-                i_0 = _S25 * video[_S23 + ni_0].y;
+                i_0 = _S37 * video[_S39 + ni_0].y;
             }
             else
             {
                 i_0 = 0.0f;
             }
-            int nq_0 = n_0 + _S20;
-            bool _S31;
-            if(nq_0 >= (s_3.activeStart_0))
+            int nq_0 = n_8 + _S33;
+            if(nq_0 >= _S50)
             {
-                _S31 = nq_0 < _S27;
+                _S49 = nq_0 < (_S38.y);
             }
             else
             {
-                _S31 = false;
+                _S49 = false;
             }
-            if(_S31)
+            if(_S49)
             {
-                q_2 = video[_S23 + nq_0].z;
+                q_2 = video[_S39 + nq_0].z;
             }
             else
             {
                 q_2 = 0.0f;
             }
         }
-        float y_4 = Cascade_process_1(yLp_0, y_3);
-        float i_1 = Cascade_process_0(iLp_0, i_0);
-        float q_3 = Cascade_process_0(qLp_0, q_2);
-        if(n_0 < n0_0)
+        else
         {
-            n_0 = n_0 + int(1);
-            continue;
+            i_0 = 0.0f;
+            q_2 = 0.0f;
         }
-        int k_3 = (n_0 + _S24) & int(3);
-        float c_3 = params_0().chromaGain_0 * (q_3 * sinIq_0[k_3] + i_1 * cosIq_0[k_3]);
-        if(n_0 >= (s_3.burstStart_0))
+        bool _S51 = vbiSlot_0 >= int(0);
+        if(_S51)
         {
-            _S29 = n_0 < (s_3.burstEnd_0);
+            _S48 = !inVideo_0;
         }
         else
         {
-            _S29 = false;
+            _S48 = false;
+        }
+        float y_5;
+        if(_S48)
+        {
+            y_5 = y_4 + vbi.Load(vbiY_0 + n_8);
+        }
+        else
+        {
+            y_5 = y_4;
+        }
+        float y_6 = Cascade_process_1(yLp_0, y_5);
+        float i_1 = Cascade_process_0(iLp_0, i_0);
+        float q_3 = Cascade_process_0(qLp_0, q_2);
+        if(n_8 < n0_0)
+        {
+            n_8 = n_8 + int(1);
+            continue;
+        }
+        int k_3 = (n_8 + _S36) & int(3);
+        float c_3 = P_0.chromaGain_0 * (q_3 * sinIq_0[k_3] + i_1 * cosIq_0[k_3]);
+        if(d_1.burst_1)
+        {
+            _S49 = n_8 >= (s_8.burstStart_0);
+        }
+        else
+        {
+            _S49 = false;
+        }
+        bool _S52;
+        if(_S49)
+        {
+            _S52 = n_8 < (s_8.burstEnd_0);
+        }
+        else
+        {
+            _S52 = false;
         }
         float c_4;
-        if(_S29)
+        if(_S52)
         {
-            if(s_3.pal_0)
+            if(s_8.pal_0)
             {
-                c_4 = c_3 + _S26 * palBurstWave_0(_S25, k_3);
+                c_4 = c_3 + _S44 * palBurstWave_0(_S37, k_3);
             }
             else
             {
-                c_4 = c_3 - s_3.ire_0.burst_0 * sin4_0(k_3);
+                c_4 = c_3 - burstAmp_0 * sin4_0(k_3);
             }
         }
         else
         {
             c_4 = c_3;
         }
-        signal[_S28 + n_0] = y_4 + c_4;
-        n_0 = n_0 + int(1);
+        bool _S53;
+        if(_S51)
+        {
+            if(_S46)
+            {
+                _S53 = n_8 < (span_0.y);
+            }
+            else
+            {
+                _S53 = false;
+            }
+            _S53 = !_S53;
+        }
+        else
+        {
+            _S53 = false;
+        }
+        float c_5;
+        if(_S53)
+        {
+            c_5 = c_4 + vbi.Load(_S43 + n_8);
+        }
+        else
+        {
+            c_5 = c_4;
+        }
+        signal[_S45 + n_8] = y_6 + c_5;
+        n_8 = n_8 + int(1);
     }
     return;
 }

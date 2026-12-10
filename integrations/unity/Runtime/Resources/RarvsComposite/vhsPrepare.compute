@@ -38,6 +38,30 @@ struct CompositeParams_0
     uint palDelayLine_0;
     uint outputLinear_0;
     float vcxoOffsetHz_0;
+    float encBlack_0;
+    float burstLevel_0;
+    float txExp_0;
+    float decBlack_0;
+    float rxExp_0;
+    float chromaBwBMhz_0;
+    float lumaShelfMhz_0;
+    float lumaShelfDb_0;
+    float chromaShelfMhz_0;
+    float chromaShelfDb_0;
+    float mR0_0;
+    float mR1_0;
+    float mG0_0;
+    float mG1_0;
+    float mB0_0;
+    float mB1_0;
+    float vPeriod_0;
+    float vSyncWindow_0;
+    float vAlpha_0;
+    float verticalPosition_0;
+    uint startSlot_0;
+    uint validBefore_0;
+    uint reset_0;
+    uint pad0_0;
 };
 
 StructuredBuffer<CompositeParams_0 > paramBuffer : register(t0);
@@ -72,6 +96,17 @@ struct Standard_0
     int activeStart_0;
     int activeWidth_0;
     int fieldLines_0;
+    int frameTotalLines_0;
+    int rasterLines_0;
+    int rasterFirst0_0;
+    int rasterFirst1_0;
+    int activeFirst0_0;
+    int activeFirst1_0;
+    float vsyncLine0_0;
+    float vsyncLine1_0;
+    float eqWidth_0;
+    float serrationWidth_0;
+    float totalLinesPerField_0;
     Levels_0 ire_0;
 };
 
@@ -88,6 +123,17 @@ Standard_0 palStandard_0()
     s_0.activeStart_0 = int(186);
     s_0.activeWidth_0 = int(922);
     s_0.fieldLines_0 = int(288);
+    s_0.frameTotalLines_0 = int(625);
+    s_0.rasterLines_0 = int(313);
+    s_0.rasterFirst0_0 = int(6);
+    s_0.rasterFirst1_0 = int(318);
+    s_0.activeFirst0_0 = int(23);
+    s_0.activeFirst1_0 = int(336);
+    s_0.vsyncLine0_0 = 1.0f;
+    s_0.vsyncLine1_0 = 313.5f;
+    s_0.eqWidth_0 = 42.0f;
+    s_0.serrationWidth_0 = 83.0f;
+    s_0.totalLinesPerField_0 = 312.5f;
     s_0.ire_0.sync_0 = -42.857143402099609f;
     s_0.ire_0.blank_0 = 0.0f;
     s_0.ire_0.black_0 = 0.0f;
@@ -109,6 +155,17 @@ Standard_0 ntscStandard_0()
     s_1.activeStart_0 = int(135);
     s_1.activeWidth_0 = int(754);
     s_1.fieldLines_0 = int(240);
+    s_1.frameTotalLines_0 = int(525);
+    s_1.rasterLines_0 = int(263);
+    s_1.rasterFirst0_0 = int(10);
+    s_1.rasterFirst1_0 = int(272);
+    s_1.activeFirst0_0 = int(22);
+    s_1.activeFirst1_0 = int(285);
+    s_1.vsyncLine0_0 = 4.0f;
+    s_1.vsyncLine1_0 = 266.5f;
+    s_1.eqWidth_0 = 33.0f;
+    s_1.serrationWidth_0 = 67.0f;
+    s_1.totalLinesPerField_0 = 262.5f;
     s_1.ire_0.sync_0 = -40.0f;
     s_1.ire_0.blank_0 = 0.0f;
     s_1.ire_0.black_0 = 7.5f;
@@ -365,20 +422,28 @@ void vhsPrepare(uint3 gid_0 : SV_GroupID, uint3 gtid_0 : SV_GroupThreadID)
     {
         rgb_1 = pow(min(rgb_1, (float3)1.0f), (float3)0.45454543828964233f);
     }
-    float span_1 = Levels_span_0(s_2.ire_0);
-    float y_1 = s_2.ire_0.black_0 + span_1 * dot(rgb_1, float3(0.29899999499320984f, 0.58700001239776611f, 0.11400000005960464f));
+    CompositeParams_0 _S23 = params_0();
+    if((abs(_S23.txExp_0 - 1.0f)) > 9.99999997475242708e-07f)
+    {
+        rgb_1 = pow(max(rgb_1, (float3)0.0f), (float3)_S23.txExp_0);
+    }
+    Levels_0 lv_0 = s_2.ire_0;
+    CompositeParams_0 _S24 = params_0();
+    lv_0.black_0 = _S24.encBlack_0;
+    float span_1 = Levels_span_0(lv_0);
+    float y_1 = _S24.encBlack_0 + span_1 * dot(rgb_1, float3(0.29899999499320984f, 0.58700001239776611f, 0.11400000005960464f));
     if(s_2.pal_0)
     {
         float2 vu_0 = palVuFromRgb_0(rgb_1, span_1);
-        float _S23 = vu_0.y;
+        float _S25 = vu_0.y;
         i_1 = vu_0.x;
-        q_0 = _S23;
+        q_0 = _S25;
     }
     else
     {
-        float _S24 = span_1 * dot(rgb_1, float3(0.21150000393390656f, -0.52270001173019409f, 0.31119999289512634f));
+        float _S26 = span_1 * dot(rgb_1, float3(0.21150000393390656f, -0.52270001173019409f, 0.31119999289512634f));
         i_1 = span_1 * dot(rgb_1, float3(0.59589999914169312f, -0.27459999918937683f, -0.32129999995231628f));
-        q_0 = _S24;
+        q_0 = _S26;
     }
     video[row_0 * s_2.activeWidth_0 + x_1] = float4(y_1, i_1, q_0, 0.0f);
     return;

@@ -9,6 +9,7 @@
 //!   バーストも V 成分ごと反転するので、-U 軸から ±45° (135° / 225°) に振れる (スウィンギングバースト)
 
 use rarvs_core::filter::Cascade;
+use rarvs_core::simd::{F32x8, LANES, rows_mut};
 use crate::frame::{Field, VideoFrame, YiqFrame};
 use crate::params::{EncoderParams, SignalParams, VbiParams};
 use crate::raster;
@@ -163,13 +164,23 @@ fn encode(
 
     let ls = s.line_samples;
     let mut no_chroma = Vec::new();
-    let chroma_out: Vec<Option<&mut [f32]>> = if split {
+    let mut chroma_out: Vec<Option<&mut [f32]>> = if split {
         field.chroma.chunks_mut(ls).map(Some).collect()
     } else {
         no_chroma.resize_with(field.data.len() / ls, || None);
         no_chroma
     };
-    field.data.par_chunks_mut(ls).zip(chroma_out).enumerate().for_each(|(l, (out, mut c_out))| {
+    let x8 = rarvs_core::simd::x8();
+    // 8 ラインずつ: フィルタ前の Y/I/Q を作る → まとめて帯域制限する → ラインごとに変調して書く
+    field.data.par_chunks_mut(LANES * ls).zip(chroma_out.par_chunks_mut(LANES)).enumerate().for_each(|(g, (outs, c_outs))| {
+        let mut y_buf = vec![0f32; LANES * ls];
+        let mut i_buf = vec![0f32; LANES * ls];
+        let mut q_buf = vec![0f32; LANES * ls];
+        // 1 ラインの [Y, I, Q]。同じ画素を Y・I・Q で別々の位置から読むので先に作っておく
+        let mut yiq_line = vec![[0f32; 3]; ls];
+        let lines = c_outs.len();
+
+        let prepare = |l: usize, y_out: &mut [f32], i_out: &mut [f32], q_out: &mut [f32], yiq_line: &mut [[f32; 3]]| {
         let sl = s.stream_line(l, frame_no, parity);
         let info = raster::line_info(s, sl);
         let base = s.line_phase_base_at(sl);
@@ -184,10 +195,9 @@ fn encode(
         let source_frac = source - source_lo as f32;
         let source_a = yiq_frame.is_none().then(|| field_row(frame, source_lo, parity)).flatten();
         let source_b = yiq_frame.is_none().then(|| field_row(frame, source_lo + 1, parity)).flatten();
-        let (mut y_lp, mut i_lp, mut q_lp) = (y_lp, i_lp, q_lp);
 
         let mut hs_rng = Rng::derive(seed, field_index, l as u64, STREAM_HSYNC);
-        let mut vs_rng = Rng::derive(seed, field_index, l as u64, STREAM_VSYNC);
+        let vs_rng = Rng::derive(seed, field_index, l as u64, STREAM_VSYNC);
         let mut burst_rng = Rng::derive(seed, field_index, l as u64, STREAM_BURST);
         let mut chroma_rng = Rng::derive(seed, field_index, l as u64, STREAM_CHROMA);
         let sync_end_pos =
@@ -241,86 +251,195 @@ fn encode(
             })
         };
 
-        for (n, o) in out.iter_mut().enumerate() {
-            // NTSC: (i, q) = (I, Q)、PAL: (i, q) = (±V, U)。どちらも i は cos 側、q は sin 側に載る
-            let (mut y, mut i, mut q) = (lv.blank, 0.0, 0.0);
-            let (mut h_cov, mut v_cov) = (0f32, 0f32);
-            for &(a, b, vert) in &pulses {
-                let cv = raster::coverage(n, a, b);
-                if vert {
-                    v_cov += cv;
-                } else {
-                    h_cov += cv;
-                }
-            }
+        // 映像のある画素の範囲 (この外は Y が黒、I/Q が 0)
+        let (a, b) = video.filter(|_| image_line.is_some()).map_or((0, 0), |(a, b)| (a, b.min(ls)));
+        for n in a..b {
+            yiq_line[n] = video_yiq(n).unwrap_or([lv.black, 0.0, 0.0]);
+        }
+        let read = |n: usize, c: usize, none: f32| if (a..b).contains(&n) { yiq_line[n][c] } else { none };
+
+        for n in 0..ls {
+            let (h_cov, v_cov) = coverage(&pulses, n);
             let in_video = video.is_some_and(|(a, b)| (a..b).contains(&n));
+            let (mut y, mut i, mut q) = (lv.blank, 0.0, 0.0);
             if h_cov > 0.0 || v_cov > 0.0 {
                 y += (lv.sync - lv.blank) * (h_cov * (1.0 - hs_attenuation) + v_cov * (1.0 - vertical_attenuation));
             } else if in_video {
-                y = video_yiq(n).map_or(lv.black, |v| v[0]);
+                y = read(n, 0, lv.black);
             }
             if h_cov == 0.0 && v_cov == 0.0 {
-                i = video_yiq(n + i_lead).map_or(0.0, |v| v[1]);
-                q = video_yiq(n + q_lead).map_or(0.0, |v| v[2]);
+                i = read(n + i_lead, 1, 0.0);
+                q = read(n + q_lead, 2, 0.0);
             }
             if has_vbi && !in_video {
                 y += vbi_y[n];
             }
-            let mut y = y_lp.process(y);
-            let i = i_lp.process(i);
-            let q = q_lp.process(q);
+            (y_out[n], i_out[n], q_out[n]) = (y, i, q);
+        }
+        Line {
+            video,
+            base,
+            sv,
+            burst_line: info.burst,
+            pulses,
+            has_vbi,
+            vbi_c,
+            hs_rng,
+            vs_rng,
+            burst_rng,
+            chroma_rng,
+            burst_sin,
+            burst_cos,
+            chroma_sin,
+            chroma_cos,
+        }
+        };
 
-            if h_cov > 0.0 && hs.noise_ire > 0.0 {
-                y += hs_rng.normal() * hs.noise_ire;
-            }
-            if v_cov > 0.0 && vertical.noise_ire > 0.0 {
-                y += vs_rng.normal() * vertical.noise_ire;
-            }
+        let mut states: [Option<Line<_>>; LANES] = std::array::from_fn(|_| None);
+        let buffers = y_buf.chunks_mut(ls).zip(i_buf.chunks_mut(ls)).zip(q_buf.chunks_mut(ls));
+        for (k, (state, ((y, i), q))) in states.iter_mut().zip(buffers).enumerate().take(lines) {
+            *state = Some(prepare(g * LANES + k, y, i, q, &mut yiq_line));
+        }
 
-            let k = (n + base) & 3;
-            let mut c = if clean_chroma {
-                cg * (q * sin_iq[k] + i * cos_iq[k])
+        for (filter, buf) in [(&y_lp, &mut y_buf), (&i_lp, &mut i_buf), (&q_lp, &mut q_buf)] {
+            if x8 {
+                lowpass_x8(filter, buf, ls);
             } else {
-                let i_rot = i * chroma_cos + q * chroma_sin;
-                let q_rot = q * chroma_cos - i * chroma_sin;
-                cg * (1.0 - chroma_attenuation) * (q_rot * sin_iq[k] + i_rot * cos_iq[k])
+                for row in buf.chunks_mut(ls).take(lines) {
+                    let mut f = *filter;
+                    f.process_slice(row);
+                }
+            }
+        }
+
+        let rows = outs.chunks_mut(ls).zip(c_outs.iter_mut());
+        for (k, ((out, c_out), state)) in rows.zip(states).enumerate() {
+            let Some(Line {
+                video,
+                base,
+                sv,
+                burst_line,
+                pulses,
+                has_vbi,
+                vbi_c,
+                mut hs_rng,
+                mut vs_rng,
+                mut burst_rng,
+                mut chroma_rng,
+                burst_sin,
+                burst_cos,
+                chroma_sin,
+                chroma_cos,
+            }) = state
+            else {
+                continue;
             };
-            if info.burst && burst.contains(&n) {
-                if clean_burst {
-                    if pal {
-                        // -U 軸から V 側へ ±45°
-                        c += burst_half * crate::pal::burst_wave(sv, k);
-                    } else {
-                        c -= burst_amp * SIN4[k];
+            let at = k * ls..(k + 1) * ls;
+            let (ys, is, qs) = (&y_buf[at.clone()], &i_buf[at.clone()], &q_buf[at]);
+            for (n, o) in out.iter_mut().enumerate() {
+                let (mut y, i, q) = (ys[n], is[n], qs[n]);
+                let in_video = video.is_some_and(|(a, b)| (a..b).contains(&n));
+                if hs.noise_ire > 0.0 || vertical.noise_ire > 0.0 {
+                    let (h_cov, v_cov) = coverage(&pulses, n);
+                    if h_cov > 0.0 && hs.noise_ire > 0.0 {
+                        y += hs_rng.normal() * hs.noise_ire;
                     }
+                    if v_cov > 0.0 && vertical.noise_ire > 0.0 {
+                        y += vs_rng.normal() * vertical.noise_ire;
+                    }
+                }
+
+                let k = (n + base) & 3;
+                let mut c = if clean_chroma {
+                    cg * (q * sin_iq[k] + i * cos_iq[k])
                 } else {
-                    let (burst_i, burst_q) = if pal {
-                        // -U 軸から V 側へ ±45°
-                        crate::pal::burst_components(burst_half, sv)
+                    let i_rot = i * chroma_cos + q * chroma_sin;
+                    let q_rot = q * chroma_cos - i * chroma_sin;
+                    cg * (1.0 - chroma_attenuation) * (q_rot * sin_iq[k] + i_rot * cos_iq[k])
+                };
+                if burst_line && burst.contains(&n) {
+                    if clean_burst {
+                        if pal {
+                            // -U 軸から V 側へ ±45°
+                            c += burst_half * crate::pal::burst_wave(sv, k);
+                        } else {
+                            c -= burst_amp * SIN4[k];
+                        }
                     } else {
-                        (0.0, -burst_amp)
-                    };
-                    let burst_i_rot = burst_i * burst_cos + burst_q * burst_sin;
-                    let burst_q_rot = burst_q * burst_cos - burst_i * burst_sin;
-                    c += (1.0 - burst_attenuation) * (burst_i_rot * COS4[k] + burst_q_rot * SIN4[k]);
+                        let (burst_i, burst_q) = if pal {
+                            // -U 軸から V 側へ ±45°
+                            crate::pal::burst_components(burst_half, sv)
+                        } else {
+                            (0.0, -burst_amp)
+                        };
+                        let burst_i_rot = burst_i * burst_cos + burst_q * burst_sin;
+                        let burst_q_rot = burst_q * burst_cos - burst_i * burst_sin;
+                        c += (1.0 - burst_attenuation) * (burst_i_rot * COS4[k] + burst_q_rot * SIN4[k]);
+                    }
+                    if burst_signal.noise_ire > 0.0 {
+                        c += burst_rng.normal() * burst_signal.noise_ire;
+                    }
                 }
-                if burst_signal.noise_ire > 0.0 {
-                    c += burst_rng.normal() * burst_signal.noise_ire;
+                if has_vbi && !in_video {
+                    c += vbi_c[n];
                 }
-            }
-            if has_vbi && !in_video {
-                c += vbi_c[n];
-            }
-            if in_video && chroma_signal.noise_ire > 0.0 {
-                c += chroma_rng.normal() * chroma_signal.noise_ire;
-            }
-            match c_out.as_deref_mut() {
-                Some(co) => {
-                    *o = y;
-                    co[n] = c;
+                if in_video && chroma_signal.noise_ire > 0.0 {
+                    c += chroma_rng.normal() * chroma_signal.noise_ire;
                 }
-                None => *o = y + c,
+                match c_out.as_deref_mut() {
+                    Some(co) => {
+                        *o = y;
+                        co[n] = c;
+                    }
+                    None => *o = y + c,
+                }
             }
         }
     });
+}
+
+/// 位置 `n` を水平・垂直の同期パルスが覆う割合
+#[inline(always)]
+fn coverage(pulses: &[(f32, f32, bool)], n: usize) -> (f32, f32) {
+    let (mut h_cov, mut v_cov) = (0f32, 0f32);
+    for &(a, b, vert) in pulses {
+        let cv = raster::coverage(n, a, b);
+        if vert {
+            v_cov += cv;
+        } else {
+            h_cov += cv;
+        }
+    }
+    (h_cov, v_cov)
+}
+
+/// 1 ラインの、帯域制限の後の変調で使う値
+struct Line<P> {
+    video: Option<(usize, usize)>,
+    base: usize,
+    sv: f32,
+    burst_line: bool,
+    pulses: P,
+    has_vbi: bool,
+    vbi_c: [f32; MAX_LINE_SAMPLES],
+    hs_rng: Rng,
+    vs_rng: Rng,
+    burst_rng: Rng,
+    chroma_rng: Rng,
+    burst_sin: f32,
+    burst_cos: f32,
+    chroma_sin: f32,
+    chroma_cos: f32,
+}
+
+rarvs_core::x8_kernel! {
+    /// ライン長 `ls` おきに並んだ 8 ラインに同じフィルタを掛ける (縦方向 SIMD)
+    fn lowpass_x8(filter: &Cascade, buf: &mut [f32], ls: usize) {
+        let mut rows = rows_mut(buf, ls);
+        let mut f = filter.lanes::<F32x8>();
+        for n in 0..ls {
+            let x = F32x8::from_fn(|l| rows[l][n]);
+            f.process(x).scatter(&mut rows, n);
+        }
+    }
 }

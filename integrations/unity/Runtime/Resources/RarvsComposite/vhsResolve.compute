@@ -38,27 +38,41 @@ struct CompositeParams_0
     uint palDelayLine_0;
     uint outputLinear_0;
     float vcxoOffsetHz_0;
+    float encBlack_0;
+    float burstLevel_0;
+    float txExp_0;
+    float decBlack_0;
+    float rxExp_0;
+    float chromaBwBMhz_0;
+    float lumaShelfMhz_0;
+    float lumaShelfDb_0;
+    float chromaShelfMhz_0;
+    float chromaShelfDb_0;
+    float mR0_0;
+    float mR1_0;
+    float mG0_0;
+    float mG1_0;
+    float mB0_0;
+    float mB1_0;
+    float vPeriod_0;
+    float vSyncWindow_0;
+    float vAlpha_0;
+    float verticalPosition_0;
+    uint startSlot_0;
+    uint validBefore_0;
+    uint reset_0;
+    uint pad0_0;
 };
 
 StructuredBuffer<CompositeParams_0 > paramBuffer : register(t0);
 
-struct LineInfo_0
-{
-    float syncEdge_0;
-    float correction_0;
-    float zr_0;
-    float zi_0;
-    float amp_0;
-    float phase_0;
-    float sv_0;
-    float gain_0;
-};
+RWStructuredBuffer<float > state : register(u8);
 
-RWStructuredBuffer<LineInfo_0 > lines : register(u5);
+RWStructuredBuffer<float4 > lineRefs : register(u6);
 
-RWStructuredBuffer<float2 > detected : register(u4);
+RWStructuredBuffer<float > ycRing : register(u4);
 
-RWStructuredBuffer<float > luma : register(u3);
+RWStructuredBuffer<float > detected : register(u5);
 
 RWTexture2D<float4 > dstImage : register(u0);
 
@@ -88,6 +102,17 @@ struct Standard_0
     int activeStart_0;
     int activeWidth_0;
     int fieldLines_0;
+    int frameTotalLines_0;
+    int rasterLines_0;
+    int rasterFirst0_0;
+    int rasterFirst1_0;
+    int activeFirst0_0;
+    int activeFirst1_0;
+    float vsyncLine0_0;
+    float vsyncLine1_0;
+    float eqWidth_0;
+    float serrationWidth_0;
+    float totalLinesPerField_0;
     Levels_0 ire_0;
 };
 
@@ -104,6 +129,17 @@ Standard_0 palStandard_0()
     s_0.activeStart_0 = int(186);
     s_0.activeWidth_0 = int(922);
     s_0.fieldLines_0 = int(288);
+    s_0.frameTotalLines_0 = int(625);
+    s_0.rasterLines_0 = int(313);
+    s_0.rasterFirst0_0 = int(6);
+    s_0.rasterFirst1_0 = int(318);
+    s_0.activeFirst0_0 = int(23);
+    s_0.activeFirst1_0 = int(336);
+    s_0.vsyncLine0_0 = 1.0f;
+    s_0.vsyncLine1_0 = 313.5f;
+    s_0.eqWidth_0 = 42.0f;
+    s_0.serrationWidth_0 = 83.0f;
+    s_0.totalLinesPerField_0 = 312.5f;
     s_0.ire_0.sync_0 = -42.857143402099609f;
     s_0.ire_0.blank_0 = 0.0f;
     s_0.ire_0.black_0 = 0.0f;
@@ -125,6 +161,17 @@ Standard_0 ntscStandard_0()
     s_1.activeStart_0 = int(135);
     s_1.activeWidth_0 = int(754);
     s_1.fieldLines_0 = int(240);
+    s_1.frameTotalLines_0 = int(525);
+    s_1.rasterLines_0 = int(263);
+    s_1.rasterFirst0_0 = int(10);
+    s_1.rasterFirst1_0 = int(272);
+    s_1.activeFirst0_0 = int(22);
+    s_1.activeFirst1_0 = int(285);
+    s_1.vsyncLine0_0 = 4.0f;
+    s_1.vsyncLine1_0 = 266.5f;
+    s_1.eqWidth_0 = 33.0f;
+    s_1.serrationWidth_0 = 67.0f;
+    s_1.totalLinesPerField_0 = 262.5f;
     s_1.ire_0.sync_0 = -40.0f;
     s_1.ire_0.blank_0 = 0.0f;
     s_1.ire_0.black_0 = 7.5f;
@@ -152,14 +199,81 @@ Standard_0 currentStandard_0()
     return standardFor_0(params_0().standard_0);
 }
 
+Levels_0 decoderLevels_0(Standard_0 s_2)
+{
+    Levels_0 lv_0 = s_2.ire_0;
+    lv_0.black_0 = params_0().decBlack_0;
+    return lv_0;
+}
+
+int windowLine_0(int k_0)
+{
+    return int(state[int(15)]) + k_0;
+}
+
+int Standard_streamLines_0(Standard_0 this_0, uint parity_1)
+{
+    int half_0 = this_0.frameTotalLines_0 / int(2);
+    int _S2;
+    if(parity_1 == 0U)
+    {
+        _S2 = half_0;
+    }
+    else
+    {
+        _S2 = this_0.frameTotalLines_0 - half_0;
+    }
+    return _S2;
+}
+
+int newLines_0(Standard_0 s_3)
+{
+    return Standard_streamLines_0(s_3, params_0().parity_0);
+}
+
+bool lineOk_0(Standard_0 s_4, int j_0)
+{
+    bool _S3;
+    if(j_0 >= int(state[int(17)]))
+    {
+        _S3 = j_0 < (newLines_0(s_4));
+    }
+    else
+    {
+        _S3 = false;
+    }
+    return _S3;
+}
+
+int ringLines_0(Standard_0 s_5)
+{
+    return int(3) * s_5.rasterLines_0;
+}
+
+int ringSlot_0(Standard_0 s_6, int rel_0)
+{
+    int ring_0 = ringLines_0(s_6);
+    int k_1 = (int(params_0().startSlot_0) + rel_0) % ring_0;
+    int _S4;
+    if(k_1 < int(0))
+    {
+        _S4 = k_1 + ring_0;
+    }
+    else
+    {
+        _S4 = k_1;
+    }
+    return _S4;
+}
+
 float2 palDelayLine_1(float2 current_0, float2 previous_0)
 {
     return 0.5f * (current_0 + previous_0);
 }
 
-float Levels_span_0(Levels_0 this_0)
+float Levels_span_0(Levels_0 this_1)
 {
-    return this_0.white_0 - this_0.black_0;
+    return this_1.white_0 - this_1.black_0;
 }
 
 float3 palRgbFromUv_0(float yy_0, float u_0, float v_0)
@@ -170,72 +284,112 @@ float3 palRgbFromUv_0(float yy_0, float u_0, float v_0)
 [numthreads(8, 8, 1)]
 void vhsResolve(uint3 tid_0 : SV_DispatchThreadID)
 {
-    Standard_0 s_2 = currentStandard_0();
+    Standard_0 s_7 = currentStandard_0();
     int x_0 = int(tid_0.x);
-    int l_0 = int(tid_0.y);
-    bool _S2;
-    if(x_0 >= (s_2.activeWidth_0))
+    int k_2 = int(tid_0.y);
+    bool _S5;
+    if(x_0 >= (s_7.activeWidth_0))
     {
-        _S2 = true;
+        _S5 = true;
     }
     else
     {
-        _S2 = l_0 >= (s_2.fieldLines_0);
+        _S5 = k_2 >= (s_7.fieldLines_0);
     }
-    if(_S2)
+    if(_S5)
     {
         return;
     }
-    LineInfo_0 info_0 = lines[l_0];
-    int _S3 = l_0 * s_2.activeWidth_0 + x_0;
-    float2 det_0 = detected[_S3];
-    float y_0 = luma[_S3] - s_2.ire_0.black_0;
+    CompositeParams_0 P_0 = params_0();
+    Levels_0 lv_1 = decoderLevels_0(s_7);
+    int j_1 = windowLine_0(k_2);
+    float _S6 = - lv_1.black_0;
+    float y_0;
     float u_1;
     float v_1;
-    if(s_2.pal_0)
+    if(lineOk_0(s_7, j_1))
     {
-        float v_2 = det_0.x * info_0.sv_0 * info_0.gain_0;
-        float u_2 = det_0.y * info_0.gain_0;
-        if((params_0().palDelayLine_0) != 0U)
+        int slot_0 = ringSlot_0(s_7, j_1);
+        float4 ref_0 = lineRefs[slot_0];
+        float _S7 = ycRing[slot_0 * s_7.lineSamples_0 + x_0 + s_7.activeStart_0] - lv_1.black_0;
+        int _S8 = int(2) * (k_2 * s_7.activeWidth_0 + x_0);
+        float da_0 = detected[_S8];
+        float db_0 = detected[_S8 + int(1)];
+        if(s_7.pal_0)
         {
-            _S2 = l_0 > int(0);
+            float _S9 = ref_0.z;
+            float v_2 = da_0 * ref_0.y * _S9;
+            float u_2 = db_0 * _S9;
+            if((P_0.palDelayLine_0) != 0U)
+            {
+                _S5 = k_2 > int(0);
+            }
+            else
+            {
+                _S5 = false;
+            }
+            if(_S5)
+            {
+                _S5 = lineOk_0(s_7, j_1 - int(1));
+            }
+            else
+            {
+                _S5 = false;
+            }
+            if(_S5)
+            {
+                int _S10 = ringSlot_0(s_7, j_1 - int(1));
+                int _S11 = int(2) * ((k_2 - int(1)) * s_7.activeWidth_0 + x_0);
+                float _S12 = lineRefs[_S10].z;
+                float2 vu_0 = palDelayLine_1(float2(v_2, u_2), float2(detected[_S11] * lineRefs[_S10].y * _S12, detected[_S11 + int(1)] * _S12));
+                float _S13 = vu_0.x;
+                y_0 = vu_0.y;
+                u_1 = _S13;
+            }
+            else
+            {
+                y_0 = u_2;
+                u_1 = v_2;
+            }
         }
         else
         {
-            _S2 = false;
+            float _S14 = ref_0.z;
+            float _S15 = db_0 * _S14;
+            y_0 = da_0 * _S14;
+            u_1 = _S15;
         }
-        if(_S2)
-        {
-            int _S4 = l_0 - int(1);
-            float2 vu_0 = palDelayLine_1(float2(v_2, u_2), float2(detected[_S4 * s_2.activeWidth_0 + x_0].x * lines[_S4].sv_0 * lines[_S4].gain_0, detected[_S4 * s_2.activeWidth_0 + x_0].y * lines[_S4].gain_0));
-            float _S5 = vu_0.x;
-            u_1 = vu_0.y;
-            v_1 = _S5;
-        }
-        else
-        {
-            u_1 = u_2;
-            v_1 = v_2;
-        }
+        float _S16 = y_0;
+        float _S17 = u_1;
+        y_0 = _S7;
+        u_1 = _S16;
+        v_1 = _S17;
     }
     else
     {
-        float _S6 = det_0.y * info_0.gain_0;
-        u_1 = det_0.x * info_0.gain_0;
-        v_1 = _S6;
+        y_0 = _S6;
+        u_1 = 0.0f;
+        v_1 = 0.0f;
     }
-    float yy_1 = y_0 / Levels_span_0(s_2.ire_0) * params_0().contrast_0 + params_0().brightness_0;
+    float yy_1 = y_0 / Levels_span_0(lv_1) * P_0.contrast_0 + P_0.brightness_0;
     float3 rgb_0;
-    if(s_2.pal_0)
+    if(s_7.pal_0)
     {
         rgb_0 = palRgbFromUv_0(yy_1, u_1, v_1);
     }
     else
     {
-        rgb_0 = float3(yy_1 + 0.95599997043609619f * u_1 + 0.61900001764297485f * v_1, yy_1 - 0.2720000147819519f * u_1 - 0.6470000147819519f * v_1, yy_1 - 1.1059999465942383f * u_1 + 1.7029999494552612f * v_1);
+        rgb_0 = float3(yy_1 + P_0.mR0_0 * u_1 + P_0.mR1_0 * v_1, yy_1 + P_0.mG0_0 * u_1 + P_0.mG1_0 * v_1, yy_1 + P_0.mB0_0 * u_1 + P_0.mB1_0 * v_1);
+    }
+    if((abs(P_0.rxExp_0 - 1.0f)) > 9.99999997475242708e-07f)
+    {
+        rgb_0 = pow(max(rgb_0, (float3)0.0f), (float3)P_0.rxExp_0);
+    }
+    else
+    {
     }
     float3 rgb_1 = saturate(rgb_0);
-    if((params_0().outputLinear_0) != 0U)
+    if((P_0.outputLinear_0) != 0U)
     {
         rgb_0 = pow(rgb_1, (float3)2.2000000476837158f);
     }
@@ -243,7 +397,7 @@ void vhsResolve(uint3 tid_0 : SV_DispatchThreadID)
     {
         rgb_0 = rgb_1;
     }
-    dstImage[uint2(uint(x_0), uint(int(2) * l_0 + int(params_0().parity_0)))] = float4(rgb_0, 1.0f);
+    dstImage[uint2(uint(x_0), uint(int(2) * k_2 + int(state[int(16)])))] = float4(rgb_0, 1.0f);
     return;
 }
 

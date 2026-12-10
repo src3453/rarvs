@@ -3781,7 +3781,9 @@ dependencies = [
 name = "rarvs-mobile"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "jni 0.22.4",
+ "rarvs-composite",
  "rarvs-fx",
  "rarvs-ntsc",
  "rayon",

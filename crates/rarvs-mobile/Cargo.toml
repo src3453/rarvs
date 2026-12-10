@@ -8,8 +8,15 @@ license.workspace = true
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+default = []
+# GPU (wgpu) version of the camera session: src/gpu.rs
+gpu = ["rarvs-ntsc/gpu", "dep:rarvs-composite", "rarvs-composite/gpu", "dep:bytemuck"]
+
 [dependencies]
 rarvs-ntsc = { path = "../rarvs-ntsc", default-features = false }
+rarvs-composite = { path = "../rarvs-composite", default-features = false, optional = true }
+bytemuck = { version = "1", features = ["derive"], optional = true }
 rarvs-fx = { path = "../rarvs-fx" }
 rayon.workspace = true
 jni = "0.22"
@@ -17,3 +24,7 @@ serde_json.workspace = true
 
 [[example]]
 name = "bench"
+
+[[example]]
+name = "gpu_bench"
+required-features = ["gpu"]

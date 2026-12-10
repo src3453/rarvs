@@ -52,9 +52,114 @@ adb shell から実行しているので、スケジューラの扱いはアプ�
 - 比較するときはスレッド数 (`/proc/PID/task/*/status`) と温度を記録し、間に冷却を入れる。
   冷却なしで続けて測ると 61 → 102 ms まで遅くなった。
 
+## プロファイル (2026-12-10)
+
+端末上の `bench` (既定パラメータ: tape ON、輝度は Simple モデル。A78 ×2、2 スレッド) を
+simpleperf (`cpu-clock:u`, dwarf) で記録し、アドレスをソース行に対応づけて集計した。CPU 時間の割合 (概数):
+
+| 場所 | 割合 | 内容 |
+|---|---|---|
+| `rarvs-ntsc/src/tape/mod.rs` と内側のフィルタ・乱数 | 約 33% + libm 7% | 1 サンプルごとに直列の IIR 約 10 本。IMD の `sin_cos` |
+| `rarvs-composite/src/encoder.rs` とフィルタ・ラスタ | 約 28% | 画素ごとのスカラー処理 |
+| decoder | 約 10% | |
+| `session.rs` の `convert` / deinterlace | 各約 5% | |
+
+改善の候補 (効果は未計測):
+
+1. encoder: `video_yiq` を 1 画素につき 3 回呼んでいる (Y, I, Q)。行の YIQ を一度だけ作る。出力は変わらない。
+2. tape: IMD の `(2.0 * cu_phase).sin_cos()` (Simple モデル) を回転の漸化式か表にする。出力がわずかに変わる。
+3. tape (Simple モデル) と encoder の IIR を 8 ラインまとめて回す (`F32x8` / `Lane`)。
+   Fm モデルの経路には既にある仕組み。効果は一番大きい見込み。
+4. `convert`: 画素ごとの浮動小数と `match` を、整数演算と事前計算にする。
+
+プロファイル用のビルドは `CARGO_PROFILE_RELEASE_STRIP=false`
+`CARGO_PROFILE_RELEASE_DEBUG=line-tables-only` を付ける。
+
+## 改善 3: tape (Simple モデル) と encoder の 8 ライン化 (2026-12-10)
+
+出力は変更前とビット単位で一致 (10 通りのパラメータで 6 フィールドのハッシュを比較。`VHS_SIMD=scalar` も一致)。
+
+端末の `bench` (tape ON、A78 ×2、2 スレッド、3 回ずつ): 48〜53 → 35.5〜40 ms。
+tape の変更だけの時点では 43〜45 ms。8 スレッドは 53〜68 ms でばらつき、差がはっきりしない。
+Mac は 7.4 → 6.1 ms。
+
+アプリ (この時の端末の設定は tape OFF、input 処理あり。frame / encode、ms の中央値):
+
+| スレッド | 変更前 | 変更後 |
+|---|---|---|
+| 8 | 79.5 / 15.5、80.9 / 16.8 | 73.7 / 10.1、72.3 / 9.8 |
+| 2 | 63.9 / 17.2 | 72.5 / 12.5 (温度が高い回) |
+
+encode は 3〜4 割短くなったが、frame の短縮は 8 スレッドで約 9%。tape の効果はアプリでは未計測。
+この設定では input の段が約 29 ms で一番重い。
+
 ## 計測方法
 
 アプリは STATS を ON にして `adb logcat -s rarvs-perf`。
 `bench` は NDK の clang をリンカに指定して
 `cargo build --release -p rarvs-mobile --target aarch64-linux-android --example bench`、
 `/data/local/tmp` に push して実行する (`RAYON_NUM_THREADS`, `taskset`)。
+
+## 入力調整の使い回し (2026-12-10)
+
+アプリは同じカメラ画像で 2 フィールドを処理するので、`InputAdjust::process_rgb` は入力と設定が
+前回と同じなら結果を再利用する。出力は変わらない。
+Mac (754×480、ぼけ + 輪郭強調 + 彩度) で、再計算 2.7 ms に対し再利用は 0.02 ms。端末では未計測。
+
+## GPU 版 (Slang / wgpu) との比較 (2026-12-10)
+
+カメラ変換・エンコーダ・テープ (Simple モデル)・受像機・RGBA8 への詰め直しをすべて GPU で回す
+`rarvs_mobile::gpu::GpuSession` を追加した (`--features gpu`。アプリにはまだつないでいない)。
+CPU に残るのは、テープの欠陥・走行系のフィールドごとの計画と VBI のライン。
+出力は CPU 版とほぼ一致する: テープ単体で平均 0.00004 IRE (`rarvs-ntsc/tests/gpu_tape.rs`)、
+セッションで平均 0.0005 LSB 未満 (`rarvs-mobile` の `gpu_matches_cpu`)。
+
+端末の `gpu_bench` / `bench` (既定パラメータ、150 フレーム、ms/フレーム)。60 秒の冷却をはさんで交互に 3 回:
+
+| | 1 回目 | 2 回目 | 3 回目 |
+|---|---|---|---|
+| GPU (Mali-G610 MC4, Vulkan)、tape ON | 41.2 | 42.3 | 40.7 |
+| GPU、tape OFF | 36.3 | 35.1 | 29.7 |
+| CPU、A78 ×2 (`taskset c0`, 2 スレッド) | 33.6 | 33.9 | 33.0 |
+| CPU、8 スレッド | 73.5 | 70.1 | 57.6 |
+
+- GPU 版はフレームごとのばらつきが大きい (中央値 38〜40、p90 54〜56、最大 69〜73 ms)。
+  GPU のクロックの上下とフィールドごとの submit が効いているとみられる (未確認)
+- CPU 時間 (`time` の user + sys): GPU 版は 180 フレームで約 3.9 秒、CPU 版 (A78 ×2) は 160 フレームで約 8.8 秒。
+  1 フレームあたり 約 21 ms と 約 55 ms。GPU 版は CPU を 4 割ほどしか使わない
+- 速さは A78 ×2 の CPU 版に届いていない。目標の 33.4 ms/フレームにも届かない
+
+カーネルごとの GPU 時間 (タイムスタンプ、1 フィールド、ms、3 回の範囲):
+
+| vhsPrepare | vhsEncode | vhsSyncAfc | vhsShift | vhsVertical | vhsSeparate | vhsBurstLock | vhsDemod | vhsResolve | tapeLine | tapeDropouts | tapeTransport | 計 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 0.8〜1.0 | 1.0〜1.2 | 0.3 | 0.6〜0.7 | 3.0〜3.6 | 0.6 | 0.4〜0.5 | 0.4〜0.5 | 0.5〜0.6 | 3.1〜4.2 | 0.0 | 0.8〜1.0 | 11.4〜14.3 |
+
+重いのは 1 ワークグループで直列に回す vhsVertical と、ライン数 (263) のスレッドしかない tapeLine。
+1 フレーム (2 フィールド) のカーネルの和は 23〜29 ms で、壁時計の残りは submit と待ちの分。
+
+改善の候補 (未着手):
+
+1. フレームを重ねる: 読み戻しを次のフレームで受け取り、CPU と GPU の待ちを重ねる (表示が 1 フレーム遅れる)
+2. tapeLine を分割する: 輝度と色の経路をスレッドに分ける、またはチャンク化 (乱数の消費がベアディングで変わるのが難点)
+3. vhsVertical の直列部分を減らす
+
+参考: 開発機 (Apple M4, Metal) は GPU 4.7 ms、CPU 5.8 ms。
+
+### 直した性能の不具合: vhsPrepare の groupshared の 0 埋め
+
+wgpu は既定でワークグループのメモリを 0 で埋める。vhsPrepare は 20 KB のタイルを持ち、ワークグループが数千あるので、
+入力を差し替えるたびに約 26 ms かかっていた (Apple M4。カーネルの中身を空にしても同じ)。
+タイルは読む前に必ず書くので、このカーネルだけ 0 埋めを切った (`zero_initialize_workgroup_memory: false`)。0.13 ms になる。
+デスクトップの GPU 経路でも入力が毎フレーム変わるときに効く。
+
+### 計測方法
+
+```
+BIN=$NDK/toolchains/llvm/prebuilt/darwin-x86_64/bin
+CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$BIN/aarch64-linux-android29-clang \
+  cargo build --release -p rarvs-mobile --features gpu --target aarch64-linux-android --example gpu_bench --example bench
+```
+
+`gpu_bench` は `CPU=0` で CPU 版を省き、`TAPE=0` / `VBI=0` でテープ・VBI を切る。
+シェーダーの生成は `crates/rarvs-ntsc/scripts/build-shaders.ps1` (tape) と `crates/rarvs-mobile/scripts/build-shaders.ps1` (mobile)。

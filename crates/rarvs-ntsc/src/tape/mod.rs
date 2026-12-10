@@ -116,6 +116,19 @@ impl SpacingModel {
     }
 }
 
+/// 走行系の時間軸誤差のうち、ラインごとのずれ以外の値
+#[derive(Clone, Copy, Debug)]
+struct TransportPlan {
+    /// ヘッド切替のライン (ここから先は次のヘッドの信号)
+    hs_start: usize,
+    /// 垂直揺れの遅れ [ライン] (ヘッド切替の前 / 後)
+    v_cur: isize,
+    v_next: isize,
+}
+
+#[cfg(feature = "gpu")]
+pub mod gpu;
+
 pub struct TapeSim {
     y_buf: Vec<f32>,
     c_buf: Vec<f32>,
@@ -218,6 +231,285 @@ impl SimpleRf {
     }
 }
 
+/// Simple モデルの信号経路のうち、全ラインで共通の係数とフィルタ (状態は 0)
+struct SimplePath {
+    ls: usize,
+    rec_notch: Biquad,
+    rec_lp: Cascade,
+    pre: Biquad,
+    de: Biquad,
+    noise_lp: Cascade,
+    sharp: Biquad,
+    c_bp: Cascade,
+    c_lp: Cascade,
+    cn_lp: Cascade,
+    mag: MagneticTransfer,
+    rf: SimpleRf,
+    sm: SpacingModel,
+    luma_noise_norm: f32,
+    luma_noise_ire: f32,
+    white_clip: f32,
+    sync_floor: f32,
+    beard_threshold: f32,
+    beard_strength: f32,
+    delay: i32,
+    /// 再生 EQ が想定していないスペーシング [m]
+    base_spacing: f32,
+    /// クロマノイズの rms (帯域制限の補正込み) [IRE]
+    chroma_noise: f32,
+    /// 再生クロマの位相誤差の rms [rad]
+    phase_noise: f32,
+}
+
+/// Simple モデルのラインごとの値と状態
+struct SimpleLine {
+    rng: Rng,
+    base: usize,
+    /// トラッキングずれによる輝度ノイズの倍率
+    noise_gain: f32,
+    spacing: f32,
+    /// クロマノイズの rms [IRE]
+    cn: f32,
+    /// 再生時のクロマの位相誤差の cos, sin
+    cd: f32,
+    sd: f32,
+    cu_phase: f32,
+    beard_left: u32,
+}
+
+impl SimpleLine {
+    /// 過変調でキャリアが消え、復調出力が黒側へ跳ねる区間を始める
+    #[inline(always)]
+    fn start_beard(&mut self, p: &SimplePath, pe: f32) {
+        if self.beard_left == 0 && pe > p.beard_threshold && self.rng.uniform() < 0.25 * p.beard_strength {
+            self.beard_left = 4 + (self.rng.uniform() * 24.0 * p.beard_strength) as u32;
+        }
+    }
+
+    /// 搬送波とクロマの相互変調: (bi + j bq)² e^{j 2 ω_cu t} の実部に比例する輝度の揺れ
+    #[inline(always)]
+    fn imd(&mut self, p: &SimplePath, bi: f32, bq: f32) -> f32 {
+        self.cu_phase += p.rf.dcu;
+        if self.cu_phase > std::f32::consts::TAU {
+            self.cu_phase -= std::f32::consts::TAU;
+        }
+        if p.rf.imd > 0.0 {
+            let (s2, c2) = (2.0 * self.cu_phase).sin_cos();
+            p.rf.imd * ((bi * bi - bq * bq) * c2 - 2.0 * bi * bq * s2)
+        } else {
+            0.0
+        }
+    }
+
+    #[inline(always)]
+    fn bearded(&mut self, yd: f32) -> f32 {
+        if self.beard_left > 0 {
+            self.beard_left -= 1;
+            yd * 0.15 - 5.0
+        } else {
+            yd
+        }
+    }
+
+    /// 再生クロマを (遅延をつけて) 書き込む
+    #[inline(always)]
+    fn put_chroma(&self, p: &SimplePath, co: &mut [f32], n: usize, bi: f32, bq: f32) {
+        let (ri, rq) = (bi * self.cd - bq * self.sd, bi * self.sd + bq * self.cd);
+        let out_n = n as i32 + p.delay;
+        if (0..p.ls as i32).contains(&out_n) {
+            let m = out_n as usize;
+            let km = (m + self.base) & 3;
+            co[m] = ri * COS4[km] + rq * SIN4[km];
+        }
+    }
+}
+
+/// 1 ラインを記録・再生する。`co` は 0 で埋めてから渡す
+fn simple_line(p: &SimplePath, x: &[f32], mut line: SimpleLine, yo: &mut [f32], co: &mut [f32]) {
+    let (mut rec_notch, mut rec_lp, mut pre, mut de, mut noise_lp, mut sharp) =
+        (p.rec_notch, p.rec_lp, p.pre, p.de, p.noise_lp, p.sharp);
+    let c_lp = p.c_lp;
+    let mut chroma =
+        ChromaRec { c_bp: p.c_bp, lp_i: c_lp, lp_q: c_lp, n_i: p.cn_lp, n_q: p.cn_lp, mag: p.mag.clone(), cn: line.cn };
+    for n in 0..p.ls {
+        let xv = x[n];
+
+        // ---- 輝度 (FM) ----
+        let yr = rec_lp.process(rec_notch.process(xv));
+        let pe = pre.process(yr).clamp(p.sync_floor, p.white_clip);
+        line.start_beard(p, pe);
+        let mut noise = noise_lp.process(line.rng.normal())
+            * p.luma_noise_norm
+            * p.luma_noise_ire
+            * line.noise_gain
+            * p.rf.noise_gain;
+        if line.spacing > 0.0 {
+            // その瞬間の搬送波周波数でのスペーシング損失ぶんノイズが増える (白ほど大きい)。
+            // 搬送波がノイズに埋もれる先 (−34 dB) は砂嵐と同じなので頭打ちにする
+            noise /= p.sm.loss(p.sm.carrier(pe), line.spacing).max(0.02);
+        }
+
+        // ---- 色 (低域変換) ----
+        let (bi, bq) = chroma.step(xv, (n + line.base) & 3, &mut line.rng);
+        line.put_chroma(p, co, n, bi, bq);
+
+        let imd = line.imd(p, bi, bq);
+        let yd = line.bearded(de.process(pe + noise + imd));
+        yo[n] = sharp.process(yd);
+    }
+}
+
+crate::simd::x8_kernel! {
+    /// [`simple_line`] を 8 ライン同時に回す (縦方向 SIMD)。フィルタはレーンで並列に、乱数と分岐はレーンごとに
+    /// スカラー版と同じ順序で処理するので、出力はビット単位で一致する
+    fn simple_lines_x8(p: &SimplePath, x: &[&[f32]; LANES], lines: &mut [SimpleLine; LANES], ys: &mut [f32], cs: &mut [f32]) {
+        use crate::simd::{F32x8, rows_mut};
+        let one = |b: &Biquad| Cascade::new(&[*b]).lanes::<F32x8>();
+        let (mut rec_notch, mut pre, mut de, mut sharp, mut c_bp) =
+            (one(&p.rec_notch), one(&p.pre), one(&p.de), one(&p.sharp), p.c_bp.lanes::<F32x8>());
+        let (mut rec_lp, mut noise_lp) = (p.rec_lp.lanes::<F32x8>(), p.noise_lp.lanes::<F32x8>());
+        let (mut lp_i, mut lp_q) = (p.c_lp.lanes::<F32x8>(), p.c_lp.lanes::<F32x8>());
+        let (mut n_i, mut n_q) = (p.cn_lp.lanes::<F32x8>(), p.cn_lp.lanes::<F32x8>());
+        let noise_gain = F32x8::from_fn(|l| lines[l].noise_gain);
+        let cn = F32x8::from_fn(|l| lines[l].cn);
+        let mut ys = rows_mut(ys, p.ls);
+        let cs = rows_mut(cs, p.ls);
+
+        for n in 0..p.ls {
+            let xv = F32x8::gather(x, n);
+
+            // ---- 輝度 (FM) ----
+            let yr = rec_lp.process(rec_notch.process(xv));
+            let pe = pre.process(yr);
+            let pe = F32x8::from_fn(|l| pe.0[l].clamp(p.sync_floor, p.white_clip));
+            let (mut zy, mut zi, mut zq) = (F32x8::splat(0.0), F32x8::splat(0.0), F32x8::splat(0.0));
+            for (l, line) in lines.iter_mut().enumerate() {
+                line.start_beard(p, pe.0[l]);
+                zy.0[l] = line.rng.normal();
+                zi.0[l] = line.rng.normal();
+                zq.0[l] = line.rng.normal();
+            }
+            let mut noise = noise_lp.process(zy)
+                * F32x8::splat(p.luma_noise_norm)
+                * F32x8::splat(p.luma_noise_ire)
+                * noise_gain
+                * F32x8::splat(p.rf.noise_gain);
+            for (l, line) in lines.iter().enumerate() {
+                if line.spacing > 0.0 {
+                    noise.0[l] /= p.sm.loss(p.sm.carrier(pe.0[l]), line.spacing).max(0.02);
+                }
+            }
+
+            // ---- 色 (低域変換) ----
+            let cr = F32x8::splat(2.0) * c_bp.process(xv);
+            let k: [usize; LANES] = std::array::from_fn(|l| (n + lines[l].base) & 3);
+            let bi = lp_i.process(cr * F32x8::from_fn(|l| COS4[k[l]]));
+            let bq = lp_q.process(cr * F32x8::from_fn(|l| SIN4[k[l]]));
+            let a2 = bi * bi + bq * bq;
+            let g = F32x8::from_fn(|l| {
+                let a = a2.0[l].sqrt();
+                if a > 1e-4 { p.mag.amplitude(a) / a } else { 1.0 }
+            });
+            let bi = bi * g + n_i.process(zi) * cn;
+            let bq = bq * g + n_q.process(zq) * cn;
+
+            let mut imd = F32x8::splat(0.0);
+            for (l, line) in lines.iter_mut().enumerate() {
+                line.put_chroma(p, cs[l], n, bi.0[l], bq.0[l]);
+                imd.0[l] = line.imd(p, bi.0[l], bq.0[l]);
+            }
+            let yd = de.process(pe + noise + imd);
+            let yd = F32x8::from_fn(|l| lines[l].bearded(yd.0[l]));
+            sharp.process(yd).scatter(&mut ys, n);
+        }
+    }
+}
+
+impl SimplePath {
+    /// 全ラインで共通の係数とフィルタを作る (Fm モデルもフィルタと色の経路はここから使う)
+    fn new(tp: &TapeParams, s: &Standard, sm: SpacingModel) -> Self {
+        let (fs, ls) = (s.fs, s.line_samples);
+        let lv = s.ire;
+        let rec_notch = Biquad::notch_at(s.fsc, 1.2, fs);
+        let rec_lp = Cascade::butter_lowpass_at(4, tp.luma_bw_mhz * 1e6, fs);
+        let pre = Biquad::high_shelf_at(tp.emphasis_mhz * 1e6, tp.emphasis_db, fs);
+        let de = Biquad::high_shelf_at(tp.emphasis_mhz * 1e6, -tp.emphasis_db, fs);
+        let noise_lp = Cascade::butter_lowpass_at(2, tp.luma_bw_mhz * 1e6, fs);
+        let sharp = Biquad::high_shelf_at(2.0e6, tp.sharpness_db, fs);
+        let c_bp = Cascade::new(&[Biquad::bandpass_at(s.fsc, 2.5, fs)]);
+        let c_lp = Cascade::butter_lowpass_at(2, tp.chroma_bw_khz * 1e3, fs);
+        let cn_lp = Cascade::butter_lowpass_at(2, tp.chroma_bw_khz * 1e3, fs);
+        // 色の包絡線の伝達特性。J-A では FM 搬送波がバイアスになり、色は搬送波に対して
+        // color_under_level / バースト振幅 の割合で記録される
+        let cu_per_ire = tp.color_under_level.max(0.0) / lv.burst.max(1e-3);
+        let mag = MagneticTransfer::chroma(
+            tp.magnetic_model,
+            tp.magnetic_media,
+            tp.saturation_ire.max(1.0),
+            tp.rf_drive_hc,
+            cu_per_ire,
+        );
+        let rf = SimpleRf::new(&rf_transfer(tp), tp, s);
+        // 帯域制限した白色雑音の rms を 1 に戻す係数
+        let luma_noise_norm = (0.5 * fs / (tp.luma_bw_mhz * 1e6)).sqrt();
+        // VCR の Y/C 遅延の整合: 色の経路 (バンドパス + 低域変換のローパス) の遅れを輝度の経路
+        // (ノッチ + ローパス) との差だけ打ち消し、残りの位置ずれは chroma_delay_samples だけにする
+        let chroma_path = c_bp.group_delay(s.fsc, fs) + c_lp.group_delay(1e3, fs);
+        let luma_path = rec_notch.group_delay(1e3, fs) + rec_lp.group_delay(1e3, fs);
+        let delay = tp.chroma_delay_samples - (chroma_path - luma_path).round().max(0.0) as i32;
+        Self {
+            ls,
+            rec_notch,
+            rec_lp,
+            pre,
+            de,
+            noise_lp,
+            sharp,
+            c_bp,
+            c_lp,
+            cn_lp,
+            mag,
+            rf,
+            sm,
+            luma_noise_norm,
+            luma_noise_ire: tp.luma_noise_ire,
+            white_clip: tp.white_clip_ire,
+            sync_floor: lv.sync - 20.0,
+            beard_threshold: tp.bearding_threshold_ire,
+            beard_strength: tp.bearding_strength,
+            delay,
+            // 余分なスペーシング (再生 EQ が想定していないぶん: ヘッドの汚れ + しわ・目詰まり) の損失。
+            // ヘッドアンプのノイズは減らないので、信号が弱まったぶんだけ S/N が落ちる
+            // (再生側の AGC/ACC がレベルを戻すとノイズが持ち上がる)
+            base_spacing: tp.head_spacing_um.max(0.0) * 1e-6,
+            chroma_noise: tp.chroma_noise_ire * (0.5 * fs / (tp.chroma_bw_khz * 1e3)).sqrt(),
+            phase_noise: tp.chroma_phase_noise_deg.to_radians(),
+        }
+    }
+
+    /// ライン l の値と乱数の初期状態 (Simple / Fm モデル共通の乱数の並び)
+    fn line(&self, s: &Standard, defects: &DefectTimeline, seed: u64, index: u64, l: usize) -> SimpleLine {
+        let (frame, parity) = (index / 2, (index & 1) as u8);
+        let sm = &self.sm;
+        let mut rng = Rng::derive(seed, index, l as u64, STREAM_PATH);
+        // トラッキング (周波数によらない) とスペーシング (周波数ごと) は分けて掛ける
+        let noise_gain = 1.0 / defects.rf_track[l];
+        let spacing = self.base_spacing + defects.line_spacing[l];
+        let cn = self.chroma_noise * noise_gain / sm.loss(sm.f_cu, spacing);
+        // 再生時の低域変換クロマの位相誤差 (APC で取り切れない残留分)
+        let dphi = rng.normal() * self.phase_noise * (1.0 / defects.rf_level[l]).min(4.0);
+        let (cd, sd) = (dphi.cos(), dphi.sin());
+        // Fm モデルでは使わないが、同じ乱数の並びにするため引いておく
+        let cu_phase = rng.uniform() * std::f32::consts::TAU;
+        SimpleLine { base: s.line_phase_base(l, frame, parity), noise_gain, spacing, cn, cd, sd, cu_phase, beard_left: 0, rng }
+    }
+}
+
+/// FM の RF の伝達特性 (搬送波の振幅 = 1 の尺度)
+fn rf_transfer(tp: &TapeParams) -> MagneticTransfer {
+    MagneticTransfer::rf(tp.magnetic_model, tp.magnetic_media, tp.rf_saturation.max(0.05), tp.rf_drive_hc, tp.ja_solver)
+}
+
 impl Default for TapeSim {
     fn default() -> Self {
         Self::new(&NTSC)
@@ -260,39 +552,14 @@ impl TapeSim {
 
     fn signal_path(&mut self, field: &Field, tp: &TapeParams, seed: u64, sm: &SpacingModel) {
         let s = field.std;
-        let (fs, ls) = (s.fs, s.line_samples);
+        let ls = s.line_samples;
         let lv = s.ire;
-        let rec_notch = Biquad::notch_at(s.fsc, 1.2, fs);
-        let rec_lp = Cascade::butter_lowpass_at(4, tp.luma_bw_mhz * 1e6, fs);
-        let pre = Biquad::high_shelf_at(tp.emphasis_mhz * 1e6, tp.emphasis_db, fs);
-        let de = Biquad::high_shelf_at(tp.emphasis_mhz * 1e6, -tp.emphasis_db, fs);
-        let noise_lp = Cascade::butter_lowpass_at(2, tp.luma_bw_mhz * 1e6, fs);
-        let sharp = Biquad::high_shelf_at(2.0e6, tp.sharpness_db, fs);
-        let c_bp = Cascade::new(&[Biquad::bandpass_at(s.fsc, 2.5, fs)]);
-        let c_lp = Cascade::butter_lowpass_at(2, tp.chroma_bw_khz * 1e3, fs);
-        let cn_lp = Cascade::butter_lowpass_at(2, tp.chroma_bw_khz * 1e3, fs);
-        // 色の包絡線の伝達特性。J-A では FM 搬送波がバイアスになり、色は搬送波に対して
-        // color_under_level / バースト振幅 の割合で記録される
-        let cu_per_ire = tp.color_under_level.max(0.0) / lv.burst.max(1e-3);
-        let mag = MagneticTransfer::chroma(
-            tp.magnetic_model,
-            tp.magnetic_media,
-            tp.saturation_ire.max(1.0),
-            tp.rf_drive_hc,
-            cu_per_ire,
-        );
-        // FM の RF の伝達特性 (搬送波の振幅 = 1 の尺度)
-        let rf_mag = MagneticTransfer::rf(
-            tp.magnetic_model,
-            tp.magnetic_media,
-            tp.rf_saturation.max(0.05),
-            tp.rf_drive_hc,
-            tp.ja_solver,
-        );
-        let simple_rf = SimpleRf::new(&rf_mag, tp, s);
+        let path = SimplePath::new(tp, s, *sm);
+        let index = field.index;
+        let defects = &self.defects;
         let fm = (tp.luma_model == LumaModel::Fm).then(|| {
             FmChannel::new(&FmConfig {
-                fs,
+                fs: s.fs,
                 f_sync_hz: tp.fm_sync_mhz * 1e6,
                 f_white_hz: tp.fm_white_mhz * 1e6,
                 levels: lv,
@@ -301,31 +568,15 @@ impl TapeSim {
                 noise: tp.fm_noise.max(0.0),
                 color_under_hz: tp.color_under_khz * 1e3,
                 color_under_level: tp.color_under_level.max(0.0),
-                mag: rf_mag.clone(),
+                mag: rf_transfer(tp),
                 writing_speed: tp.writing_speed_mps,
                 extra_spacing: tp.head_spacing_um * 1e-6,
                 ja_oversample: tp.ja_oversample.factor(),
             })
         });
-        // 余分なスペーシング (再生 EQ が想定していないぶん: ヘッドの汚れ + しわ・目詰まり) の損失。
-        // ヘッドアンプのノイズは減らないので、信号が弱まったぶんだけ S/N が落ちる
-        // (再生側の AGC/ACC がレベルを戻すとノイズが持ち上がる)
-        let base_spacing = tp.head_spacing_um.max(0.0) * 1e-6;
-        let sm = *sm;
-        let drops = &self.defects.drops;
-        let (rf_track, line_spacing) = (&self.defects.rf_track, &self.defects.line_spacing);
-
-        // 帯域制限した白色雑音の rms を 1 に戻す係数
-        let luma_noise_norm = (0.5 * fs / (tp.luma_bw_mhz * 1e6)).sqrt();
-        let chroma_noise_norm = (0.5 * fs / (tp.chroma_bw_khz * 1e3)).sqrt();
-        let phase_noise = tp.chroma_phase_noise_deg.to_radians();
-        // VCR の Y/C 遅延の整合: 色の経路 (バンドパス + 低域変換のローパス) の遅れを輝度の経路
-        // (ノッチ + ローパス) との差だけ打ち消し、残りの位置ずれは chroma_delay_samples だけにする
-        let chroma_path = c_bp.group_delay(s.fsc, fs) + c_lp.group_delay(1e3, fs);
-        let luma_path = rec_notch.group_delay(1e3, fs) + rec_lp.group_delay(1e3, fs);
-        let delay = tp.chroma_delay_samples - (chroma_path - luma_path).round().max(0.0) as i32;
-        let (parity, frame, index) = (field.parity, field.frame, field.index);
-        let rf_level = &self.defects.rf_level;
+        let drops = &defects.drops;
+        let (rf_track, line_spacing) = (&defects.rf_track, &defects.line_spacing);
+        let (de, sharp, delay) = (path.de, path.sharp, path.delay);
 
         if let Some(fm) = &fm {
             // ---- Fm モデル: 記録する輝度と色をラインごとに作り、FM の伝送は 8 ラインずつまとめて回す ----
@@ -343,18 +594,17 @@ impl TapeSim {
                         let r = k * ls..(k + 1) * ls;
                         let (co, rec, cu_i, cu_q) = (&mut cs[r.clone()], &mut rec[r.clone()], &mut cu_i[r.clone()], &mut cu_q[r]);
                         let x = field.line(l);
-                        let mut rng = Rng::derive(seed, index, l as u64, STREAM_PATH);
-                        let base = s.line_phase_base(l, frame, parity);
-                        let noise_gain = 1.0 / rf_track[l];
-                        let spacing = base_spacing + line_spacing[l];
-                        let (mut rec_notch, mut rec_lp, mut pre) = (rec_notch, rec_lp, pre);
-                        let cn = tp.chroma_noise_ire * chroma_noise_norm * noise_gain / sm.loss(sm.f_cu, spacing);
-                        let mut chroma = ChromaRec { c_bp, lp_i: c_lp, lp_q: c_lp, n_i: cn_lp, n_q: cn_lp, mag: mag.clone(), cn };
-                        // 再生時の低域変換クロマの位相誤差 (APC で取り切れない残留分)
-                        let dphi = rng.normal() * phase_noise * (1.0 / rf_level[l]).min(4.0);
-                        let (cd, sd) = (dphi.cos(), dphi.sin());
-                        // Simple モデルと同じ乱数の並びにするため、使わない低域変換の位相も引いておく
-                        let _cu_phase = rng.uniform() * std::f32::consts::TAU;
+                        let SimpleLine { mut rng, base, cn, cd, sd, .. } = path.line(s, defects, seed, index, l);
+                        let (mut rec_notch, mut rec_lp, mut pre) = (path.rec_notch, path.rec_lp, path.pre);
+                        let mut chroma = ChromaRec {
+                            c_bp: path.c_bp,
+                            lp_i: path.c_lp,
+                            lp_q: path.c_lp,
+                            n_i: path.cn_lp,
+                            n_q: path.cn_lp,
+                            mag: path.mag.clone(),
+                            cn,
+                        };
                         co.fill(0.0);
                         for n in 0..ls {
                             let xv = x[n];
@@ -398,89 +648,27 @@ impl TapeSim {
             return;
         }
 
-        self.y_buf
-            .par_chunks_mut(ls)
-            .zip(self.c_buf.par_chunks_mut(ls))
-            .enumerate()
-            .for_each(|(l, (yo, co))| {
-                let x = field.line(l);
-                let mut rng = Rng::derive(seed, index, l as u64, STREAM_PATH);
-                let base = s.line_phase_base(l, frame, parity);
-                // トラッキング (周波数によらない) とスペーシング (周波数ごと) は分けて掛ける
-                let noise_gain = 1.0 / rf_track[l];
-                let spacing = base_spacing + line_spacing[l];
-                let (mut rec_notch, mut rec_lp, mut pre, mut de, mut noise_lp, mut sharp) =
-                    (rec_notch, rec_lp, pre, de, noise_lp, sharp);
-                let cn = tp.chroma_noise_ire * chroma_noise_norm * noise_gain / sm.loss(sm.f_cu, spacing);
-                let mut chroma = ChromaRec { c_bp, lp_i: c_lp, lp_q: c_lp, n_i: cn_lp, n_q: cn_lp, mag: mag.clone(), cn };
+        // ---- Simple モデル: 8 ラインずつまとめて回す (端数のラインは 1 本ずつ) ----
+        let new_line = |l: usize| path.line(s, defects, seed, index, l);
+        debug_assert!(fm.is_none());
 
-                // 再生時の低域変換クロマの位相誤差 (APC で取り切れない残留分)
-                let dphi = rng.normal() * phase_noise * (1.0 / rf_level[l]).min(4.0);
-                let (cd, sd) = (dphi.cos(), dphi.sin());
-                let mut beard_left = 0u32;
-                let mut cu_phase = rng.uniform() * std::f32::consts::TAU;
-
-                co.fill(0.0);
-                // 再生クロマを (遅延をつけて) 書き込む
-                let put_chroma = |co: &mut [f32], n: usize, bi: f32, bq: f32| {
-                    let (ri, rq) = (bi * cd - bq * sd, bi * sd + bq * cd);
-                    let out_n = n as i32 + delay;
-                    if (0..ls as i32).contains(&out_n) {
-                        let m = out_n as usize;
-                        let km = (m + base) & 3;
-                        co[m] = ri * COS4[km] + rq * SIN4[km];
+        let x8 = crate::simd::x8();
+        self.y_buf.par_chunks_mut(LANES * ls).zip(self.c_buf.par_chunks_mut(LANES * ls)).enumerate().for_each(
+            |(g, (ys, cs))| {
+                let nl = ys.len() / ls;
+                let l0 = g * LANES;
+                cs.fill(0.0);
+                if x8 && nl == LANES {
+                    let mut lines: [SimpleLine; LANES] = std::array::from_fn(|k| new_line(l0 + k));
+                    let x: [&[f32]; LANES] = std::array::from_fn(|k| field.line(l0 + k));
+                    simple_lines_x8(&path, &x, &mut lines, ys, cs);
+                } else {
+                    for (k, (yo, co)) in ys.chunks_mut(ls).zip(cs.chunks_mut(ls)).enumerate() {
+                        simple_line(&path, field.line(l0 + k), new_line(l0 + k), yo, co);
                     }
-                };
-
-                debug_assert!(fm.is_none());
-
-                for n in 0..ls {
-                    let xv = x[n];
-
-                    // ---- 輝度 (FM) ----
-                    let yr = rec_lp.process(rec_notch.process(xv));
-                    let pe = pre.process(yr).clamp(lv.sync - 20.0, tp.white_clip_ire);
-                    if beard_left == 0
-                        && pe > tp.bearding_threshold_ire
-                        && rng.uniform() < 0.25 * tp.bearding_strength
-                    {
-                        // 過変調でキャリアが消え、復調出力が黒側へ跳ねる
-                        beard_left = 4 + (rng.uniform() * 24.0 * tp.bearding_strength) as u32;
-                    }
-                    let mut noise = noise_lp.process(rng.normal())
-                        * luma_noise_norm
-                        * tp.luma_noise_ire
-                        * noise_gain
-                        * simple_rf.noise_gain;
-                    if spacing > 0.0 {
-                        // その瞬間の搬送波周波数でのスペーシング損失ぶんノイズが増える (白ほど大きい)。
-                        // 搬送波がノイズに埋もれる先 (−34 dB) は砂嵐と同じなので頭打ちにする
-                        noise /= sm.loss(sm.carrier(pe), spacing).max(0.02);
-                    }
-
-                    // ---- 色 (低域変換) ----
-                    let (bi, bq) = chroma.step(xv, (n + base) & 3, &mut rng);
-                    put_chroma(co, n, bi, bq);
-
-                    // 搬送波とクロマの相互変調: (bi + j bq)² e^{j 2 ω_cu t} の実部に比例する輝度の揺れ
-                    cu_phase += simple_rf.dcu;
-                    if cu_phase > std::f32::consts::TAU {
-                        cu_phase -= std::f32::consts::TAU;
-                    }
-                    let imd = if simple_rf.imd > 0.0 {
-                        let (s2, c2) = (2.0 * cu_phase).sin_cos();
-                        simple_rf.imd * ((bi * bi - bq * bq) * c2 - 2.0 * bi * bq * s2)
-                    } else {
-                        0.0
-                    };
-                    let mut yd = de.process(pe + noise + imd);
-                    if beard_left > 0 {
-                        yd = yd * 0.15 - 5.0;
-                        beard_left -= 1;
-                    }
-                    yo[n] = sharp.process(yd);
                 }
-            });
+            },
+        );
     }
 
     /// ドロップアウトの再生側の処理。
@@ -526,30 +714,30 @@ impl TapeSim {
         }
     }
 
-    fn transport(&mut self, field: &mut Field, tr: &TransportParams, seed: u64) {
-        let mut rng = Rng::derive(seed, field.index, 0, STREAM_TRANSPORT);
-        let s = field.std;
-        let (rl, ls, lv) = (s.raster_lines, s.line_samples, s.ire);
+    /// 走行系の時間軸誤差を求める: ラインごとのずれを `self.offsets` に書き、ヘッド切替の位置と垂直揺れの遅れを返す
+    fn transport_plan(&mut self, s: &'static Standard, index: u64, parity: u8, tr: &TransportParams, seed: u64) -> TransportPlan {
+        let mut rng = Rng::derive(seed, index, 0, STREAM_TRANSPORT);
+        let rl = s.raster_lines;
         let rho = tr.jitter_correlation.clamp(0.0, 0.999);
         let innov = tr.jitter_samples * (1.0 - rho * rho).sqrt();
         // ヘッド切替は次のフィールドの垂直同期の少し前 (有効映像の下端) で起き、そこから先は次のヘッドの信号になる。
         // 切替位置はフィールドごとに少しふらつく
         self.switch_wander = 0.8 * self.switch_wander + rng.normal() * 0.6;
         let hs_lines = (tr.head_switch_lines as f32 + self.switch_wander.max(-(tr.head_switch_lines as f32))).max(0.0);
-        let active_end = (field.active_index(0) + s.field_lines) as f32;
+        let active_end = (s.active_raster_index(parity) + s.field_lines) as f32;
         let hs_start = ((active_end - hs_lines).round().max(0.0) as usize).min(rl);
         // 垂直揺れ: フィールド単位で同期ごと信号全体が遅れる (整数ライン)。受像機は垂直同期に追従するので
         // 画面全体が上下に揺れる。進む側には動かせない (もう出力した前のフィールドに垂直同期が入ってしまう) ので
         // 遅れだけにし、有効映像がバッファに収まる範囲に抑える
         // 遅れが変わるのはヘッド切替のところ (次のヘッドの信号から)。ここで変えれば垂直同期のパルス列は切れない
         self.v_state = 0.7 * self.v_state + rng.normal() * tr.vertical_jitter * 0.714;
-        let next = (self.v_state.abs().round() as usize).min(s.raster_slack(1 - field.parity));
-        let v_cur = self.v_next.replace(next).unwrap_or(next).min(s.raster_slack(field.parity)) as isize;
+        let next = (self.v_state.abs().round() as usize).min(s.raster_slack(1 - parity));
+        let v_cur = self.v_next.replace(next).unwrap_or(next).min(s.raster_slack(parity)) as isize;
         let v_next = next as isize;
 
         for l in 0..rl {
             self.jitter_state = rho * self.jitter_state + innov * rng.normal();
-            let t = (field.index as f32 / s.field_rate) + l as f32 * s.line_time();
+            let t = (index as f32 / s.field_rate) + l as f32 * s.line_time();
             let mut off = self.jitter_state + tr.wow_samples * (2.0 * std::f32::consts::PI * tr.wow_hz * t).sin();
             off += tr.skew_samples * (-(l as f32) / 10.0).exp();
             if l >= hs_start {
@@ -560,13 +748,29 @@ impl TapeSim {
             off += (1.0 - rf) * 6.0 * rng.normal();
             self.offsets[l] = off;
         }
+        TransportPlan { hs_start, v_cur, v_next }
+    }
 
+    /// ヘッド切替の瞬間のライン途中からの乱れ ([from, ls) に足すノイズ)。乱れがなければ None
+    fn head_switch_noise(s: &Standard, l: usize, index: u64, tr: &TransportParams, seed: u64) -> Option<(usize, Vec<f32>)> {
+        let ls = s.line_samples;
+        if tr.head_switch_noise <= 0.0 || l >= s.raster_lines {
+            return None;
+        }
+        let mut rng = Rng::derive(seed, index, l as u64, STREAM_TRANSPORT + 1);
+        let from = (rng.uniform() * ls as f32 * 0.6) as usize;
+        Some((from, (from..ls).map(|_| rng.normal() * 25.0 * tr.head_switch_noise).collect()))
+    }
+
+    fn transport(&mut self, field: &mut Field, tr: &TransportParams, seed: u64) {
+        let s = field.std;
+        let (rl, ls, lv) = (s.raster_lines, s.line_samples, s.ire);
+        let TransportPlan { hs_start, v_cur, v_next } = self.transport_plan(s, field.index, field.parity, tr, seed);
+        let hs = Self::head_switch_noise(s, hs_start, field.index, tr, seed);
         let offsets = &self.offsets;
         let (y_buf, c_buf) = (&self.y_buf, &self.c_buf);
         // 前のフィールドの再生信号のうち、ストリームでこのフィールドの直前に来るライン
         let prev = self.prev_parity.map(|pp| (s.stream_lines(pp), &self.prev_y, &self.prev_c));
-        let hs_noise = tr.head_switch_noise;
-        let index = field.index;
         let separate = field.separate;
         // S 映像なら C も同じ時間軸誤差で別に書き出す
         let mut c_dummy = Vec::new();
@@ -597,12 +801,10 @@ impl TapeSim {
             for n in 0..ls {
                 comp[n] = if separate { ys[n] } else { ys[n] + cs[n] };
             }
-            if l == hs_start && hs_noise > 0.0 && hs_start < rl {
+            if let Some((from, noise)) = hs.as_ref().filter(|_| l == hs_start) {
                 // ヘッド切替の瞬間: ライン途中から乱れる
-                let mut rng = Rng::derive(seed, index, l as u64, STREAM_TRANSPORT + 1);
-                let from = (rng.uniform() * ls as f32 * 0.6) as usize;
-                for v in &mut comp[from..] {
-                    *v += rng.normal() * 25.0 * hs_noise;
+                for (v, d) in comp[*from..].iter_mut().zip(noise) {
+                    *v += d;
                 }
             }
             fractional_shift(comp, out, offsets[l], lv.blank);

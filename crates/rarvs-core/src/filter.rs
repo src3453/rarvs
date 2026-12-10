@@ -34,6 +34,11 @@ impl Biquad {
         z2: 0.0,
     };
 
+    /// 係数 [b0, b1, b2, a1, a2] (a0 で正規化済み)
+    pub fn coefficients(&self) -> [f32; 5] {
+        [self.b0, self.b1, self.b2, self.a1, self.a2]
+    }
+
     fn norm(b0: f32, b1: f32, b2: f32, a0: f32, a1: f32, a2: f32) -> Self {
         Self {
             b0: b0 / a0,

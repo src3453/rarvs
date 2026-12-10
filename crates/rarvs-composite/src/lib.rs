@@ -39,3 +39,5 @@ pub use rarvs_core::video::{LinearFrame, RgbFrame, RgbaFrame, VideoFrame};
 pub use timing::{Standard, TvStandard};
 #[cfg(feature = "gpu")]
 pub use gpu::{CompositeParams, GpuComposite, GpuContext};
+#[cfg(feature = "gpu")]
+pub use {bytemuck, wgpu};
