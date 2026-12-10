@@ -21,5 +21,6 @@ object Native {
         timestampNs: Long, output: ByteBuffer,
     ): Boolean
 
+    external fun frameStats(handle: Long): String
     external fun processAudio(handle: Long, buffer: ByteBuffer, length: Int)
 }

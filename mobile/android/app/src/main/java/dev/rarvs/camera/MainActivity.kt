@@ -8,10 +8,12 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Typeface
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.util.Log
 import android.os.Bundle
 import android.provider.MediaStore
 import android.view.Gravity
@@ -27,6 +29,7 @@ import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.addCallback
@@ -59,6 +62,11 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private var camera: Camera? = null
     private var front = false
 
+    private val profiler = Profiler()
+
+    @Volatile
+    private var showStats = false
+
     /** Largest disturbance since the last camera frame. */
     @Volatile
     private var disturbance = 0f
@@ -66,6 +74,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private lateinit var picture: VhsView
     private lateinit var drawer: WebView
     private lateinit var recButton: Button
+    private lateinit var statsView: TextView
 
     private val prefs by lazy { getSharedPreferences("settings", MODE_PRIVATE) }
 
@@ -114,6 +123,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             button("MENU") { toggleDrawer() },
             button("ZOOM T") { zoom(1.25f) },
             button("ZOOM W") { zoom(0.8f) },
+            button("STATS") { setStats(!showStats) },
         )
         column(
             Gravity.END,
@@ -122,6 +132,21 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             recButton,
             button("PLAY") { showRecordings() },
         )
+
+        // Beside the right buttons, where the drawer does not cover it.
+        statsView = TextView(this).apply {
+            typeface = Typeface.MONOSPACE
+            textSize = 11f
+            setTextColor(Color.GREEN)
+            setBackgroundColor(Color.argb(160, 0, 0, 0))
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+        }
+        root.addView(
+            statsView,
+            FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.END)
+                .apply { rightMargin = dp(96) },
+        )
+        setStats(prefs.getBoolean("stats", false))
 
         drawer = WebView(this).apply {
             settings.javaScriptEnabled = true
@@ -163,6 +188,14 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         if (!worker.isShutdown) worker.execute { Native.setParams(handle, json) }
     }
 
+    private fun setStats(show: Boolean) {
+        prefs.edit().putBoolean("stats", show).apply()
+        statsView.text = "..."
+        statsView.visibility = if (show) View.VISIBLE else View.GONE
+        if (!worker.isShutdown) worker.execute { profiler.reset() }
+        showStats = show
+    }
+
     private fun toggleDrawer() {
         drawer.visibility = if (drawer.visibility == View.VISIBLE) View.GONE else View.VISIBLE
     }
@@ -198,6 +231,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
     /** Runs on [worker]. */
     private fun process(image: ImageProxy, mirror: Boolean) {
+        val started = System.nanoTime()
         val packed = Native.outputSize(handle)
         val width = packed shr 16
         val height = packed and 0xffff
@@ -221,13 +255,30 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             image.imageInfo.timestamp, buffer!!,
         )
         if (!ok) return
+        val processed = System.nanoTime()
         synchronized(bitmap!!) {
             buffer.rewind()
             bitmap.copyPixelsFromBuffer(buffer)
         }
         picture.picture = bitmap
         picture.postInvalidate()
+        val copied = System.nanoTime()
         recorder?.frame(bitmap)
+        if (showStats) profile(started, processed, copied)
+    }
+
+    /** Runs on [worker]. */
+    private fun profile(started: Long, processed: Long, copied: Long) {
+        val now = System.nanoTime()
+        fun ms(nanos: Long) = nanos / 1e6
+        val app = mapOf(
+            "bitmap" to ms(copied - processed),
+            "record" to ms(now - copied),
+            "draw" to ms(picture.drawNanos),
+        )
+        val text = profiler.frame(ms(now - started), Native.frameStats(handle), app) ?: return
+        Log.i("rarvs-perf", text.replace("\n", " | "))
+        runOnUiThread { statsView.text = text }
     }
 
     private fun disturb(amount: Float) {

@@ -3,6 +3,7 @@
 use rarvs_fx::audio::AudioProcessor;
 use rarvs_ntsc::{Params, Pipeline, RgbFrame};
 use rayon::prelude::*;
+use std::time::{Duration, Instant};
 
 pub const AUDIO_SAMPLE_RATE: u32 = 48_000;
 
@@ -86,6 +87,23 @@ fn convert(image: &CameraImage, out: &mut RgbFrame) {
     });
 }
 
+/// Where the time of the last [`Session::push_frame`] went.
+#[derive(Clone, Copy, Default)]
+pub struct FrameStats {
+    /// Fields simulated for the camera frame.
+    pub fields: u32,
+    /// YUV to RGB conversion, cropping and rotation.
+    pub convert: Duration,
+    /// Pipeline stages, summed over the fields.
+    pub input: Duration,
+    pub camera: Duration,
+    pub encode: Duration,
+    pub tape: Duration,
+    pub rf: Duration,
+    pub decode: Duration,
+    pub capture: Duration,
+}
+
 pub struct Session {
     pipeline: Pipeline,
     input: RgbFrame,
@@ -95,6 +113,7 @@ pub struct Session {
     clock: Option<(i64, u64)>,
     /// Picture instability from shaking or swiping, 0 (steady) to 1.
     disturbance: f32,
+    stats: FrameStats,
 }
 
 /// The sound track. It is separate from [`Session`] so that it never waits for
@@ -147,7 +166,13 @@ impl Session {
             params,
             clock: None,
             disturbance: 0.0,
+            stats: FrameStats::default(),
         }
+    }
+
+    /// Timings of the last frame, for the on-screen profiler.
+    pub fn stats(&self) -> FrameStats {
+        self.stats
     }
 
     /// Changes with the television standard.
@@ -196,7 +221,9 @@ impl Session {
         if !image.y.covers(w, h) || !image.u.covers(cw, ch) || !image.v.covers(cw, ch) {
             return Err("camera plane is smaller than the image");
         }
+        let started = Instant::now();
         convert(image, &mut self.input);
+        let mut stats = FrameStats { convert: started.elapsed(), ..FrameStats::default() };
         if self.disturbance > 0.0 {
             self.apply();
         }
@@ -208,6 +235,15 @@ impl Session {
         let fields = due.saturating_sub(done).min(MAX_FIELDS_PER_FRAME);
         for _ in 0..fields {
             self.pipeline.process_field(&self.input);
+            let t = &self.pipeline.timings;
+            stats.fields += 1;
+            stats.input += t.input;
+            stats.camera += t.camera;
+            stats.encode += t.encode;
+            stats.tape += t.tape;
+            stats.rf += t.rf;
+            stats.decode += t.decode;
+            stats.capture += t.capture;
             if self.disturbance > 0.0 {
                 self.disturbance *= DISTURBANCE_DECAY;
                 if self.disturbance < 0.02 {
@@ -218,6 +254,7 @@ impl Session {
         }
         // Skipped fields are dropped rather than caught up later.
         self.clock = Some((start, due.max(done)));
+        self.stats = stats;
         Ok(&self.pipeline.output().data)
     }
 }
@@ -272,6 +309,16 @@ mod tests {
         }
         assert_eq!(shaken.disturbance, 0.0);
         assert_eq!(shaken.pipeline.params().transport, calm.pipeline.params().transport);
+    }
+
+    #[test]
+    fn stats_cover_the_fields_of_the_last_frame() {
+        let (y, c) = gray_planes();
+        let mut session = Session::new(Params::default());
+        session.push_frame(&image(&y, &c, 0), 0).unwrap();
+        let stats = session.stats();
+        assert_eq!(stats.fields, 2);
+        assert!(stats.decode > Duration::ZERO);
     }
 
     #[test]

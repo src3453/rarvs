@@ -173,6 +173,33 @@ pub extern "system" fn Java_dev_rarvs_camera_Native_pushFrame<'a>(
     .resolve::<ThrowRuntimeExAndDefault>()
 }
 
+/// [`session::FrameStats`] of the last frame as JSON, times in milliseconds.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_rarvs_camera_Native_frameStats<'a>(
+    mut env: EnvUnowned<'a>,
+    _this: JObject<'a>,
+    handle: jlong,
+) -> JString<'a> {
+    env.with_env(|env| -> Result<JString, Error> {
+        // SAFETY: live handle, see the module documentation.
+        let s = unsafe { lock(handle) }.stats();
+        let ms = |d: std::time::Duration| d.as_secs_f64() * 1e3;
+        let json = serde_json::json!({
+            "fields": s.fields,
+            "convert": ms(s.convert),
+            "input": ms(s.input),
+            "camera": ms(s.camera),
+            "encode": ms(s.encode),
+            "tape": ms(s.tape),
+            "rf": ms(s.rf),
+            "decode": ms(s.decode),
+            "capture": ms(s.capture),
+        });
+        env.new_string(json.to_string())
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
 /// Processes `length` bytes of interleaved stereo float PCM in place.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_rarvs_camera_Native_processAudio<'a>(
