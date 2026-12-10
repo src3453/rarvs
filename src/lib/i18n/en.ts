@@ -439,6 +439,7 @@ const labels: Record<string, string> = {
   "decoder.clocks.vertical.jitter_ns": "Vertical oscillator: jitter",
   "output.deinterlace_params.weave_temporal_weight_pct": "Weave: previous-field weight",
   "output.deinterlace_params.bob_blend_pct": "Bob: line interpolation",
+  "output.deinterlace_params.single_field_parity": "Single field: field to show",
   "output.deinterlace_params.blend_strength_pct": "Blending: average amount",
   "output.deinterlace_params.motion_adaptive_threshold": "M-A Blend: motion threshold",
   "output.deinterlace_params.motion_adaptive_blend_pct": "M-A Blend: mixing in moving areas",
@@ -685,9 +686,14 @@ const options: Record<string, Record<string, string>> = {
     ry_by: "R-Y / B-Y two-axis (IC era)",
     xz: "X / Z two-axis (tube era)",
   },
+  "output.deinterlace_params.single_field_parity": {
+    even: "Even (top field)",
+    odd: "Odd (bottom field)",
+  },
   "output.deinterlace": {
     weave: "Weave",
     bob: "Bob",
+    single_field: "Single field (30fps)",
     blend: "Blending",
     motion_adaptive_blend: "Motion-adaptive Blending",
     yadif: "Yadif (Yadifmod2)",

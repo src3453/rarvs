@@ -51,6 +51,8 @@ pub enum Deinterlace {
     Weave,
     /// 現フィールドのラインを 2 倍に引き伸ばす
     Bob,
+    /// 片方 (even / odd) のフィールドだけを 2 倍に引き伸ばす (縦解像度半分・フレームレート半分)
+    SingleField,
     /// 隣接するフィールドラインを平均して補間
     Blend,
     /// 静止部は前フィールドを使い、動き部は空間補間
@@ -61,6 +63,15 @@ pub enum Deinterlace {
     Qtgmc,
 }
 
+/// フィールドのライン位置 (0 始まりの偶数行 / 奇数行)
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum FieldParity {
+    #[default]
+    Even,
+    Odd,
+}
+
 /// 方式別のインターレース解除調整値。
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -69,6 +80,8 @@ pub struct DeinterlaceParams {
     pub weave_temporal_weight_pct: f32,
     /// Bob の隣接ライン補間量 [%]
     pub bob_blend_pct: f32,
+    /// 片フィールド表示で使うフィールド
+    pub single_field_parity: FieldParity,
     /// Blending の隣接ライン平均量 [%]
     pub blend_strength_pct: f32,
     /// 動き適応 Blending の動き判定しきい値 (8-bit 輝度差)
@@ -96,6 +109,7 @@ impl Default for DeinterlaceParams {
         Self {
             weave_temporal_weight_pct: 100.0,
             bob_blend_pct: 0.0,
+            single_field_parity: FieldParity::Even,
             blend_strength_pct: 100.0,
             motion_adaptive_threshold: 10.0,
             motion_adaptive_blend_pct: 100.0,

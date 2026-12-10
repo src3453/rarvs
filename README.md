@@ -138,7 +138,7 @@ DVD-Video の 16:9 ディスクは「ディスクの画面比」を 16:9 にす�
 
 ### インターレース解除
 
-出力設定から Weave、Bob、Blending、Motion-adaptive Blending、Yadif (Yadifmod2)、QTGMC を選べる。
+出力設定から Weave、Bob、片フィールド (even/odd を選んで片方だけを表示。縦解像度半分・約30fps)、Blending、Motion-adaptive Blending、Yadif (Yadifmod2)、QTGMC を選べる。
 GUI の「出力 (インターレース解除)」には方式別の調整項目があり、Weave/Bob/Blending は前フィールド保持量や隣接ライン補間量、動き適応方式は動きしきい値・エッジ探索・時間合成、QTGMC風実装はブロックサイズ・探索半径・時間合成・シャープネスを調整できる。
 QTGMC は **簡易版・未完成**。現状はブロック単位の動き補償とエッジ方向補間を組み合わせた試作で、
 標準 QTGMC の全工程、高精度の多段動き推定、時間ノイズ除去、ソースマッチングは実装していない。

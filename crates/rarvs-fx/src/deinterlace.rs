@@ -3,7 +3,7 @@
 //! Field history is kept here so every output mode (composite receiver and
 //! digital bypass) uses the same temporal deinterlacing implementation.
 
-use crate::params::{Deinterlace, DeinterlaceParams};
+use crate::params::{Deinterlace, DeinterlaceParams, FieldParity};
 use rarvs_core::video::RgbaFrame;
 use rayon::prelude::*;
 use std::collections::VecDeque;
@@ -113,6 +113,20 @@ impl Deinterlacer {
         let previous_data = previous.map(|field| field.data.as_slice());
         let previous_same_data = previous_same.map(|field| field.data.as_slice());
 
+        // SingleField shows only the selected field, so the picture never moves
+        // vertically. Other fields hold the latest one; right after a reset
+        // there is none yet and the current field stands in.
+        let single_data = (mode == Deinterlace::SingleField).then(|| {
+            let wanted = match params.single_field_parity {
+                FieldParity::Even => 0,
+                FieldParity::Odd => 1,
+            };
+            std::iter::once(&current)
+                .chain(self.history.iter().rev())
+                .find(|field| field.parity == wanted)
+                .map_or(current_data, |field| field.data.as_slice())
+        });
+
         frame
             .data
             .par_chunks_mut(row_bytes)
@@ -120,6 +134,10 @@ impl Deinterlacer {
             .for_each(|(row, dst)| {
                 let output_parity = row & 1;
                 let line = row / 2;
+                if let Some(single) = single_data {
+                    dst.copy_from_slice(&single[line * row_bytes..(line + 1) * row_bytes]);
+                    return;
+                }
                 if output_parity == parity {
                     dst.copy_from_slice(&current_data[line * row_bytes..(line + 1) * row_bytes]);
                     return;
@@ -147,6 +165,7 @@ impl Deinterlacer {
                         params.bob_blend_pct,
                         dst,
                     ),
+                    Deinterlace::SingleField => unreachable!("handled above"),
                     Deinterlace::Blend => blend_line(
                         current_data,
                         width,
@@ -545,4 +564,36 @@ fn sample_channel(data: &[u8], width: usize, height: usize, x: f32, y: f32, chan
     let top = at(x0, y0) + (at(x1, y0) - at(x0, y0)) * wx;
     let bottom = at(x0, y1) + (at(x1, y1) - at(x0, y1)) * wx;
     top + (bottom - top) * wy
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn single_field_holds_selected_parity() {
+        // (selected field, value shown after each of the fields 10, 20, 30, 40)
+        for (selected, expected) in [
+            (FieldParity::Even, [10u8, 10, 30, 30]),
+            // No odd field has arrived at first, so the current one stands in.
+            (FieldParity::Odd, [10u8, 20, 20, 40]),
+        ] {
+            let mut d = Deinterlacer::new(2, 4);
+            let params = DeinterlaceParams {
+                single_field_parity: selected,
+                ..Default::default()
+            };
+            let mut frame = RgbaFrame::new(2, 4);
+            for (index, value) in [10u8, 20, 30, 40].into_iter().enumerate() {
+                let parity = index & 1;
+                for (row, line) in frame.data.chunks_mut(8).enumerate() {
+                    if row & 1 == parity {
+                        line.fill(value);
+                    }
+                }
+                d.process_field(&mut frame, index as u64, parity as u8, Deinterlace::SingleField, &params);
+                assert!(frame.data.iter().all(|&v| v == expected[index]), "{selected:?} field {index}");
+            }
+        }
+    }
 }

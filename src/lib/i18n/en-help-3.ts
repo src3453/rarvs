@@ -51,11 +51,13 @@ export const help3: Record<string, string> = {
   "output.aspect_mode":
     "Stretch: fill the whole target aspect by scaling horizontally (or vertically), like an anamorphic recording on a 16:9 TV. Keep aspect: preserve the source shape and fill the remainder with black (letterbox for 16:9 on 4:3, pillarbox for 4:3 on 16:9).",
   "output.deinterlace":
-    "Weave interleaves with the previous field. Bob duplicates the current field's lines. Blending averages adjacent lines. Motion-adaptive Blending weaves still areas and averages moving ones. Yadif (Yadifmod2) is a native implementation using per-field still detection and edge-directed interpolation. QTGMC is an unfinished lightweight prototype: only block motion compensation and edge-directed interpolation; the full QTGMC pipeline, high-precision multi-stage motion estimation, temporal denoising and source matching are not implemented.",
+    "Weave interleaves with the previous field. Bob duplicates the current field's lines. Single field line-doubles only one of the two fields (half vertical resolution, about 30fps, no vertical bobbing). Blending averages adjacent lines. Motion-adaptive Blending weaves still areas and averages moving ones. Yadif (Yadifmod2) is a native implementation using per-field still detection and edge-directed interpolation. QTGMC is an unfinished lightweight prototype: only block motion compensation and edge-directed interpolation; the full QTGMC pipeline, high-precision multi-stage motion estimation, temporal denoising and source matching are not implemented.",
   "output.deinterlace_params.weave_temporal_weight_pct":
     "Weight of the previous field. 100% is normal Weave. Lower mixes in spatial interpolation from the current field, weakening combing.",
   "output.deinterlace_params.bob_blend_pct":
     "How far Bob's missing lines move from nearest-neighbor to the average of the lines above and below. 0% duplicates, 100% linearly interpolates.",
+  "output.deinterlace_params.single_field_parity":
+    "Which field Single field shows. Even is the field on even-numbered lines (counting from 0), Odd the one on odd lines.",
   "output.deinterlace_params.blend_strength_pct":
     "Blending interpolation amount. 0% is nearest-neighbor like Bob; 100% averages adjacent current-field lines.",
   "output.deinterlace_params.motion_adaptive_threshold":
