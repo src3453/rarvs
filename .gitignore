@@ -54,3 +54,8 @@ __pycache__/
 
 # 同梱する ffmpeg (scripts/prepare-ffmpeg.mjs が用意する)
 /src-tauri/binaries/
+
+# Android (mobile/)
+.gradle/
+.kotlin/
+local.properties
