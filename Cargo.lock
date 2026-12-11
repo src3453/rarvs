@@ -3666,6 +3666,7 @@ version = "0.1.0"
 dependencies = [
  "rarvs-ntsc",
  "rayon",
+ "serde",
  "serde_json",
 ]
 

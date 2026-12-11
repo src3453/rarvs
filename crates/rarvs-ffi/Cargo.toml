@@ -11,4 +11,5 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 rarvs-ntsc = { path = "../rarvs-ntsc" }
 rayon.workspace = true
+serde.workspace = true
 serde_json.workspace = true

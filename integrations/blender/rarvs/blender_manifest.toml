@@ -1,0 +1,16 @@
+schema_version = "1.0.0"
+
+id = "rarvs"
+version = "0.2.0"
+name = "RARVS VHS"
+tagline = "Run renders through a simulated VHS tape path"
+maintainer = "RARVS contributors"
+type = "add-on"
+blender_version_min = "4.5.0"
+license = ["SPDX:MIT"]
+tags = ["Render", "Compositing"]
+# The bundled native library is built for the machine that runs bundle.ps1.
+platforms = ["windows-x64"]
+
+[permissions]
+files = "Read rendered frames and write processed images"
