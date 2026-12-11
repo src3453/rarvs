@@ -26,7 +26,7 @@ $unityDir = Join-Path $repo 'integrations\unity\Runtime\Resources\RarvsComposite
 New-Item -ItemType Directory -Force $generated, $hlslDir, $unityDir | Out-Null
 
 $modules = [ordered]@{
-    'composite' = @('vhsPrepare', 'vhsEncode', 'vhsSyncAfc', 'vhsBurstLock', 'vhsSeparateDemod', 'vhsResolve')
+    'composite' = @('vhsPrepare', 'vhsEncode', 'vhsSyncAfc', 'vhsShift', 'vhsVertical', 'vhsSeparate', 'vhsBurstLock', 'vhsDemod', 'vhsResolve')
 }
 $kernels = @($modules.Values | ForEach-Object { $_ })
 

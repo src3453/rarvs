@@ -139,7 +139,7 @@ resulting aspect to ffmpeg's `aspect`.
 
 ### Deinterlacing
 
-The output settings offer Weave, Bob, Blending, Motion-adaptive Blending, Yadif (Yadifmod2) and QTGMC.
+The output settings offer Weave, Bob, Single field (shows only the chosen even or odd field: half vertical resolution, about 30fps), Blending, Motion-adaptive Blending, Yadif (Yadifmod2) and QTGMC.
 The GUI's "Output (deinterlacing)" section has method-specific controls: Weave/Bob/Blending adjust previous-field weight and adjacent-line interpolation; motion-adaptive methods adjust motion threshold, edge search and temporal blending; the QTGMC-style implementation adjusts block size, search radius, temporal blending and sharpness.
 QTGMC is a **simplified, incomplete version**. It is currently a prototype combining block-level motion compensation and edge-directed interpolation;
 the full QTGMC pipeline, high-precision multi-stage motion estimation, temporal denoising and source matching are not implemented.

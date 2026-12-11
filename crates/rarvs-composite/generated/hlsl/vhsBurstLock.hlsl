@@ -36,9 +36,35 @@ struct CompositeParams_0
     uint palDelayLine_0;
     uint outputLinear_0;
     float vcxoOffsetHz_0;
+    float encBlack_0;
+    float burstLevel_0;
+    float txExp_0;
+    float decBlack_0;
+    float rxExp_0;
+    float chromaBwBMhz_0;
+    float lumaShelfMhz_0;
+    float lumaShelfDb_0;
+    float chromaShelfMhz_0;
+    float chromaShelfDb_0;
+    float mR0_0;
+    float mR1_0;
+    float mG0_0;
+    float mG1_0;
+    float mB0_0;
+    float mB1_0;
+    float vPeriod_0;
+    float vSyncWindow_0;
+    float vAlpha_0;
+    float verticalPosition_0;
+    uint startSlot_0;
+    uint validBefore_0;
+    uint reset_0;
+    uint pad0_0;
 };
 
 StructuredBuffer<CompositeParams_0 > paramBuffer : register(t0);
+
+RWStructuredBuffer<float > ycRing : register(u4);
 
 struct LineInfo_0
 {
@@ -47,74 +73,16 @@ struct LineInfo_0
     float zr_0;
     float zi_0;
     float amp_0;
-    float phase_0;
-    float sv_0;
-    float gain_0;
+    float vStart_0;
+    float vMin_0;
+    float vMax_0;
 };
 
-RWStructuredBuffer<LineInfo_0 > lines : register(u5);
+RWStructuredBuffer<LineInfo_0 > lines : register(u7);
 
-RWStructuredBuffer<float > signal : register(u2);
+RWStructuredBuffer<float > state : register(u8);
 
-struct Biquad_0
-{
-    float b0_0;
-    float b1_0;
-    float b2_0;
-    float a1_0;
-    float a2_0;
-    float z1_0;
-    float z2_0;
-};
-
-struct Cascade_0
-{
-    Biquad_0  s_0[int(1)];
-};
-
-float Biquad_process_0(inout Biquad_0 this_0, float x_0)
-{
-    float y_0 = this_0.b0_0 * x_0 + this_0.z1_0;
-    this_0.z1_0 = this_0.b1_0 * x_0 - this_0.a1_0 * y_0 + this_0.z2_0;
-    this_0.z2_0 = this_0.b2_0 * x_0 - this_0.a2_0 * y_0;
-    return y_0;
-}
-
-float Cascade_process_0(inout Cascade_0 this_1, float x_1)
-{
-    float y_1 = Biquad_process_0(this_1.s_0[int(0)], x_1);
-    return y_1;
-}
-
-int Biquad_decaySamples_0(Biquad_0 this_2, float eps_0)
-{
-    float _S1 = this_2.a1_0;
-    float disc_0 = _S1 * _S1 - 4.0f * this_2.a2_0;
-    float r_0;
-    if(disc_0 < 0.0f)
-    {
-        r_0 = sqrt(this_2.a2_0);
-    }
-    else
-    {
-        float sq_0 = sqrt(disc_0);
-        float _S2 = - this_2.a1_0;
-        r_0 = 0.5f * max(abs(_S2 + sq_0), abs(_S2 - sq_0));
-    }
-    return int(ceil(log(eps_0) / log(clamp(r_0, 9.99999997475242708e-07f, 0.99989998340606689f))));
-}
-
-int Cascade_decaySamples_0(Cascade_0 this_3, float eps_1)
-{
-    return Biquad_decaySamples_0(this_3.s_0[int(0)], eps_1);
-}
-
-Cascade_0 Cascade_single_0(Biquad_0 q_0)
-{
-    Cascade_0 c_0;
-    c_0.s_0[int(0)] = q_0;
-    return c_0;
-}
+RWStructuredBuffer<float4 > lineRefs : register(u6);
 
 CompositeParams_0 params_0()
 {
@@ -142,63 +110,96 @@ struct Standard_0
     int activeStart_0;
     int activeWidth_0;
     int fieldLines_0;
+    int frameTotalLines_0;
+    int rasterLines_0;
+    int rasterFirst0_0;
+    int rasterFirst1_0;
+    int activeFirst0_0;
+    int activeFirst1_0;
+    float vsyncLine0_0;
+    float vsyncLine1_0;
+    float eqWidth_0;
+    float serrationWidth_0;
+    float totalLinesPerField_0;
     Levels_0 ire_0;
 };
 
 Standard_0 palStandard_0()
 {
-    Standard_0 s_1;
-    s_1.pal_0 = true;
-    s_1.fsc_0 = 4.433619e+06f;
-    s_1.fs_0 = 1.7734476e+07f;
-    s_1.lineSamples_0 = int(1135);
-    s_1.syncEnd_0 = int(83);
-    s_1.burstStart_0 = int(100);
-    s_1.burstEnd_0 = int(140);
-    s_1.activeStart_0 = int(186);
-    s_1.activeWidth_0 = int(922);
-    s_1.fieldLines_0 = int(288);
-    s_1.ire_0.sync_0 = -42.857143402099609f;
-    s_1.ire_0.blank_0 = 0.0f;
-    s_1.ire_0.black_0 = 0.0f;
-    s_1.ire_0.white_0 = 100.0f;
-    s_1.ire_0.burst_0 = 21.428571701049805f;
-    return s_1;
+    Standard_0 s_0;
+    s_0.pal_0 = true;
+    s_0.fsc_0 = 4.433619e+06f;
+    s_0.fs_0 = 1.7734476e+07f;
+    s_0.lineSamples_0 = int(1135);
+    s_0.syncEnd_0 = int(83);
+    s_0.burstStart_0 = int(100);
+    s_0.burstEnd_0 = int(140);
+    s_0.activeStart_0 = int(186);
+    s_0.activeWidth_0 = int(922);
+    s_0.fieldLines_0 = int(288);
+    s_0.frameTotalLines_0 = int(625);
+    s_0.rasterLines_0 = int(313);
+    s_0.rasterFirst0_0 = int(6);
+    s_0.rasterFirst1_0 = int(318);
+    s_0.activeFirst0_0 = int(23);
+    s_0.activeFirst1_0 = int(336);
+    s_0.vsyncLine0_0 = 1.0f;
+    s_0.vsyncLine1_0 = 313.5f;
+    s_0.eqWidth_0 = 42.0f;
+    s_0.serrationWidth_0 = 83.0f;
+    s_0.totalLinesPerField_0 = 312.5f;
+    s_0.ire_0.sync_0 = -42.857143402099609f;
+    s_0.ire_0.blank_0 = 0.0f;
+    s_0.ire_0.black_0 = 0.0f;
+    s_0.ire_0.white_0 = 100.0f;
+    s_0.ire_0.burst_0 = 21.428571701049805f;
+    return s_0;
 }
 
 Standard_0 ntscStandard_0()
 {
-    Standard_0 s_2;
-    s_2.pal_0 = false;
-    s_2.fsc_0 = 3.5795455e+06f;
-    s_2.fs_0 = 1.4318182e+07f;
-    s_2.lineSamples_0 = int(910);
-    s_2.syncEnd_0 = int(67);
-    s_2.burstStart_0 = int(76);
-    s_2.burstEnd_0 = int(112);
-    s_2.activeStart_0 = int(135);
-    s_2.activeWidth_0 = int(754);
-    s_2.fieldLines_0 = int(240);
-    s_2.ire_0.sync_0 = -40.0f;
-    s_2.ire_0.blank_0 = 0.0f;
-    s_2.ire_0.black_0 = 7.5f;
-    s_2.ire_0.white_0 = 100.0f;
-    s_2.ire_0.burst_0 = 20.0f;
-    return s_2;
+    Standard_0 s_1;
+    s_1.pal_0 = false;
+    s_1.fsc_0 = 3.5795455e+06f;
+    s_1.fs_0 = 1.4318182e+07f;
+    s_1.lineSamples_0 = int(910);
+    s_1.syncEnd_0 = int(67);
+    s_1.burstStart_0 = int(76);
+    s_1.burstEnd_0 = int(112);
+    s_1.activeStart_0 = int(135);
+    s_1.activeWidth_0 = int(754);
+    s_1.fieldLines_0 = int(240);
+    s_1.frameTotalLines_0 = int(525);
+    s_1.rasterLines_0 = int(263);
+    s_1.rasterFirst0_0 = int(10);
+    s_1.rasterFirst1_0 = int(272);
+    s_1.activeFirst0_0 = int(22);
+    s_1.activeFirst1_0 = int(285);
+    s_1.vsyncLine0_0 = 4.0f;
+    s_1.vsyncLine1_0 = 266.5f;
+    s_1.eqWidth_0 = 33.0f;
+    s_1.serrationWidth_0 = 67.0f;
+    s_1.totalLinesPerField_0 = 262.5f;
+    s_1.ire_0.sync_0 = -40.0f;
+    s_1.ire_0.blank_0 = 0.0f;
+    s_1.ire_0.black_0 = 7.5f;
+    s_1.ire_0.white_0 = 100.0f;
+    s_1.ire_0.burst_0 = 20.0f;
+    return s_1;
 }
 
 Standard_0 standardFor_0(uint kind_0)
 {
-    Standard_0 _S3;
+    Standard_0 _S1;
     if(kind_0 == 1U)
     {
-        _S3 = palStandard_0();
+        _S1 = palStandard_0();
     }
     else
     {
-        _S3 = ntscStandard_0();
+        _S1 = ntscStandard_0();
     }
-    return _S3;
+    return _S1;
 }
 
 Standard_0 currentStandard_0()
@@ -206,494 +207,419 @@ Standard_0 currentStandard_0()
     return standardFor_0(params_0().standard_0);
 }
 
-int Standard_linePhaseStep_0(Standard_0 this_4)
+int Standard_streamLines_0(Standard_0 this_0, uint parity_1)
 {
-    return (this_4.lineSamples_0) & int(3);
-}
-
-int combLag_0(Standard_0 s_3)
-{
-    int _S4;
-    if(s_3.pal_0)
+    int half_0 = this_0.frameTotalLines_0 / int(2);
+    int _S2;
+    if(parity_1 == 0U)
     {
-        _S4 = int(2);
+        _S2 = half_0;
     }
     else
     {
-        _S4 = int(1);
+        _S2 = this_0.frameTotalLines_0 - half_0;
     }
-    return _S4;
+    return _S2;
 }
 
-float2 Biquad_w0_0(float fc_0, float fs_1)
+int newLines_0(Standard_0 s_2)
 {
-    float w_0 = 6.2831854820251465f * clamp(fc_0, 9.99999997475242708e-07f * fs_1, 0.44999998807907104f * fs_1) / fs_1;
-    return float2(cos(w_0), sin(w_0));
+    return Standard_streamLines_0(s_2, params_0().parity_0);
 }
 
-Biquad_0 Biquad_norm_0(float b0_1, float b1_1, float b2_1, float a0_0, float a1_1, float a2_1)
+int ringLines_0(Standard_0 s_3)
 {
-    Biquad_0 q_1;
-    q_1.b0_0 = b0_1 / a0_0;
-    q_1.b1_0 = b1_1 / a0_0;
-    q_1.b2_0 = b2_1 / a0_0;
-    q_1.a1_0 = a1_1 / a0_0;
-    q_1.a2_0 = a2_1 / a0_0;
-    q_1.z1_0 = 0.0f;
-    q_1.z2_0 = 0.0f;
-    return q_1;
+    return int(3) * s_3.rasterLines_0;
 }
 
-Biquad_0 Biquad_bandpassAt_0(float fc_1, float q_2, float fs_2)
+int ringSlot_0(Standard_0 s_4, int rel_0)
 {
-    float2 cs_0 = Biquad_w0_0(fc_1, fs_2);
-    float alpha_0 = cs_0.y / (2.0f * q_2);
-    return Biquad_norm_0(alpha_0, 0.0f, - alpha_0, 1.0f + alpha_0, -2.0f * cs_0.x, 1.0f - alpha_0);
-}
-
-Biquad_0 chromaBandpass_0(Standard_0 s_4)
-{
-    return Biquad_bandpassAt_0(s_4.fsc_0, 1.5f, s_4.fs_0);
-}
-
-struct LineShift_0
-{
-    int offset_0;
-    int i0_0;
-    float frac_0;
-    int len_0;
-    float fill_0;
-};
-
-LineShift_0 LineShift_x24init_0(int l_0, Standard_0 s_5)
-{
-    LineShift_0 _S5;
-    _S5.offset_0 = l_0 * s_5.lineSamples_0;
-    _S5.len_0 = s_5.lineSamples_0;
-    _S5.fill_0 = s_5.ire_0.blank_0;
-    float shift_0 = - lines[l_0].correction_0;
-    float f_0 = floor(shift_0);
-    _S5.frac_0 = shift_0 - f_0;
-    _S5.i0_0 = int(f_0);
-    return _S5;
-}
-
-float LineShift_at_0(LineShift_0 this_5, int n_0)
-{
-    int k_0 = n_0 - this_5.i0_0;
-    bool _S6;
-    if(k_0 >= int(0))
+    int ring_0 = ringLines_0(s_4);
+    int k_0 = (int(params_0().startSlot_0) + rel_0) % ring_0;
+    int _S3;
+    if(k_0 < int(0))
     {
-        _S6 = k_0 < (this_5.len_0);
+        _S3 = k_0 + ring_0;
     }
     else
     {
-        _S6 = false;
+        _S3 = k_0;
     }
-    float a_0;
-    if(_S6)
-    {
-        a_0 = signal[this_5.offset_0 + k_0];
-    }
-    else
-    {
-        a_0 = this_5.fill_0;
-    }
-    int _S7 = k_0 - int(1);
-    if(_S7 >= int(0))
-    {
-        _S6 = _S7 < (this_5.len_0);
-    }
-    else
-    {
-        _S6 = false;
-    }
-    float b_0;
-    if(_S6)
-    {
-        b_0 = signal[this_5.offset_0 + k_0 - int(1)];
-    }
-    else
-    {
-        b_0 = this_5.fill_0;
-    }
-    return a_0 + (b_0 - a_0) * this_5.frac_0;
+    return _S3;
+}
+
+int chromaBase_0(Standard_0 s_5)
+{
+    return ringLines_0(s_5) * s_5.lineSamples_0;
 }
 
 float cos4_0(int k_1)
 {
-    float _S8;
+    float _S4;
     if(k_1 == int(0))
     {
-        _S8 = 1.0f;
+        _S4 = 1.0f;
     }
     else
     {
         if(k_1 == int(2))
         {
-            _S8 = -1.0f;
+            _S4 = -1.0f;
         }
         else
         {
-            _S8 = 0.0f;
+            _S4 = 0.0f;
         }
     }
-    return _S8;
+    return _S4;
 }
 
 float sin4_0(int k_2)
 {
-    float _S9;
+    float _S5;
     if(k_2 == int(1))
     {
-        _S9 = 1.0f;
+        _S5 = 1.0f;
     }
     else
     {
         if(k_2 == int(3))
         {
-            _S9 = -1.0f;
+            _S5 = -1.0f;
         }
         else
         {
-            _S9 = 0.0f;
+            _S5 = 0.0f;
         }
     }
-    return _S9;
+    return _S5;
 }
 
 static groupshared float  gA[int(320)];
 
 static groupshared float  gB[int(320)];
 
-float wrapAngle_0(float a_1)
+int Standard_linePhaseStep_0(Standard_0 this_1)
 {
-    return a_1 - 6.2831854820251465f * round(a_1 / 6.2831854820251465f);
+    return (this_1.lineSamples_0) & int(3);
 }
 
-float palIdentVote_0(float mu_0, float prevMu_0, float prevAmp_0, float amp_1, float step_0, int line_0)
+Levels_0 decoderLevels_0(Standard_0 s_6)
 {
-    bool _S10;
-    if(prevAmp_0 < 3.0f)
+    Levels_0 lv_0 = s_6.ire_0;
+    lv_0.black_0 = params_0().decBlack_0;
+    return lv_0;
+}
+
+float Levels_span_0(Levels_0 this_2)
+{
+    return this_2.white_0 - this_2.black_0;
+}
+
+int Standard_rasterFirst_0(Standard_0 this_3, uint parity_2)
+{
+    int _S6;
+    if(parity_2 == 0U)
     {
-        _S10 = true;
+        _S6 = this_3.rasterFirst0_0;
     }
     else
     {
-        _S10 = amp_1 < 3.0f;
+        _S6 = this_3.rasterFirst1_0;
     }
-    if(_S10)
+    return _S6;
+}
+
+uint Standard_streamLineLow_0(Standard_0 this_4, int raster_0, uint frame_0, uint parity_3)
+{
+    return frame_0 * uint(this_4.frameTotalLines_0) + uint(Standard_rasterFirst_0(this_4, parity_3) - int(1) + raster_0);
+}
+
+float Standard_vSwitchAt_0(Standard_0 this_5, uint streamLine_0)
+{
+    bool _S7;
+    if(!this_5.pal_0)
     {
-        return 0.0f;
-    }
-    float d_0 = wrapAngle_0(mu_0 - prevMu_0 - step_0);
-    float _S11 = abs(d_0);
-    if(_S11 > 0.78539818525314331f)
-    {
-        _S10 = _S11 < 2.3561944961547852f;
+        _S7 = true;
     }
     else
     {
-        _S10 = false;
+        _S7 = (streamLine_0 & 1U) == 0U;
     }
-    if(_S10)
+    float _S8;
+    if(_S7)
     {
-        float sv_1 = float(- sign(d_0));
-        float _S12;
-        if((line_0 & int(1)) == int(0))
-        {
-            _S12 = sv_1;
-        }
-        else
-        {
-            _S12 = - sv_1;
-        }
-        return _S12;
-    }
-    return 0.0f;
-}
-
-static groupshared float  gC[int(320)];
-
-float palSwitchFromS0_0(int line_1, float s0_0)
-{
-    float _S13;
-    if((line_1 & int(1)) == int(0))
-    {
-        _S13 = s0_0;
+        _S8 = 1.0f;
     }
     else
     {
-        _S13 = - s0_0;
+        _S8 = -1.0f;
     }
-    return _S13;
+    return _S8;
 }
 
-float palBurstPhase_0(float mu_1, float sv_2)
+float wrapAngle_0(float a_0)
 {
-    return mu_1 + 0.78539818525314331f * sv_2;
+    return a_0 - 6.2831854820251465f * round(a_0 / 6.2831854820251465f);
 }
 
-float Levels_span_0(Levels_0 this_6)
+float palBurstPhase_0(float mu_0, float sv_0)
 {
-    return this_6.white_0 - this_6.black_0;
+    return mu_0 + 0.78539818525314331f * sv_0;
 }
 
 [numthreads(320, 1, 1)]
 void vhsBurstLock(uint3 gtid_0 : SV_GroupThreadID)
 {
-    Standard_0 s_6 = currentStandard_0();
+    int _S9;
+    Standard_0 s_7 = currentStandard_0();
     int t_0 = int(gtid_0.x);
-    bool active_0 = t_0 < (s_6.fieldLines_0);
-    float step_1 = float(Standard_linePhaseStep_0(s_6)) * 1.5707963705062866f;
-    bool useComb_0;
-    int l_1;
-    float mu_2;
-    float s0_1;
-    float sv_3;
+    int count_0 = newLines_0(s_7);
+    float prevMu_0;
+    float vote_0;
+    float phase_0;
+    float sv_1;
     float measured_0;
-    float gain_1;
-    float amp_2;
-    if(active_0)
+    int i_0;
+    if(t_0 < count_0)
     {
-        int lag_0 = combLag_0(s_6);
-        if((params_0().ycMode_0) == 1U)
-        {
-            useComb_0 = t_0 >= lag_0;
-        }
-        else
-        {
-            useComb_0 = false;
-        }
-        Cascade_0 _S14 = Cascade_single_0(chromaBandpass_0(s_6));
-        Cascade_0 bp_0 = _S14;
-        int _S15 = s_6.burstEnd_0 + int(16);
-        int _S16 = max(int(0), s_6.burstStart_0 - Cascade_decaySamples_0(_S14, 9.99999997475242708e-07f));
-        LineShift_0 _S17 = LineShift_x24init_0(t_0, s_6);
-        if(useComb_0)
-        {
-            l_1 = t_0 - lag_0;
-        }
-        else
-        {
-            l_1 = t_0;
-        }
-        LineShift_0 _S18 = LineShift_x24init_0(l_1, s_6);
-        mu_2 = 0.0f;
-        l_1 = _S16;
-        s0_1 = 0.0f;
-        sv_3 = 0.0f;
-        measured_0 = 0.0f;
-        gain_1 = 0.0f;
+        int _S10 = ringSlot_0(s_7, t_0);
+        int _S11 = _S10 * s_7.lineSamples_0;
+        prevMu_0 = 0.0f;
+        i_0 = s_7.burstStart_0;
+        vote_0 = 0.0f;
+        phase_0 = 0.0f;
         for(;;)
         {
-            if(l_1 < _S15)
+            if(i_0 < (s_7.burstEnd_0 + int(16)))
             {
             }
             else
             {
                 break;
             }
-            float x_2 = LineShift_at_0(_S17, l_1);
-            float _S19;
-            if(useComb_0)
-            {
-                _S19 = 0.5f * (x_2 - LineShift_at_0(_S18, l_1));
-            }
-            else
-            {
-                _S19 = x_2;
-            }
-            float c_1 = Cascade_process_0(bp_0, _S19);
-            if(l_1 < (s_6.burstStart_0))
-            {
-                l_1 = l_1 + int(1);
-                continue;
-            }
-            int _S20 = l_1 & int(3);
-            float cr_0 = s0_1 + c_1 * cos4_0(_S20);
-            float ci_0 = sv_3 - c_1 * sin4_0(_S20);
-            float cr_1;
-            float ci_1;
-            float zr_1;
-            float zi_1;
-            if(((l_1 - s_6.burstStart_0) & int(3)) == int(3))
-            {
-                float zr_2 = measured_0 + cr_0;
-                float zi_2 = gain_1 + ci_0;
-                amp_2 = max(mu_2, 0.5f * sqrt(cr_0 * cr_0 + ci_0 * ci_0));
-                cr_1 = 0.0f;
-                ci_1 = 0.0f;
-                zr_1 = zr_2;
-                zi_1 = zi_2;
-            }
-            else
-            {
-                amp_2 = mu_2;
-                cr_1 = cr_0;
-                ci_1 = ci_0;
-                zr_1 = measured_0;
-                zi_1 = gain_1;
-            }
-            mu_2 = amp_2;
-            s0_1 = cr_1;
-            sv_3 = ci_1;
-            measured_0 = zr_1;
-            gain_1 = zi_1;
-            l_1 = l_1 + int(1);
-        }
-        lines[t_0].zr_0 = measured_0;
-        lines[t_0].zi_0 = gain_1;
-        lines[t_0].amp_0 = mu_2;
-        float _S21 = mu_2;
-        mu_2 = atan2(gain_1, measured_0) - 1.5707963705062866f;
-        amp_2 = _S21;
-    }
-    else
-    {
-        mu_2 = 0.0f;
-        amp_2 = 0.0f;
-    }
-    gA[t_0] = mu_2;
-    gB[t_0] = amp_2;
-    GroupMemoryBarrierWithGroupSync();
-    if(s_6.pal_0)
-    {
-        if(active_0)
-        {
-            useComb_0 = t_0 >= int(1);
-        }
-        else
-        {
-            useComb_0 = false;
-        }
-        if(useComb_0)
-        {
-            int _S22 = t_0 - int(1);
-            s0_1 = palIdentVote_0(mu_2, gA[_S22], gB[_S22], amp_2, step_1, t_0);
-        }
-        else
-        {
-            s0_1 = 0.0f;
-        }
-        gC[t_0] = s0_1;
-        GroupMemoryBarrierWithGroupSync();
-        l_1 = int(256);
-        for(;;)
-        {
-            if(l_1 > int(0))
-            {
-            }
-            else
-            {
-                break;
-            }
-            if(t_0 < l_1)
-            {
-                useComb_0 = (t_0 + l_1) < int(320);
-            }
-            else
-            {
-                useComb_0 = false;
-            }
-            if(useComb_0)
-            {
-                gC[t_0] = gC[t_0] + gC[t_0 + l_1];
-            }
-            GroupMemoryBarrierWithGroupSync();
-            l_1 = l_1 >> int(1);
-        }
-        if((gC[int(0)]) < 0.0f)
-        {
-            s0_1 = -1.0f;
-        }
-        else
-        {
-            s0_1 = 1.0f;
-        }
-    }
-    else
-    {
-        s0_1 = 1.0f;
-    }
-    if(s_6.pal_0)
-    {
-        sv_3 = palSwitchFromS0_0(t_0, s0_1);
-    }
-    else
-    {
-        sv_3 = 1.0f;
-    }
-    if(s_6.pal_0)
-    {
-        measured_0 = palBurstPhase_0(mu_2, sv_3);
-    }
-    else
-    {
-        measured_0 = mu_2;
-    }
-    float k_3 = clamp(params_0().burstPll_0, 0.0f, 1.0f);
-    float _S23 = 6.2831854820251465f * params_0().vcxoOffsetHz_0 * float(s_6.lineSamples_0) / s_6.fs_0;
-    if(k_3 < 1.0f)
-    {
-        gC[t_0] = measured_0;
-        GroupMemoryBarrierWithGroupSync();
-        if(t_0 == int(0))
-        {
-            gain_1 = gC[int(0)];
-            l_1 = int(1);
+            int n_0 = i_0;
+            sv_1 = 0.0f;
+            measured_0 = 0.0f;
             for(;;)
             {
-                if(l_1 < (s_6.fieldLines_0))
+                int _S12 = i_0 + int(4);
+                _S9 = _S12;
+                if(n_0 < _S12)
                 {
                 }
                 else
                 {
                     break;
                 }
-                float pred_0 = wrapAngle_0(gain_1 + step_1 + _S23);
-                if((gB[l_1]) >= 3.0f)
+                int _S13 = n_0 & int(3);
+                float cr_0 = sv_1 + ycRing[chromaBase_0(s_7) + _S11 + n_0] * cos4_0(_S13);
+                float ci_0 = measured_0 - ycRing[chromaBase_0(s_7) + _S11 + n_0] * sin4_0(_S13);
+                n_0 = n_0 + int(1);
+                sv_1 = cr_0;
+                measured_0 = ci_0;
+            }
+            float zr_1 = vote_0 + sv_1;
+            float zi_1 = phase_0 + measured_0;
+            float _S14 = max(prevMu_0, 0.5f * sqrt(sv_1 * sv_1 + measured_0 * measured_0));
+            prevMu_0 = _S14;
+            i_0 = _S9;
+            vote_0 = zr_1;
+            phase_0 = zi_1;
+        }
+        lines[t_0].zr_0 = vote_0;
+        lines[t_0].zi_0 = phase_0;
+        lines[t_0].amp_0 = prevMu_0;
+        gA[t_0] = atan2(phase_0, vote_0) - 1.5707963705062866f;
+        gB[t_0] = prevMu_0;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if(t_0 != int(0))
+    {
+        return;
+    }
+    CompositeParams_0 P_0 = params_0();
+    if((P_0.reset_0) != 0U)
+    {
+        state[int(18)] = 0.0f;
+        state[int(20)] = 0.0f;
+        state[int(21)] = 0.0f;
+    }
+    float _S15 = float(Standard_linePhaseStep_0(s_7)) * 1.5707963705062866f;
+    float _S16 = clamp(P_0.burstPll_0, 0.0f, 1.0f);
+    float _S17 = 6.2831854820251465f * P_0.vcxoOffsetHz_0 * (float(s_7.lineSamples_0) / s_7.fs_0);
+    float gain_0 = P_0.saturation_0 / Levels_span_0(decoderLevels_0(s_7));
+    bool _S18 = state[int(18)] != 0.0f;
+    bool prevValid_0 = state[int(21)] != 0.0f;
+    prevMu_0 = state[int(22)];
+    vote_0 = state[int(20)];
+    bool pllValid_0 = _S18;
+    phase_0 = state[int(19)];
+    i_0 = int(0);
+    for(;;)
+    {
+        if(i_0 < count_0)
+        {
+        }
+        else
+        {
+            break;
+        }
+        float mu_1 = gA[i_0];
+        float amp_1 = gB[i_0];
+        bool valid_0 = (gB[i_0]) >= 3.0f;
+        uint sl_0 = Standard_streamLineLow_0(s_7, i_0, P_0.frameNo_0, P_0.parity_0);
+        bool _S19;
+        if(s_7.pal_0)
+        {
+            float alt_0 = Standard_vSwitchAt_0(s_7, sl_0);
+            if(valid_0)
+            {
+                _S19 = prevValid_0;
+            }
+            else
+            {
+                _S19 = false;
+            }
+            if(_S19)
+            {
+                float d_0 = wrapAngle_0(mu_1 - prevMu_0 - _S15);
+                float _S20 = abs(d_0);
+                bool _S21;
+                if(_S20 > 0.78539818525314331f)
                 {
-                    gain_1 = pred_0 + k_3 * wrapAngle_0(gC[l_1] - pred_0);
+                    _S21 = _S20 < 2.3561944961547852f;
                 }
                 else
                 {
-                    gain_1 = pred_0;
+                    _S21 = false;
                 }
-                gC[l_1] = gain_1;
-                l_1 = l_1 + int(1);
+                if(_S21)
+                {
+                    float _S22 = 0.94999998807907104f * vote_0;
+                    if(d_0 < 0.0f)
+                    {
+                        sv_1 = -1.0f;
+                    }
+                    else
+                    {
+                        sv_1 = 1.0f;
+                    }
+                    sv_1 = _S22 - sv_1 * alt_0;
+                }
+                else
+                {
+                    sv_1 = vote_0;
+                }
+            }
+            else
+            {
+                sv_1 = vote_0;
+            }
+            if(sv_1 < 0.0f)
+            {
+                measured_0 = - alt_0;
+            }
+            else
+            {
+                measured_0 = alt_0;
+            }
+            float _S23 = sv_1;
+            sv_1 = measured_0;
+            prevValid_0 = valid_0;
+            prevMu_0 = mu_1;
+            vote_0 = _S23;
+        }
+        else
+        {
+            sv_1 = 1.0f;
+        }
+        if(s_7.pal_0)
+        {
+            measured_0 = palBurstPhase_0(mu_1, sv_1);
+        }
+        else
+        {
+            measured_0 = mu_1;
+        }
+        float phase_1;
+        if(!pllValid_0)
+        {
+            phase_1 = measured_0;
+        }
+        else
+        {
+            float pred_0 = wrapAngle_0(phase_0 + _S15 + _S17);
+            if(!valid_0)
+            {
+                phase_1 = pred_0;
+            }
+            else
+            {
+                if(_S16 >= 1.0f)
+                {
+                    phase_1 = measured_0;
+                }
+                else
+                {
+                    phase_1 = pred_0 + _S16 * wrapAngle_0(measured_0 - pred_0);
+                }
             }
         }
-        GroupMemoryBarrierWithGroupSync();
-        measured_0 = gC[t_0];
+        float gain_1;
+        if((P_0.acc_0) != 0U)
+        {
+            gain_1 = gain_0 * min(s_7.ire_0.burst_0 / max(amp_1, 0.0010000000474974513f), 8.0f);
+        }
+        else
+        {
+            gain_1 = gain_0;
+        }
+        if((P_0.colorKiller_0) != 0U)
+        {
+            _S19 = !valid_0;
+        }
+        else
+        {
+            _S19 = false;
+        }
+        float gain_2;
+        if(_S19)
+        {
+            gain_2 = 0.0f;
+        }
+        else
+        {
+            gain_2 = gain_1;
+        }
+        int _S24 = ringSlot_0(s_7, i_0);
+        lineRefs[_S24] = float4(phase_1, sv_1, gain_2, 0.0f);
+        int _S25 = i_0 + int(1);
+        pllValid_0 = true;
+        phase_0 = phase_1;
+        i_0 = _S25;
     }
-    if(active_0)
+    if(pllValid_0)
     {
-        float gain_2 = params_0().saturation_0 / Levels_span_0(s_6.ire_0);
-        if((params_0().acc_0) != 0U)
-        {
-            gain_1 = gain_2 * min(s_6.ire_0.burst_0 / max(amp_2, 0.0010000000474974513f), 8.0f);
-        }
-        else
-        {
-            gain_1 = gain_2;
-        }
-        if((params_0().colorKiller_0) != 0U)
-        {
-            useComb_0 = amp_2 < 3.0f;
-        }
-        else
-        {
-            useComb_0 = false;
-        }
-        if(useComb_0)
-        {
-            gain_1 = 0.0f;
-        }
-        lines[t_0].phase_0 = measured_0;
-        lines[t_0].sv_0 = sv_3;
-        lines[t_0].gain_0 = gain_1;
+        sv_1 = 1.0f;
     }
+    else
+    {
+        sv_1 = 0.0f;
+    }
+    state[int(18)] = sv_1;
+    state[int(19)] = phase_0;
+    state[int(20)] = vote_0;
+    if(prevValid_0)
+    {
+        vote_0 = 1.0f;
+    }
+    else
+    {
+        vote_0 = 0.0f;
+    }
+    state[int(21)] = vote_0;
+    state[int(22)] = prevMu_0;
     return;
 }
 

@@ -116,6 +116,7 @@
     "rf.placement:before_tape": "BEFORE",
     "rf.placement:both": "BOTH",
     "rf.agc_mode:manual": "FIXED",
+    "output.deinterlace:single_field": "1 FIELD",
     "output.deinterlace:motion_adaptive_blend": "M-A BLEND",
     "output.deinterlace:qtgmc": "QTGMC",
     "capture.levels:washed_out": "WASHED",

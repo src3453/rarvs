@@ -297,10 +297,11 @@ export type Params = {
     codec_kbps: number;
   };
   output: {
-    deinterlace: "weave" | "bob" | "blend" | "motion_adaptive_blend" | "yadif" | "qtgmc";
+    deinterlace: "weave" | "bob" | "single_field" | "blend" | "motion_adaptive_blend" | "yadif" | "qtgmc";
     deinterlace_params: {
       weave_temporal_weight_pct: number;
       bob_blend_pct: number;
+      single_field_parity: "even" | "odd";
       blend_strength_pct: number;
       motion_adaptive_threshold: number;
       motion_adaptive_blend_pct: number;
@@ -1303,6 +1304,7 @@ export const groups: Group[] = [
         options: [
           { value: "weave", label: "Weave" },
           { value: "bob", label: "Bob" },
+          { value: "single_field", label: "片フィールド (30fps)" },
           { value: "blend", label: "Blending" },
           { value: "motion_adaptive_blend", label: "Motion-adaptive Blending" },
           { value: "yadif", label: "Yadif (Yadifmod2)" },
@@ -1311,6 +1313,13 @@ export const groups: Group[] = [
       },
       r("output.deinterlace_params.weave_temporal_weight_pct", "Weave: 前フィールド保持", 0, 100, 1, "%"),
       r("output.deinterlace_params.bob_blend_pct", "Bob: 隣接ライン補間", 0, 100, 1, "%"),
+      {
+        kind: "select", path: "output.deinterlace_params.single_field_parity", label: "片フィールド: 使用フィールド",
+        options: [
+          { value: "even", label: "Even (上フィールド)" },
+          { value: "odd", label: "Odd (下フィールド)" },
+        ],
+      },
       r("output.deinterlace_params.blend_strength_pct", "Blending: 平均量", 0, 100, 1, "%"),
       r("output.deinterlace_params.motion_adaptive_threshold", "M-A Blend: 動きしきい値", 1, 64, 1, "階調"),
       r("output.deinterlace_params.motion_adaptive_blend_pct", "M-A Blend: 動き部の平均量", 0, 100, 1, "%"),
@@ -2005,11 +2014,13 @@ export const help: Record<string, string> = {
   "decoder.saturation": "受像機の色の濃さ。",
   "decoder.hue_deg": "受像機の色相 (ティント)。NTSC 特有の色ずれを再現・補正できる。",
   "output.deinterlace":
-    "Weave は前フィールドと交互に織り込む。Bob は現フィールドのラインを複製。Blending は隣接ラインの平均。Motion-adaptive Blending は静止部を織り込み、動き部を平均する。Yadif (Yadifmod2) はフィールド単位の静止判定とエッジ方向補間を使うネイティブ実装。QTGMC は未完成の軽量な試作実装。ブロック動き補償とエッジ方向補間のみで、標準QTGMCの全工程、高精度の多段動き推定、時間ノイズ除去、ソースマッチングは未実装。",
+    "Weave は前フィールドと交互に織り込む。Bob は現フィールドのラインを複製。片フィールドは一方のフィールドだけを 2 倍に引き伸ばす (縦解像度半分・約30fps、画面は上下に揺れない)。Blending は隣接ラインの平均。Motion-adaptive Blending は静止部を織り込み、動き部を平均する。Yadif (Yadifmod2) はフィールド単位の静止判定とエッジ方向補間を使うネイティブ実装。QTGMC は未完成の軽量な試作実装。ブロック動き補償とエッジ方向補間のみで、標準QTGMCの全工程、高精度の多段動き推定、時間ノイズ除去、ソースマッチングは未実装。",
   "output.deinterlace_params.weave_temporal_weight_pct":
     "前フィールドを保持する割合。100% で通常の Weave。下げると前フィールドと現フィールド由来の空間補間を混ぜ、櫛状ノイズを弱めます。",
   "output.deinterlace_params.bob_blend_pct":
     "Bob の欠落ラインを、現フィールドの最近傍ラインから上下ラインの平均へ近づける量。0% はライン複製、100% は線形補間です。",
+  "output.deinterlace_params.single_field_parity":
+    "片フィールド表示で使うフィールド。Even は偶数ライン (0 始まり)、Odd は奇数ラインのフィールドです。",
   "output.deinterlace_params.blend_strength_pct":
     "Blending の補間量。0% は Bob と同じ最近傍ライン、100% は隣接する現フィールドラインの平均です。",
   "output.deinterlace_params.motion_adaptive_threshold":
@@ -2334,6 +2345,7 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
   "image.pixel_phase": (p) => p.image.fit === "pixel",
   "output.deinterlace_params.weave_temporal_weight_pct": (p) => p.output.deinterlace === "weave",
   "output.deinterlace_params.bob_blend_pct": (p) => p.output.deinterlace === "bob",
+  "output.deinterlace_params.single_field_parity": (p) => p.output.deinterlace === "single_field",
   "output.deinterlace_params.blend_strength_pct": (p) => p.output.deinterlace === "blend",
   "output.deinterlace_params.motion_adaptive_threshold": (p) => p.output.deinterlace === "motion_adaptive_blend",
   "output.deinterlace_params.motion_adaptive_blend_pct": (p) => p.output.deinterlace === "motion_adaptive_blend",

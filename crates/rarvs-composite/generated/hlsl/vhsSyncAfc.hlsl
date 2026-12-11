@@ -36,13 +36,37 @@ struct CompositeParams_0
     uint palDelayLine_0;
     uint outputLinear_0;
     float vcxoOffsetHz_0;
+    float encBlack_0;
+    float burstLevel_0;
+    float txExp_0;
+    float decBlack_0;
+    float rxExp_0;
+    float chromaBwBMhz_0;
+    float lumaShelfMhz_0;
+    float lumaShelfDb_0;
+    float chromaShelfMhz_0;
+    float chromaShelfDb_0;
+    float mR0_0;
+    float mR1_0;
+    float mG0_0;
+    float mG1_0;
+    float mB0_0;
+    float mB1_0;
+    float vPeriod_0;
+    float vSyncWindow_0;
+    float vAlpha_0;
+    float verticalPosition_0;
+    uint startSlot_0;
+    uint validBefore_0;
+    uint reset_0;
+    uint pad0_0;
 };
 
 StructuredBuffer<CompositeParams_0 > paramBuffer : register(t0);
 
-RWStructuredBuffer<float > state : register(u6);
-
 RWStructuredBuffer<float > signal : register(u2);
+
+RWStructuredBuffer<float > state : register(u8);
 
 struct LineInfo_0
 {
@@ -51,12 +75,12 @@ struct LineInfo_0
     float zr_0;
     float zi_0;
     float amp_0;
-    float phase_0;
-    float sv_0;
-    float gain_0;
+    float vStart_0;
+    float vMin_0;
+    float vMax_0;
 };
 
-RWStructuredBuffer<LineInfo_0 > lines : register(u5);
+RWStructuredBuffer<LineInfo_0 > lines : register(u7);
 
 CompositeParams_0 params_0()
 {
@@ -84,6 +108,17 @@ struct Standard_0
     int activeStart_0;
     int activeWidth_0;
     int fieldLines_0;
+    int frameTotalLines_0;
+    int rasterLines_0;
+    int rasterFirst0_0;
+    int rasterFirst1_0;
+    int activeFirst0_0;
+    int activeFirst1_0;
+    float vsyncLine0_0;
+    float vsyncLine1_0;
+    float eqWidth_0;
+    float serrationWidth_0;
+    float totalLinesPerField_0;
     Levels_0 ire_0;
 };
 
@@ -100,6 +135,17 @@ Standard_0 palStandard_0()
     s_0.activeStart_0 = int(186);
     s_0.activeWidth_0 = int(922);
     s_0.fieldLines_0 = int(288);
+    s_0.frameTotalLines_0 = int(625);
+    s_0.rasterLines_0 = int(313);
+    s_0.rasterFirst0_0 = int(6);
+    s_0.rasterFirst1_0 = int(318);
+    s_0.activeFirst0_0 = int(23);
+    s_0.activeFirst1_0 = int(336);
+    s_0.vsyncLine0_0 = 1.0f;
+    s_0.vsyncLine1_0 = 313.5f;
+    s_0.eqWidth_0 = 42.0f;
+    s_0.serrationWidth_0 = 83.0f;
+    s_0.totalLinesPerField_0 = 312.5f;
     s_0.ire_0.sync_0 = -42.857143402099609f;
     s_0.ire_0.blank_0 = 0.0f;
     s_0.ire_0.black_0 = 0.0f;
@@ -121,6 +167,17 @@ Standard_0 ntscStandard_0()
     s_1.activeStart_0 = int(135);
     s_1.activeWidth_0 = int(754);
     s_1.fieldLines_0 = int(240);
+    s_1.frameTotalLines_0 = int(525);
+    s_1.rasterLines_0 = int(263);
+    s_1.rasterFirst0_0 = int(10);
+    s_1.rasterFirst1_0 = int(272);
+    s_1.activeFirst0_0 = int(22);
+    s_1.activeFirst1_0 = int(285);
+    s_1.vsyncLine0_0 = 4.0f;
+    s_1.vsyncLine1_0 = 266.5f;
+    s_1.eqWidth_0 = 33.0f;
+    s_1.serrationWidth_0 = 67.0f;
+    s_1.totalLinesPerField_0 = 262.5f;
     s_1.ire_0.sync_0 = -40.0f;
     s_1.ire_0.blank_0 = 0.0f;
     s_1.ire_0.black_0 = 7.5f;
@@ -148,12 +205,32 @@ Standard_0 currentStandard_0()
     return standardFor_0(params_0().standard_0);
 }
 
-static groupshared float gPos0;
-
-float findSyncEdge_0(int l_0, Standard_0 s_2)
+int Standard_streamLines_0(Standard_0 this_0, uint parity_1)
 {
-    int _S2 = l_0 * s_2.lineSamples_0;
-    float _S3 = s_2.ire_0.sync_0 / 2.0f;
+    int half_0 = this_0.frameTotalLines_0 / int(2);
+    int _S2;
+    if(parity_1 == 0U)
+    {
+        _S2 = half_0;
+    }
+    else
+    {
+        _S2 = this_0.frameTotalLines_0 - half_0;
+    }
+    return _S2;
+}
+
+int newLines_0(Standard_0 s_2)
+{
+    return Standard_streamLines_0(s_2, params_0().parity_0);
+}
+
+static groupshared float  gA[int(320)];
+
+float findSyncEdge_0(int l_0, Standard_0 s_3)
+{
+    int _S3 = l_0 * s_3.lineSamples_0;
+    float _S4 = s_3.ire_0.sync_0 / 2.0f;
     int k_0 = int(0);
     float acc_1 = 0.0f;
     for(;;)
@@ -165,7 +242,7 @@ float findSyncEdge_0(int l_0, Standard_0 s_2)
         {
             break;
         }
-        float acc_2 = acc_1 + signal[_S2 + k_0];
+        float acc_2 = acc_1 + signal[_S3 + k_0];
         k_0 = k_0 + int(1);
         acc_1 = acc_2;
     }
@@ -174,18 +251,18 @@ float findSyncEdge_0(int l_0, Standard_0 s_2)
     int n_0 = int(5);
     for(;;)
     {
-        if(n_0 < (s_2.activeStart_0 - int(10)))
+        if(n_0 < (s_3.activeStart_0 - int(10)))
         {
         }
         else
         {
             break;
         }
-        int _S4 = _S2 + n_0;
-        float acc_3 = acc_1 + (signal[_S4 + int(4)] - signal[_S4 - int(4) - int(1)]);
+        int _S5 = _S3 + n_0;
+        float acc_3 = acc_1 + (signal[_S5 + int(4)] - signal[_S5 - int(4) - int(1)]);
         float cur_0 = acc_3 * 0.1111111119389534f;
-        bool _S5 = prev_0 < _S3;
-        if(_S5)
+        bool _S6 = prev_0 < _S4;
+        if(_S6)
         {
             lowRun_0 = lowRun_0 + int(1);
         }
@@ -193,118 +270,103 @@ float findSyncEdge_0(int l_0, Standard_0 s_2)
         {
             lowRun_0 = int(0);
         }
-        bool _S6;
+        bool _S7;
         if(lowRun_0 >= int(16))
         {
-            _S6 = _S5;
-        }
-        else
-        {
-            _S6 = false;
-        }
-        bool _S7;
-        if(_S6)
-        {
-            _S7 = cur_0 >= _S3;
+            _S7 = _S6;
         }
         else
         {
             _S7 = false;
         }
+        bool _S8;
         if(_S7)
         {
-            return float(n_0) - 1.0f + (_S3 - prev_0) / (cur_0 - prev_0);
+            _S8 = cur_0 >= _S4;
         }
-        int _S8 = n_0 + int(1);
+        else
+        {
+            _S8 = false;
+        }
+        if(_S8)
+        {
+            return float(n_0) - 1.0f + (_S4 - prev_0) / (cur_0 - prev_0);
+        }
+        int _S9 = n_0 + int(1);
         prev_0 = cur_0;
-        n_0 = _S8;
+        n_0 = _S9;
         acc_1 = acc_3;
     }
     return -1.0f;
 }
 
-static groupshared float  gA[int(320)];
-
-static groupshared float  gB[int(320)];
+float wrapHalfLine_0(float d_0, float ls_0)
+{
+    return d_0 - ls_0 * round(d_0 / ls_0);
+}
 
 [numthreads(320, 1, 1)]
 void vhsSyncAfc(uint3 gtid_0 : SV_GroupThreadID)
 {
-    Standard_0 s_3 = currentStandard_0();
+    Standard_0 s_4 = currentStandard_0();
     int t_0 = int(gtid_0.x);
-    float a_0;
-    if(t_0 == int(0))
+    int count_0 = newLines_0(s_4);
+    if(t_0 < count_0)
     {
-        if(state[int(1)] == 12345.0f)
-        {
-            a_0 = state[int(0)];
-        }
-        else
-        {
-            a_0 = float(s_3.syncEnd_0);
-        }
-        gPos0 = a_0;
+        gA[t_0] = findSyncEdge_0(t_0, s_4);
     }
-    float k_1 = clamp(params_0().hPll_0, 0.0f, 1.0f);
-    bool _S9 = t_0 < (s_3.fieldLines_0);
-    float b_0;
-    if(_S9)
+    GroupMemoryBarrierWithGroupSync();
+    if(t_0 != int(0))
     {
-        float edge_0 = findSyncEdge_0(t_0, s_3);
-        lines[t_0].syncEdge_0 = edge_0;
-        if(edge_0 >= 0.0f)
-        {
-            float _S10 = k_1 * edge_0;
-            a_0 = 1.0f - k_1;
-            b_0 = _S10;
-        }
-        else
-        {
-            a_0 = 1.0f;
-            b_0 = 0.0f;
-        }
+        return;
+    }
+    float ls_1 = float(s_4.lineSamples_0);
+    float _S10 = 0.5f * ls_1;
+    float syncEnd_1 = float(s_4.syncEnd_0);
+    float _S11 = clamp(params_0().hPll_0, 0.0f, 1.0f);
+    float p_0;
+    if((params_0().reset_0) != 0U)
+    {
+        p_0 = syncEnd_1;
     }
     else
     {
-        a_0 = 1.0f;
-        b_0 = 0.0f;
+        p_0 = state[int(0)];
     }
-    gA[t_0] = a_0;
-    gB[t_0] = b_0;
-    GroupMemoryBarrierWithGroupSync();
-    int offset_0 = int(1);
+    int i_0 = int(0);
     for(;;)
     {
-        if(offset_0 < int(320))
+        if(i_0 < count_0)
         {
         }
         else
         {
             break;
         }
-        if(t_0 >= offset_0)
+        float edge_0 = gA[i_0];
+        float p_1;
+        if((gA[i_0]) >= 0.0f)
         {
-            int _S11 = t_0 - offset_0;
-            float _S12 = a_0 * gB[_S11] + b_0;
-            a_0 = a_0 * gA[_S11];
-            b_0 = _S12;
+            p_1 = p_0 + _S11 * wrapHalfLine_0(edge_0 - p_0, ls_1);
         }
-        GroupMemoryBarrierWithGroupSync();
-        gA[t_0] = a_0;
-        gB[t_0] = b_0;
-        GroupMemoryBarrierWithGroupSync();
-        offset_0 = offset_0 * int(2);
-    }
-    if(_S9)
-    {
-        float pos_0 = a_0 * gPos0 + b_0;
-        lines[t_0].correction_0 = pos_0 - float(s_3.syncEnd_0);
-        if(t_0 == (s_3.fieldLines_0 - int(1)))
+        else
         {
-            state[int(0)] = pos_0;
-            state[int(1)] = 12345.0f;
+            p_1 = p_0;
         }
+        float rel_0 = p_1 - syncEnd_1;
+        if((abs(rel_0)) > _S10)
+        {
+            p_0 = syncEnd_1 + wrapHalfLine_0(rel_0, ls_1);
+        }
+        else
+        {
+            p_0 = p_1;
+        }
+        lines[i_0].syncEdge_0 = edge_0;
+        lines[i_0].correction_0 = p_0 - syncEnd_1;
+        i_0 = i_0 + int(1);
     }
+    state[int(0)] = p_0;
     return;
 }
 

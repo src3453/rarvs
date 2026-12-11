@@ -7,7 +7,7 @@ license.workspace = true
 
 [features]
 default = ["gpu"]
-gpu = ["rarvs-composite/gpu", "rarvs-tubecam/gpu"]
+gpu = ["rarvs-composite/gpu", "rarvs-tubecam/gpu", "dep:bytemuck"]
 
 [[example]]
 name = "gpu_bench"
@@ -33,7 +33,12 @@ required-features = ["gpu"]
 name = "gpu_compare"
 required-features = ["gpu"]
 
+[[test]]
+name = "gpu_tape"
+required-features = ["gpu"]
+
 [dependencies]
+bytemuck = { version = "1", features = ["derive"], optional = true }
 rayon.workspace = true
 rarvs-core = { path = "../rarvs-core" }
 rarvs-dv = { path = "../rarvs-dv" }

@@ -51,28 +51,59 @@ public struct Standard
     public int activeStart;
     public int activeWidth;
     public int fieldLines;
+    /// 1 フレームの総ライン数 (525 / 625)
+    public int frameTotalLines;
+    /// フィールドのバッファのライン数 (帰線区間込み)
+    public int rasterLines;
+    /// バッファの先頭・有効映像の 1 行目のライン番号 (1 始まり) [第 1, 第 2 フィールド]
+    public int rasterFirst0;
+    public int rasterFirst1;
+    public int activeFirst0;
+    public int activeFirst1;
+    /// 垂直同期の始まる位置 [ライン番号、半ラインは .5]
+    public float vsyncLine0;
+    public float vsyncLine1;
+    /// 等化パルスの幅・垂直同期の切り込みの幅 [サンプル]
+    public float eqWidth;
+    public float serrationWidth;
+    /// 1 フィールドの総ライン数 (262.5 / 312.5)
+    public float totalLinesPerField;
     public Levels ire;
 
     public int activeEnd() { return activeStart + activeWidth; }
 
-    /// ラインごとの副搬送波位相オフセット (90° 単位)
-    public int linePhaseBase(int fieldLine, uint frame, uint parity)
+    public int rasterFirst(uint parity) { return parity == 0 ? rasterFirst0 : rasterFirst1; }
+    public int activeFirst(uint parity) { return parity == 0 ? activeFirst0 : activeFirst1; }
+    public float vsyncLine(uint parity) { return parity == 0 ? vsyncLine0 : vsyncLine1; }
+
+    /// そのフィールドがストリームに足すライン数 (NTSC 262 / 263、PAL 312 / 313)
+    public int streamLines(uint parity)
     {
-        if (pal)
-            return (3 * fieldLine + 3 * int(frame & 3) + 3 * int(parity)) & 3;
-        return (2 * fieldLine + 2 * int(frame & 1) + 3 * int(parity)) & 3;
+        int half = frameTotalLines / 2;
+        return parity == 0 ? half : frameTotalLines - half;
     }
+
+    /// 有効映像の 1 行目がフィールドバッファの何ライン目か
+    public int activeRasterIndex(uint parity) { return activeFirst(parity) - rasterFirst(parity); }
+
+    /// 幅広パルスの始まりから有効映像の 1 行目までのライン数
+    public float vsyncToActive() { return float(activeFirst0) - vsyncLine0; }
+
+    /// フィールド (frame, parity) のバッファの raster ライン目の通算ライン番号の下位 32 ビット
+    /// (副搬送波位相・PAL スイッチは下位 2 ビットしか使わないので桁あふれしてよい)
+    public uint streamLineLow(int raster, uint frame, uint parity)
+    {
+        return frame * uint(frameTotalLines) + uint(rasterFirst(parity) - 1 + raster);
+    }
+
+    /// 通算ラインの副搬送波位相オフセット (90° 単位)
+    public int linePhaseBaseAt(uint streamLine) { return int(((streamLine & 3u) * uint(lineSamples & 3)) & 3u); }
+
+    /// PAL スイッチ (V の符号)。NTSC は常に +1
+    public float vSwitchAt(uint streamLine) { return (!pal || (streamLine & 1u) == 0u) ? 1.0 : -1.0; }
 
     /// 1 ライン進んだときの副搬送波位相の進み (90° 単位)
     public int linePhaseStep() { return lineSamples & 3; }
-
-    /// PAL スイッチ (V の符号)。NTSC は常に +1
-    public float vSwitch(int fieldLine, uint frame, uint parity)
-    {
-        if (!pal)
-            return 1.0;
-        return ((fieldLine + int(frame & 1) + int(parity)) & 1) == 0 ? 1.0 : -1.0;
-    }
 }
 
 public Standard ntscStandard()
@@ -88,6 +119,17 @@ public Standard ntscStandard()
     s.activeStart = 135;
     s.activeWidth = 754;
     s.fieldLines = 240;
+    s.frameTotalLines = 525;
+    s.rasterLines = 263;
+    s.rasterFirst0 = 10;
+    s.rasterFirst1 = 272;
+    s.activeFirst0 = 22;
+    s.activeFirst1 = 285;
+    s.vsyncLine0 = 4.0;
+    s.vsyncLine1 = 266.5;
+    s.eqWidth = 33.0;
+    s.serrationWidth = 67.0;
+    s.totalLinesPerField = 262.5;
     s.ire.sync = -40.0;
     s.ire.blank = 0.0;
     s.ire.black = 7.5;
@@ -109,6 +151,17 @@ public Standard palStandard()
     s.activeStart = 186;
     s.activeWidth = 922;
     s.fieldLines = 288;
+    s.frameTotalLines = 625;
+    s.rasterLines = 313;
+    s.rasterFirst0 = 6;
+    s.rasterFirst1 = 318;
+    s.activeFirst0 = 23;
+    s.activeFirst1 = 336;
+    s.vsyncLine0 = 1.0;
+    s.vsyncLine1 = 313.5;
+    s.eqWidth = 42.0;
+    s.serrationWidth = 83.0;
+    s.totalLinesPerField = 312.5;
     s.ire.sync = -300.0 / 7.0;
     s.ire.blank = 0.0;
     s.ire.black = 0.0;

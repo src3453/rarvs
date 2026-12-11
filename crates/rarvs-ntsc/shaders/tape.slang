@@ -1,0 +1,426 @@
+// 低域変換方式の磁気テープ記録・再生 (Simple モデル) の GPU 版。crates/rarvs-ntsc の tape/mod.rs の移植。
+//
+// コンポジットの GPU 版 (crates/rarvs-composite/shaders/composite.slang) のエンコーダと受像機の間に挟み、
+// エンコーダが書いたコンポジット信号 (signal) を記録・再生した信号で置き換える。
+//
+// ホスト (tape/gpu.rs) と CPU 版で分担する:
+// - CPU: フィールドごとの欠陥のタイムライン (トラッキング・しわ・目詰まり・ドロップアウトの位置)、
+//   ラインごとの乱数の初期状態と係数、走行系の時間軸のずれ (ラインごとの値)。どれもライン数ぶんの計算で軽い
+// - GPU: サンプルごとの処理 (信号経路、ドロップアウトの再生側の処理、時間軸のずれ)
+//
+// 乱数は CPU 版と同じ splitmix64 を 32 ビット 2 つで計算するので、同じ乱数の並びになる。
+//
+// 1 フィールドぶんを次の順にディスパッチする: tapeLine → tapeDropouts → tapeTransport
+module tape;
+
+import timing;
+import filter;
+
+/// 係数だけの biquad (状態はカーネルの中で持つ)
+public struct Coeffs
+{
+    public float b0, b1, b2, a1, a2;
+}
+
+/// ホストから渡すパラメータ (4 バイトのスカラーと係数)
+public struct TapeParams
+{
+    public Coeffs recNotch;
+    public Coeffs recLp0;
+    public Coeffs recLp1;
+    public Coeffs pre;
+    public Coeffs de;
+    public Coeffs noiseLp;
+    public Coeffs sharp;
+    public Coeffs cBp;
+    public Coeffs cLp;
+    public Coeffs cnLp;
+    public float lumaNoiseNorm;
+    public float lumaNoiseIre;
+    public float rfNoiseGain;
+    public float rfImd;
+    public float rfDcu;
+    public float whiteClip;
+    public float syncFloor;
+    public float beardThreshold;
+    public float beardStrength;
+    public int delay;
+    /// スペーシング損失: 書き込み速度 [m/s]、輝度 → 搬送波周波数
+    public float smSpeed;
+    public float smFSync;
+    public float smHzPerIre;
+    public float smSyncIre;
+    /// 色の磁気飽和 (tanh) の飽和レベル。0 なら線形
+    public float magSat;
+    /// 乱数の正規分布の尺度 (Rng::normal の定数。CPU と同じ丸めの値をホストが渡す)
+    public float normScale;
+    public float blank;
+    public uint rasterLines;
+    /// 再生信号を書く側 (0 / 1)。もう一方は前のフィールドの再生信号
+    public uint cur;
+    /// 前のフィールドの再生信号があるか、と、そのフィールドがストリームに足したライン数
+    public uint prevValid;
+    public uint prevLines;
+    /// ヘッド切替のライン、垂直揺れの遅れ (切替の前 / 後) [ライン]
+    public uint hsStart;
+    public int vCur;
+    public int vNext;
+    /// ヘッド切替のラインのノイズが始まるサンプル (なければ lineSamples 以上)
+    public uint hsFrom;
+    public uint dropCount;
+    public uint standard;
+    public uint pad0;
+}
+
+/// ラインごとの値 (ホストが CPU 版と同じ手順で作る)
+public struct TapeLine
+{
+    /// 乱数の状態 (このラインの信号経路のサンプルの処理を始めるところ)
+    public uint rngLo;
+    public uint rngHi;
+    public int base;
+    public float noiseGain;
+    public float spacing;
+    public float cn;
+    public float cd;
+    public float sd;
+    public float cuPhase;
+    /// 走行系の時間軸のずれ [サンプル]
+    public float offset;
+    public float pad0;
+    public float pad1;
+}
+
+/// 再生側で処理するドロップアウト (ライン順)
+public struct Drop
+{
+    public uint line;
+    public uint start;
+    public uint end;
+    /// 1: DOC が検出する深さ、2: 検出して前のラインで置き換える
+    public uint mode;
+    public float depth;
+    public float cuLoss;
+    public uint rngLo;
+    public uint rngHi;
+}
+
+StructuredBuffer<TapeParams> tapeParams;
+StructuredBuffer<TapeLine> tapeLines;
+StructuredBuffer<Drop> drops;
+/// ヘッド切替のラインの [hsFrom, lineSamples) に足すノイズ
+StructuredBuffer<float> hsNoise;
+/// 再生した輝度・色 (2 × rasterLines × lineSamples。cur の側に書く)
+RWStructuredBuffer<float> tapeY;
+RWStructuredBuffer<float> tapeC;
+/// コンポジット信号 (rasterLines × lineSamples)。エンコーダの出力を読み、時間軸をずらした再生信号を書く
+RWStructuredBuffer<float> signal;
+
+TapeParams P() { return tapeParams[0]; }
+
+// ---------------------------------------------------------------------------
+// splitmix64 (rarvs-core の rng.rs)。64 ビットを (lo, hi) の 32 ビット 2 つで持つ
+// ---------------------------------------------------------------------------
+
+/// 32 × 32 → 64 ビットの積
+uint2 mulWide(uint x, uint y)
+{
+    uint x0 = x & 0xFFFFu;
+    uint x1 = x >> 16;
+    uint y0 = y & 0xFFFFu;
+    uint y1 = y >> 16;
+    uint p00 = x0 * y0;
+    uint p01 = x0 * y1;
+    uint p10 = x1 * y0;
+    uint p11 = x1 * y1;
+    uint mid = (p00 >> 16) + (p01 & 0xFFFFu) + (p10 & 0xFFFFu);
+    uint lo = (p00 & 0xFFFFu) | (mid << 16);
+    uint hi = p11 + (p01 >> 16) + (p10 >> 16) + (mid >> 16);
+    return uint2(lo, hi);
+}
+
+/// 64 ビットの積の下位 64 ビット
+uint2 mul64(uint2 a, uint2 b)
+{
+    uint2 p = mulWide(a.x, b.x);
+    p.y += a.x * b.y + a.y * b.x;
+    return p;
+}
+
+uint2 shr64(uint2 a, int k) { return uint2((a.x >> k) | (a.y << (32 - k)), a.y >> k); }
+
+uint2 mix64(uint2 z)
+{
+    z ^= shr64(z, 30);
+    z = mul64(z, uint2(0x1CE4E5B9u, 0xBF58476Du));
+    z ^= shr64(z, 27);
+    z = mul64(z, uint2(0x133111EBu, 0x94D049BBu));
+    return z ^ shr64(z, 31);
+}
+
+public struct Rng
+{
+    public uint2 s;
+
+    [mutating]
+    public uint2 next()
+    {
+        uint lo = s.x + 0x7F4A7C15u;
+        uint carry = lo < s.x ? 1u : 0u;
+        s = uint2(lo, s.y + 0x9E3779B9u + carry);
+        return mix64(s);
+    }
+
+    [mutating]
+    public float uniform()
+    {
+        return float(next().y >> 8) * (1.0 / 16777216.0);
+    }
+
+    /// 16 ビットの一様乱数 4 つの和 (Irwin–Hall) による正規分布
+    [mutating]
+    public float normal(float scale)
+    {
+        uint2 v = next();
+        float a = float(v.x & 0xFFFFu) + float(v.x >> 16) + float(v.y & 0xFFFFu) + float(v.y >> 16);
+        return (a - 2.0 * 65535.0) * scale;
+    }
+}
+
+// ---------------------------------------------------------------------------
+
+Biquad biquad(Coeffs c)
+{
+    Biquad q;
+    q.b0 = c.b0; q.b1 = c.b1; q.b2 = c.b2; q.a1 = c.a1; q.a2 = c.a2;
+    q.z1 = 0.0; q.z2 = 0.0;
+    return q;
+}
+
+/// 周波数 f でスペーシング d のときの損失 (振幅比)
+float spacingLoss(float f, float d) { return exp(-TAU * abs(f) * max(d, 0.0) / max(P().smSpeed, 1e-6)); }
+
+/// 輝度レベル [IRE] を記録した搬送波の周波数 [Hz]
+float carrier(float y) { return max(P().smFSync + (y - P().smSyncIre) * P().smHzPerIre, 0.0); }
+
+/// Padé 近似の tanh (magnetic.rs の fast_tanh)
+float fastTanh(float x)
+{
+    if (abs(x) >= 3.0)
+        return x < 0.0 ? -1.0 : 1.0;
+    float x2 = x * x;
+    return x * (27.0 + x2) / (27.0 + 9.0 * x2);
+}
+
+int lineSamples() { return standardFor(P().standard).lineSamples; }
+
+/// 1 ラインを記録・再生する (tape/mod.rs の simple_line)。スレッド = バッファのライン
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void tapeLine(uint3 tid : SV_DispatchThreadID)
+{
+    TapeParams p = P();
+    int l = int(tid.x);
+    if (l >= int(p.rasterLines))
+        return;
+    int ls = lineSamples();
+    TapeLine line = tapeLines[l];
+    Rng rng;
+    rng.s = uint2(line.rngLo, line.rngHi);
+    int x0 = l * ls;
+    int o = (int(p.cur) * int(p.rasterLines) + l) * ls;
+    for (int n = 0; n < ls; n++)
+        tapeC[o + n] = 0.0;
+
+    Biquad recNotch = biquad(p.recNotch);
+    Biquad recLp0 = biquad(p.recLp0);
+    Biquad recLp1 = biquad(p.recLp1);
+    Biquad pre = biquad(p.pre);
+    Biquad de = biquad(p.de);
+    Biquad noiseLp = biquad(p.noiseLp);
+    Biquad sharp = biquad(p.sharp);
+    Biquad cBp = biquad(p.cBp);
+    Biquad lpI = biquad(p.cLp);
+    Biquad lpQ = biquad(p.cLp);
+    Biquad nI = biquad(p.cnLp);
+    Biquad nQ = biquad(p.cnLp);
+    float cuPhase = line.cuPhase;
+    uint beardLeft = 0;
+
+    for (int n = 0; n < ls; n++)
+    {
+        float xv = signal[x0 + n];
+
+        // ---- 輝度 (FM) ----
+        float yr = recLp1.process(recLp0.process(recNotch.process(xv)));
+        float pe = clamp(pre.process(yr), p.syncFloor, p.whiteClip);
+        // 過変調でキャリアが消え、復調出力が黒側へ跳ねる区間を始める
+        if (beardLeft == 0 && pe > p.beardThreshold && rng.uniform() < 0.25 * p.beardStrength)
+            beardLeft = 4u + uint(rng.uniform() * 24.0 * p.beardStrength);
+        float noise = noiseLp.process(rng.normal(p.normScale)) * p.lumaNoiseNorm * p.lumaNoiseIre * line.noiseGain * p.rfNoiseGain;
+        if (line.spacing > 0.0)
+        {
+            // その瞬間の搬送波周波数でのスペーシング損失ぶんノイズが増える (白ほど大きい)
+            noise /= max(spacingLoss(carrier(pe), line.spacing), 0.02);
+        }
+
+        // ---- 色 (低域変換) ----
+        int k = (n + line.base) & 3;
+        float cr = cBp.process(xv);
+        float bi = lpI.process(2.0 * cr * cos4(k));
+        float bq = lpQ.process(2.0 * cr * sin4(k));
+        float a = sqrt(bi * bi + bq * bq);
+        if (a > 1e-4 && p.magSat > 0.0)
+        {
+            float g = p.magSat * fastTanh(a / p.magSat) / a;
+            bi *= g;
+            bq *= g;
+        }
+        bi += nI.process(rng.normal(p.normScale)) * line.cn;
+        bq += nQ.process(rng.normal(p.normScale)) * line.cn;
+
+        // 再生クロマを (遅延をつけて) 書き込む
+        int m = n + p.delay;
+        if (m >= 0 && m < ls)
+        {
+            float ri = bi * line.cd - bq * line.sd;
+            float rq = bi * line.sd + bq * line.cd;
+            int km = (m + line.base) & 3;
+            tapeC[o + m] = ri * cos4(km) + rq * sin4(km);
+        }
+
+        // 搬送波とクロマの相互変調
+        cuPhase += p.rfDcu;
+        if (cuPhase > TAU)
+            cuPhase -= TAU;
+        float imd = 0.0;
+        if (p.rfImd > 0.0)
+        {
+            float s2 = sin(2.0 * cuPhase);
+            float c2 = cos(2.0 * cuPhase);
+            imd = p.rfImd * ((bi * bi - bq * bq) * c2 - 2.0 * bi * bq * s2);
+        }
+        float yd = de.process(pe + noise + imd);
+        if (beardLeft > 0)
+        {
+            beardLeft -= 1;
+            yd = yd * 0.15 - 5.0;
+        }
+        tapeY[o + n] = sharp.process(yd);
+    }
+}
+
+/// ドロップアウトの再生側の処理 (tape/mod.rs の apply_dropouts)。前のラインで置き換えるので、ライン順に 1 スレッドで回す
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void tapeDropouts(uint3 tid : SV_DispatchThreadID)
+{
+    TapeParams p = P();
+    int ls = lineSamples();
+    int base = int(p.cur) * int(p.rasterLines) * ls;
+    for (uint d = 0; d < p.dropCount; d++)
+    {
+        Drop drop = drops[d];
+        Rng rng;
+        rng.s = uint2(drop.rngLo, drop.rngHi);
+        int l = int(drop.line);
+        for (uint n = drop.start; n < drop.end; n++)
+        {
+            int i = base + l * ls + int(n);
+            if (drop.mode == 2u)
+            {
+                tapeY[i] = tapeY[i - ls];
+                tapeC[i] = 0.0;
+            }
+            else if (drop.mode == 1u)
+            {
+                // RF が途切れると FM 復調器はリミッタ雑音を出す (白っぽいスパークル)
+                tapeY[i] = 75.0 + 30.0 * rng.normal(p.normScale);
+                tapeC[i] = 0.0;
+            }
+            else
+            {
+                float gain = 1.0 / max(spacingLoss(carrier(tapeY[i]), drop.depth), 0.02);
+                tapeY[i] += p.lumaNoiseIre * (gain - 1.0) * rng.normal(p.normScale);
+                tapeC[i] *= drop.cuLoss;
+            }
+        }
+    }
+}
+
+/// Lanczos (a = 4) の窓付き sinc
+float lanczos4(float t)
+{
+    if (abs(t) < 1e-6)
+        return 1.0;
+    if (abs(t) >= 4.0)
+        return 0.0;
+    float pt = PI * t;
+    return 4.0 * sin(pt) * sin(pt / 4.0) / (pt * pt);
+}
+
+/// ライン l の時間軸をずらす前の再生信号 (輝度 + 色、ヘッド切替のノイズ込み)。範囲外は blank
+float transportSource(int l, int k, TapeParams p, int ls)
+{
+    if (k < 0 || k >= ls)
+        return p.blank;
+    int rl = int(p.rasterLines);
+    int src = l - (uint(l) >= p.hsStart ? p.vNext : p.vCur);
+    int o;
+    if (src < 0)
+    {
+        int pl = int(p.prevLines) + src;
+        if (p.prevValid != 0 && pl >= 0)
+            o = ((1 - int(p.cur)) * rl + pl) * ls;
+        else
+            o = int(p.cur) * rl * ls;
+    }
+    else
+    {
+        // ストリームの先 (次のフィールド) はまだないので最後のラインを繰り返す
+        o = (int(p.cur) * rl + min(src, rl - 1)) * ls;
+    }
+    float v = tapeY[o + k] + tapeC[o + k];
+    if (uint(l) == p.hsStart && uint(k) >= p.hsFrom)
+        v += hsNoise[k - int(p.hsFrom)];
+    return v;
+}
+
+/// 走行系の時間軸のずれ (tape/mod.rs の transport)。スレッド = (ライン, サンプル)
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void tapeTransport(uint3 tid : SV_DispatchThreadID)
+{
+    TapeParams p = P();
+    int ls = lineSamples();
+    int l = int(tid.x) / ls;
+    int n = int(tid.x) % ls;
+    if (l >= int(p.rasterLines))
+        return;
+    float shift = tapeLines[l].offset;
+    float f = floor(shift);
+    float frac = shift - f;
+    int k = n - int(f);
+    float out;
+    if (frac == 0.0)
+    {
+        out = transportSource(l, k, p, ls);
+    }
+    else
+    {
+        float w[8];
+        float sum = 0.0;
+        [ForceUnroll]
+        for (int j = 0; j < 8; j++)
+        {
+            w[j] = lanczos4(frac - float(j + 1 - 4));
+            sum += w[j];
+        }
+        float acc = 0.0;
+        [ForceUnroll]
+        for (int j = 0; j < 8; j++)
+            acc += (w[j] / sum) * transportSource(l, k - (j + 1 - 4), p, ls);
+        out = acc;
+    }
+    signal[l * ls + n] = out;
+}

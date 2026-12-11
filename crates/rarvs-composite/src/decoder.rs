@@ -892,7 +892,7 @@ fn shift_across_lines(prev: Option<&[f32]>, cur: &[f32], next: Option<&[f32]>, d
 ///
 /// R-Y/B-Y・X/Z 復調は「その軸で検波する」方式だが、検波後のローパスが同じなら
 /// I/Q で検波してから軸へ射影したものと同じなので、ここでは係数の違いとして持つ
-fn chroma_matrix(demod: ChromaDemod, p: &DecoderParams) -> [[f32; 2]; 3] {
+pub(crate) fn chroma_matrix(demod: ChromaDemod, p: &DecoderParams) -> [[f32; 2]; 3] {
     // B-Y 軸を 0° としたときの角度 θ の軸で検波した出力 (I 軸 = 123°、Q 軸 = 33°)
     let axis = |deg: f32| {
         let t = (deg - 33.0).to_radians();

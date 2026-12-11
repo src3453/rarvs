@@ -23,6 +23,11 @@ impl Rng {
         Self(h)
     }
 
+    /// 内部状態 (GPU に同じ乱数の並びを再現させるため)
+    pub fn state(&self) -> u64 {
+        self.0
+    }
+
     #[inline(always)]
     pub fn next_u64(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);

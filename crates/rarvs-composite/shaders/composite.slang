@@ -1,28 +1,36 @@
-// コンポジット信号のエンコード → 受像機デコードの GPU 版 (PoC)。
+// コンポジット信号のエンコード → 受像機デコードの GPU 版。
 //
-// crates/rarvs-ntsc の encoder.rs / decoder.rs のうち、劣化のない経路だけを移植している:
-// - エンコーダ: RGB → Y/I/Q (PAL は Y/U/V) → 帯域制限 → 直交変調 + 同期 + バースト
-// - 受像機: 水平 AFC → Y/C 分離 (ノッチ / ラインくし形) → バースト検出 → 副搬送波 PLL・PAL アイデント
-//   → 同期検波 → (PAL 遅延線) → RGB
+// crates/rarvs-composite の encoder.rs / decoder.rs のうち、劣化のない経路を移植している。
+// どちらも CPU 版と同じく帰線区間込みの全ラスタで扱う:
+// - エンコーダ: RGB → Y/I/Q (PAL は Y/U/V) → 帯域制限 → 直交変調 + 同期 (等化パルス・切り込み付き垂直同期) + バースト
+//   (PAL はブルッフ・ブランキング)。1 フィールドのバッファは rasterLines ライン
+// - 受像機: フィールドのバッファを途切れのないライン列 (ストリーム) として受け、
+//   水平 AFC → 垂直同期分離と垂直発振器 → Y/C 分離 (ノッチ / ラインくし形) → バースト検出 →
+//   副搬送波 PLL・PAL アイデント → 表示する窓 (垂直同期から決まる) の同期検波 → (PAL 遅延線) → RGB
+//
+// 未対応 (CPU 版だけにある): VBI のデータ・試験信号、信号要素ごとの劣化、3 次元・2 次元適応 Y/C 分離、
+// S 映像・コンポーネント、発振器のドリフト・ワウ・フラッタ・ジッタ (色副搬送波の固定のずれだけ扱う)、NR、字幕。
 //
 // PAL 固有の色処理・バースト・アイデントは crates/rarvs-pal/shaders/pal.slang から import する。
 //
 // 1 フィールドぶんを次の順にディスパッチする (どれも前のカーネルの結果を読む):
-//   vhsPrepare → vhsEncode → vhsSyncAfc → vhsBurstLock → vhsSeparateDemod → vhsResolve
+//   vhsPrepare → vhsEncode → vhsSyncAfc → vhsShift → vhsVertical → vhsSeparate → vhsBurstLock → vhsDemod → vhsResolve
+// (vhsPrepare は入力を差し替えたときだけ)
 //
 // 並列化の方針:
-// - ラインの中の因果 IIR はチャンク (ENCODE_CHUNK / DEMOD_CHUNK サンプル) に分け、1 チャンク = 1 スレッドで回す。
+// - ラインの中の因果 IIR はチャンク (CHUNK サンプル) に分け、1 チャンク = 1 スレッドで回す。
 //   各スレッドはチャンクの手前からゼロ状態で回し始め (ウォームアップ)、初期状態の影響が WARMUP_EPS 倍に
-//   減衰してから書き出す。ウォームアップ長はフィルタの極の半径から求める ([`Biquad.decaySamples`])。
-//   ライン先頭のチャンクは CPU 版と同じくサンプル 0 からゼロ状態で始まるので厳密に一致する。
-// - フィールド全体で逐次の処理 (水平 AFC、副搬送波 PLL) は 1 ワークグループのカーネルにし、
-//   ラインごとの検出は全スレッドで並列に、逐次の漸化式だけを groupshared の上で 1 スレッドが回す。
-// - AFC 補正後の信号はバッファに持たず、読むときに線形補間でずらす。
+//   減衰してから書き出す。ライン先頭のチャンクは CPU 版と同じくサンプル 0 からゼロ状態で始まるので厳密に一致する。
+// - フィールドをまたいで逐次の漸化式 (水平 AFC、垂直同期分離、副搬送波 PLL・PAL アイデント) は
+//   1 ワークグループのカーネルにし、ラインごとの検出は全スレッドで並列に、漸化式だけを 1 スレッドが回す。
+// - 受像機のライン (AFC 補正後の信号、Y/C 分離後の輝度・色、ラインごとの検波条件) は通算ラインで引く
+//   リングバッファ (RING_FIELDS フィールドぶん) に持つ。表示する窓は前のフィールドにまたがることがある。
 module composite;
 
 import timing;
 import filter;
 import resample;
+import raster;
 import pal;
 
 /// ホストから渡すパラメータ。4 バイトのスカラーだけを並べている (C# / Rust 側も同じ順で詰める)。
@@ -31,7 +39,7 @@ public struct CompositeParams
 {
     // --- フィールド ---
     public uint standard;     // 0 = NTSC, 1 = PAL
-    public uint parity;       // 0 = 第 1 フィールド (偶数行), 1 = 第 2 フィールド
+    public uint parity;       // 0 = 第 1 フィールド, 1 = 第 2 フィールド
     public uint frameNo;      // フレーム番号 (下位ビットだけ使う)
     public uint fieldIndex;   // 通算フィールド番号 (下位 32 ビット)
     // --- 入力 ---
@@ -46,7 +54,7 @@ public struct CompositeParams
     public float uvBwMhz;
     public float chromaGain;
     // --- 受像機 ---
-    public float chromaBwMhz;
+    public float chromaBwMhz;  // 検波後の色差ローパス (cos 側: NTSC は I、PAL は V)
     public float hPll;
     public float burstPll;
     public float contrast;
@@ -58,9 +66,32 @@ public struct CompositeParams
     public uint palDelayLine;
     public uint outputLinear; // 1: 出力をシーンリニア (2.2 乗) にする
     public float vcxoOffsetHz; // 受像機の色副搬送波発振器の周波数ずれ [Hz]
+    // --- エンコーダ (続き) ---
+    public float encBlack;     // 黒レベル [IRE] (セットアップ)
+    public float burstLevel;   // バースト振幅 (規格値 = 1)
+    public float txExp;        // 送出側のガンマ補正の指数 (2.2 / γ)
+    // --- 受像機 (続き) ---
+    public float decBlack;     // 受像機が想定する黒レベル [IRE]
+    public float rxExp;        // ブラウン管のガンマの補正の指数 (γ / 2.2)
+    public float chromaBwBMhz; // 検波後の色差ローパス (sin 側: NTSC は Q、PAL は U)
+    public float lumaShelfMhz;
+    public float lumaShelfDb;
+    public float chromaShelfMhz;
+    public float chromaShelfDb;
+    // NTSC の色差マトリクス (検波出力 (a, b) → R-Y, G-Y, B-Y)
+    public float mR0, mR1, mG0, mG1, mB0, mB1;
+    public float vPeriod;      // 垂直発振器の自走周期 [ライン]
+    public float vSyncWindow;  // 垂直同期を受け付ける窓 (自走周期に対する割合)
+    public float vAlpha;       // 垂直同期分離の積分回路の係数 (1 サンプルあたり)
+    public float verticalPosition;
+    // --- ストリーム (ホストが通算ラインから求める) ---
+    public uint startSlot;     // このフィールドの最初のラインのリングバッファの位置
+    public uint validBefore;   // このフィールドの手前に途切れずに続いているライン数
+    public uint reset;         // 1: ストリームが途切れた (最初のフィールド・シーク)。フィールドをまたぐ状態を初期化する
+    public uint pad0;
 }
 
-/// ラインごとの中間結果
+/// フィールドの新しいラインごとの中間結果
 public struct LineInfo
 {
     public float syncEdge;   // 検出した同期の後縁 (なければ負)
@@ -68,18 +99,18 @@ public struct LineInfo
     public float zr;         // バースト相関
     public float zi;
     public float amp;        // バースト包絡線のピーク
-    public float phase;      // PLL の基準位相 [rad]
-    public float sv;         // PAL スイッチ
-    public float gain;       // 色差のゲイン
+    public float vStart;     // ラインの頭での垂直同期分離の積分値
+    public float vMin;
+    public float vMax;
 }
 
-/// エンコーダの 1 スレッドが受け持つサンプル数 (ホストのディスパッチ数もこれに合わせる)
-public static const int ENCODE_CHUNK = 64;
-/// 受像機の Y/C 分離・同期検波の 1 スレッドが受け持つ有効映像のサンプル数
-public static const int DEMOD_CHUNK = 64;
-/// フィールド単位の逐次処理のワークグループの大きさ。PAL の 288 ラインを 1 周で受け持てる大きさにする
+/// 1 スレッドが受け持つサンプル数 (ホストのディスパッチ数もこれに合わせる)
+public static const int CHUNK = 64;
+/// フィールド単位の逐次処理のワークグループの大きさ。PAL の 313 ラインを 1 周で受け持てる大きさにする
 /// (WebGPU の既定の上限 256 を超えるので、wgpu ではアダプタの上限を要求する)
 public static const int SERIAL_THREADS = 320;
+/// リングバッファに持つフィールド数 (decoder.rs の DISPLAY_FIELDS)
+public static const int RING_FIELDS = 3;
 /// ウォームアップで初期状態の影響をどこまで小さくするか
 static const float WARMUP_EPS = 1e-6;
 
@@ -88,30 +119,86 @@ StructuredBuffer<CompositeParams> paramBuffer;
 
 /// 入力画像 (RGB、srcWidth × srcHeight)。vhsPrepare が有効映像の大きさへ縮小・拡大して読む
 Texture2D<float4> srcImage;
-/// 出力画像 (activeWidth × 2·fieldLines)。このフィールドの行だけ書く
+/// 出力画像 (activeWidth × 2·fieldLines)。窓の行の偶奇の行だけ書く
 [format("rgba32f")]
 WTexture2D<float4> dstImage;
 
-/// 帯域制限前の映像信号 (フレームの全ライン = 2·fieldLines × activeWidth)。
+/// 帯域制限前の映像信号 (フレームの全行 = 2·fieldLines × activeWidth)。
 /// xyz = Y [IRE]、cos 側 (NTSC は I、PAL は PAL スイッチを掛ける前の V)、sin 側 (Q / U)
 RWStructuredBuffer<float4> video;
-/// コンポジット信号 (fieldLines × lineSamples)
+/// コンポジット信号 (rasterLines × lineSamples、帰線区間込み)
 RWStructuredBuffer<float> signal;
-/// Y/C 分離後の輝度 (fieldLines × activeWidth、有効映像だけ)
-RWStructuredBuffer<float> luma;
-/// 同期検波後の色差 (fieldLines × activeWidth)。x = cos 側 (I / ±V)、y = sin 側 (Q / U)
-RWStructuredBuffer<float2> detected;
+/// AFC 補正後の信号のリングバッファ (ring × lineSamples)
+RWStructuredBuffer<float> aligned;
+/// Y/C 分離後の輝度・色のリングバッファ (2 × ring × lineSamples。前半が輝度、後半が色)
+RWStructuredBuffer<float> ycRing;
+/// 同期検波後の色差 (fieldLines × activeWidth × 2)。[2i] = cos 側 (I / ±V)、[2i + 1] = sin 側 (Q / U)
+RWStructuredBuffer<float> detected;
+/// ラインごとの検波条件のリングバッファ: x = 副搬送波の基準位相, y = PAL スイッチ, z = 色差のゲイン
+RWStructuredBuffer<float4> lineRefs;
+/// フィールドの新しいライン (streamLines) の中間結果
 RWStructuredBuffer<LineInfo> lines;
-/// フィールドをまたぐ状態: [0] = AFC の同期後縁位置, [1] = 初期化済みの印
+/// フィールドをまたぐ状態 (ST_* の位置)
 RWStructuredBuffer<float> state;
+/// ホストがフィールドごとに書く VBI のデータ・試験信号。[0, rasterLines) はバッファのラインごとの
+/// データの番号 (なければ負)、その後ろに番号ごとの Y・C (それぞれ lineSamples) が並ぶ。
+/// Y はブランキングを 0 とした輝度 (帯域制限の前に足す)、C は色副搬送波 (変調の後に足す)
+StructuredBuffer<float> vbi;
 
-static const float STATE_MAGIC = 12345.0;
+// state の位置。時刻はこのフィールドの最初のラインを 0 とするライン単位 (フィールドの終わりで差し引く)
+static const int ST_HPOS = 0;          // AFC の同期後縁位置
+static const int ST_V = 1;             // 垂直同期分離の積分値
+static const int ST_ARMED = 2;         // 積分値が下がって次のトリガを受け付ける
+static const int ST_V_LAST = 3;        // 直前の垂直発振器のトリガの時刻
+static const int ST_V_FREE_HOLD = 4;   // これより前には自走でトリガしない
+static const int ST_V_DELAY = 5;       // 積分回路の遅れ [ライン]
+static const int ST_RETRACE_COUNT = 6;
+static const int ST_RETRACES = 7;      // 帰線の位置 (8 個、新しいものが後ろ)
+static const int MAX_RETRACES = 8;
+static const int ST_J0 = 15;           // 表示する窓の 1 行目のライン (このフィールドの最初のラインから)
+static const int ST_ROW0 = 16;         // 窓の行の偶奇
+static const int ST_OLDEST = 17;       // リングバッファに残っている最も古いライン
+static const int ST_PLL_VALID = 18;
+static const int ST_PLL_PREV = 19;
+static const int ST_IDENT_VOTE = 20;
+static const int ST_IDENT_PREV_VALID = 21;
+static const int ST_IDENT_PREV_MU = 22;
+static const int ST_V_ALPHA = 23;      // ST_V_DELAY を求めたときの積分回路の係数
+public static const int STATE_FLOATS = 32;
+
+/// 積分回路のトリガ・再アームのしきい値
+static const float V_TRIGGER = 0.5;
+static const float V_REARM = 0.3;
 
 CompositeParams params() { return paramBuffer[0]; }
 
 Standard currentStandard() { return standardFor(params().standard); }
 
 int ceilDiv(int a, int b) { return (a + b - 1) / b; }
+
+int ringLines(Standard s) { return RING_FIELDS * s.rasterLines; }
+
+/// ycRing の色の領域の先頭
+int chromaBase(Standard s) { return ringLines(s) * s.lineSamples; }
+
+/// このフィールドの最初のラインから rel ライン目のリングバッファの位置
+int ringSlot(Standard s, int rel)
+{
+    int ring = ringLines(s);
+    int k = (int(params().startSlot) + rel) % ring;
+    return k < 0 ? k + ring : k;
+}
+
+/// このフィールドの新しいライン数
+int newLines(Standard s) { return s.streamLines(params().parity); }
+
+/// 受像機の黒レベルの Levels
+Levels decoderLevels(Standard s)
+{
+    Levels lv = s.ire;
+    lv.black = params().decBlack;
+    return lv;
+}
 
 // ---------------------------------------------------------------------------
 // エンコーダ
@@ -211,7 +298,13 @@ void vhsPrepare(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
         rgb = pow(min(rgb, float3(1.0)), float3(1.0 / 2.2));
     }
 
+    // 送出側のガンマ補正: 入力 (sRGB ≒ 2.2 乗) を線形に戻してから 1/γ 乗する
+    float txExp = params().txExp;
+    if (abs(txExp - 1.0) > 1e-6)
+        rgb = pow(max(rgb, float3(0.0)), float3(txExp));
+
     Levels lv = s.ire;
+    lv.black = params().encBlack;
     float span = lv.span();
     float y = lv.black + span * dot(rgb, float3(0.299, 0.587, 0.114));
     float i;
@@ -231,22 +324,27 @@ void vhsPrepare(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
     video[row * s.activeWidth + x] = float4(y, i, q, 0.0);
 }
 
-/// スレッド = (ライン, ENCODE_CHUNK サンプルのチャンク)
+
+
+/// スレッド = (バッファのライン, CHUNK サンプルのチャンク)。帰線区間込みの全ラスタを書く
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void vhsEncode(uint3 tid : SV_DispatchThreadID)
 {
     Standard s = currentStandard();
-    int chunks = ceilDiv(s.lineSamples, ENCODE_CHUNK);
+    int ls = s.lineSamples;
+    int chunks = ceilDiv(ls, CHUNK);
     int l = int(tid.x) / chunks;
     int chunk = int(tid.x) % chunks;
-    if (l >= s.fieldLines)
+    if (l >= s.rasterLines)
         return;
 
+    CompositeParams P = params();
     Levels lv = s.ire;
-    float aBw = s.pal ? params().uvBwMhz : params().iBwMhz;
-    float bBw = s.pal ? params().uvBwMhz : params().qBwMhz;
-    var yLp = Cascade<2>.butterLowpassAt(params().lumaBwMhz * 1e6, s.fs);
+    lv.black = P.encBlack;
+    float aBw = s.pal ? P.uvBwMhz : P.iBwMhz;
+    float bBw = s.pal ? P.uvBwMhz : P.qBwMhz;
+    var yLp = Cascade<2>.butterLowpassAt(P.lumaBwMhz * 1e6, s.fs);
     var iLp = Cascade<1>.butterLowpassAt(aBw * 1e6, s.fs);
     var qLp = Cascade<1>.butterLowpassAt(bBw * 1e6, s.fs);
     int warmup = max(yLp.decaySamples(WARMUP_EPS), max(iLp.decaySamples(WARMUP_EPS), qLp.decaySamples(WARMUP_EPS)));
@@ -254,18 +352,31 @@ void vhsEncode(uint3 tid : SV_DispatchThreadID)
     float yDelay = yLp.groupDelay(1e3, s.fs);
     int iLead = int(max(round(iLp.groupDelay(1e3, s.fs) - yDelay), 0.0));
     int qLead = int(max(round(qLp.groupDelay(1e3, s.fs) - yDelay), 0.0));
-    int n0 = chunk * ENCODE_CHUNK;
-    int n1 = min(n0 + ENCODE_CHUNK, s.lineSamples);
+    int n0 = chunk * CHUNK;
+    int n1 = min(n0 + CHUNK, ls);
     int start = max(0, n0 - warmup);
+
+    uint sl = s.streamLineLow(l, P.frameNo, P.parity);
+    LineDesc d = rasterLineDesc(s, P.frameNo, P.parity, l);
+    int base = s.linePhaseBaseAt(sl);
+    float sv = s.vSwitchAt(sl);
+    int2 span = d.videoSpan(s);
+    // 映像の入るラインなら、このフィールドの何行目の画像か (バッファ末尾の次のフィールドのラインは入らない)
+    int imageLine = (d.imageRow >= 0 && (d.imageRow & 1) == int(P.parity)) ? d.imageRow / 2 : -1;
+    int2 readSpan = imageLine >= 0 ? int2(span.x, min(span.y, ls)) : int2(0, 0);
+    int videoRow = (2 * imageLine + int(P.parity)) * s.activeWidth - s.activeStart;
+    float3 p0 = syncPulse(s, d.half0, 0, float(s.syncEnd));
+    float3 p1 = syncPulse(s, d.half1, 1, float(s.syncEnd));
+    // VBI のデータ・試験信号 (映像のないラインと、半ラインの映像のない側)
+    int vbiSlot = d.video != VIDEO_FULL ? int(vbi[l]) : -1;
+    int vbiY = s.rasterLines + 2 * vbiSlot * ls;
+    int vbiC = vbiY + ls;
 
     // NTSC は I/Q 軸 (U/V から 33°)、PAL は U/V 軸
     float rot = s.pal ? PAL_CHROMA_ROTATION : 33.0 * PI / 180.0;
-    int videoRow = (2 * l + int(params().parity)) * s.activeWidth - s.activeStart;
-    int base = s.linePhaseBase(l, params().frameNo, params().parity);
-    float sv = s.vSwitch(l, params().frameNo, params().parity);
-    float burstHalf = lv.burst * FRAC_1_SQRT_2;
-    int activeEnd = s.activeEnd();
-    int offset = l * s.lineSamples;
+    float burstAmp = lv.burst * max(P.burstLevel, 0.0);
+    float burstHalf = burstAmp * FRAC_1_SQRT_2;
+    int offset = l * ls;
     // 4fsc では副搬送波の位相は 90° 刻みなので、cos/sin は 4 象限ぶんの表で足りる
     float4 cosIq;
     float4 sinIq;
@@ -279,24 +390,27 @@ void vhsEncode(uint3 tid : SV_DispatchThreadID)
 
     for (int n = start; n < n1; n++)
     {
+        float2 cov = pulseCoverage(p0, p1, n);
+        bool inVideo = n >= span.x && n < span.y;
+        bool pulse = cov.x > 0.0 || cov.y > 0.0;
         float y = lv.blank;
         float i = 0.0;
         float q = 0.0;
-        if (n < s.syncEnd)
+        if (pulse)
+            y += (lv.sync - lv.blank) * (cov.x + cov.y);
+        else if (inVideo)
+            y = (n >= readSpan.x && n < readSpan.y) ? video[videoRow + n].x : lv.black;
+        if (!pulse)
         {
-            y = lv.sync;
-        }
-        else
-        {
-            if (n >= s.activeStart && n < activeEnd)
-                y = video[videoRow + n].x;
             int ni = n + iLead;
-            if (ni >= s.activeStart && ni < activeEnd)
+            if (ni >= readSpan.x && ni < readSpan.y)
                 i = sv * video[videoRow + ni].y; // PAL スイッチ (NTSC は sv = 1)
             int nq = n + qLead;
-            if (nq >= s.activeStart && nq < activeEnd)
+            if (nq >= readSpan.x && nq < readSpan.y)
                 q = video[videoRow + nq].z;
         }
+        if (vbiSlot >= 0 && !inVideo)
+            y += vbi[vbiY + n];
         y = yLp.process(y);
         i = iLp.process(i);
         q = qLp.process(q);
@@ -304,14 +418,16 @@ void vhsEncode(uint3 tid : SV_DispatchThreadID)
             continue; // ウォームアップ
 
         int k = (n + base) & 3;
-        float c = params().chromaGain * (q * sinIq[k] + i * cosIq[k]);
-        if (n >= s.burstStart && n < s.burstEnd)
+        float c = P.chromaGain * (q * sinIq[k] + i * cosIq[k]);
+        if (d.burst && n >= s.burstStart && n < s.burstEnd)
         {
             if (s.pal)
                 c += burstHalf * palBurstWave(sv, k); // -U 軸から V 側へ ±45°
             else
-                c -= lv.burst * sin4(k);
+                c -= burstAmp * sin4(k);
         }
+        if (vbiSlot >= 0 && !(n >= span.x && n < span.y))
+            c += vbi[vbiC + n];
         signal[offset + n] = y + c;
     }
 }
@@ -352,91 +468,331 @@ float findSyncEdge(int l, Standard s)
 groupshared float gA[SERIAL_THREADS];
 groupshared float gB[SERIAL_THREADS];
 groupshared float gC[SERIAL_THREADS];
-groupshared float gPos0;
 
-/// 水平 AFC: 各ラインの同期を並列に検出し、時定数付きの追従 (フィールドをまたいで状態を持つ) を求める。
-///
-/// 追従の漸化式 pos ← pos + k·(edge − pos) は、ラインごとのアフィン写像 pos ← a·pos + b
-/// (同期が見つかったラインは a = 1 − k, b = k·edge、ないラインは恒等) の合成なので、
-/// groupshared 上の並列スキャン (Hillis–Steele) で全ラインの位置を一度に出せる
+/// 位相差を ±半ラインに折り返す
+float wrapHalfLine(float d, float ls) { return d - ls * round(d / ls); }
+
+/// 水平 AFC: 各ラインの同期を並列に検出し、発振器の追従 (フィールドをまたいで状態を持つ) を 1 スレッドで回す。
+/// 発振器は次の同期の位置を予測し、検出した同期との差 (位相比較器は ±半ラインで折り返す) に追従係数を掛けて引き寄せる
 [shader("compute")]
 [numthreads(SERIAL_THREADS, 1, 1)]
 void vhsSyncAfc(uint3 gtid : SV_GroupThreadID)
 {
     Standard s = currentStandard();
     int t = int(gtid.x);
-    if (t == 0)
-        gPos0 = state[1] == STATE_MAGIC ? state[0] : float(s.syncEnd);
-    float k = clamp(params().hPll, 0.0, 1.0);
-    float a = 1.0;
-    float b = 0.0;
-    if (t < s.fieldLines)
-    {
-        float edge = findSyncEdge(t, s);
-        lines[t].syncEdge = edge;
-        if (edge >= 0.0)
-        {
-            a = 1.0 - k;
-            b = k * edge;
-        }
-    }
-    gA[t] = a;
-    gB[t] = b;
+    int count = newLines(s);
+    if (t < count)
+        gA[t] = findSyncEdge(t, s);
     GroupMemoryBarrierWithGroupSync();
-    for (int offset = 1; offset < SERIAL_THREADS; offset *= 2)
+    if (t != 0)
+        return;
+
+    float ls = float(s.lineSamples);
+    float half = 0.5 * ls;
+    float syncEnd = float(s.syncEnd);
+    float k = clamp(params().hPll, 0.0, 1.0);
+    float pos = params().reset != 0 ? syncEnd : state[ST_HPOS];
+    for (int i = 0; i < count; i++)
     {
-        if (t >= offset)
-        {
-            // 手前の区間の写像 (pa, pb) のあとに自分の区間の写像 (a, b) を掛ける
-            float pa = gA[t - offset];
-            float pb = gB[t - offset];
-            b = a * pb + b;
-            a = a * pa;
-        }
-        GroupMemoryBarrierWithGroupSync();
-        gA[t] = a;
-        gB[t] = b;
-        GroupMemoryBarrierWithGroupSync();
+        float edge = gA[i];
+        float p = pos;
+        if (edge >= 0.0)
+            p = pos + k * wrapHalfLine(edge - pos, ls);
+        // 同期が外れて流れていくときも、ラインの頭からの位置として持つ
+        float rel = p - syncEnd;
+        if (abs(rel) > half)
+            p = syncEnd + wrapHalfLine(rel, ls);
+        pos = p;
+        lines[i].syncEdge = edge;
+        lines[i].correction = p - syncEnd;
     }
-    if (t < s.fieldLines)
-    {
-        float pos = a * gPos0 + b;
-        lines[t].correction = pos - float(s.syncEnd);
-        if (t == s.fieldLines - 1)
-        {
-            state[0] = pos;
-            state[1] = STATE_MAGIC;
-        }
-    }
+    state[ST_HPOS] = pos;
 }
 
-/// AFC 補正後の信号を読むための、ラインごとの小数サンプルのずれ (filter.rs の fractional_shift)
-struct LineShift
+/// Lanczos (a = 4) の窓付き sinc
+float lanczos4(float t)
 {
-    int offset; // ライン先頭のバッファ位置
-    int i0;
-    float frac;
-    int len;
-    float fill;
+    if (abs(t) < 1e-6)
+        return 1.0;
+    if (abs(t) >= 4.0)
+        return 0.0;
+    float pt = PI * t;
+    return 4.0 * sin(pt) * sin(pt / 4.0) / (pt * pt);
+}
 
-    __init(int l, Standard s)
+/// AFC 補正でずらす前の信号。ずれが大きいときは前後のラインを続けた 3 ライン (中央がライン i) から読む
+float shiftSource(int i, int k, bool wide, int count, Standard s)
+{
+    int ls = s.lineSamples;
+    float fill = s.ire.blank;
+    if (!wide)
+        return (k >= 0 && k < ls) ? signal[i * ls + k] : fill;
+    if (k < 0 || k >= 3 * ls)
+        return fill;
+    int seg = k / ls;
+    int li = i - 1 + seg;
+    if (li < 0 || li >= count)
+        return fill;
+    return signal[li * ls + k - seg * ls];
+}
+
+/// AFC 補正後のラインをリングバッファへ書く (filter.rs の fractional_shift、decoder.rs の shift_across_lines)。
+/// スレッド = (新しいライン, サンプル)
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void vhsShift(uint3 tid : SV_DispatchThreadID)
+{
+    Standard s = currentStandard();
+    int ls = s.lineSamples;
+    int count = newLines(s);
+    int i = int(tid.x) / ls;
+    int n = int(tid.x) % ls;
+    if (i >= count)
+        return;
+    float shift = -lines[i].correction;
+    // 小さいずれは 1 ラインだけで済ませる (はみ出すのは帰線区間の端だけ)
+    bool wide = abs(shift) >= 16.0;
+    float f = floor(shift);
+    float frac = shift - f;
+    int kk = (wide ? n + ls : n) - int(f);
+    float out;
+    if (frac == 0.0)
     {
-        offset = l * s.lineSamples;
-        len = s.lineSamples;
-        fill = s.ire.blank;
-        float shift = -lines[l].correction;
-        float f = floor(shift);
-        frac = shift - f;
-        i0 = int(f);
+        out = shiftSource(i, kk, wide, count, s);
+    }
+    else
+    {
+        float w[8];
+        float sum = 0.0;
+        [ForceUnroll]
+        for (int j = 0; j < 8; j++)
+        {
+            w[j] = lanczos4(frac - float(j + 1 - 4));
+            sum += w[j];
+        }
+        float acc = 0.0;
+        [ForceUnroll]
+        for (int j = 0; j < 8; j++)
+            acc += (w[j] / sum) * shiftSource(i, kk - (j + 1 - 4), wide, count, s);
+        out = acc;
+    }
+    aligned[ringSlot(s, i) * ls + n] = out;
+}
+
+/// 垂直同期分離の積分回路が、幅広パルスの始まりから何ライン遅れてしきい値を超えるか
+/// (理想的な信号で求めておき、帰線の位置から差し引く。decoder.rs の vsync_delay)
+float vsyncDelay(Standard s, float alpha)
+{
+    int ls = s.lineSamples;
+    uint start = uint(floor(float(s.frameTotalLines) + s.vsyncLine0 - 1.0));
+    float thr = s.ire.sync / 2.0;
+    float v = 0.0;
+    for (uint sl = start - 40u; sl < start + 12u; sl++)
+    {
+        LineDesc d = streamLineDesc(s, sl);
+        float3 p0 = syncPulse(s, d.half0, 0, float(s.syncEnd));
+        float3 p1 = syncPulse(s, d.half1, 1, float(s.syncEnd));
+        for (int n = 0; n < ls; n++)
+        {
+            float cov = min(coverage(n, p0.x, p0.y) + coverage(n, p1.x, p1.y), 1.0);
+            float x = s.ire.blank + (s.ire.sync - s.ire.blank) * cov;
+            v += alpha * ((x < thr ? 1.0 : 0.0) - v);
+            if (sl >= start && v > V_TRIGGER)
+                return float(sl - start) + float(n) / float(ls);
+        }
+    }
+    return 0.0;
+}
+
+/// 時刻 base + n/ls が target 以上になる最初の n (なければ ls)
+int firstSampleAt(float base, float target, int ls)
+{
+    float lsf = float(ls);
+    int n = int(clamp(floor((target - base) * lsf), 0.0, lsf));
+    while (n > 0 && base + float(n - 1) / lsf >= target)
+        n--;
+    while (n < ls && !(base + float(n) / lsf >= target))
+        n++;
+    return n;
+}
+
+void pushRetrace(float r)
+{
+    int count = int(state[ST_RETRACE_COUNT]);
+    if (count < MAX_RETRACES)
+    {
+        state[ST_RETRACES + count] = r;
+        state[ST_RETRACE_COUNT] = float(count + 1);
+        return;
+    }
+    for (int k = 1; k < MAX_RETRACES; k++)
+        state[ST_RETRACES + k - 1] = state[ST_RETRACES + k];
+    state[ST_RETRACES + MAX_RETRACES - 1] = r;
+}
+
+/// 垂直同期分離 (同期分離 → RC 積分 → しきい値) と、窓付きでトリガされる垂直発振器。
+/// 最後に、帰線の位置から表示する窓 (j0, 行の偶奇) を決める。
+///
+/// 積分回路は線形なので、ラインごとの写像 v ← P·v + Q を並列に求めて各ラインの頭の値を出し、
+/// ラインの中の最小・最大も並列に求める。しきい値を超えうるライン (垂直同期) だけ 1 スレッドでサンプルごとに回す
+[shader("compute")]
+[numthreads(SERIAL_THREADS, 1, 1)]
+void vhsVertical(uint3 gtid : SV_GroupThreadID)
+{
+    Standard s = currentStandard();
+    int t = int(gtid.x);
+    int count = newLines(s);
+    int ls = s.lineSamples;
+    float alpha = params().vAlpha;
+    float thr = s.ire.sync / 2.0;
+    bool reset = params().reset != 0;
+
+    if (t < count)
+    {
+        float p = 1.0;
+        float q = 0.0;
+        for (int n = 0; n < ls; n++)
+        {
+            float b = signal[t * ls + n] < thr ? 1.0 : 0.0;
+            q += alpha * (b - q);
+            p += alpha * (0.0 - p);
+        }
+        gA[t] = p;
+        gB[t] = q;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (t == 0)
+    {
+        float v = reset ? 0.0 : state[ST_V];
+        for (int i = 0; i < count; i++)
+        {
+            gC[i] = v;
+            v = gA[i] * v + gB[i];
+        }
+        state[ST_V] = v;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (t < count)
+    {
+        float v = gC[t];
+        float lo = v;
+        float hi = v;
+        for (int n = 0; n < ls; n++)
+        {
+            v += alpha * ((signal[t * ls + n] < thr ? 1.0 : 0.0) - v);
+            lo = min(lo, v);
+            hi = max(hi, v);
+        }
+        lines[t].vStart = gC[t];
+        lines[t].vMin = lo;
+        lines[t].vMax = hi;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (t != 0)
+        return;
+
+    CompositeParams P = params();
+    float period = P.vPeriod;
+    float window = clamp(P.vSyncWindow, 0.02, 0.9);
+    float minGap = period * (1.0 - window);
+    if (reset || state[ST_V_ALPHA] != alpha)
+    {
+        state[ST_V_DELAY] = vsyncDelay(s, alpha);
+        state[ST_V_ALPHA] = alpha;
+    }
+    if (reset)
+    {
+        // 垂直発振器はすぐ引き込める状態にする。最初の 1 周期は自走でトリガしない
+        state[ST_ARMED] = 1.0;
+        state[ST_V_LAST] = -period * (1.0 - window);
+        state[ST_V_FREE_HOLD] = period;
+        state[ST_RETRACE_COUNT] = 0.0;
+    }
+    float delay = state[ST_V_DELAY];
+    bool armed = state[ST_ARMED] != 0.0;
+    float vLast = state[ST_V_LAST];
+    float freeHold = state[ST_V_FREE_HOLD];
+    for (int i = 0; i < count; i++)
+    {
+        float base = float(i);
+        float freeAt = max(vLast + period, freeHold);
+        int freeN = firstSampleAt(base, freeAt, ls);
+        int syncN = firstSampleAt(base, vLast + minGap, ls);
+        LineInfo info = lines[i];
+        if (info.vMax > V_TRIGGER)
+        {
+            float v = info.vStart;
+            for (int n = 0; n < ls; n++)
+            {
+                v += alpha * ((signal[i * ls + n] < thr ? 1.0 : 0.0) - v);
+                if (v < V_REARM)
+                    armed = true;
+                if (armed && v > V_TRIGGER && n >= syncN)
+                {
+                    // 同期によるトリガ
+                    float tt = base + float(n) / float(ls);
+                    armed = false;
+                    vLast = tt;
+                    pushRetrace(tt - delay);
+                    freeAt = vLast + period;
+                }
+                else if (n >= freeN)
+                {
+                    // 自走 (同期が来ない・窓の外)
+                    vLast = freeAt;
+                    pushRetrace(freeAt - delay);
+                    freeAt = vLast + period;
+                }
+                else
+                {
+                    continue;
+                }
+                freeN = firstSampleAt(base, freeAt, ls);
+                syncN = firstSampleAt(base, vLast + minGap, ls);
+            }
+        }
+        else
+        {
+            // このラインでは同期のトリガは起きない (自走のトリガは 1 周期に 1 回)
+            if (freeN < ls)
+            {
+                vLast = freeAt;
+                pushRetrace(freeAt - delay);
+            }
+            if (info.vMin < V_REARM)
+                armed = true;
+        }
     }
 
-    float at(int n)
+    // --- 表示する窓 (垂直同期から決まる) ---
+    int oldest = max(count - ringLines(s), -int(P.validBefore));
+    float top = s.vsyncToActive();
+    int retraces = int(state[ST_RETRACE_COUNT]);
+    // まだ垂直同期を見ていない (電源投入直後): 信号どおりの位置に描く
+    float a = s.vsyncLine(P.parity) - float(s.rasterFirst(P.parity)) + top + P.verticalPosition;
+    float j0 = ceil(a - 0.25);
+    for (int r = retraces - 1; r >= 0; r--)
     {
-        int k = n - i0;
-        float a = (k >= 0 && k < len) ? signal[offset + k] : fill;
-        float b = (k - 1 >= 0 && k - 1 < len) ? signal[offset + k - 1] : fill;
-        return a + (b - a) * frac;
+        float ar = state[ST_RETRACES + r] + top + P.verticalPosition;
+        float jr = ceil(ar - 0.25);
+        if (int(jr) + s.fieldLines <= count && int(jr) >= oldest)
+        {
+            a = ar;
+            j0 = jr;
+            break;
+        }
     }
+    state[ST_J0] = j0;
+    state[ST_ROW0] = clamp(floor(2.0 * (j0 - a) + 0.5), 0.0, 1.0);
+    state[ST_OLDEST] = float(oldest);
+
+    // 時刻を次のフィールドの最初のラインからに直す
+    float shiftBy = float(count);
+    state[ST_ARMED] = armed ? 1.0 : 0.0;
+    state[ST_V_LAST] = vLast - shiftBy;
+    state[ST_V_FREE_HOLD] = freeHold - shiftBy;
+    for (int r = 0; r < retraces; r++)
+        state[ST_RETRACES + r] -= shiftBy;
 }
 
 /// くし形の相手: 副搬送波が 180° ずれたライン (NTSC は 1H、PAL は V の符号も揃う 2H 前)
@@ -444,171 +800,47 @@ int combLag(Standard s) { return s.pal ? PAL_COMB_LAG : 1; }
 
 Biquad chromaBandpass(Standard s) { return Biquad.bandpassAt(s.fsc, 1.5, s.fs); }
 
-/// バースト検出と副搬送波 PLL・PAL アイデント。
-/// バーストの検出と PAL アイデントの多数決は並列 (多数決は groupshared の木構造の総和)。
-/// PLL はラインごとに即時同期 (burstPll = 1、既定) なら並列、追従係数が 1 未満なら折り返しを含む
-/// 非線形の漸化式になるので 1 スレッドで逐次に回す
-[shader("compute")]
-[numthreads(SERIAL_THREADS, 1, 1)]
-void vhsBurstLock(uint3 gtid : SV_GroupThreadID)
+Biquad lumaShelf(Standard s)
 {
-    Standard s = currentStandard();
-    int t = int(gtid.x);
-    int count = s.fieldLines;
-    bool active = t < count;
-    float step = float(s.linePhaseStep()) * FRAC_PI_2;
-
-    // --- バーストの位相・振幅 (ゲートの手前からウォームアップしてバンドパスを回す) ---
-    float mu = 0.0;
-    float amp = 0.0;
-    if (active)
-    {
-        int l = t;
-        int lag = combLag(s);
-        bool useComb = params().ycMode == 1 && l >= lag;
-        var bp = Cascade<1>.single(chromaBandpass(s));
-        int gateEnd = s.burstEnd + 16;
-        int start = max(0, s.burstStart - bp.decaySamples(WARMUP_EPS));
-        LineShift cur = LineShift(l, s);
-        LineShift prev = LineShift(useComb ? l - lag : l, s);
-        float zr = 0.0;
-        float zi = 0.0;
-        float cr = 0.0;
-        float ci = 0.0;
-        for (int n = start; n < gateEnd; n++)
-        {
-            float x = cur.at(n);
-            float c = bp.process(useComb ? 0.5 * (x - prev.at(n)) : x);
-            if (n < s.burstStart)
-                continue;
-            cr += c * cos4(n & 3);
-            ci -= c * sin4(n & 3);
-            // 1 周期 (4 サンプル) ごとに包絡線を取る。ゲートの始まりは 4 の倍数とは限らないので相対位置で区切る
-            if (((n - s.burstStart) & 3) == 3)
-            {
-                zr += cr;
-                zi += ci;
-                amp = max(amp, 0.5 * sqrt(cr * cr + ci * ci));
-                cr = 0.0;
-                ci = 0.0;
-            }
-        }
-        lines[l].zr = zr;
-        lines[l].zi = zi;
-        lines[l].amp = amp;
-        mu = atan2(zi, zr) - FRAC_PI_2; // バースト相関の位相 μ
-    }
-    gA[t] = mu;
-    gB[t] = amp;
-    GroupMemoryBarrierWithGroupSync();
-
-    // --- PAL アイデント: 隣り合うラインのバースト位相差の多数決で PAL スイッチの向きを決める ---
-    float s0 = 1.0;
-    if (s.pal)
-    {
-        float vote = active && t >= 1 ? palIdentVote(mu, gA[t - 1], gB[t - 1], amp, step, t) : 0.0;
-        gC[t] = vote;
-        GroupMemoryBarrierWithGroupSync();
-        for (int stride = 256; stride > 0; stride >>= 1)
-        {
-            if (t < stride && t + stride < SERIAL_THREADS)
-                gC[t] += gC[t + stride];
-            GroupMemoryBarrierWithGroupSync();
-        }
-        s0 = gC[0] < 0.0 ? -1.0 : 1.0;
-    }
-    float sv = s.pal ? palSwitchFromS0(t, s0) : 1.0;
-    float measured = s.pal ? palBurstPhase(mu, sv) : mu;
-
-    // --- 副搬送波 PLL ---
-    float k = clamp(params().burstPll, 0.0, 1.0);
-    // VCXO が 1 ラインのあいだに余分に進む位相 (1 次ループなので定常位相誤差として残る)
-    float drift = TAU * params().vcxoOffsetHz * float(s.lineSamples) / s.fs;
-    if (k < 1.0)
-    {
-        gC[t] = measured;
-        GroupMemoryBarrierWithGroupSync();
-        if (t == 0)
-        {
-            float phase = gC[0];
-            for (int l = 1; l < count; l++)
-            {
-                float pred = wrapAngle(phase + step + drift);
-                phase = gB[l] >= 3.0 ? pred + k * wrapAngle(gC[l] - pred) : pred;
-                gC[l] = phase;
-            }
-        }
-        GroupMemoryBarrierWithGroupSync();
-        measured = gC[t];
-    }
-
-    if (active)
-    {
-        float gain = params().saturation / s.ire.span();
-        if (params().acc != 0)
-            gain *= min(s.ire.burst / max(amp, 1e-3), 8.0);
-        if (params().colorKiller != 0 && amp < 3.0)
-            gain = 0.0;
-        lines[t].phase = measured;
-        lines[t].sv = sv;
-        lines[t].gain = gain;
-    }
+    return Biquad.highShelfAt(clamp(params().lumaShelfMhz, 0.01, 0.45 * s.fs * 1e-6) * 1e6, params().lumaShelfDb, s.fs);
 }
 
-/// Y/C 分離 (ノッチ / ラインくし形) と同期検波。スレッド = (ライン, DEMOD_CHUNK サンプルのチャンク)
+/// Y/C 分離 (ノッチ / ラインくし形) と受像機の輝度ハイシェルフ。スレッド = (新しいライン, CHUNK サンプルのチャンク)
 [shader("compute")]
 [numthreads(64, 1, 1)]
-void vhsSeparateDemod(uint3 tid : SV_DispatchThreadID)
+void vhsSeparate(uint3 tid : SV_DispatchThreadID)
 {
     Standard s = currentStandard();
-    int chunks = ceilDiv(s.activeWidth, DEMOD_CHUNK);
-    int l = int(tid.x) / chunks;
+    int ls = s.lineSamples;
+    int chunks = ceilDiv(ls, CHUNK);
+    int i = int(tid.x) / chunks;
     int chunk = int(tid.x) % chunks;
-    if (l >= s.fieldLines)
+    if (i >= newLines(s))
         return;
 
     int lag = combLag(s);
-    bool useComb = params().ycMode == 1 && l >= lag;
+    // くし形はストリームの直前のラインを使う (途切れた直後はノッチ)
+    bool useComb = params().ycMode == 1 && i - lag >= -int(params().validBefore);
     var nf = Cascade<1>.single(Biquad.notchAt(s.fsc, 1.0, s.fs));
     var bp = Cascade<1>.single(chromaBandpass(s));
-    var aLp = Cascade<1>.butterLowpassAt(params().chromaBwMhz * 1e6, s.fs);
-    var bLp = aLp;
-    // 輝度はノッチ (またはくし形の色の引き算)、色はバンドパス → 検波ローパスの縦続
-    int warmup = max(nf.decaySamples(WARMUP_EPS), bp.decaySamples(WARMUP_EPS) + aLp.decaySamples(WARMUP_EPS));
-    // 輝度遅延線: 色の経路 (バンドパス + 検波ローパス) の遅れから輝度の経路の遅れを引いたぶん、色を前へ出す
-    float lumaDelay = useComb ? 0.0 : nf.groupDelay(1e3, s.fs);
-    int lead = int(max(round(bp.groupDelay(s.fsc, s.fs) + aLp.groupDelay(1e3, s.fs) - lumaDelay), 0.0));
-    int activeEnd = s.activeEnd();
-    int n0 = s.activeStart + chunk * DEMOD_CHUNK;
-    int n1 = min(n0 + DEMOD_CHUNK, activeEnd);
+    var shelf = Cascade<1>.single(lumaShelf(s));
+    bool useShelf = !shelf.s[0].isIdentity();
+    int yWarm = (useComb ? bp.decaySamples(WARMUP_EPS) : nf.decaySamples(WARMUP_EPS))
+        + (useShelf ? shelf.decaySamples(WARMUP_EPS) : 0);
+    int warmup = max(yWarm, bp.decaySamples(WARMUP_EPS));
+    int n0 = chunk * CHUNK;
+    int n1 = min(n0 + CHUNK, ls);
     int start = max(0, n0 - warmup);
-
-    LineShift cur = LineShift(l, s);
-    LineShift prev = LineShift(useComb ? l - lag : l, s);
-    // NTSC は I/Q 軸 (U/V から 33°) で検波する。PAL は U/V 軸のまま
-    float hue = s.pal ? palDemodHue(params().hueDeg) : params().hueDeg * PI / 180.0 + 33.0 * PI / 180.0;
-    float psi = lines[l].phase + hue;
-    float4 cosT;
-    float4 sinT;
-    [ForceUnroll]
-    for (int k = 0; k < 4; k++)
+    int cur = ringSlot(s, i) * ls;
+    int prev = ringSlot(s, i - lag) * ls;
+    for (int n = start; n < n1; n++)
     {
-        float ang = float(k) * FRAC_PI_2 + psi;
-        cosT[k] = cos(ang);
-        sinT[k] = sin(ang);
-    }
-
-    int d = l * s.activeWidth - s.activeStart;
-    float a = 0.0;
-    float b = 0.0;
-    for (int n = start; n < n1 + lead; n++)
-    {
-        float x = cur.at(min(n, s.lineSamples - 1));
+        float x = aligned[cur + n];
         float y;
         float c;
         if (useComb)
         {
-            c = bp.process(0.5 * (x - prev.at(n)));
+            c = bp.process(0.5 * (x - aligned[prev + n]));
             y = x - c;
         }
         else
@@ -616,64 +848,275 @@ void vhsSeparateDemod(uint3 tid : SV_DispatchThreadID)
             y = nf.process(x);
             c = bp.process(x);
         }
-        // ラインの終わりを越えたぶんは最後の値を保つ
-        if (n < s.lineSamples)
+        if (useShelf)
+            y = shelf.process(y);
+        if (n >= n0)
         {
-            a = aLp.process(2.0 * c * cosT[n & 3]);
-            b = bLp.process(2.0 * c * sinT[n & 3]);
+            ycRing[cur + n] = y;
+            ycRing[chromaBase(s) + cur + n] = c;
         }
-        if (n >= n0 && n < n1)
-            luma[d + n] = y;
-        if (n - lead >= n0)
-            detected[d + n - lead] = float2(a, b);
     }
 }
 
-/// 輝度・色差 → RGB。このフィールドの行 (2·l + parity) に書く
+/// バースト検出と副搬送波 PLL・PAL アイデント (decoder.rs の lock_subcarrier)。
+/// バーストの位相・振幅はラインごとに並列に、PLL とアイデントの漸化式 (フィールドをまたぐ) は 1 スレッドで回す
+[shader("compute")]
+[numthreads(SERIAL_THREADS, 1, 1)]
+void vhsBurstLock(uint3 gtid : SV_GroupThreadID)
+{
+    Standard s = currentStandard();
+    int t = int(gtid.x);
+    int count = newLines(s);
+    int ls = s.lineSamples;
+    if (t < count)
+    {
+        // バーストゲートはテープ再生時の包絡線の遅れも含むよう広めに取る。
+        // 位相は全体の和から、振幅 (ACC 用) は 1 周期ごとの包絡線のピークから求める
+        int o = ringSlot(s, t) * ls;
+        float zr = 0.0;
+        float zi = 0.0;
+        float amp = 0.0;
+        for (int cyc = s.burstStart; cyc < s.burstEnd + 16; cyc += 4)
+        {
+            float cr = 0.0;
+            float ci = 0.0;
+            for (int n = cyc; n < cyc + 4; n++)
+            {
+                float c = ycRing[chromaBase(s) + o + n];
+                cr += c * cos4(n & 3);
+                ci -= c * sin4(n & 3);
+            }
+            zr += cr;
+            zi += ci;
+            amp = max(amp, 0.5 * sqrt(cr * cr + ci * ci));
+        }
+        lines[t].zr = zr;
+        lines[t].zi = zi;
+        lines[t].amp = amp;
+        gA[t] = atan2(zi, zr) - FRAC_PI_2; // バースト相関の位相 μ
+        gB[t] = amp;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (t != 0)
+        return;
+
+    CompositeParams P = params();
+    if (P.reset != 0)
+    {
+        state[ST_PLL_VALID] = 0.0;
+        state[ST_IDENT_VOTE] = 0.0;
+        state[ST_IDENT_PREV_VALID] = 0.0;
+    }
+    float step = float(s.linePhaseStep()) * FRAC_PI_2;
+    float k = clamp(P.burstPll, 0.0, 1.0);
+    // VCXO が 1 ラインのあいだに余分に進む位相 (1 次ループなので定常位相誤差として残る)
+    float drift = TAU * P.vcxoOffsetHz * (float(ls) / s.fs);
+    float gain0 = P.saturation / decoderLevels(s).span();
+    bool pllValid = state[ST_PLL_VALID] != 0.0;
+    float phase = state[ST_PLL_PREV];
+    float vote = state[ST_IDENT_VOTE];
+    bool prevValid = state[ST_IDENT_PREV_VALID] != 0.0;
+    float prevMu = state[ST_IDENT_PREV_MU];
+    for (int i = 0; i < count; i++)
+    {
+        float mu = gA[i];
+        float amp = gB[i];
+        bool valid = amp >= 3.0;
+        uint sl = s.streamLineLow(i, P.frameNo, P.parity);
+        float sv = 1.0;
+        if (s.pal)
+        {
+            // アイデント: 隣り合うラインの μ の差は (ライン当たりの位相の進み) - 90°·sV
+            float alt = s.vSwitchAt(sl);
+            if (valid && prevValid)
+            {
+                float d = wrapAngle(mu - prevMu - step);
+                if (abs(d) > FRAC_PI_4 && abs(d) < 3.0 * FRAC_PI_4)
+                    vote = 0.95 * vote - (d < 0.0 ? -1.0 : 1.0) * alt;
+            }
+            prevValid = valid;
+            prevMu = mu;
+            sv = vote < 0.0 ? -alt : alt;
+        }
+        // バーストから測った副搬送波位相
+        float measured = s.pal ? palBurstPhase(mu, sv) : mu;
+        if (!pllValid)
+        {
+            phase = measured;
+        }
+        else
+        {
+            float pred = wrapAngle(phase + step + drift);
+            if (!valid)
+                phase = pred;
+            else if (k >= 1.0)
+                phase = measured; // 即時同期 (ラインごとにバーストへ合わせる)
+            else
+                phase = pred + k * wrapAngle(measured - pred);
+        }
+        pllValid = true;
+
+        float gain = gain0;
+        if (P.acc != 0)
+            gain *= min(s.ire.burst / max(amp, 1e-3), 8.0);
+        if (P.colorKiller != 0 && !valid)
+            gain = 0.0;
+        lineRefs[ringSlot(s, i)] = float4(phase, sv, gain, 0.0);
+    }
+    state[ST_PLL_VALID] = pllValid ? 1.0 : 0.0;
+    state[ST_PLL_PREV] = phase;
+    state[ST_IDENT_VOTE] = vote;
+    state[ST_IDENT_PREV_VALID] = prevValid ? 1.0 : 0.0;
+    state[ST_IDENT_PREV_MU] = prevMu;
+}
+
+/// 表示する窓の k 行目のライン (このフィールドの最初のラインから) と、それがリングバッファにあるか
+int windowLine(int k) { return int(state[ST_J0]) + k; }
+bool lineOk(Standard s, int j) { return j >= int(state[ST_OLDEST]) && j < newLines(s); }
+
+/// 検波後の色差ローパス (2 次 Butterworth + 色差ハイシェルフ)
+Cascade<2> chromaLowpass(Standard s, float bwMhz)
+{
+    Cascade<2> c;
+    c.s[0] = Cascade<1>.butterLowpassAt(max(bwMhz, 0.01) * 1e6, s.fs).s[0];
+    c.s[1] = Biquad.highShelfAt(clamp(params().chromaShelfMhz, 0.01, 0.45 * s.fs * 1e-6) * 1e6, params().chromaShelfDb, s.fs);
+    return c;
+}
+
+/// 同期検波。スレッド = (窓の行, CHUNK 画素のチャンク)
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void vhsDemod(uint3 tid : SV_DispatchThreadID)
+{
+    Standard s = currentStandard();
+    int aw = s.activeWidth;
+    int ls = s.lineSamples;
+    int chunks = ceilDiv(aw, CHUNK);
+    int k = int(tid.x) / chunks;
+    int chunk = int(tid.x) % chunks;
+    if (k >= s.fieldLines)
+        return;
+    int x0 = chunk * CHUNK;
+    int x1 = min(x0 + CHUNK, aw);
+    int d = 2 * k * aw;
+    int j = windowLine(k);
+    if (!lineOk(s, j))
+    {
+        for (int x = x0; x < x1; x++)
+        {
+            detected[d + 2 * x] = 0.0;
+            detected[d + 2 * x + 1] = 0.0;
+        }
+        return;
+    }
+
+    CompositeParams P = params();
+    var lpA = chromaLowpass(s, P.chromaBwMhz);
+    var lpB = chromaLowpass(s, P.chromaBwBMhz);
+    // 輝度遅延線: 実機は色の経路 (バンドパス + 復調後のローパス) の遅れに合わせて輝度を遅らせる。
+    // ここでは同じだけ色を前へ出す
+    float lumaDelay = P.ycMode == 1 ? 0.0 : Biquad.notchAt(s.fsc, 1.0, s.fs).groupDelay(1e3, s.fs);
+    float bpDelay = chromaBandpass(s).groupDelay(s.fsc, s.fs);
+    int leadA = int(max(round(bpDelay + lpA.groupDelay(1e3, s.fs) - lumaDelay), 0.0));
+    int leadB = int(max(round(bpDelay + lpB.groupDelay(1e3, s.fs) - lumaDelay), 0.0));
+    int warmup = max(lpA.decaySamples(WARMUP_EPS), lpB.decaySamples(WARMUP_EPS));
+    int nLo = s.activeStart + x0 + min(leadA, leadB);
+    int nHi = s.activeStart + x1 + max(leadA, leadB);
+    int start = max(0, nLo - warmup);
+
+    // NTSC は I/Q 軸 (U/V から 33°) で検波する。PAL は U/V 軸のまま
+    float hue = s.pal ? palDemodHue(P.hueDeg) : P.hueDeg * PI / 180.0 + 33.0 * PI / 180.0;
+    int o = ringSlot(s, j);
+    float psi = lineRefs[o].x + hue;
+    o *= ls;
+    float4 cosT;
+    float4 sinT;
+    [ForceUnroll]
+    for (int q = 0; q < 4; q++)
+    {
+        float ang = float(q) * FRAC_PI_2 + psi;
+        cosT[q] = cos(ang);
+        sinT[q] = sin(ang);
+    }
+    float a = 0.0;
+    float b = 0.0;
+    for (int n = start; n < nHi; n++)
+    {
+        // ラインの終わりを越えたぶんは最後の値を保つ
+        if (n < ls)
+        {
+            float c = 2.0 * ycRing[chromaBase(s) + o + n];
+            a = lpA.process(c * cosT[n & 3]);
+            b = lpB.process(c * sinT[n & 3]);
+        }
+        int xa = n - s.activeStart - leadA;
+        if (xa >= x0 && xa < x1)
+            detected[d + 2 * xa] = a;
+        int xb = n - s.activeStart - leadB;
+        if (xb >= x0 && xb < x1)
+            detected[d + 2 * xb + 1] = b;
+    }
+}
+
+/// 輝度・色差 → RGB。窓の k 行目を出力の行 2·k + row0 に書く
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void vhsResolve(uint3 tid : SV_DispatchThreadID)
 {
     Standard s = currentStandard();
     int x = int(tid.x);
-    int l = int(tid.y);
-    if (x >= s.activeWidth || l >= s.fieldLines)
+    int k = int(tid.y);
+    int aw = s.activeWidth;
+    if (x >= aw || k >= s.fieldLines)
         return;
 
-    Levels lv = s.ire;
-    LineInfo info = lines[l];
-    float2 det = detected[l * s.activeWidth + x];
-    float y = luma[l * s.activeWidth + x] - lv.black;
-    float u;
-    float v;
-    if (s.pal)
+    CompositeParams P = params();
+    Levels lv = decoderLevels(s);
+    int j = windowLine(k);
+    float y = -lv.black;
+    float u = 0.0;
+    float v = 0.0;
+    if (lineOk(s, j))
     {
-        v = det.x * info.sv * info.gain;
-        u = det.y * info.gain;
-        if (params().palDelayLine != 0 && l > 0)
+        int slot = ringSlot(s, j);
+        float4 ref = lineRefs[slot];
+        y = ycRing[slot * s.lineSamples + x + s.activeStart] - lv.black;
+        float da = detected[2 * (k * aw + x)];
+        float db = detected[2 * (k * aw + x) + 1];
+        if (s.pal)
         {
-            // 1H 遅延線で前のラインと色差を平均する
-            LineInfo pi = lines[l - 1];
-            float2 pd = detected[(l - 1) * s.activeWidth + x];
-            float2 vu = palDelayLine(float2(v, u), float2(pd.x * pi.sv * pi.gain, pd.y * pi.gain));
-            v = vu.x;
-            u = vu.y;
+            v = da * ref.y * ref.z;
+            u = db * ref.z;
+            if (P.palDelayLine != 0 && k > 0 && lineOk(s, j - 1))
+            {
+                // 1H 遅延線で前のラインと色差を平均する
+                float4 pr = lineRefs[ringSlot(s, j - 1)];
+                float pa = detected[2 * ((k - 1) * aw + x)];
+                float pb = detected[2 * ((k - 1) * aw + x) + 1];
+                float2 vu = palDelayLine(float2(v, u), float2(pa * pr.y * pr.z, pb * pr.z));
+                v = vu.x;
+                u = vu.y;
+            }
+        }
+        else
+        {
+            u = da * ref.z; // I
+            v = db * ref.z; // Q
         }
     }
-    else
-    {
-        u = det.x * info.gain; // I
-        v = det.y * info.gain; // Q
-    }
 
-    float yy = y / lv.span() * params().contrast + params().brightness;
+    float yy = y / lv.span() * P.contrast + P.brightness;
     float3 rgb;
     if (s.pal)
         rgb = palRgbFromUv(yy, u, v);
     else
-        rgb = float3(yy + 0.956 * u + 0.619 * v, yy - 0.272 * u - 0.647 * v, yy - 1.106 * u + 1.703 * v);
+        rgb = float3(yy + P.mR0 * u + P.mR1 * v, yy + P.mG0 * u + P.mG1 * v, yy + P.mB0 * u + P.mB1 * v);
+    // ブラウン管のガンマ: 電圧 → 光 (γ 乗) を、出力先 (sRGB ≒ 2.2 乗) の符号値に直す
+    if (abs(P.rxExp - 1.0) > 1e-6)
+        rgb = pow(max(rgb, float3(0.0)), float3(P.rxExp));
     rgb = saturate(rgb);
-    if (params().outputLinear != 0)
+    if (P.outputLinear != 0)
         rgb = pow(rgb, float3(2.2));
-    dstImage.Store(uint2(x, 2 * l + int(params().parity)), float4(rgb, 1.0));
+    int row = 2 * k + int(state[ST_ROW0]);
+    dstImage.Store(uint2(x, row), float4(rgb, 1.0));
 }

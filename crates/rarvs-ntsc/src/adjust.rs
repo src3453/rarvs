@@ -33,6 +33,8 @@ pub struct InputAdjust {
     tmp: Vec<f32>,
     out_rgb: Option<RgbFrame>,
     out_linear: Option<LinearFrame>,
+    /// `out_rgb` を作ったときの入力と設定。同じ画を続けて処理するとき (1 カメラフレーム = 2 フィールド) に使い回す
+    rgb_key: Option<(Vec<u8>, InputParams)>,
 }
 
 impl InputAdjust {
@@ -59,7 +61,19 @@ impl InputAdjust {
     /// 8 bit (ガンマ補正済み) の入力を調整する
     pub fn process_rgb(&mut self, input: &RgbFrame, p: &InputParams) -> &RgbFrame {
         let (w, h) = (input.width, input.height);
+        let cached = self.out_rgb.as_ref().is_some_and(|o| o.width == w && o.height == h)
+            && self.rgb_key.as_ref().is_some_and(|(data, params)| params == p && *data == input.data);
+        if cached {
+            return self.out_rgb.as_ref().unwrap();
+        }
         self.allocate(w, h);
+        match &mut self.rgb_key {
+            Some((data, params)) => {
+                data.clone_from(&input.data);
+                params.clone_from(p);
+            }
+            None => self.rgb_key = Some((input.data.clone(), p.clone())),
+        }
         self.rgb.par_iter_mut().zip(input.data.par_iter()).for_each(|(o, &v)| *o = v as f32 / 255.0);
         self.apply(p);
         let out = self.out_rgb.get_or_insert_with(|| RgbFrame::new(w, h));
@@ -284,6 +298,24 @@ mod tests {
         let mut a = InputAdjust::default();
         let out = a.process_rgb(&src, &InputParams { color_temp: 0.5, ..on() });
         assert!(out.data[0] > 128 && out.data[2] < 128);
+    }
+
+    #[test]
+    fn reused_result_follows_input_and_params() {
+        let src = edge(32, 8);
+        let soft = InputParams { blur_px: 2.0, ..on() };
+        let sharp = InputParams { sharpness: 1.5, ..on() };
+        let fresh = |input: &RgbFrame, p: &InputParams| InputAdjust::default().process_rgb(input, p).data.clone();
+        let mut a = InputAdjust::default();
+        assert_eq!(a.process_rgb(&src, &soft).data, fresh(&src, &soft));
+        assert_eq!(a.process_rgb(&src, &soft).data, fresh(&src, &soft));
+        assert_eq!(a.process_rgb(&src, &sharp).data, fresh(&src, &sharp));
+        let mut other = edge(32, 8);
+        other.data[0] = 255;
+        assert_eq!(a.process_rgb(&other, &sharp).data, fresh(&other, &sharp));
+        // 大きさだけが違う入力
+        let tall = edge(8, 32);
+        assert_eq!(a.process_rgb(&tall, &sharp).width, 8);
     }
 
     #[test]

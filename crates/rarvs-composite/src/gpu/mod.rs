@@ -1,14 +1,17 @@
-//! Slang で書いたコンポジット信号のエンコード → デコード (PoC) を wgpu で動かす参照ホスト。
+//! Slang で書いたコンポジット信号のエンコード → デコードを wgpu で動かす参照ホスト。
 //!
 //! シェーダーの本体は `shaders/*.slang`。`generated/composite.wgsl` は `scripts/build-shaders.ps1`
 //! で slangc から生成したもので、slangc なしでもビルドできるようにリポジトリに入れている。
 //! Unity / Unreal 向けの HLSL も同じスクリプトで同じソースから出す。
 //!
+//! CPU 版と同じく帰線区間込みの全ラスタを、途切れのないライン列 (ストリーム) として扱う。
+//! 通算ライン番号 (u64) はホストが持ち、シェーダーにはリングバッファの位置と途切れの有無だけを渡す。
+//!
 //! このホストはエンジン側の実装の手本と、CPU 版 (`rarvs-ntsc`) との比較テストに使う。
 
 use std::sync::mpsc::channel;
 
-use crate::params::{DecoderParams, EncoderParams, YcSeparation};
+use crate::params::{ChromaDemod, DecoderParams, EncoderParams, YcSeparation};
 use crate::{Standard, TvStandard};
 
 pub const WGSL: &str = include_str!("../../generated/composite.wgsl");
@@ -17,29 +20,41 @@ pub const WGSL: &str = include_str!("../../generated/composite.wgsl");
 pub const PREPARE_KERNEL: &str = "vhsPrepare";
 
 /// フィールドごとにディスパッチ順に流すカーネル
-pub const KERNELS: [&str; 5] = ["vhsEncode", "vhsSyncAfc", "vhsBurstLock", "vhsSeparateDemod", "vhsResolve"];
+pub const KERNELS: [&str; 8] =
+    ["vhsEncode", "vhsSyncAfc", "vhsShift", "vhsVertical", "vhsSeparate", "vhsBurstLock", "vhsDemod", "vhsResolve"];
 
 /// shaders/composite.slang の同名の定数と同じ値にすること
-pub const ENCODE_CHUNK: u32 = 64;
-pub const DEMOD_CHUNK: u32 = 64;
+pub const CHUNK: u32 = 64;
 pub const SERIAL_THREADS: u32 = 320;
 pub const PREPARE_TILE_W: u32 = 32;
 pub const PREPARE_TILE_R: u32 = 4;
+pub const RING_FIELDS: usize = 3;
+pub const STATE_FLOATS: usize = 32;
+/// シェーダーが使うストレージバッファの数 (WebGPU の既定の上限 8 を超える)
+pub const STORAGE_BUFFERS: u32 = 10;
+
+/// リングバッファのライン数
+pub fn ring_lines(s: &Standard) -> usize {
+    RING_FIELDS * s.raster_lines
+}
 
 /// カーネルごとのワークグループ数
 pub fn dispatch_size(kernel: &str, s: &Standard) -> (u32, u32, u32) {
     let lines = s.field_lines as u32;
+    let raster = s.raster_lines as u32;
+    let ls = s.line_samples as u32;
     match kernel {
-        "vhsEncode" => ((lines * (s.line_samples as u32).div_ceil(ENCODE_CHUNK)).div_ceil(64), 1, 1),
-        "vhsSyncAfc" | "vhsBurstLock" => (1, 1, 1),
-        "vhsSeparateDemod" => ((lines * (s.active_width as u32).div_ceil(DEMOD_CHUNK)).div_ceil(64), 1, 1),
+        "vhsEncode" | "vhsSeparate" => ((raster * ls.div_ceil(CHUNK)).div_ceil(64), 1, 1),
+        "vhsShift" => ((raster * ls).div_ceil(64), 1, 1),
+        "vhsSyncAfc" | "vhsVertical" | "vhsBurstLock" => (1, 1, 1),
+        "vhsDemod" => ((lines * (s.active_width as u32).div_ceil(CHUNK)).div_ceil(64), 1, 1),
         "vhsPrepare" => ((s.active_width as u32).div_ceil(PREPARE_TILE_W), (2 * lines).div_ceil(PREPARE_TILE_R), 1),
         "vhsResolve" => ((s.active_width as u32).div_ceil(8), lines.div_ceil(8), 1),
         _ => unreachable!("unknown kernel {kernel}"),
     }
 }
 
-/// `CompositeParams` (shaders/composite.slang) と同じ並び。4 バイトのスカラーだけ、100 バイト
+/// `CompositeParams` (shaders/composite.slang) と同じ並び。4 バイトのスカラーだけ、196 バイト
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct CompositeParams {
@@ -68,15 +83,46 @@ pub struct CompositeParams {
     pub pal_delay_line: u32,
     pub output_linear: u32,
     pub vcxo_offset_hz: f32,
+    pub enc_black: f32,
+    pub burst_level: f32,
+    pub tx_exp: f32,
+    pub dec_black: f32,
+    pub rx_exp: f32,
+    pub chroma_bw_b_mhz: f32,
+    pub luma_shelf_mhz: f32,
+    pub luma_shelf_db: f32,
+    pub chroma_shelf_mhz: f32,
+    pub chroma_shelf_db: f32,
+    /// NTSC の色差マトリクス (R, G, B の行 × 検波出力 a, b)
+    pub matrix: [f32; 6],
+    pub v_period: f32,
+    pub v_sync_window: f32,
+    pub v_alpha: f32,
+    pub vertical_position: f32,
+    /// 以下はフィールドごとにホストが書く
+    pub start_slot: u32,
+    pub valid_before: u32,
+    pub reset: u32,
+    pub pad0: u32,
 }
 
-const _: () = assert!(std::mem::size_of::<CompositeParams>() == 100);
+const _: () = assert!(std::mem::size_of::<CompositeParams>() == 196);
 
 impl CompositeParams {
-    /// GPU 版が扱う範囲のパラメータを写す。3 次元 Y/C 分離は未対応なのでラインくし形にする
+    /// GPU 版が扱う範囲のパラメータを写す。3 次元・2 次元適応 Y/C 分離は未対応なのでラインくし形にする
     pub fn new(standard: TvStandard, enc: &EncoderParams, dec: &DecoderParams) -> Self {
+        let s = standard.spec();
+        let pal = standard == TvStandard::Pal;
+        let demod = if pal { ChromaDemod::Iq } else { dec.chroma_demod };
+        let (bw_a, bw_b) = match demod {
+            ChromaDemod::Iq => (dec.chroma_bw_mhz, dec.chroma_bw_mhz),
+            ChromaDemod::IqWide => (dec.chroma_bw_mhz, dec.narrow_bw_mhz),
+            ChromaDemod::RyBy | ChromaDemod::Xz => (dec.narrow_bw_mhz, dec.narrow_bw_mhz),
+        };
+        let m = crate::decoder::chroma_matrix(demod, dec);
+        let alpha = 1.0 - (-1.0 / (dec.v_integrator_us.max(1.0) * 1e-6 * s.fs)).exp();
         Self {
-            standard: u32::from(standard == TvStandard::Pal),
+            standard: u32::from(pal),
             parity: 0,
             frame_no: 0,
             field_index: 0,
@@ -89,7 +135,7 @@ impl CompositeParams {
             q_bw_mhz: enc.q_bw_mhz,
             uv_bw_mhz: enc.uv_bw_mhz,
             chroma_gain: enc.chroma_gain,
-            chroma_bw_mhz: dec.chroma_bw_mhz,
+            chroma_bw_mhz: bw_a,
             h_pll: dec.h_pll,
             burst_pll: dec.burst_pll,
             contrast: dec.contrast,
@@ -101,7 +147,26 @@ impl CompositeParams {
             pal_delay_line: u32::from(dec.pal_delay_line),
             output_linear: 0,
             // GPU 版は発振器の固定のずれだけを扱う (ドリフト・ワウ・フラッタ・ジッタ・水平/垂直発振器は未対応)
-            vcxo_offset_hz: dec.clocks.chroma.offset_ppm * 1e-6 * standard.spec().fsc,
+            vcxo_offset_hz: dec.clocks.chroma.offset_ppm * 1e-6 * s.fsc,
+            enc_black: s.ire.with_setup(enc.setup).black,
+            burst_level: enc.burst_level_pct / 100.0,
+            tx_exp: 2.2 / enc.gamma.max(0.1),
+            dec_black: s.ire.with_setup(dec.setup).black,
+            rx_exp: dec.gamma.max(0.1) / 2.2,
+            chroma_bw_b_mhz: bw_b,
+            luma_shelf_mhz: dec.luma_shelf_mhz,
+            luma_shelf_db: dec.luma_shelf_db,
+            chroma_shelf_mhz: dec.chroma_shelf_mhz,
+            chroma_shelf_db: dec.chroma_shelf_db,
+            matrix: [m[0][0], m[0][1], m[1][0], m[1][1], m[2][0], m[2][1]],
+            v_period: (s.total_lines_per_field / (1.0 + dec.v_hold_pct.clamp(-50.0, 50.0) as f64 / 100.0)) as f32,
+            v_sync_window: dec.v_sync_window,
+            v_alpha: alpha,
+            vertical_position: dec.vertical_position,
+            start_slot: 0,
+            valid_before: 0,
+            reset: 0,
+            pad0: 0,
         }
     }
 }
@@ -132,9 +197,16 @@ impl GpuContext {
                 adapter_limits.max_compute_invocations_per_workgroup
             ));
         }
+        if adapter_limits.max_storage_buffers_per_shader_stage < STORAGE_BUFFERS {
+            return Err(format!(
+                "adapter allows only {} storage buffers per stage",
+                adapter_limits.max_storage_buffers_per_shader_stage
+            ));
+        }
         let limits = wgpu::Limits {
             max_compute_invocations_per_workgroup: SERIAL_THREADS,
             max_compute_workgroup_size_x: SERIAL_THREADS,
+            max_storage_buffers_per_shader_stage: STORAGE_BUFFERS,
             ..Default::default()
         };
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
@@ -168,13 +240,21 @@ pub struct GpuComposite {
     input_dirty: bool,
     layout: wgpu::BindGroupLayout,
     param_buffer: wgpu::Buffer,
-    /// video, signal, luma, detected, lines, state (バインディング 3..=8)
-    buffers: [wgpu::Buffer; 6],
+    /// video, signal, aligned, ycRing, detected, lineRefs, lines, state (バインディング 3..=10)
+    buffers: [wgpu::Buffer; 8],
+    /// VBI のデータ・試験信号 (バインディング 11、フィールドごとにホストが書く)
+    vbi_buffer: wgpu::Buffer,
+    /// エンコーダが VBI に載せるもの (None なら載せない)
+    vbi: Option<crate::params::VbiParams>,
     output: wgpu::Texture,
     input: Option<wgpu::Texture>,
     readback: wgpu::Buffer,
     readback_row: u32,
     field_index: u64,
+    /// 次に来るはずの通算ライン (途切れたら受像機の状態を初期化する)
+    next_stream: Option<u64>,
+    /// これより前のラインは途切れているので参照しない
+    valid_from: u64,
 }
 
 fn storage_entry(binding: u32, read_only: bool) -> wgpu::BindGroupLayoutEntry {
@@ -226,7 +306,8 @@ impl GpuComposite {
                 count: None,
             },
         ];
-        entries.extend((3..=8).map(|b| storage_entry(b, false)));
+        entries.extend((3..=10).map(|b| storage_entry(b, false)));
+        entries.push(storage_entry(11, true));
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("vhs-composite"),
             entries: &entries,
@@ -236,18 +317,23 @@ impl GpuComposite {
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
-        let make = |name: &str| {
+        let make = |name: &str, zero_workgroup_memory: bool| {
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some(name),
                 layout: Some(&pipeline_layout),
                 module: &module,
                 entry_point: Some(name),
-                compilation_options: Default::default(),
+                compilation_options: wgpu::PipelineCompilationOptions {
+                    zero_initialize_workgroup_memory: zero_workgroup_memory,
+                    ..Default::default()
+                },
                 cache: None,
             })
         };
-        let pipelines = KERNELS.iter().map(|name| make(name)).collect();
-        let prepare = make(PREPARE_KERNEL);
+        let pipelines = KERNELS.iter().map(|name| make(name, true)).collect();
+        // vhsPrepare は groupshared のタイル (20 KB) を読む前に必ず書くので、0 埋めを省く。
+        // wgpu の既定ではワークグループごとに 0 で埋め、数千のワークグループでは 1 回に数十 ms かかる (Apple M4 で約 26 ms)
+        let prepare = make(PREPARE_KERNEL, false);
 
         let param_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("params"),
@@ -255,19 +341,30 @@ impl GpuComposite {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let signal = (std.field_lines * std.line_samples * 4) as u64;
+        let signal = (std.raster_lines * std.line_samples * 4) as u64;
+        let ring = (ring_lines(std) * std.line_samples * 4) as u64;
         let active = (std.field_lines * std.active_width * 4) as u64;
-        let lines = (std.field_lines * 32) as u64;
-        let sizes = [8 * active, signal, active, 2 * active, lines, 16];
-        let names = ["video", "signal", "luma", "detected", "lines", "state"];
+        let lines = (std.raster_lines * 32) as u64;
+        let refs = (ring_lines(std) * 16) as u64;
+        let state = (STATE_FLOATS * 4) as u64;
+        let sizes = [8 * active, signal, ring, 2 * ring, 2 * active, refs, lines, state];
+        let names = ["video", "signal", "aligned", "ycRing", "detected", "lineRefs", "lines", "state"];
         let buffers = std::array::from_fn(|i| {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(names[i]),
                 size: sizes[i],
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
                 mapped_at_creation: false,
             })
         });
+        // 先頭のラインごとの番号は「なし」(-1) にしておく
+        let vbi_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("vbi"),
+            size: ((std.raster_lines + 2 * std.raster_lines * std.line_samples) * 4) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        gpu.queue.write_buffer(&vbi_buffer, 0, bytemuck::cast_slice(&vec![-1f32; std.raster_lines]));
 
         let output = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("vhs-output"),
@@ -276,7 +373,7 @@ impl GpuComposite {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba32Float,
-            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
+            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
         let readback_row = (aw * 16).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
@@ -296,12 +393,22 @@ impl GpuComposite {
             layout,
             param_buffer,
             buffers,
+            vbi_buffer,
+            vbi: None,
             output,
             input: None,
             readback,
             readback_row,
             field_index: 0,
+            next_stream: None,
+            valid_from: 0,
         }
+    }
+
+    /// パラメータを差し替える。テレビ方式は作ったときのままであること
+    pub fn set_params(&mut self, params: CompositeParams) {
+        self.params = params;
+        self.input_dirty = self.input.is_some();
     }
 
     /// 出力画像の大きさ (有効映像の幅 × フレームの有効ライン数)
@@ -344,7 +451,20 @@ impl GpuComposite {
     }
 
     /// フィールドごとのパラメータを書き、そのスロットを指すバインドグループを作る
-    fn prepare_fields(&self, gpu: &GpuContext, fields: usize) -> Vec<wgpu::BindGroup> {
+    fn prepare_fields(&mut self, gpu: &GpuContext, fields: usize) -> Vec<wgpu::BindGroup> {
+        let ring = ring_lines(self.std) as u64;
+        let mut stream = Vec::with_capacity(fields);
+        for slot in 0..fields {
+            let index = self.field_index + slot as u64;
+            let (frame, parity) = (index / 2, (index & 1) as u8);
+            let start = self.std.stream_line(0, frame, parity);
+            let reset = self.next_stream != Some(start);
+            if reset {
+                self.valid_from = start;
+            }
+            self.next_stream = Some(start + self.std.stream_lines(parity) as u64);
+            stream.push(((start % ring) as u32, (start - self.valid_from).min(1 << 30) as u32, u32::from(reset)));
+        }
         let input = self.input.as_ref().expect("input uploaded");
         let input_view = input.create_view(&Default::default());
         let output_view = self.output.create_view(&Default::default());
@@ -355,6 +475,7 @@ impl GpuComposite {
                 p.parity = (index & 1) as u32;
                 p.frame_no = (index / 2) as u32;
                 p.field_index = index as u32;
+                (p.start_slot, p.valid_before, p.reset) = stream[slot];
                 p.src_width = input.width();
                 p.src_height = input.height();
                 let offset = slot as u64 * PARAM_STRIDE;
@@ -374,6 +495,7 @@ impl GpuComposite {
                 for (i, b) in self.buffers.iter().enumerate() {
                     entries.push(wgpu::BindGroupEntry { binding: 3 + i as u32, resource: b.as_entire_binding() });
                 }
+                entries.push(wgpu::BindGroupEntry { binding: 11, resource: self.vbi_buffer.as_entire_binding() });
                 gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("vhs-composite"),
                     layout: &self.layout,
@@ -418,20 +540,43 @@ impl GpuComposite {
     }
 
     fn run_inner(&mut self, gpu: &GpuContext, fields: usize, timing: Option<&wgpu::QuerySet>) {
+        self.run_fields(gpu, fields, timing, None);
+    }
+
+    /// `fields` フィールドぶん進める。`hook` があれば、フィールドごとにエンコーダの後・受像機の前で呼ぶ
+    /// (テープなど、`signal_buffer` のコンポジット信号を書き換える処理を挟む)。引数はフィールドの通算番号。
+    /// VBI を載せるときと hook があるときは、フィールドごとに submit する (フィールドごとにホストがバッファを書くため)
+    pub fn run_fields(
+        &mut self,
+        gpu: &GpuContext,
+        fields: usize,
+        timing: Option<&wgpu::QuerySet>,
+        mut hook: Option<&mut dyn FnMut(&GpuContext, &mut wgpu::CommandEncoder, u64)>,
+    ) {
+        let per_field = hook.is_some() || self.vbi.is_some();
         let mut left = fields;
         let mut batch_no = 0u32;
         while left > 0 {
-            let batch = left.min(PARAM_SLOTS);
+            let batch = if per_field { 1 } else { left.min(PARAM_SLOTS) };
+            if self.vbi.is_some() {
+                self.write_vbi(gpu, self.field_index);
+            }
             let groups = self.prepare_fields(gpu, batch);
             let mut cmd = gpu.device.create_command_encoder(&Default::default());
+            let begin = timing.map(|query_set| wgpu::ComputePassTimestampWrites {
+                query_set,
+                beginning_of_pass_write_index: Some(2 * batch_no),
+                end_of_pass_write_index: None,
+            });
+            let end = timing.map(|query_set| wgpu::ComputePassTimestampWrites {
+                query_set,
+                beginning_of_pass_write_index: None,
+                end_of_pass_write_index: Some(2 * batch_no + 1),
+            });
             {
                 let mut pass = cmd.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some("vhs-composite"),
-                    timestamp_writes: timing.map(|query_set| wgpu::ComputePassTimestampWrites {
-                        query_set,
-                        beginning_of_pass_write_index: Some(2 * batch_no),
-                        end_of_pass_write_index: Some(2 * batch_no + 1),
-                    }),
+                    label: Some("vhs-prepare"),
+                    timestamp_writes: begin,
                 });
                 if self.input_dirty {
                     // 入力の縮小・色変換は入力 1 枚につき 1 回 (フィールドに依らない)
@@ -441,20 +586,83 @@ impl GpuComposite {
                     pass.dispatch_workgroups(x, y, z);
                     self.input_dirty = false;
                 }
-                for group in &groups {
+            }
+            for (k, group) in groups.iter().enumerate() {
+                let index = self.field_index + k as u64;
+                let run = |cmd: &mut wgpu::CommandEncoder, kernels: std::ops::Range<usize>| {
+                    let mut pass = cmd.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("vhs-composite"), timestamp_writes: None });
                     pass.set_bind_group(0, group, &[]);
-                    for (pipeline, name) in self.pipelines.iter().zip(KERNELS) {
-                        pass.set_pipeline(pipeline);
-                        let (x, y, z) = dispatch_size(name, self.std);
+                    for i in kernels {
+                        pass.set_pipeline(&self.pipelines[i]);
+                        let (x, y, z) = dispatch_size(KERNELS[i], self.std);
                         pass.dispatch_workgroups(x, y, z);
                     }
+                };
+                // vhsEncode の後に hook を挟む
+                run(&mut cmd, 0..1);
+                if let Some(h) = hook.as_mut() {
+                    h(gpu, &mut cmd, index);
                 }
+                run(&mut cmd, 1..KERNELS.len());
             }
+            cmd.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("vhs-end"), timestamp_writes: end });
             gpu.queue.submit([cmd.finish()]);
             self.field_index += batch as u64;
             left -= batch;
             batch_no += 1;
         }
+    }
+
+    /// エンコーダが VBI に載せるデータ・試験信号 (None なら載せない)
+    pub fn set_vbi(&mut self, gpu: &GpuContext, vbi: Option<crate::params::VbiParams>) {
+        self.vbi = vbi.filter(|v| v.enabled);
+        if self.vbi.is_none() {
+            gpu.queue.write_buffer(&self.vbi_buffer, 0, bytemuck::cast_slice(&vec![-1f32; self.std.raster_lines]));
+        }
+    }
+
+    /// 次のフィールドの VBI のラインを CPU で描いて送る (映像のないラインだけなので数十ライン)
+    fn write_vbi(&self, gpu: &GpuContext, index: u64) {
+        let Some(vbi) = &self.vbi else { return };
+        let s = self.std;
+        let ls = s.line_samples;
+        let (frame, parity) = (index / 2, (index & 1) as u8);
+        let mut slots = vec![-1f32; s.raster_lines];
+        let mut data = Vec::new();
+        let (mut y, mut c) = (vec![0f32; ls], vec![0f32; ls]);
+        for (l, slot) in slots.iter_mut().enumerate() {
+            let sl = s.stream_line(l, frame, parity);
+            let info = crate::raster::line_info(s, sl);
+            if info.video == crate::raster::Video::Full {
+                continue;
+            }
+            y.fill(0.0);
+            c.fill(0.0);
+            if crate::vbi::render_line(s, &info, vbi, s.line_phase_base_at(sl), &mut y, &mut c) {
+                *slot = (data.len() / (2 * ls)) as f32;
+                data.extend_from_slice(&y);
+                data.extend_from_slice(&c);
+            }
+        }
+        gpu.queue.write_buffer(&self.vbi_buffer, 0, bytemuck::cast_slice(&slots));
+        if !data.is_empty() {
+            gpu.queue.write_buffer(&self.vbi_buffer, (s.raster_lines * 4) as u64, bytemuck::cast_slice(&data));
+        }
+    }
+
+    /// エンコーダが書いたコンポジット信号 (rasterLines × lineSamples の f32)。hook はここを書き換える
+    pub fn signal_buffer(&self) -> &wgpu::Buffer {
+        &self.buffers[1]
+    }
+
+    /// 出力画像 (RGBA32F、有効映像の幅 × フレームのライン数。TEXTURE_BINDING 付き)
+    pub fn output_texture(&self) -> &wgpu::Texture {
+        &self.output
+    }
+
+    /// 次に処理するフィールドの通算番号
+    pub fn field_index(&self) -> u64 {
+        self.field_index
     }
 
     /// 処理が終わるまで待つ (時間を測るとき用)
@@ -469,6 +677,7 @@ impl GpuComposite {
         if !gpu.timestamps {
             return None;
         }
+        let groups = self.prepare_fields(gpu, 1);
         let names: Vec<&'static str> = std::iter::once(PREPARE_KERNEL).chain(KERNELS).collect();
         let pipelines: Vec<&wgpu::ComputePipeline> = std::iter::once(&self.prepare).chain(&self.pipelines).collect();
         let count = names.len() as u32 * 2;
@@ -477,7 +686,6 @@ impl GpuComposite {
             ty: wgpu::QueryType::Timestamp,
             count,
         });
-        let groups = self.prepare_fields(gpu, 1);
         let mut cmd = gpu.device.create_command_encoder(&Default::default());
         for (k, (pipeline, name)) in pipelines.iter().zip(&names).enumerate() {
             let mut pass = cmd.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -542,8 +750,8 @@ impl GpuComposite {
     }
 }
 
-/// タイムスタンプのクエリを読み戻す
-fn read_timestamps(gpu: &GpuContext, query_set: &wgpu::QuerySet, count: u32) -> Option<Vec<u64>> {
+/// タイムスタンプのクエリを読み戻す (ティック。`queue.get_timestamp_period()` を掛けるとナノ秒)
+pub fn read_timestamps(gpu: &GpuContext, query_set: &wgpu::QuerySet, count: u32) -> Option<Vec<u64>> {
     let size = count as u64 * 8;
     let resolve = gpu.device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("vhs-timestamps-resolve"),
