@@ -36,28 +36,39 @@ the matching shared-library extension for that platform.
 
 The exported functions and status values are declared in
 `crates/rarvs-ffi/src/lib.rs`. `vhs_processor_new` accepts the same JSON `Params`
-shape used by the desktop app. `vhs_processor_process_rgba_f32` returns 0 on
+shape used by the desktop app, and `vhs_processor_new_knobs` accepts the
+simple host knobs (`knobs::Knobs`). `vhs_processor_process_rgba_f32` returns 0 on
 success and a negative status on invalid arguments or buffer sizes. Input and
 output must be separate buffers.
 
 ## Blender add-on
 
-The first Blender adapter is `integrations/blender/rarvs_render_pass.py`.
-1. Build the native library with `cargo build -p rarvs-ffi --release`.
-2. In Blender 4.2+, install the `.py` file from **Edit → Preferences →
-   Get Extensions** using **Install Legacy Add-on** / **Install from Disk**,
-   then enable the add-on.
-3. Set the native-library path under **Render Properties → RARVS**. The
-   parameters file is optional; an empty path uses core defaults.
+`integrations/blender/rarvs` is a Blender extension (Windows, Blender 4.5+;
+tested on 5.3.1).
 
-**Process Current Render Result** creates or updates a float image named
-`VHS Pass`. Enable **Process animation renders** to handle each written frame
-in render order and write 32-bit RGBA OpenEXR files to the selected folder
-(the render frame step must be 1). The handler keeps one native processor alive
-for the sequence and resets it if frame order is interrupted. The generated
-image can be viewed in Blender or loaded into a compositor as an image input.
-This first adapter runs after Blender produces a Render Result; it does not
-evaluate as a live compositor node during that same render.
+```powershell
+powershell -ExecutionPolicy Bypass -File integrations\blender\bundle.ps1
+```
+
+This builds `rarvs-ffi` and writes `target/blender/rarvs-0.2.0.zip`, with the
+native library inside. In Blender, use **Edit → Preferences → Get Extensions →
+Install from Disk** and pick the zip.
+
+Settings are under **Render Properties → RARVS VHS**: TV standard, tape format,
+Wear / Noise / Shake / Colour fade, seed, an optional Params JSON file (its
+values override the other settings) and the output folder.
+
+- Tick the panel header to write a VHS version of every rendered frame (F12 or
+  animation) as a 16-bit RGBA PNG, `vhs_####.png`. The last one is also shown as
+  the image `VHS Pass`. The normal render output is written unchanged.
+- **Process Image Sequence** runs already rendered frames through the tape, so
+  settings can be tried without rendering again.
+
+The tape receives the picture after the view transform (what the display
+shows). The tape state carries over between consecutive frames and restarts
+after a jump. It processes rendered files only: it is not a live compositor or
+sequencer effect. `Render Result` pixels are not readable from Python, so each
+frame goes through a temporary PNG.
 
 ## OpenFX
 

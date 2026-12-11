@@ -221,7 +221,7 @@ This CLI's input is **demodulated baseband composite**; it does not directly dem
 
 `crates/rarvs-composite` is a prototype that ports clean composite encoding → receiver decoding and the camera-tube camera to the GPU; the Unity GPU Composite path processes them within the same frame. This path does not handle tape, RF, TBC, 3D comb, playback NR, deinterlacing, capture or OSD.
 
-`rarvs-ffi` accepts scene-linear `float32 RGBA` and keeps tape state between frames. The Blender add-on supports Render Result processing and numbered EXR output. The Unity package has an asynchronous readback path for URP / HDRP and displays frames after processing completes.
+`rarvs-ffi` accepts scene-linear `float32 RGBA` and keeps tape state between frames. The Blender add-on writes VHS versions of renders and image sequences as PNG. The Unity package has an asynchronous readback path for URP / HDRP and displays frames after processing completes.
 `crates/rarvs-ofx` is an OpenFX filter that exposes the same tape path to OFX hosts such as DaVinci Resolve. It exposes the TV standard, tape format, the four damage macros, a seed, and an input-transfer switch; every parameter can be overridden with the `Params` JSON field. Seeks and skipped ranges restart the tape, and repeated renders of one frame are cached. See [integrations/openfx/README.md](integrations/openfx/README.md) for the build and installation.
 See [docs/render-hosts.md](docs/render-hosts.md) and [integrations/unity/README.md](integrations/unity/README.md) for setup and limitations.
 

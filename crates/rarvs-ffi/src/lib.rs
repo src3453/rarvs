@@ -11,6 +11,7 @@ use std::ffi::c_void;
 use std::slice;
 
 pub mod display;
+pub mod knobs;
 
 const OK: i32 = 0;
 const ERR_ARGUMENT: i32 = -1;
@@ -295,6 +296,46 @@ pub unsafe extern "C" fn vhs_processor_new(
     };
 
     match Processor::new(params, fps_num, fps_den) {
+        Ok(processor) => Box::into_raw(Box::new(processor)).cast(),
+        Err(error) => {
+            unsafe { write_error(error_buffer, error_capacity, &error) };
+            std::ptr::null_mut()
+        }
+    }
+}
+
+/// Create a processor from the host knobs, a JSON object matching
+/// [`knobs::Knobs`]. Missing fields keep their defaults. Failure is reported
+/// like `vhs_processor_new`.
+///
+/// # Safety
+/// `knobs_json` must point to `knobs_json_len` readable bytes unless the
+/// length is zero. If `error_capacity` is nonzero, `error_buffer` must point to
+/// that many writable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vhs_processor_new_knobs(
+    knobs_json: *const u8,
+    knobs_json_len: usize,
+    fps_num: u32,
+    fps_den: u32,
+    error_buffer: *mut u8,
+    error_capacity: usize,
+) -> *mut c_void {
+    if knobs_json.is_null() && knobs_json_len != 0 {
+        unsafe { write_error(error_buffer, error_capacity, "knobs_json is null") };
+        return std::ptr::null_mut();
+    }
+    // SAFETY: the caller provides a readable byte range of knobs_json_len bytes.
+    let bytes = if knobs_json_len == 0 {
+        &b"{}"[..]
+    } else {
+        unsafe { slice::from_raw_parts(knobs_json, knobs_json_len) }
+    };
+    let processor = serde_json::from_slice::<knobs::Knobs>(bytes)
+        .map_err(|error| format!("invalid knobs JSON: {error}"))
+        .and_then(|values| knobs::build(&values))
+        .and_then(|params| Processor::new(params, fps_num, fps_den));
+    match processor {
         Ok(processor) => Box::into_raw(Box::new(processor)).cast(),
         Err(error) => {
             unsafe { write_error(error_buffer, error_capacity, &error) };

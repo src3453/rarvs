@@ -237,7 +237,7 @@ ffmpeg -i in.mp4 -vn -ac 2 -ar 48000 -f f32le - | cargo run -p rarvs-ntsc --rele
 
 `crates/rarvs-composite` はクリーンなコンポジット符号化→受像機復号と撮像管カメラを GPU に移植した試作で、Unity の GPU Composite 経路では同一フレームに処理する。この経路はテープ、RF、TBC、3D comb、再生 NR、デインターレース、キャプチャ、OSD を処理しない。
 
-`rarvs-ffi` はシーンリニアな `float32 RGBA` を受け取り、フレーム間のテープ状態を保持する。Blender アドオンは Render Result の処理と連番 EXR 出力に対応する。Unity パッケージには URP / HDRP 向けの非同期読み戻し経路があり、処理完了後のフレームを表示する。
+`rarvs-ffi` はシーンリニアな `float32 RGBA` を受け取り、フレーム間のテープ状態を保持する。Blender アドオンはレンダー結果と連番画像を VHS 化して PNG で書き出す。Unity パッケージには URP / HDRP 向けの非同期読み戻し経路があり、処理完了後のフレームを表示する。
 `crates/rarvs-ofx` は OpenFX のフィルタで、DaVinci Resolve などの OFX ホストから同じテープ経路を使える。TV 方式・テープ形式・4 つの劣化つまみ・シード・入力の伝達関数を操作でき、全パラメータは `Params` JSON で上書きできる。シークや順序の飛びではテープ状態を作り直し、同じフレームの再描画はキャッシュする。ビルドと導入は [integrations/openfx/README.md](integrations/openfx/README.md) を参照。
 導入方法と制約は [docs/render-hosts.md](docs/render-hosts.md) と [integrations/unity/README.md](integrations/unity/README.md) を参照。
 
