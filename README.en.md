@@ -52,6 +52,15 @@ Audio (on export / video file playback) ─ audio ─▶ tape audio track → pl
 - All signals are handled as one-dimensional composite signals. Dot crawl and cross-color are not per-pixel effects; they emerge from the decoder's Y/C separation.
 - Time-base error shifts the whole line, including sync and burst. Correction is left to the receiver's AFC and burst phase lock, so slow variations are absorbed and fast ones remain.
 
+### OSD (on-screen display)
+
+Combines text, level meter and dot-art elements (`crates/rarvs-composite/src/osd/scene.rs`). "Edit OSD…" in the app edits them on top of the live picture.
+
+- Each element chooses where it is added: before tape (recorded, so it degrades with the tape) / after tape (deck output) / before capture / last (not degraded)
+- Tape remaining and battery are simulated. Level meters follow the processed audio, or a simulation when the input has no sound
+- Corner smoothing: SAA5050, EPX (Scale2x / 3x), MMPX, xBR, OmniScale. Licenses of the ported code are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
+- Not shown on the MUSE / W-VHS / DVD-Video / LaserDisc / Video CD routes
+
 ### Tape model (`crates/rarvs-tape/` and `crates/rarvs-ntsc/src/tape/`)
 
 | Path | Current model |

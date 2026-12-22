@@ -1,0 +1,287 @@
+//! OSD の描画先: 乗算済みアルファの RGBA 画像と、それを映像・信号の各段へ重ねる処理。
+
+use super::face::Mask;
+use super::markup::Rgba;
+use crate::frame::{Field, RgbaFrame, VideoFrame, YiqFrame};
+use crate::timing::*;
+use rarvs_core::sync::find_sync_edge;
+
+const IQ_ROT: f32 = 33.0 * std::f32::consts::PI / 180.0;
+
+/// 乗算済みアルファの RGBA (0..1) の画像
+pub struct Overlay {
+    std: &'static Standard,
+    pub(crate) w: usize,
+    pub(crate) h: usize,
+    pub(crate) data: Vec<[f32; 4]>,
+    /// 描画済み範囲 (行) — 空なら None
+    rows: Option<(usize, usize)>,
+}
+
+impl Overlay {
+    /// 方式の画像と同じ大きさ
+    pub fn new(std: &'static Standard) -> Self {
+        let (w, h) = std.image_size();
+        Self::with_size(std, w, h)
+    }
+
+    pub(crate) fn with_size(std: &'static Standard, w: usize, h: usize) -> Self {
+        Self { std, w, h, data: vec![[0.0; 4]; w * h], rows: None }
+    }
+
+    /// 何も描かれていないか
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_none()
+    }
+
+    pub(crate) fn clear(&mut self) {
+        if let Some((y0, y1)) = self.rows.take() {
+            self.data[y0 * self.w..y1 * self.w].fill([0.0; 4]);
+        }
+    }
+
+    /// `data` を直接書いたあと、全体を描画済みにする
+    pub(crate) fn mark_all(&mut self) {
+        self.rows = (self.h > 0).then_some((0, self.h));
+    }
+
+    fn touch(&mut self, y0: usize, y1: usize) {
+        self.rows = Some(self.rows.map_or((y0, y1), |(a, b)| (a.min(y0), b.max(y1))));
+    }
+
+    /// 別の画像を (x, y) に重ねる (はみ出す分は切る)
+    pub(crate) fn draw(&mut self, src: &Overlay, x: i32, y: i32, opacity: f32) {
+        let Some((r0, r1)) = src.rows else { return };
+        let ys = (y + r0 as i32).max(0)..(y + r1 as i32).min(self.h as i32);
+        let xs = x.max(0)..(x + src.w as i32).min(self.w as i32);
+        if ys.is_empty() || xs.is_empty() || opacity <= 0.0 {
+            return;
+        }
+        self.touch(ys.start as usize, ys.end as usize);
+        for py in ys {
+            for px in xs.clone() {
+                let s = src.data[(py - y) as usize * src.w + (px - x) as usize];
+                let o = &mut self.data[py as usize * self.w + px as usize];
+                let a = s[3] * opacity;
+                for k in 0..4 {
+                    o[k] = s[k] * opacity + o[k] * (1.0 - a);
+                }
+            }
+        }
+    }
+
+    /// YIQ のテスト信号に焼き込む
+    pub fn burn_into_yiq(&self, frame: &mut YiqFrame, opacity: f32) {
+        let Some((y0, y1)) = self.rows else { return };
+        debug_assert_eq!((frame.width, frame.height), (self.w, self.h));
+        let range = y0 * self.w..y1 * self.w;
+        for (o, px) in self.data[range.clone()].iter().zip(&mut frame.data[range]) {
+            let [r, g, b, a] = o.map(|v| v * opacity);
+            if a <= 0.0 {
+                continue;
+            }
+            let yiq = [
+                0.299 * r + 0.587 * g + 0.114 * b,
+                0.5959 * r - 0.2746 * g - 0.3213 * b,
+                0.2115 * r - 0.5227 * g + 0.3112 * b,
+            ];
+            for k in 0..3 {
+                px[k] = px[k] * (1.0 - a) + yiq[k];
+            }
+        }
+    }
+
+    /// カバレッジマスクを (x, y) を原点として色 c で重ねる
+    pub(crate) fn blit(&mut self, m: &Mask, x: i32, y: i32, c: Rgba) {
+        if c.a <= 0.0 || m.w == 0 {
+            return;
+        }
+        let (mx, my) = (x + m.x, y + m.y);
+        let (w, h) = (self.w, self.h);
+        let ys = my.max(0)..(my + m.h as i32).min(h as i32);
+        let xs = mx.max(0)..(mx + m.w as i32).min(w as i32);
+        if ys.is_empty() || xs.is_empty() {
+            return;
+        }
+        self.touch(ys.start as usize, ys.end as usize);
+        let ca = c.a.min(1.0);
+        for py in ys {
+            let mrow = &m.data[(py - my) as usize * m.w..][..m.w];
+            for px in xs.clone() {
+                let a = ca * mrow[(px - mx) as usize];
+                if a <= 0.0 {
+                    continue;
+                }
+                let o = &mut self.data[py as usize * w + px as usize];
+                let src = [c.r * a, c.g * a, c.b * a, a];
+                for k in 0..4 {
+                    o[k] = src[k] + o[k] * (1.0 - a);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn fill(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, c: Rgba) {
+        let (w, h) = (self.w, self.h);
+        let (x0, x1) = (x0.clamp(0, w as i32) as usize, x1.clamp(0, w as i32) as usize);
+        let (y0, y1) = (y0.clamp(0, h as i32) as usize, y1.clamp(0, h as i32) as usize);
+        if x0 >= x1 || y0 >= y1 || c.a <= 0.0 {
+            return;
+        }
+        self.touch(y0, y1);
+        let a = c.a.min(1.0);
+        let src = [c.r * a, c.g * a, c.b * a, a];
+        for y in y0..y1 {
+            for px in &mut self.data[y * w + x0..y * w + x1] {
+                for k in 0..4 {
+                    px[k] = src[k] + px[k] * (1.0 - a);
+                }
+            }
+        }
+    }
+
+    /// エンコード前の画像に焼き込む
+    pub fn burn_into(&self, frame: &mut VideoFrame, opacity: f32) {
+        let Some((y0, y1)) = self.rows else { return };
+        self.burn_lines_into(frame, opacity, (y0..y1).map(|y| (y, y)));
+    }
+
+    /// 行を選んで焼き込む。`lines` は (画像の行, OSD の行)
+    pub fn burn_lines_into(&self, frame: &mut VideoFrame, opacity: f32, lines: impl Iterator<Item = (usize, usize)>) {
+        let Some((y0, y1)) = self.rows else { return };
+        let w = self.w;
+        debug_assert_eq!((frame.width, frame.height), (w, self.h));
+        for (to, y) in lines.filter(|(_, y)| (y0..y1).contains(y)) {
+            let src = &self.data[y * w..(y + 1) * w];
+            let dst = &mut frame.data[to * w * 3..(to + 1) * w * 3];
+            for (o, px) in src.iter().zip(dst.chunks_exact_mut(3)) {
+                let a = o[3] * opacity;
+                if a <= 0.0 {
+                    continue;
+                }
+                for k in 0..3 {
+                    px[k] = px[k] * (1.0 - a) + o[k] * opacity;
+                }
+            }
+        }
+    }
+
+    /// すべての映像処理後の表示用 RGBA 画像に重ねる
+    pub fn burn_into_rgba(&self, frame: &mut RgbaFrame, opacity: f32) {
+        let Some((y0, y1)) = self.rows else { return };
+        let w = self.w;
+        debug_assert_eq!((frame.width, frame.height), (w, self.h));
+        for y in y0..y1 {
+            let src = &self.data[y * w..(y + 1) * w];
+            let dst = &mut frame.data[y * w * 4..(y + 1) * w * 4];
+            for (o, px) in src.iter().zip(dst.chunks_exact_mut(4)) {
+                let a = (o[3] * opacity).clamp(0.0, 1.0);
+                if a <= 0.0 {
+                    continue;
+                }
+                for k in 0..3 {
+                    let v = o[k] * opacity + px[k] as f32 / 255.0 * (1.0 - a);
+                    px[k] = (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+                }
+            }
+        }
+    }
+
+    /// 再生後のコンポジット信号に差し込む。各ラインの同期位置に追従する。
+    pub fn insert_composite(&self, field: &mut Field, opacity: f32) {
+        let Some((y0, y1)) = self.rows else { return };
+        let s = field.std;
+        debug_assert!(std::ptr::eq(s, self.std));
+        let (w, lv) = (self.w, s.ire);
+        let span = lv.span();
+        let pal = s.is_pal();
+        // キャラクタジェネレータは再生信号の H 同期でタイミングを取る
+        let sync_offset = |line: &[f32]| {
+            find_sync_edge(line, s).map(|e| e - s.sync_end as f32).filter(|d| d.abs() < 40.0).unwrap_or(0.0)
+        };
+        // PAL: 再生信号のバーストから PAL スイッチの向きを決める (テープの垂直揺れでライン順がずれるため)
+        let s0 = if pal {
+            let mus: Vec<Option<f32>> = (0..s.field_lines)
+                .map(|l| {
+                    let l = field.active_index(l);
+                    let line = field.line(l);
+                    // S 映像ならバーストは C 側にある
+                    Some(burst_phase(field.chroma_line(l).unwrap_or(line), sync_offset(line), s))
+                })
+                .collect();
+            crate::pal::ident(&mus, s.line_phase_step() as f32 * std::f32::consts::FRAC_PI_2)
+        } else {
+            1.0
+        };
+        for l in 0..s.field_lines {
+            let row = 2 * l + field.parity as usize;
+            if row < y0 || row >= y1 {
+                continue;
+            }
+            let (line, mut c_line) = field.lines_mut(field.active_index(l));
+            let d = sync_offset(line);
+            let sv = if pal { s0 * crate::pal::switch(l as u64) } else { s0 };
+            // バーストの位相 μ から副搬送波位相 φ へ (PAL は μ = φ - 45°·sV)
+            let burst_src: &[f32] = match &c_line {
+                Some(c) => c,
+                None => line,
+            };
+            let mu = burst_phase(burst_src, d, s);
+            let psi = if pal { crate::pal::burst_phase(mu, sv) } else { mu };
+            let src = &self.data[row * w..(row + 1) * w];
+            for x in 0..w {
+                // 文字発生器の立ち上がり (≒100 ns) を 3 タップで近似
+                let at = |i: isize| src[i.clamp(0, w as isize - 1) as usize];
+                let (a, b, c) = (at(x as isize - 1), at(x as isize), at(x as isize + 1));
+                let mut o = [0f32; 4];
+                for k in 0..4 {
+                    o[k] = (0.25 * a[k] + 0.5 * b[k] + 0.25 * c[k]) * opacity;
+                }
+                if o[3] <= 1e-4 {
+                    continue;
+                }
+                let pos = s.active_start as f32 + x as f32 + d;
+                let m = pos.round() as isize;
+                if m < 0 || m >= s.line_samples as isize {
+                    continue;
+                }
+                let (r, g, bb) = (o[0], o[1], o[2]);
+                let y = lv.black * o[3] + span * (0.299 * r + 0.587 * g + 0.114 * bb);
+                // NTSC: (i, q) = (I, Q)、PAL: (i, q) = (±V, U)。どちらも i は cos 側、q は sin 側
+                let (i, q, rot) = if pal {
+                    (sv * span * (0.615 * r - 0.515 * g - 0.100 * bb), span * (-0.147 * r - 0.289 * g + 0.436 * bb), 0.0)
+                } else {
+                    (span * (0.5959 * r - 0.2746 * g - 0.3213 * bb), span * (0.2115 * r - 0.5227 * g + 0.3112 * bb), IQ_ROT)
+                };
+                // 色副搬送波は再生バーストに位相同期させる (デッキ内の APC 出力を使う想定)
+                let theta = m as f32 * std::f32::consts::FRAC_PI_2 + psi + rot;
+                let m = m as usize;
+                match c_line.as_deref_mut() {
+                    // S 映像: Y と C に分けて重ねる
+                    Some(c) => {
+                        line[m] = line[m] * (1.0 - o[3]) + y;
+                        c[m] = c[m] * (1.0 - o[3]) + i * theta.cos() + q * theta.sin();
+                    }
+                    None => {
+                        let s = y + i * theta.cos() + q * theta.sin();
+                        line[m] = line[m] * (1.0 - o[3]) + s;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// ラインのバーストから副搬送波位相 φ0 を求める (バースト = -sin(nπ/2 + φ0))。
+/// テープの輝度経路の遅延で同期位置とバースト位相の関係は崩れるので、同期からは求めない。
+fn burst_phase(line: &[f32], d: f32, s: &Standard) -> f32 {
+    let start = (s.burst_start as f32 + d).round().max(0.0) as usize & !3;
+    let end = ((s.burst_end + 16) as f32 + d).round().clamp(0.0, s.active_start as f32) as usize;
+    let (mut zr, mut zi) = (0f32, 0f32);
+    // 4 サンプル (1 周期) 単位で足して直流 (ブランキング) を打ち消す
+    for n in (start..end.saturating_sub(3)).step_by(4).flat_map(|c| c..c + 4) {
+        zr += line[n] * COS4[n & 3];
+        zi -= line[n] * SIN4[n & 3];
+    }
+    zi.atan2(zr) - std::f32::consts::FRAC_PI_2
+}

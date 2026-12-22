@@ -86,6 +86,7 @@ fn video_to_rgba(src: &rarvs_ntsc::VideoFrame, out: &mut RgbaFrame) {
 }
 
 #[cfg(windows)]
+use crate::levels::{AudioLevels, Envelope};
 use crate::procaudio::{FileAudio, LiveAudio, WavSink};
 
 /// 入力の音声 (ウィンドウのアプリ / 動画ファイル)。捨てると止まる
@@ -419,6 +420,8 @@ pub struct Shared {
     monitor_gain: AtomicU32,
     /// 統計をまとめる間隔 [ms]。GUI の「更新間隔」に合わせる
     stats_interval_ms: AtomicU32,
+    /// 鳴らしている音声のピーク (OSD のレベルメーター)
+    pub(crate) audio_levels: AudioLevels,
 }
 
 impl Shared {
@@ -709,6 +712,7 @@ impl Engine {
             playback: Mutex::new(Playback::default()),
             monitor_gain: AtomicU32::new(1.0f32.to_bits()),
             stats_interval_ms: AtomicU32::new(500),
+            audio_levels: AudioLevels::default(),
         });
         let (tx, rx) = channel();
         let sh = shared.clone();
@@ -851,7 +855,10 @@ fn export(
 
     // 音声は先に全部処理して一時 WAV にする (映像より桁違いに軽い)
     let mut audio_tmp = None;
-    if params.audio.enabled {
+    // 音声のレベルメーターを出すときは、フィールドごとのピークも控える
+    let metered = params.osd.shows_audio();
+    let mut envelope = None;
+    if params.audio.enabled || metered {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
@@ -859,10 +866,21 @@ fn export(
         let tmp = TempFile(
             std::env::temp_dir().join(format!("vhs_audio_{}_{nanos}.wav", std::process::id())),
         );
-        let mut proc = AudioProcessor::new(&params.audio, &params.audio_env(), AUDIO_RATE);
-        let latency = proc.latency();
-        if process_audio(input, &tmp.0, latency, cancel, |buf| proc.process(buf))? {
-            audio_tmp = Some(tmp);
+        let mut proc =
+            params.audio.enabled.then(|| AudioProcessor::new(&params.audio, &params.audio_env(), AUDIO_RATE));
+        let latency = proc.as_ref().map_or(0, AudioProcessor::latency);
+        let mut env = Envelope::new(AUDIO_RATE, fmt.rate.0 as f64 / fmt.rate.1 as f64, latency);
+        let found = process_audio(input, &tmp.0, latency, cancel, |buf| {
+            if let Some(p) = &mut proc {
+                p.process(buf);
+            }
+            if metered {
+                env.push(buf);
+            }
+        })?;
+        if found {
+            envelope = metered.then_some(env);
+            audio_tmp = params.audio.enabled.then_some(tmp);
         }
     }
     let audio = match &audio_tmp {
@@ -922,6 +940,7 @@ fn export(
             let _ = std::fs::remove_file(output);
             return Err("キャンセルしました".into());
         }
+        pipeline.set_audio_levels(envelope.as_ref().map(|e| e.get(done)));
         let out = pipeline.process_field(&frame);
         let conv = aspect::convert(
             out,
@@ -2142,6 +2161,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             let p = shared.playback.lock().unwrap();
             p.duration.map(|_| (p.position() * tv.field_rate as f64 / 2.0) as u64)
         });
+        pipeline.set_audio_levels(shared.audio_levels.take());
         let image_params = pipeline.params().image.clone();
         let input = match &mut source {
             Source::Still(f) => {

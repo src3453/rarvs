@@ -2,6 +2,7 @@
 // Rust 側 (crates/rarvs-ntsc/src/params.rs) を変更したらここも合わせる。
 
 import type { EqBand } from "#lib/lumaEq.ts";
+import type { OsdParams } from "#lib/osd.ts";
 
 export type Standard = "ntsc" | "pal";
 export type TapeFormat = "vhs" | "svhs" | "beta" | "super_beta" | "video8" | "hi8" | "dv" | "digital8" | "custom";
@@ -323,18 +324,7 @@ export type Params = {
     /** 4:3 / 16:9 への変換方法 (引き伸ばし / 縦横比を保ってレターボックス) */
     aspect_mode: "stretch" | "fit";
   };
-  osd: {
-    enabled: boolean;
-    mode: "composite" | "tape";
-    markup: string;
-    scale: number;
-    opacity: number;
-    start_datetime: string;
-    font: string;
-    font_index: number;
-    font_dots: number;
-    font_rounding: boolean;
-  };
+  osd: OsdParams;
   /** タイムコードの表示 (TCR 00:00:00;00) */
   timecode: {
     enabled: boolean;
@@ -870,7 +860,7 @@ export const groups: Group[] = [
     controls: [
       b("osd.enabled", "OSD を表示"),
       {
-        kind: "select", path: "osd.mode", label: "合成先",
+        kind: "select", path: "osd.mode", label: "マークアップの合成先",
         options: [
           { value: "direct", label: "ダイレクト (処理なし)" },
           { value: "capture", label: "キャプチャ段のみ" },
@@ -899,7 +889,18 @@ export const groups: Group[] = [
       { kind: "font", path: "osd.font", label: "フォント" },
       r("osd.font_index", "TTC 内の番号", 0, 7, 1),
       r("osd.font_dots", "ドット数 (0=なめらか)", 0, 32, 1, "dot"),
-      b("osd.font_rounding", "SAA5050 風の斜め補間"),
+      {
+        kind: "select", path: "osd.smoothing", label: "角の補間",
+        options: [
+          { value: "none", label: "なし" },
+          { value: "saa5050", label: "SAA5050" },
+          { value: "epx", label: "EPX (Scale2x / 3x)" },
+          { value: "mmpx", label: "MMPX" },
+          { value: "xbr", label: "xBR" },
+          { value: "omniscale", label: "OmniScale" },
+        ],
+      },
+      r("osd.smoothing_scale", "補間の倍率", 2, 6, 1, "倍"),
       r("osd.scale", "文字サイズ", 1, 8, 1),
       r("osd.opacity", "不透明度", 0, 1, 0.01),
       { kind: "text", path: "osd.start_datetime", label: "開始日時", placeholder: "1995-08-12 14:30:00" },
@@ -1801,7 +1802,14 @@ export const help: Record<string, string> = {
   "osd.font_index": ".ttc (フォントコレクション) の中のどのフォントを使うか。msgothic.ttc なら 0 = MS ゴシック、2 = MS P ゴシック。",
   "osd.font_dots":
     "外部フォントを 1 文字の高さあたり何ドットで描くか。16 で漢字 ROM 風のドット文字になる。0 はなめらかに描く。内蔵 VCR-JP は 8 ドット。",
-  "osd.font_rounding": "ドット表示の斜めの角を半ドットで補い、SAA5050 風に滑らかにする。なめらかな外部フォントには効かない。",
+  "osd.smoothing":
+    "ドット表示の斜めの角を滑らかにする方式。なめらかな外部フォントには効かない。\n" +
+    "SAA5050: テレテキストの文字発生器の方式。斜めの角を半ドットで埋める。\n" +
+    "EPX (Scale2x / 3x): 色を混ぜずに段差を細かくする。角は丸くなる。\n" +
+    "MMPX: EPX の改良。直角を保ったまま斜めを滑らかにする。色は混ざらない。\n" +
+    "xBR: 輪郭の向きを見て、斜めの線をアンチエイリアスする。\n" +
+    "OmniScale: HQnx の改良。曲線と斜めをアンチエイリアスする。",
+  "osd.smoothing_scale": "角を補間するときに 1 ドットを縦横いくつに分けるか。SAA5050 は 2 倍で固定。EPX は 2・3・4・6 倍、MMPX は 2・4 倍のうち、指定以下でいちばん近いものを使う。",
   "osd.start_datetime": "{date} {time} などの起点となる日時 (YYYY-MM-DD HH:MM:SS)。再生時間に合わせて進む。",
 
   // テープ: 輝度
@@ -2327,6 +2335,7 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
   "osd.markup": (p) => p.osd.enabled,
   "osd.font_index": (p) => /\.(ttc|otc)$/i.test(p.osd.font.trim()),
   "osd.font_dots": (p) => p.osd.font.trim() !== "",
+  "osd.smoothing_scale": (p) => p.osd.smoothing !== "none" && p.osd.smoothing !== "saa5050",
 
   // テープ (アナログ)
   "tape.": analogTape,

@@ -1,6 +1,9 @@
+import { osd } from "./en-osd.ts";
+
 // UI の文言 (英語)。t() の第 1 引数がキー、第 2 引数が日本語の原文。
 // ここにないキーは日本語のまま表示される。
 export const chrome: Record<string, string> = {
+  ...osd,
   // ツールバー・メニュー
   "pattern.diagnostic": "Test pattern",
   "pattern.smpte": "SMPTE color bars",

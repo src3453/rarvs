@@ -9,7 +9,7 @@ use rarvs_fx::deinterlace::Deinterlacer;
 use rarvs_dv::{DvFormat, DvSim, DvStats};
 use rarvs_composite::encoder::{encode_field_full, encode_field_full_yiq, encode_field_yc_with_signal};
 use rarvs_composite::frame::{Field, LinearFrame, RgbFrame, RgbaFrame, VideoFrame, YiqFrame};
-use rarvs_composite::osd::Osd;
+use rarvs_composite::osd::{Osd, OsdScene, SceneInput};
 use crate::params::{Connection, DecoderParams, OsdMode, OsdParams, Params};
 use rarvs_fx::rf::RfSim;
 use crate::tape::{TapeScan, TapeSim};
@@ -68,6 +68,10 @@ pub struct Pipeline {
     deinterlacer: Deinterlacer,
     capture: CaptureSim,
     osd: Osd,
+    /// OSD の要素 (文字・ドット絵・メーター)。段ごとの画像を持つ
+    scene: OsdScene,
+    /// 音声の左右のピーク (レベルメーター用)。None ならシミュレーションする
+    audio_levels: Option<[f32; 2]>,
     /// デッキのメニュー表示 (キャラクタジェネレータ)。テープ再生後のコンポジット信号に重畳する
     menu: Osd,
     /// メニュー表示の内容 (None なら表示しない)
@@ -114,6 +118,8 @@ impl Pipeline {
             deinterlacer: Deinterlacer::new(w, h),
             capture: CaptureSim::default(),
             osd: Osd::new(std),
+            scene: OsdScene::new(std),
+            audio_levels: None,
             menu: Osd::with_vcr_face(std),
             menu_params: None,
             video: VideoFrame::new(w, h),
@@ -160,6 +166,11 @@ impl Pipeline {
     /// 次のフィールドの入力のフレーム番号 (タイムコードの元)。None なら処理の通し番号を使う
     pub fn set_timecode(&mut self, frame: Option<u64>) {
         self.timecode = frame;
+    }
+
+    /// 次のフィールドの音声の左右のピーク (0..1)。OSD のレベルメーターに使う。None ならシミュレーションする
+    pub fn set_audio_levels(&mut self, levels: Option<[f32; 2]>) {
+        self.audio_levels = levels;
     }
 
     /// 現在のテレビ方式
@@ -263,9 +274,21 @@ impl Pipeline {
         let p = &self.params;
         let osd = (p.osd.enabled && self.osd.update(&p.osd, self.field_index)).then_some(p.osd.mode);
         let opacity = p.osd.opacity.clamp(0.0, 1.0);
+        if p.osd.enabled {
+            let frame = self.timecode.unwrap_or(self.field.frame);
+            let timecode = Timecode::from_frame(self.field.std, frame);
+            self.scene.update(&p.osd, &SceneInput { field_index: self.field_index, timecode, audio: self.audio_levels });
+        } else {
+            self.scene.clear();
+        }
         if p.timecode.enabled {
             self.tcr.share_face(&mut self.osd, &p.osd);
         }
+        // 段ごとに重ねる画像 (マークアップの OSD、要素の順)
+        let (markup_osd, scene) = (&self.osd, &self.scene);
+        let layers = |stage: OsdMode| {
+            [(osd == Some(stage)).then_some(&**markup_osd), scene.layer(stage)].into_iter().flatten()
+        };
         let menu = self.menu_params.as_ref().is_some_and(|m| self.menu.update(m, self.field_index));
 
         // VITC には入力のフレーム番号を載せる (特殊再生では、そのとき読んでいるトラックの番号が渡ってくる)
@@ -276,7 +299,7 @@ impl Pipeline {
 
         let tc = Instant::now();
         // 撮像管カメラ (OSD の日付などはカメラの後段で焼き込まれる)
-        let burn_osd = osd == Some(OsdMode::Tape);
+        let burn_osd = layers(OsdMode::Tape).next().is_some();
         // YIQ のテスト信号は画像を通らないので、焼き込みの指定でもデッキの出力に重ねる
         let burn_tcr = p.timecode.enabled && p.timecode.burn && yiq.is_none();
         let burn = burn_osd || burn_tcr;
@@ -291,8 +314,14 @@ impl Pipeline {
                 CameraInput::Linear(f) => self.video.copy_from_linear(f),
             }
         }
-        if burn_osd {
-            self.osd.burn_into(&mut self.video, opacity);
+        let burned_yiq = yiq.filter(|_| burn_osd).map(|f| {
+            let mut f = f.clone();
+            layers(OsdMode::Tape).for_each(|o| o.burn_into_yiq(&mut f, opacity));
+            f
+        });
+        let yiq = burned_yiq.as_ref().or(yiq);
+        if burn_osd && yiq.is_none() {
+            layers(OsdMode::Tape).for_each(|o| o.burn_into(&mut self.video, opacity));
         }
         if burn_tcr {
             burn_timecode(&mut self.tcr, p, self.timecode, self.scan.as_ref(), &self.field, &mut self.video);
@@ -380,8 +409,8 @@ impl Pipeline {
                 }
             }
             // デッキ OSD は再生信号に同期してテープ後の出力へ混ぜる。後段の RF・復調処理は受ける。
-            if osd == Some(OsdMode::Composite) {
-                self.osd.insert_composite(&mut self.field, opacity);
+            for o in layers(OsdMode::Composite) {
+                o.insert_composite(&mut self.field, opacity);
             }
             if menu {
                 self.menu.insert_composite(&mut self.field, 1.0);
@@ -443,8 +472,8 @@ impl Pipeline {
             if p.timecode.enabled && !burn_tcr && update_tcr(&mut self.tcr, p, None, self.timecode, &self.field) {
                 self.tcr.burn_into_rgba(&mut self.output, opacity);
             }
-            if osd == Some(OsdMode::Composite) {
-                self.osd.burn_into_rgba(&mut self.output, opacity);
+            for o in layers(OsdMode::Composite) {
+                o.burn_into_rgba(&mut self.output, opacity);
             }
             if menu {
                 self.menu.burn_into_rgba(&mut self.output, 1.0);
@@ -453,17 +482,19 @@ impl Pipeline {
         if osd == Some(OsdMode::Capture) && p.capture.enabled {
             self.osd.burn_into_rgba(&mut self.output, opacity);
         }
+        // 要素はキャプチャを使わないときも、その位置 (受像機の出力) に重ねる
+        if let Some(o) = self.scene.layer(OsdMode::Capture) {
+            o.burn_into_rgba(&mut self.output, opacity);
+        }
         if p.capture.enabled {
             self.capture.process(&self.output, &p.capture, p.seed, self.field_index, self.field.std.frame_rate());
         }
-        if osd == Some(OsdMode::Direct) {
-            if p.capture.enabled {
-                if let Some(output) = self.capture.output_mut() {
-                    self.osd.burn_into_rgba(output, opacity);
-                }
-            } else {
-                self.osd.burn_into_rgba(&mut self.output, opacity);
-            }
+        let last = match self.capture.output_mut() {
+            Some(o) if p.capture.enabled => o,
+            _ => &mut self.output,
+        };
+        for o in layers(OsdMode::Direct) {
+            o.burn_into_rgba(last, opacity);
         }
         let t5 = Instant::now();
 
@@ -571,6 +602,63 @@ fn write_field(src: &VideoFrame, parity: u8, out: &mut RgbaFrame) {
             o[3] = 255;
         }
     });
+}
+
+#[cfg(test)]
+mod osd_stage_tests {
+    use super::*;
+    use crate::params::{OsdContent, OsdElement, OsdText};
+
+    fn draw(stage: OsdMode, yiq: bool, edit: fn(&mut Params)) -> Vec<u8> {
+        let mut p = Params::default();
+        p.osd.enabled = true;
+        p.osd.markup.clear();
+        p.osd.elements = vec![OsdElement {
+            stage,
+            x: 30.0,
+            y: 40.0,
+            size: 8,
+            color: "white".into(),
+            edge: String::new(),
+            content: OsdContent::Text(OsdText { text: "■■■".into() }),
+            ..Default::default()
+        }];
+        edit(&mut p);
+        let mut pipe = Pipeline::new(p);
+        let (w, h) = pipe.input_size();
+        for _ in 0..4 {
+            if yiq {
+                pipe.process_field_yiq(&YiqFrame { width: w, height: h, data: vec![[0.0; 3]; w * h] });
+            } else {
+                pipe.process_field(&RgbFrame::new(w, h));
+            }
+        }
+        pipe.output().data.clone()
+    }
+
+    fn white(v: &[u8]) -> usize {
+        v.chunks_exact(4).filter(|p| p[0] > 180 && p[1] > 180 && p[2] > 180).count()
+    }
+
+    /// どの段・経路でも要素が見える。素通しになるのは最後の段だけ
+    #[test]
+    fn elements_show_at_every_stage() {
+        let routes: [fn(&mut Params); 4] = [
+            |_| {},
+            |p| p.capture.enabled = true,
+            |p| p.encoder.enabled = false,
+            |p| p.tape.enabled = false,
+        ];
+        for (i, edit) in routes.into_iter().enumerate() {
+            for stage in [OsdMode::Tape, OsdMode::Composite, OsdMode::Capture, OsdMode::Direct] {
+                let n = white(&draw(stage, false, edit));
+                assert!(n > 2000, "{i} {stage:?} {n}");
+            }
+        }
+        assert!(white(&draw(OsdMode::Tape, true, |_| {})) > 2000);
+        let pure = |stage| draw(stage, false, |_| {}).chunks_exact(4).filter(|p| p[..3] == [255; 3]).count();
+        assert!(pure(OsdMode::Direct) > 2000 && pure(OsdMode::Direct) > 2 * pure(OsdMode::Tape));
+    }
 }
 
 #[cfg(test)]
@@ -683,7 +771,7 @@ mod timecode_tests {
         let lit = |d: &[f32]| d.iter().filter(|&&v| v > 0.5).count();
         assert!(lit(&base) > 0);
         assert!(lit(&draw(|p| p.osd.scale = 3)) > lit(&base) * 3 / 2);
-        assert_ne!(draw(|p| p.osd.font_rounding = false), base);
+        assert_ne!(draw(|p| p.osd.smoothing = crate::params::OsdSmoothing::None), base);
         assert!(draw(|p| p.osd.opacity = 0.0).iter().all(|&v| v == 0.0));
         assert_eq!(draw(|p| p.osd.markup = "X".into()), base);
     }

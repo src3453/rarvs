@@ -25,6 +25,8 @@
 //! `{counter}` (H:MM:SS テープカウンタ), `{date}` (NOV.23 2026), `{time}` (14:30:00),
 //! `{Y}` `{M}` `{D}` `{h}` `{m}` `{s}` `{MON}` `{h12}` `{ampm}` `{f}` (フレーム 00〜29)。
 //! 時刻は `start_datetime` から経過フィールド数だけ進む。
+//! 要素の表示 ([`super::scene`]) では `{remain}` (テープ残量 H:MM), `{remain_min}` (分), `{battery}` (%),
+//! `{tc}` `{hh}` `{mm}` `{ss}` `{ff}` (タイムコード) も使える。
 //!
 //! `\<` `\{` `\\` で記号そのものを書ける。解釈できないタグや置換はそのまま表示する。
 
@@ -38,7 +40,7 @@ pub struct Rgba {
 }
 
 impl Rgba {
-    const WHITE: Rgba = Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 };
+    pub(crate) const WHITE: Rgba = Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 };
 
     fn rgb8(r: u8, g: u8, b: u8) -> Self {
         Self { r: r as f32 / 255.0, g: g as f32 / 255.0, b: b as f32 / 255.0, a: 1.0 }
@@ -125,7 +127,7 @@ pub trait Metrics {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Align {
+pub(crate) enum Align {
     Left,
     Center,
     Right,
@@ -137,6 +139,8 @@ pub struct Context {
     elapsed: f64,
     /// 現在時刻 (Unix 秒相当, タイムゾーンなし)
     now: i64,
+    /// 要素の表示でだけ使える置換 (名前, 値)
+    vars: Vec<(&'static str, String)>,
 }
 
 impl Context {
@@ -144,7 +148,15 @@ impl Context {
     pub fn new(start_datetime: &str, field_index: u64, field_rate: f32) -> Self {
         let elapsed = field_index as f64 / field_rate as f64;
         let start = parse_datetime(start_datetime).unwrap_or(946_684_800); // 2000-01-01
-        Self { elapsed, now: start + elapsed as i64 }
+        Self { elapsed, now: start + elapsed as i64, vars: Vec::new() }
+    }
+
+    pub(crate) fn with_vars(self, vars: Vec<(&'static str, String)>) -> Self {
+        Self { vars, ..self }
+    }
+
+    pub(crate) fn elapsed(&self) -> f64 {
+        self.elapsed
     }
 
     pub fn blink_on(&self) -> bool {
@@ -159,6 +171,9 @@ impl Context {
         let (h, mi, s) = (sod / 3600, sod / 60 % 60, sod % 60);
         let h12 = if h % 12 == 0 { 12 } else { h % 12 };
         let el = self.elapsed as u64;
+        if let Some((_, v)) = self.vars.iter().find(|(k, _)| *k == key) {
+            return Some(v.clone());
+        }
         Some(match key {
             "counter" => format!("{}:{:02}:{:02}", el / 3600, el / 60 % 60, el % 60),
             "date" => format!("{}.{} {}", MON[mo as usize - 1], d, y),
@@ -273,6 +288,18 @@ impl Layout<'_> {
 /// マークアップを解釈して配置済みの文字列を返す
 pub fn layout(src: &str, default_size: u32, ctx: &Context, metrics: &dyn Metrics) -> Vec<Glyph> {
     let base = Style { color: Rgba::WHITE, bg: None, edge: None, shadow: None, blink: false, size: default_size };
+    layout_from(src, base, (48, 40), Align::Left, ctx, metrics)
+}
+
+/// 既定の書式・基準位置・揃えを指定する [`layout`]
+pub(crate) fn layout_from(
+    src: &str,
+    base: Style,
+    (x, y): (i32, i32),
+    align: Align,
+    ctx: &Context,
+    metrics: &dyn Metrics,
+) -> Vec<Glyph> {
     let mut colors = vec![base.color];
     let mut bgs = vec![base.bg];
     let mut edges = vec![base.edge];
@@ -280,7 +307,7 @@ pub fn layout(src: &str, default_size: u32, ctx: &Context, metrics: &dyn Metrics
     let mut sizes = vec![base.size];
     let mut blink = 0u32;
     let mut lay =
-        Layout { out: Vec::new(), line: Line { x: 48, y: 40, align: Align::Left, chars: Vec::new() }, m: metrics };
+        Layout { out: Vec::new(), line: Line { x, y, align, chars: Vec::new() }, m: metrics };
 
     let chars: Vec<char> = src.chars().collect();
     let mut i = 0;
@@ -415,10 +442,10 @@ mod tests {
     #[test]
     fn date_roundtrip() {
         let t = parse_datetime("1995-08-12 14:30:05").unwrap();
-        let ctx = Context { elapsed: 0.0, now: t };
+        let ctx = Context { elapsed: 0.0, now: t, vars: Vec::new() };
         assert_eq!(ctx.expand("date").unwrap(), "AUG.12 1995");
         assert_eq!(ctx.expand("time").unwrap(), "14:30:05");
-        let ctx = Context { elapsed: 3725.5, now: parse_datetime("2000-02-29 23:59:59").unwrap() + 1 };
+        let ctx = Context { elapsed: 3725.5, now: parse_datetime("2000-02-29 23:59:59").unwrap() + 1, vars: Vec::new() };
         assert_eq!(ctx.expand("counter").unwrap(), "1:02:05");
         assert_eq!(ctx.expand("date").unwrap(), "MAR.1 2000");
         assert_eq!(ctx.expand("ampm").unwrap(), "AM");

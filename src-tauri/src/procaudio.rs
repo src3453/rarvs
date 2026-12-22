@@ -473,6 +473,7 @@ fn run(
     let render = if monitor { open_monitor(shared) } else { None };
     let _ = ready.send(Ok(()));
 
+    let levels = shared.audio_levels.feed();
     let rate = AUDIO_RATE as usize;
     let mut seen = 0u64;
     let mut proc: Option<AudioProcessor> = None;
@@ -545,6 +546,7 @@ fn run(
         if let Some(p) = &mut proc {
             p.process(&mut buf);
         }
+        levels.push(&buf);
         if let Some(s) = sink.lock().unwrap().as_mut() {
             s.write(&buf, latency);
         }
@@ -622,6 +624,7 @@ fn run_file(
     sink: &Mutex<Option<WavSink>>,
     ready: Sender<Result<(), String>>,
 ) {
+    let levels = shared.audio_levels.feed();
     let render = if monitor { open_monitor(shared) } else { None };
     let mut cur = match AudioChild::open(path, start, looped) {
         Ok(c) => c,
@@ -742,6 +745,7 @@ fn run_file(
                 *v = queue.pop_front().unwrap();
             }
             played += n;
+            levels.push(out);
             if let Some(s) = sink.lock().unwrap().as_mut() {
                 s.write(out, latency);
             }

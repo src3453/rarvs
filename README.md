@@ -54,6 +54,15 @@ RGB 画像 ─ encoder ─▶ コンポジット信号 (4fsc, 910 サンプル/�
 - 時間軸誤差は同期信号とバーストを含むライン全体をずらす。補正は受像機側の AFC と
   バースト位相同期に任せるため、遅い変動は吸収され、速い変動は残る
 
+### OSD (画面表示)
+
+文字・レベルメーター・ドット絵の要素を組み合わせる (`crates/rarvs-composite/src/osd/scene.rs`)。アプリの「OSD を編集…」で、映像の上に重ねて編集する。
+
+- 要素ごとに重ねる場所を選ぶ: テープの前 (記録され、テープの劣化を受ける) / テープの後 (デッキの出力) / 取り込みの前 / 最後 (劣化しない)
+- テープの残りとバッテリーはシミュレーション。レベルメーターは処理後の音声に合わせて動き、音声のない入力ではシミュレーションになる
+- 角の補間: SAA5050、EPX (Scale2x / 3x)、MMPX、xBR、OmniScale。移植元のライセンスは [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
+- MUSE / W-VHS / DVD-Video / LaserDisc / Video CD の経路では出ない
+
 ### テープモデル (`crates/rarvs-tape/` と `crates/rarvs-ntsc/src/tape/`)
 
 | 経路 | 現在のモデル |

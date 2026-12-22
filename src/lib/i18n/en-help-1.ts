@@ -202,7 +202,9 @@ export const help1: Record<string, string> = {
     "Font file used for display (.ttf / .otf / .ttc). Empty uses the built-in VCR-JP dot font (half-width katakana capable).\nExample: C:\\Windows\\Fonts\\msgothic.ttc (can display Japanese). Glyphs missing from the font fall back to the built-in font.",
   "osd.font_index": "Which font inside a .ttc collection to use. For msgothic.ttc, 0 = MS Gothic, 2 = MS P Gothic.",
   "osd.font_dots": "Dots per character height when drawing an external font. 16 gives kanji-ROM-like dot text; 0 draws smoothly. The built-in VCR-JP is 8 dots.",
-  "osd.font_rounding": "Fills diagonal corners of dots at half-dot resolution for an SAA5050-like smoothness. No effect on smooth external fonts.",
+  "osd.smoothing":
+    "How the diagonal corners of dots are smoothed. No effect on smooth external fonts.\nSAA5050: the teletext character generator's method; fills diagonal corners with half dots.\nEPX (Scale2x / 3x): refines the steps without blending colours. Corners become round.\nMMPX: an improved EPX. Smooths diagonals while keeping right angles, without blending.\nxBR: follows edge directions and antialiases diagonals.\nOmniScale: an improved HQnx. Antialiases curves and diagonals.",
+  "osd.smoothing_scale": "How finely each dot is subdivided when smoothing. SAA5050 is fixed at 2×. EPX uses the nearest of 2, 3, 4 or 6 at or below this value, and MMPX 2 or 4.",
   "osd.start_datetime": "Start date/time for {date} {time} and similar (YYYY-MM-DD HH:MM:SS). Advances with playback time.",
   "tape.enabled": "Off bypasses tape, showing the broadcast as received.",
   "tape.luma_bw_mhz": "Luma recording bandwidth. Lower blurs the picture. VHS SP ≈ 3.0 MHz; 3× mode is narrower still.",

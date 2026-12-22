@@ -3,6 +3,7 @@ mod debuglog;
 mod deck;
 mod engine;
 mod ffmpeg;
+mod levels;
 mod muse;
 #[cfg(windows)]
 mod procaudio;
@@ -18,9 +19,13 @@ use engine::{Engine, PlaybackInfo, SourceSpec, Stats};
 use ffmpeg::{ScalingMethod, StreamSpec};
 use serde::Deserialize;
 use std::path::PathBuf;
+use std::sync::Mutex;
 use tauri::State;
 use tauri::ipc::Response;
+use rarvs_composite::osd::{OsdScene, SceneInput};
+use rarvs_composite::vbi::Timecode;
 use rarvs_ntsc::Params;
+use rarvs_ntsc::params::{OsdParams, TvStandard};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
@@ -381,6 +386,51 @@ async fn load_preset(path: PathBuf) -> Result<Params, String> {
     serde_json::from_str(&s).map_err(|e| e.to_string())
 }
 
+/// OSD だけの設定ファイル
+#[tauri::command]
+async fn save_osd(path: PathBuf, osd: OsdParams) -> Result<(), String> {
+    let s = serde_json::to_string_pretty(&osd).map_err(|e| e.to_string())?;
+    std::fs::write(path, s).map_err(|e| e.to_string())
+}
+
+/// プリセット (全体の設定) を渡されたら、その中の OSD を読む
+#[tauri::command]
+async fn load_osd(path: PathBuf) -> Result<OsdParams, String> {
+    let s = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let mut v: serde_json::Value = serde_json::from_str(&s).map_err(|e| e.to_string())?;
+    if let Some(osd) = v.get_mut("osd") {
+        v = osd.take();
+    }
+    if v.get("elements").is_none() && v.get("markup").is_none() {
+        return Err("OSD の設定が入っていません".into());
+    }
+    serde_json::from_value(v).map_err(|e| e.to_string())
+}
+
+/// OSD の要素が画面のどこに出るか (エディタの枠)
+#[derive(serde::Serialize)]
+struct OsdLayout {
+    width: usize,
+    height: usize,
+    /// 要素と同じ順の (左, 上, 右, 下) [画素]。描くものがなければ null
+    rects: Vec<Option<[i32; 4]>>,
+}
+
+#[tauri::command]
+async fn osd_layout(osd: OsdParams, standard: TvStandard) -> OsdLayout {
+    // 書体を読み直さないよう使い回す
+    static SCENE: Mutex<Option<(TvStandard, OsdScene)>> = Mutex::new(None);
+    let std = standard.spec();
+    let mut slot = SCENE.lock().unwrap();
+    if slot.as_ref().is_none_or(|s| s.0 != standard) {
+        *slot = Some((standard, OsdScene::new(std)));
+    }
+    let scene = &mut slot.as_mut().unwrap().1;
+    let input = SceneInput { field_index: 0, timecode: Timecode::from_frame(std, 0), audio: None };
+    let (width, height) = std.image_size();
+    OsdLayout { width, height, rects: scene.rects(&osd, &input) }
+}
+
 /// フォントファイルを読めるか確かめ、フォント名を返す
 #[tauri::command]
 async fn check_font(path: String, index: u32) -> Result<String, String> {
@@ -494,6 +544,9 @@ pub fn run() {
             cancel_export,
             save_preset,
             load_preset,
+            save_osd,
+            load_osd,
+            osd_layout,
             check_font,
             get_crt_info,
             reload_crt,

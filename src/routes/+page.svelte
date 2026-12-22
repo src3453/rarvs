@@ -17,6 +17,7 @@
   import ScopeOverlay from "#lib/ScopeOverlay.svelte";
   import LumaEq from "#lib/LumaEq.svelte";
   import Immersive from "#lib/Immersive.svelte";
+  import OsdEditor from "#lib/OsdEditor.svelte";
   import Menu from "#lib/Menu.svelte";
   import Tooltip from "#lib/Tooltip.svelte";
   import Simple from "#lib/Simple.svelte";
@@ -613,8 +614,10 @@
     const crt = params ? $state.snapshot(params.crt) : null;
     const image = params ? $state.snapshot(params.image) : null;
     const sourceParams = params ? $state.snapshot(params.source) : null;
+    const osd = params ? $state.snapshot(params.osd) : null;
     params = applyDiff(base, preset.diff);
-    // ブラウン管の設定は表示環境、画像・映像入力の配置は入力の設定なので VHS のプリセットでは変えない
+    // ブラウン管の設定は表示環境、画像・映像入力の配置は入力の設定、OSD は自分で作ったものなので VHS のプリセットでは変えない
+    if (osd && params) params.osd = osd;
     if (crt && params) params.crt = crt;
     if (image && params) params.image = image;
     if (sourceParams && params) params.source = sourceParams;
@@ -681,6 +684,28 @@
     if (i >= 0) applyPreset(i);
   }
 
+  // ---- OSD エディタ ----
+  let osdOpen = $state(false);
+  let osdEditor: OsdEditor | undefined = $state();
+  function openOsdEditor() {
+    if (!params) return;
+    params.osd.enabled = true;
+    osdOpen = true;
+  }
+  /** OSD を重ねるのは NTSC / PAL のコンポジットの経路だけ */
+  let osdWarning = $derived.by(() => {
+    if (!params) return "";
+    if (!params.osd.enabled) return t("osdEd.warn.disabled", "「OSD を表示」が切れている");
+    const route = [
+      ["MUSE", params.muse.enabled],
+      ["W-VHS", params.wvhs.enabled],
+      ["DVD-Video", params.dvd.enabled],
+      ["LaserDisc", params.ld.enabled],
+      ["Video CD", params.vcd.enabled],
+    ].find((r) => r[1]);
+    return route ? t("osdEd.warn.route", "{name} の経路では OSD は出ない", { name: String(route[0]) }) : "";
+  });
+
   // イマーシブモード: UI を隠して全画面にし、デッキのメニュー表示 (映像信号に重畳) で操作する
   let immersive = $state(false);
   async function setImmersive(on: boolean) {
@@ -699,8 +724,8 @@
   }
 
   function onGlobalKey(e: KeyboardEvent) {
-    // イマーシブ中のキーは Immersive が受ける
-    if (immersive) return;
+    // イマーシブ中のキーは Immersive が、OSD エディタを開いているときはエディタが受ける
+    if (immersive || osdOpen) return;
     if (e.key === "F11") {
       e.preventDefault();
       setImmersive(true);
@@ -763,9 +788,12 @@
             if (buf.byteLength > rawAt + 8) {
               const rw = view.getUint32(rawAt, true);
               const rh = view.getUint32(rawAt + 4, true);
-              scopes?.push(new Uint8ClampedArray(buf, rawAt + 8, rw * rh * 4), rw, rh);
+              const raw = new Uint8ClampedArray(buf, rawAt + 8, rw * rh * 4);
+              scopes?.push(raw, rw, rh);
+              osdEditor?.push(raw, rw, rh);
             } else {
               scopes?.push(px, w, h);
+              osdEditor?.push(px, w, h);
             }
           }
         } catch (e) {
@@ -883,7 +911,7 @@
   />
 {/if}
 
-<main class:immersive class:simple={simpleMode}>
+<main class:immersive class:simple={simpleMode} inert={osdOpen}>
   <section class="stage">
     <div class="toolbar">
       <div class="mode-switch" role="group" aria-label={t("mode.title", "表示モード")}>
@@ -1035,6 +1063,7 @@
         {stats?.recording ? t("toolbar.stop", "録画停止") : t("toolbar.record", "録画")}
       </button>
       <button onclick={startExport} disabled={!!exporting} data-tip={t("toolbar.export.title", "既存の動画ファイルを選び、全フレームに劣化処理を掛けて別ファイルに書き出す (リアルタイムではなく、プレビューとは独立して処理)。映っている映像をそのまま録るなら「録画」")}>{t("toolbar.export", "動画を書き出し…")}</button>
+      <button onclick={openOsdEditor} disabled={!params} data-tip={t("toolbar.osd.title", "映像の上で、画面表示 (OSD) の文字・メーター・ドット絵を編集する")}>{t("toolbar.osd", "OSD を編集…")}</button>
       <button onclick={() => setImmersive(true)} data-tip={t("toolbar.immersive.title", "UI を隠して全画面にし、デッキのメニュー表示 (OSD) で操作する (F11)")}>{t("toolbar.immersive", "イマーシブ")}</button>
     </div>
 
@@ -1327,6 +1356,8 @@
               {#if fontStatus && !off}
                 <p class="note" class:err={fontStatus.error}>{fontStatus.text}</p>
               {/if}
+            {:else if c.path === "osd.markup"}
+              <button class="open-osd" onclick={openOsdEditor}>{t("toolbar.osd", "OSD を編集…")}</button>
             {:else if c.kind === "markup"}
               <label class="stack" class:off data-tip={pHelp(c.path, help[c.path] ?? "")}>
                 <span class="name">{@render label(pLabel(c.path, c.label), hit)}</span>
@@ -1456,7 +1487,22 @@
   </aside>
 </main>
 
+{#if osdOpen && params}
+  <OsdEditor
+    bind:this={osdEditor}
+    bind:osd={params.osd}
+    standard={params.standard}
+    aspect={screenAspect}
+    pillarbox={params.output.screen_aspect === "sixteen_nine" && params.output.aspect_mode === "fit"}
+    warning={osdWarning}
+    onclose={() => (osdOpen = false)}
+  />
+{/if}
+
 <style>
+  .open-osd {
+    margin: 4px 0;
+  }
   :global(:root) {
     --bg: #15161a;
     --panel: #1d1f25;
