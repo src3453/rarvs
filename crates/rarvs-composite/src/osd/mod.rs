@@ -34,7 +34,7 @@ pub struct Osd {
     last: Vec<Glyph>,
     /// 描画済み範囲 (行) — 空なら None
     rows: Option<(usize, usize)>,
-    face: Face,
+    face: Arc<Face>,
     /// 読み込み済みフォントの設定 (パス, 番号, ドット数, 補間)
     face_key: Option<(String, u32, u32, bool)>,
     face_error: Option<String>,
@@ -60,7 +60,7 @@ impl Osd {
             overlay: vec![[0.0; 4]; w * h],
             last: Vec::new(),
             rows: None,
-            face: Face::Builtin,
+            face: Arc::new(Face::Builtin),
             face_key: None,
             face_error: None,
             fixed_face: false,
@@ -70,19 +70,51 @@ impl Osd {
 
     /// 書体を固定した OSD (デッキのメニュー表示用。内蔵 VCR-JP フォントを使う)
     pub fn with_vcr_face(std: &'static Standard) -> Self {
-        Self { face: face::vcr(std.sample_aspect(), true), fixed_face: true, ..Self::new(std) }
+        Self { face: Arc::new(face::vcr(std.sample_aspect(), true)), fixed_face: true, ..Self::new(std) }
     }
 }
 
 impl Osd {
     /// 表示内容を更新する。戻り値は何か描画すべきものがあるか。
     pub fn update(&mut self, p: &OsdParams, field_index: u64) -> bool {
+        self.update_with(p, field_index, |_, _| {})
+    }
+
+    /// 文字 (背景の帯を含む) の外枠を、画面の端から `margin` (横, 縦) [画素] 離して置く。
+    /// `at` は (横, 縦) の位置で、0 = 左・上、1 = 中央、2 = 右・下 (中央では余白は使わない)
+    pub fn update_anchored(&mut self, p: &OsdParams, field_index: u64, at: (u8, u8), margin: (i32, i32)) -> bool {
+        self.update_with(p, field_index, |glyphs, (w, h)| {
+            let pad = |g: &Glyph| 2 * g.style.size as i32;
+            let place = |lo: Option<i32>, hi: Option<i32>, size: usize, at: u8, margin: i32| {
+                let (lo, hi) = (lo.unwrap_or(0), hi.unwrap_or(0));
+                match at {
+                    0 => margin - lo,
+                    1 => (size as i32 - (hi - lo)) / 2 - lo,
+                    _ => size as i32 - margin - hi,
+                }
+            };
+            let left = |g: &Glyph| g.x - g.spacing / 2;
+            let dx = place(glyphs.iter().map(left).min(), glyphs.iter().map(|g| left(g) + g.advance).max(), w, at.0, margin.0);
+            let dy = place(
+                glyphs.iter().map(|g| g.y - pad(g)).min(),
+                glyphs.iter().map(|g| g.y + g.height + pad(g)).max(),
+                h,
+                at.1,
+                margin.1,
+            );
+            for g in glyphs {
+                g.x += dx;
+                g.y += dy;
+            }
+        })
+    }
+
+    fn update_with(&mut self, p: &OsdParams, field_index: u64, arrange: impl FnOnce(&mut Vec<Glyph>, (usize, usize))) -> bool {
         let font_changed = self.update_face(p);
         let ctx = Context::new(&p.start_datetime, field_index, self.std.field_rate);
-        let glyphs: Vec<Glyph> = markup::layout(&p.markup, p.scale.clamp(1, 8), &ctx, &self.face)
-            .into_iter()
-            .filter(|g| !g.style.blink || ctx.blink_on())
-            .collect();
+        let mut glyphs = markup::layout(&p.markup, p.scale.clamp(1, 8), &ctx, &*self.face);
+        arrange(&mut glyphs, (self.w, self.h));
+        glyphs.retain(|g| !g.style.blink || ctx.blink_on());
         if font_changed || glyphs != self.last || (self.rows.is_none() && !glyphs.is_empty()) {
             self.render(&glyphs);
             self.last = glyphs;
@@ -96,6 +128,20 @@ impl Osd {
     }
 
     /// フォント設定が変わっていれば読み直す
+    /// `other` と同じフォントを使う。同じフォントファイルを 2 度読まないよう、読み込みは `other` に任せて共有する
+    pub fn share_face(&mut self, other: &mut Osd, p: &OsdParams) {
+        other.update_face(p);
+        if self.face_key != other.face_key {
+            self.face = other.face.clone();
+            self.face_key = other.face_key.clone();
+            self.face_error = other.face_error.clone();
+            self.cache.clear();
+            // 次の update で描き直す
+            self.render(&[]);
+            self.last.clear();
+        }
+    }
+
     fn update_face(&mut self, p: &OsdParams) -> bool {
         if self.fixed_face {
             return false;
@@ -105,7 +151,7 @@ impl Osd {
         if self.face_key.as_ref() == Some(&key) {
             return false;
         }
-        (self.face, self.face_error) = if path.is_empty() {
+        let (face, error) = if path.is_empty() {
             (face::vcr(self.std.sample_aspect(), p.font_rounding), None)
         } else {
             match face::load(path, key.1, key.2, self.std.sample_aspect()) {
@@ -116,6 +162,7 @@ impl Osd {
                 Err(e) => (face::vcr(self.std.sample_aspect(), p.font_rounding), Some(e)),
             }
         };
+        (self.face, self.face_error) = (Arc::new(face), error);
         self.face_key = Some(key);
         self.cache.clear();
         true
@@ -218,11 +265,17 @@ impl Osd {
     /// エンコード前の画像に焼き込む
     pub fn burn_into(&self, frame: &mut VideoFrame, opacity: f32) {
         let Some((y0, y1)) = self.rows else { return };
+        self.burn_lines_into(frame, opacity, (y0..y1).map(|y| (y, y)));
+    }
+
+    /// 行を選んで焼き込む。`lines` は (画像の行, OSD の行)
+    pub fn burn_lines_into(&self, frame: &mut VideoFrame, opacity: f32, lines: impl Iterator<Item = (usize, usize)>) {
+        let Some((y0, y1)) = self.rows else { return };
         let w = self.w;
         debug_assert_eq!((frame.width, frame.height), (w, self.h));
-        for y in y0..y1 {
+        for (to, y) in lines.filter(|(_, y)| (y0..y1).contains(y)) {
             let src = &self.overlay[y * w..(y + 1) * w];
-            let dst = &mut frame.data[y * w * 3..(y + 1) * w * 3];
+            let dst = &mut frame.data[to * w * 3..(to + 1) * w * 3];
             for (o, px) in src.iter().zip(dst.chunks_exact_mut(3)) {
                 let a = o[3] * opacity;
                 if a <= 0.0 {

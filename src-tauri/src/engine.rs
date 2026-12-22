@@ -3380,6 +3380,8 @@ mod tests {
         let mut p = Params::default();
         p.tape.enabled = true;
         p.encoder.enabled = true;
+        // フォントなどは OSD の設定を使う (フォントがなければ内蔵のもの)
+        p.osd.font = "C:/Windows/Fonts/msgothic.ttc".into();
         p.timecode.enabled = true;
         (p.vbi.enabled, p.vbi.vitc) = (true, true);
         engine.set_params(p.clone());
@@ -3402,7 +3404,8 @@ mod tests {
             }
         };
         let wait = |ms| std::thread::sleep(Duration::from_millis(ms));
-        wait(1500);
+        // 最適化なしのビルドではフォントの読み込みに数秒かかる
+        wait(5000);
         shot("0_play");
         // 録画は切り替えても途切れない (音声は無音で続く)
         let rec = std::env::temp_dir().join(format!("vhs_test_trick_rec_{}.mp4", std::process::id()));
@@ -3422,6 +3425,15 @@ mod tests {
         let speed = (info().position - a) / t.elapsed().as_secs_f64();
         assert!((speed - 9.0).abs() < 1.5, "{speed}");
 
+        // 焼き込んだタイムコードは、ノイズバーを境に別のフレームのものになる
+        p.timecode.burn = true;
+        p.timecode.format = "<color=yellow>{hh}時{mm}分{ss}秒{sep}{ff}\\nREC</color>".into();
+        p.osd.scale = 3;
+        p.timecode.position = rarvs_ntsc::params::TimecodePosition::BottomRight;
+        (p.timecode.margin_x, p.timecode.margin_y) = (40, 60);
+        engine.set_params(p.clone());
+        wait(300);
+        shot("2_cue_burn");
         // スチル: 止まって、位置を保つ
         engine.set_tape_mode(TapeMode::Still).unwrap();
         wait(1000);

@@ -8,7 +8,7 @@ use crate::ffmpeg::{FrameStream, StreamFrame, StreamSpec, VideoFormat, command, 
 use rarvs_hdr::{HdrConfig, HdrConverter, HdrFormat};
 use rarvs_ntsc::params::SourceFit;
 use rarvs_ntsc::tape::TapeScan;
-use rarvs_ntsc::tape::deck::{Deck, RowSource, TapeMode};
+use rarvs_ntsc::tape::deck::{Deck, LineSource, TapeMode};
 use rarvs_ntsc::{Params, RgbFrame, Standard};
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -285,7 +285,7 @@ impl DeckRun {
             let track = r.track.clamp(0, end as i64 + 1);
             read.entry(r.track).or_insert_with(|| self.cache.get(track, tolerance, deadline));
         }
-        compose(&scan.rows, |t| read.get(&t).and_then(|f| f.as_deref()), parity, &mut self.frame);
+        compose(&scan.tape.lines, |t| read.get(&t).and_then(|f| f.as_deref()), &mut self.frame);
         let first = scan.rows.iter().flatten().next().map_or(0, |r| r.track.max(0) as u64 / 2);
         (&self.frame, scan.tape, first)
     }
@@ -371,23 +371,13 @@ impl DeckRun {
     }
 }
 
-/// 読めた行を並べて 1 枚の画像にする。`parity` のフィールドの行に読んだ行を、対の行に元の隣の行を置く
-fn compose<'a>(rows: &[Option<RowSource>], frame: impl Fn(i64) -> Option<&'a RgbFrame>, parity: u8, out: &mut RgbFrame) {
-    let (stride, h, o) = (out.width * 3, out.height, parity as usize & 1);
-    for (j, r) in rows.iter().enumerate().take(h / 2) {
-        let src = r.and_then(|r| {
-            let row = 2 * usize::try_from(r.row).ok()?;
-            (row + 1 < h).then_some((frame(r.track)?, row, r.track.rem_euclid(2) as usize))
-        });
-        for (y, own) in [(2 * j + o, true), (2 * j + 1 - o, false)] {
-            let dst = &mut out.data[y * stride..(y + 1) * stride];
-            match src {
-                Some((f, row, tp)) => {
-                    let y = row + if own { tp } else { 1 - tp };
-                    dst.copy_from_slice(&f.data[y * stride..(y + 1) * stride]);
-                }
-                None => dst.fill(0),
-            }
+/// 読めた行を並べて 1 枚の画像にする
+fn compose<'a>(lines: &[Option<LineSource>], frame: impl Fn(i64) -> Option<&'a RgbFrame>, out: &mut RgbFrame) {
+    let stride = out.width * 3;
+    for (dst, l) in out.data.chunks_exact_mut(stride).zip(lines) {
+        match l.and_then(|l| Some(&frame(l.track)?.data[l.line * stride..(l.line + 1) * stride])) {
+            Some(src) => dst.copy_from_slice(src),
+            None => dst.fill(0),
         }
     }
 }
@@ -395,6 +385,7 @@ fn compose<'a>(rows: &[Option<RowSource>], frame: impl Fn(i64) -> Option<&'a Rgb
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rarvs_ntsc::tape::deck::{RowSource, image_lines};
 
     /// 読んだ行は、録画したフィールドの行から取り出して今のフィールドの行に置く
     #[test]
@@ -405,7 +396,7 @@ mod tests {
         }
         let mut out = RgbFrame::new(2, 8);
         let rows = [Some(RowSource { track: 5, row: 1 }), None, Some(RowSource { track: 5, row: -1 }), Some(RowSource { track: 5, row: 3 })];
-        compose(&rows, |t| (t == 5).then_some(&src), 0, &mut out);
+        compose(&image_lines(&rows, 0), |t| (t == 5).then_some(&src), &mut out);
         let col: Vec<u8> = (0..8).map(|y| out.data[y * 6]).collect();
         // 第 1 フィールド (偶数行) に、第 2 フィールドの行 (奇数行) が入る
         assert_eq!(col, [13, 12, 0, 0, 0, 0, 17, 16]);

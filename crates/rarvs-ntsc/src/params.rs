@@ -476,31 +476,52 @@ pub enum TimecodePosition {
 }
 
 impl TimecodePosition {
-    /// OSD の座標 (754×480) と揃え
-    pub fn layout(self) -> (u32, u32, &'static str) {
-        let y = if matches!(self, Self::TopLeft | Self::Top | Self::TopRight) { 40 } else { 408 };
+    /// (横, 縦) の位置。0 = 左・上、1 = 中央、2 = 右・下
+    pub fn anchor(self) -> (u8, u8) {
         match self {
-            Self::TopLeft | Self::BottomLeft => (56, y, "left"),
-            Self::Top | Self::Bottom => (377, y, "center"),
-            Self::TopRight | Self::BottomRight => (698, y, "right"),
+            Self::TopLeft => (0, 0),
+            Self::Top => (1, 0),
+            Self::TopRight => (2, 0),
+            Self::BottomLeft => (0, 2),
+            Self::Bottom => (1, 2),
+            Self::BottomRight => (2, 2),
         }
     }
 }
 
-/// タイムコードの表示 (`TCR 00:00:00;00`)。デッキの出力に文字を重ねる。
-/// 再生信号に VITC があればそれを読み、なければ入力の位置から作る
+/// タイムコードの表示 (`TCR 00:00:00;00`)。
+///
+/// 普通はデッキの出力に重ね、再生信号に VITC があればそれを読む (なければ入力の位置から作る)。
+/// フォント・文字サイズ・不透明度・日時は `OsdParams` の設定を使う (OSD の表示がオフでも)。
+/// `burn` なら録画する映像に焼き込み、値は VITC を通さず入力の位置から直接作る
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct TimecodeParams {
     pub enabled: bool,
+    /// 表示する文。`{tc}` = 時:分:秒:フレーム、`{hh}` `{mm}` `{ss}` `{ff}` = 各桁、
+    /// `{sep}` = フレームの前の記号 (ドロップフレームなら `;`)、`\n` = 改行。OSD のタグと置換も使える
+    pub format: String,
     pub position: TimecodePosition,
+    /// 画面の端から文字の枠までの余白 [画素] (横は中央揃えでは使わない)
+    pub margin_x: u32,
+    pub margin_y: u32,
+    /// テープに録画する映像へ焼き込む
+    pub burn: bool,
     /// 文字の後ろを黒く塗る
     pub background: bool,
 }
 
 impl Default for TimecodeParams {
     fn default() -> Self {
-        Self { enabled: false, position: TimecodePosition::Bottom, background: true }
+        Self {
+            enabled: false,
+            format: "TCR {tc}".into(),
+            position: TimecodePosition::Bottom,
+            margin_x: 56,
+            margin_y: 36,
+            burn: false,
+            background: true,
+        }
     }
 }
 

@@ -121,7 +121,7 @@ impl Pipeline {
             field_index: 0,
             scan: None,
             timecode: None,
-            tcr: Osd::with_vcr_face(std),
+            tcr: Osd::new(std),
             timings: StageTimings::default(),
         }
     }
@@ -263,6 +263,9 @@ impl Pipeline {
         let p = &self.params;
         let osd = (p.osd.enabled && self.osd.update(&p.osd, self.field_index)).then_some(p.osd.mode);
         let opacity = p.osd.opacity.clamp(0.0, 1.0);
+        if p.timecode.enabled {
+            self.tcr.share_face(&mut self.osd, &p.osd);
+        }
         let menu = self.menu_params.as_ref().is_some_and(|m| self.menu.update(m, self.field_index));
 
         // VITC には入力のフレーム番号を載せる (特殊再生では、そのとき読んでいるトラックの番号が渡ってくる)
@@ -273,7 +276,10 @@ impl Pipeline {
 
         let tc = Instant::now();
         // 撮像管カメラ (OSD の日付などはカメラの後段で焼き込まれる)
-        let burn = osd == Some(OsdMode::Tape);
+        let burn_osd = osd == Some(OsdMode::Tape);
+        // YIQ のテスト信号は画像を通らないので、焼き込みの指定でもデッキの出力に重ねる
+        let burn_tcr = p.timecode.enabled && p.timecode.burn && yiq.is_none();
+        let burn = burn_osd || burn_tcr;
         if p.camera.enabled && yiq.is_none() {
             let cam = self.camera.process(src, &p.camera, p.seed, self.field_index);
             if burn {
@@ -285,8 +291,11 @@ impl Pipeline {
                 CameraInput::Linear(f) => self.video.copy_from_linear(f),
             }
         }
-        if burn {
+        if burn_osd {
             self.osd.burn_into(&mut self.video, opacity);
+        }
+        if burn_tcr {
+            burn_timecode(&mut self.tcr, p, self.timecode, self.scan.as_ref(), &self.field, &mut self.video);
         }
         let input = match self.camera.output() {
             Some(cam) if p.camera.enabled && !burn => cam,
@@ -364,10 +373,10 @@ impl Pipeline {
                 }
             }
             // タイムコードリーダー: 再生信号の VITC を読む。なければ (読めなければ) 再生位置から作る
-            if p.timecode.enabled {
+            if p.timecode.enabled && !burn_tcr {
                 let read = rarvs_composite::vbi::read_vitc(&self.field);
                 if update_tcr(&mut self.tcr, p, read, self.timecode, &self.field) {
-                    self.tcr.insert_composite(&mut self.field, 1.0);
+                    self.tcr.insert_composite(&mut self.field, opacity);
                 }
             }
             // デッキ OSD は再生信号に同期してテープ後の出力へ混ぜる。後段の RF・復調処理は受ける。
@@ -431,8 +440,8 @@ impl Pipeline {
         }
         // コンポジット経路がない場合だけ、OSD をデジタル映像へ直接重ねる。
         if !encoded {
-            if p.timecode.enabled && update_tcr(&mut self.tcr, p, None, self.timecode, &self.field) {
-                self.tcr.burn_into_rgba(&mut self.output, 1.0);
+            if p.timecode.enabled && !burn_tcr && update_tcr(&mut self.tcr, p, None, self.timecode, &self.field) {
+                self.tcr.burn_into_rgba(&mut self.output, opacity);
             }
             if osd == Some(OsdMode::Composite) {
                 self.osd.burn_into_rgba(&mut self.output, opacity);
@@ -470,13 +479,52 @@ impl Pipeline {
     }
 }
 
-/// タイムコードの表示を描く。`read` は VITC から読んだ値、`frame` は入力のフレーム番号
+/// タイムコードの表示を描く。フォント・文字サイズ・日時などは OSD の設定を使う。`read` は VITC から読んだ値、`frame` は入力のフレーム番号
 fn update_tcr(osd: &mut Osd, p: &Params, read: Option<Timecode>, frame: Option<u64>, field: &Field) -> bool {
     let tc = read.unwrap_or_else(|| Timecode::from_frame(field.std, frame.unwrap_or(field.frame)));
-    let (x, y, align) = p.timecode.position.layout();
-    let bg = if p.timecode.background { "black" } else { "none" };
-    let markup = format!("<pos={x},{y}><align={align}><edge=black><bg={bg}>TCR {tc}</bg></edge>");
-    osd.update(&OsdParams { enabled: true, markup, scale: 2, ..OsdParams::default() }, field.index)
+    let t = &p.timecode;
+    let two = |v: u8| format!("{v:02}");
+    let text = t
+        .format
+        .replace("\\n", "\n")
+        .replace("{tc}", &tc.to_string())
+        .replace("{hh}", &two(tc.hours))
+        .replace("{mm}", &two(tc.minutes))
+        .replace("{ss}", &two(tc.seconds))
+        .replace("{ff}", &two(tc.frames))
+        .replace("{sep}", if tc.drop_frame { ";" } else { ":" });
+    let anchor = t.position.anchor();
+    let align = ["left", "center", "right"][anchor.0 as usize];
+    let bg = if t.background { "black" } else { "none" };
+    let markup = format!("<pos=0,0><align={align}><edge=black><bg={bg}>{text}</bg></edge>");
+    let osd_params = OsdParams {
+        enabled: true,
+        markup,
+        ..p.osd.clone()
+    };
+    osd.update_anchored(&osd_params, field.index, anchor, (t.margin_x as i32, t.margin_y as i32))
+}
+
+/// 録画する映像にタイムコードを焼き込む。特殊再生では画像の行ごとに録画したフレームが違うので、
+/// それぞれのフレームに焼き込まれていた文字の行を拾う (文字もノイズバーのところで切り替わる)
+fn burn_timecode(osd: &mut Osd, p: &Params, frame: Option<u64>, scan: Option<&TapeScan>, field: &Field, video: &mut VideoFrame) {
+    let opacity = p.osd.opacity.clamp(0.0, 1.0);
+    let Some(scan) = scan else {
+        if update_tcr(osd, p, None, frame, field) {
+            osd.burn_into(video, opacity);
+        }
+        return;
+    };
+    let number = |track: i64| track.max(0) as u64 / 2;
+    let mut frames: Vec<u64> = scan.lines.iter().flatten().map(|l| number(l.track)).collect();
+    frames.sort_unstable();
+    frames.dedup();
+    for n in frames {
+        if update_tcr(osd, p, None, Some(n), field) {
+            let own = scan.lines.iter().enumerate().filter_map(|(y, l)| l.filter(|l| number(l.track) == n).map(|l| (y, l.line)));
+            osd.burn_lines_into(video, opacity, own);
+        }
+    }
 }
 
 /// ダイレクト (HDMI) 接続のときの受像機側の処理: デッキの中のデジタイザが同期を取って標本化し、
@@ -554,7 +602,7 @@ mod dub_tests {
 #[cfg(test)]
 mod timecode_tests {
     use super::*;
-    use crate::params::{LumaModel, TvStandard};
+    use crate::params::{LumaModel, TimecodePosition, TvStandard};
 
     /// VHS を通した信号から VITC を読める (Simple / FM、NTSC / PAL)。テープに VITC がなければ読まない
     #[test]
@@ -584,6 +632,85 @@ mod timecode_tests {
                 pipe.process_field(&img);
                 assert_eq!(rarvs_composite::vbi::read_vitc(&pipe.field), None);
             }
+        }
+    }
+
+    /// 書式を展開し、枠を画面の端から余白ぶん離して置く (方式で画像の大きさが違っても同じ)
+    #[test]
+    fn format_and_margins() {
+        for standard in [TvStandard::Ntsc, TvStandard::Pal] {
+            let mut p = Params { standard, ..Params::default() };
+            (p.timecode.margin_x, p.timecode.margin_y) = (30, 20);
+            p.timecode.format = "{hh}{mm}{ss}{sep}{ff}\\nA".into();
+            let field = Field::new(p.tv());
+            let (w, h) = p.tv().image_size();
+            // 文字の枠 (左, 上, 右, 下): 白い画像で黒くなった範囲
+            let mut bounds = |position| {
+                p.timecode.position = position;
+                let mut osd = Osd::new(p.tv());
+                let mut v = VideoFrame::new(w, h);
+                v.data.fill(1.0);
+                assert!(update_tcr(&mut osd, &p, None, Some(1800), &field));
+                osd.burn_into(&mut v, 1.0);
+                let hit: Vec<_> = (0..w * h).filter(|i| v.data[3 * i] < 0.5).map(|i| (i % w, i / w)).collect();
+                let x = hit.iter().map(|p| p.0);
+                let y = hit.iter().map(|p| p.1);
+                (x.clone().min().unwrap(), y.clone().min().unwrap(), w - 1 - x.max().unwrap(), h - 1 - y.max().unwrap())
+            };
+            let near = |a: usize, b: usize| a.abs_diff(b) <= 2;
+            let b = bounds(TimecodePosition::TopLeft);
+            assert!(near(b.0, 30) && near(b.1, 20), "{b:?}");
+            let b = bounds(TimecodePosition::BottomRight);
+            assert!(near(b.2, 30) && near(b.3, 20), "{b:?}");
+            let b = bounds(TimecodePosition::Bottom);
+            assert!(b.0.abs_diff(b.2) <= 4 && near(b.3, 20), "{b:?}");
+        }
+    }
+
+    /// フォント・文字サイズ・不透明度は OSD の設定に従う (OSD 自体の表示がオフでも)
+    #[test]
+    fn inherits_the_osd_settings() {
+        let field = Field::new(Params::default().tv());
+        let draw = |edit: fn(&mut Params)| {
+            let mut p = Params::default();
+            edit(&mut p);
+            let (w, h) = p.tv().image_size();
+            let mut v = VideoFrame::new(w, h);
+            burn_timecode(&mut Osd::new(p.tv()), &p, Some(1800), None, &field, &mut v);
+            v.data
+        };
+        let base = draw(|_| {});
+        let lit = |d: &[f32]| d.iter().filter(|&&v| v > 0.5).count();
+        assert!(lit(&base) > 0);
+        assert!(lit(&draw(|p| p.osd.scale = 3)) > lit(&base) * 3 / 2);
+        assert_ne!(draw(|p| p.osd.font_rounding = false), base);
+        assert!(draw(|p| p.osd.opacity = 0.0).iter().all(|&v| v == 0.0));
+        assert_eq!(draw(|p| p.osd.markup = "X".into()), base);
+    }
+
+    /// 特殊再生で焼き込んだ文字は、行ごとに録画したフレームのものになる
+    #[test]
+    fn burned_text_follows_the_tracks() {
+        use crate::tape::deck::LineSource;
+        let mut p = Params::default();
+        p.timecode.burn = true;
+        let field = Field::new(p.tv());
+        let (w, h) = p.tv().image_size();
+        let mut osd = Osd::new(p.tv());
+        let mut one = |n: u64| {
+            let mut v = VideoFrame::new(w, h);
+            burn_timecode(&mut osd, &p, Some(n), None, &field, &mut v);
+            v
+        };
+        let (a, b) = (one(100), one(2222));
+        assert_ne!(a.data, b.data);
+        let lines = (0..h).map(|y| (y != 420).then_some(LineSource { track: if y < 425 { 200 } else { 4445 }, line: y })).collect();
+        let mut v = VideoFrame::new(w, h);
+        burn_timecode(&mut osd, &p, None, Some(&TapeScan { lines, ..Default::default() }), &field, &mut v);
+        for y in 0..h {
+            let r = y * w * 3..(y + 1) * w * 3;
+            let want = if y == 420 { vec![0.0; w * 3] } else if y < 425 { a.data[r.clone()].to_vec() } else { b.data[r.clone()].to_vec() };
+            assert_eq!(v.data[r], want, "{y}");
         }
     }
 }

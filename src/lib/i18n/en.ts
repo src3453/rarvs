@@ -39,7 +39,6 @@ const groups: Record<string, string> = {
   "テープ: 傷み": "Tape: Wear & Damage",
   "走行系・ヘッド": "Transport & Heads",
   "早送り・巻き戻し・スチル": "Search & Still",
-  "タイムコード表示": "Timecode Display",
   "TBC (タイムベースコレクタ)": "TBC (Time Base Corrector)",
   "RF 接続 (アンテナ端子)": "RF Connection (Antenna)",
   "エンコーダ (送出側)": "Encoder (Transmit Side)",
@@ -80,7 +79,7 @@ const notes: Record<string, string> = {
   "撮像管カメラ: ターゲット・ビーム":
     "Vidicon: γ≈0.65, large lag, prone to burn-in. Plumbicon: γ≈0.95, little lag. Saticon: γ≈1.0.",
   "OSD (画面表示)":
-    "Tags: <color=color> <bg=color> <edge=color> <shadow=color> <size=1–8> <blink> are closed with </name>. <pos=X,Y> (NTSC 754×480 / PAL 922×576 coordinates) and <align=left|center|right> stand alone. Colors: #rgb / #rrggbb / #rrggbbaa / white, black, red, green, blue, yellow, cyan, magenta, gray, orange, none. Substitutions: {counter} {date} {time} {Y} {M} {D} {h} {m} {s} {MON} {h12} {ampm} {f}. Symbols: ▶ ◀ ■ ● ▲ ▼ ⏸ ❚ █ °. Use \\< \\{ for the literal characters.",
+    "Tags: <color=color> <bg=color> <edge=color> <shadow=color> <size=1–8> <blink> are closed with </name>. <pos=X,Y> (NTSC 754×480 / PAL 922×576 coordinates) and <align=left|center|right> stand alone. Colors: #rgb / #rrggbb / #rrggbbaa / white, black, red, green, blue, yellow, cyan, magenta, gray, orange, none. Substitutions: {counter} {date} {time} {Y} {M} {D} {h} {m} {s} {MON} {h12} {ampm} {f}. Symbols: ▶ ◀ ■ ● ▲ ▼ ⏸ ❚ █ °. Use \\< \\{ for the literal characters. Timecode format: besides the tags and substitutions above, {tc} (HH:MM:SS:FF), {hh}, {mm}, {ss}, {ff}, {sep} (; or : before the frames), and \\n for a new line; NTSC uses drop-frame. Font, text size, opacity and start date are shared by the OSD and the timecode.",
   "テープ: フォーマット":
     "Selecting a format sets the carrier frequencies, color-under frequency, bandwidth and so on together and switches to the FM model (changing the TV system also re-aligns the values for that system).",
   "DV (MiniDV / Digital8)":
@@ -108,15 +107,17 @@ const notes: Record<string, string> = {
     "The look of capturing the received picture with a capture device and compressing it with MPEG. Bitrate is normalized to 29.97 fps.",
   "早送り・巻き戻し・スチル":
     "Switch with the buttons in the playback bar of a video file. The number and position of noise bars and the still picture are computed from tape speed, head path and servo behavior. Applies to the preview and recording, not to video export.",
-  "タイムコード表示":
-    "Superimposes TCR 00:00:00;00 on the deck output. If the playback signal carries VITC, the value is read from it (turn on VITC under VBI to record it). Without VITC, or when noise makes it unreadable, it is derived from the playback position. NTSC uses drop-frame.",
   "音声 (再生・書き出し時)": "Applied to the audio track when playing video files and when exporting.",
 };
 
 const labels: Record<string, string> = {
   "timecode.enabled": "Show timecode",
-  "timecode.position": "Position",
-  "timecode.background": "Black background behind the text",
+  "timecode.position": "Timecode position",
+  "timecode.burn": "Burn timecode into the tape",
+  "timecode.format": "Timecode format",
+  "timecode.margin_x": "Timecode horizontal margin",
+  "timecode.margin_y": "Timecode vertical margin",
+  "timecode.background": "Black background behind timecode",
   "deck.enabled": "Simulate the tape transport",
   "deck.heads": "Video heads",
   "deck.tape_speed": "Recorded tape speed",

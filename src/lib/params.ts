@@ -338,6 +338,12 @@ export type Params = {
   /** タイムコードの表示 (TCR 00:00:00;00) */
   timecode: {
     enabled: boolean;
+    /** {tc} {hh} {mm} {ss} {ff} {sep} を置き換える */
+    format: string;
+    margin_x: number;
+    margin_y: number;
+    /** テープに録画する映像へ焼き込む */
+    burn: boolean;
     position: "top_left" | "top" | "top_right" | "bottom_left" | "bottom" | "bottom_right";
     background: boolean;
   };
@@ -858,7 +864,9 @@ export const groups: Group[] = [
       "<pos=X,Y> (NTSC 754×480 / PAL 922×576 座標) と <align=left|center|right> は単独。" +
       "色は #rgb / #rrggbb / #rrggbbaa / white, black, red, green, blue, yellow, cyan, magenta, gray, orange, none。" +
       "置換: {counter} {date} {time} {Y} {M} {D} {h} {m} {s} {MON} {h12} {ampm} {f}。" +
-      "記号: ▶ ◀ ■ ● ▲ ▼ ⏸ ❚ █ °。\\< \\{ で記号そのもの。",
+      "記号: ▶ ◀ ■ ● ▲ ▼ ⏸ ❚ █ °。\\< \\{ で記号そのもの。" +
+      "タイムコードの書式: 上のタグと置換に加えて {tc} (時:分:秒:フレーム) {hh} {mm} {ss} {ff} {sep} (フレームの前の ; か :)、\\n で改行。NTSC はドロップフレーム。" +
+      "フォント・文字サイズ・不透明度・開始日時は OSD とタイムコードで共通。",
     controls: [
       b("osd.enabled", "OSD を表示"),
       {
@@ -871,22 +879,11 @@ export const groups: Group[] = [
         ],
       },
       { kind: "markup", path: "osd.markup", label: "表示内容" },
-      { kind: "font", path: "osd.font", label: "フォント" },
-      r("osd.font_index", "TTC 内の番号", 0, 7, 1),
-      r("osd.font_dots", "ドット数 (0=なめらか)", 0, 32, 1, "dot"),
-      b("osd.font_rounding", "SAA5050 風の斜め補間"),
-      r("osd.scale", "文字サイズ", 1, 8, 1),
-      r("osd.opacity", "不透明度", 0, 1, 0.01),
-      { kind: "text", path: "osd.start_datetime", label: "開始日時", placeholder: "1995-08-12 14:30:00" },
-    ],
-  },
-  {
-    title: "タイムコード表示",
-    note: "TCR 00:00:00;00 の形でデッキの出力に重ねる。再生信号に VITC があればその値を読んで出す (VBI の VITC を入れると記録される)。VITC がない、または雑音で読めないときは動画の再生位置から作る。NTSC はドロップフレーム。",
-    controls: [
       b("timecode.enabled", "タイムコードを表示"),
+      b("timecode.burn", "タイムコードをテープに焼き込む"),
+      { kind: "text", path: "timecode.format", label: "タイムコードの書式", placeholder: "TCR {tc}" },
       {
-        kind: "select", path: "timecode.position", label: "表示位置",
+        kind: "select", path: "timecode.position", label: "タイムコードの位置",
         options: [
           { value: "top_left", label: "左上" },
           { value: "top", label: "上" },
@@ -896,7 +893,16 @@ export const groups: Group[] = [
           { value: "bottom_right", label: "右下" },
         ],
       },
-      b("timecode.background", "文字の背景を黒く塗る"),
+      r("timecode.margin_x", "タイムコードの横の余白", 0, 300, 1, "px"),
+      r("timecode.margin_y", "タイムコードの縦の余白", 0, 220, 1, "px"),
+      b("timecode.background", "タイムコードの背景を黒く塗る"),
+      { kind: "font", path: "osd.font", label: "フォント" },
+      r("osd.font_index", "TTC 内の番号", 0, 7, 1),
+      r("osd.font_dots", "ドット数 (0=なめらか)", 0, 32, 1, "dot"),
+      b("osd.font_rounding", "SAA5050 風の斜め補間"),
+      r("osd.scale", "文字サイズ", 1, 8, 1),
+      r("osd.opacity", "不透明度", 0, 1, 0.01),
+      { kind: "text", path: "osd.start_datetime", label: "開始日時", placeholder: "1995-08-12 14:30:00" },
     ],
   },
   {
@@ -1765,7 +1771,11 @@ export const help: Record<string, string> = {
   "camera.camera_gamma": "カメラのガンマ補正。ターゲット γ × ガンマ補正 ≒ 0.45 で元の階調になる。",
 
   // OSD
-  "timecode.enabled": "タイムコードを TCR 00:00:00;00 の形で重ねる。VITC があればテープから読んだ値になる。",
+  "timecode.enabled": "タイムコードを画面に出す。普通はデッキの出力に重ね、再生信号に VITC があればその値を読む (VBI の VITC を入れると記録される)。VITC がない、または雑音で読めないときは動画の再生位置から作る。OSD の表示がオフでも使える。",
+  "timecode.burn": "録画する映像に文字を焼き込む。文字もテープの劣化を受け、早送り・巻き戻しではノイズバーを境に別のフレームの文字に変わる。値は VITC を読まず、動画の再生位置から直接作る。オフなら再生後のデッキの出力に重ねる。",
+  "timecode.format": "表示する文。{tc} は 00:00:00;00 の形、{hh} {mm} {ss} {ff} は時・分・秒・フレーム。例: TCR {tc}、{hh}時{mm}分{ss}秒。",
+  "timecode.margin_x": "画面の左右の端から文字の枠までの距離。中央に置くときは使わない。",
+  "timecode.margin_y": "画面の上下の端から文字の枠までの距離。",
   "timecode.position": "タイムコードを出す場所。",
   "timecode.background": "文字の後ろを黒い帯にする。オフなら縁取りだけ。",
   "deck.enabled": "一時停止をテープのスチル再生にし、早送り・巻き戻しを使えるようにする。オフなら普通の一時停止。",
@@ -2306,11 +2316,15 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
 
   // タイムコード・特殊再生 (受像機へ出す映像がデッキの経路を通るとき)
   "timecode.": (p) => p.timecode.enabled,
+  "timecode.margin_x": (p) => p.timecode.position !== "top" && p.timecode.position !== "bottom",
   "deck.enabled": analogTape,
   "deck.": (p) => analogTape(p) && p.deck.enabled,
 
   // OSD
-  "osd.": (p) => p.osd.enabled,
+  // フォントなどはタイムコードと共通
+  "osd.": (p) => p.osd.enabled || p.timecode.enabled,
+  "osd.mode": (p) => p.osd.enabled,
+  "osd.markup": (p) => p.osd.enabled,
   "osd.font_index": (p) => /\.(ttc|otc)$/i.test(p.osd.font.trim()),
   "osd.font_dots": (p) => p.osd.font.trim() !== "",
 

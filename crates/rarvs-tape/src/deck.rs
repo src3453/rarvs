@@ -132,6 +132,29 @@ pub struct RowSource {
     pub row: i32,
 }
 
+/// 画像の 1 行に出す内容: トラック (= フィールド番号) と、録画した画像の何行目か
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LineSource {
+    pub track: i64,
+    pub line: usize,
+}
+
+/// 読めた行を、画像 (両フィールドぶんの行) の並びに直す。`parity` のフィールドの行に読んだ行を、対の行に元の隣の行を置く
+pub fn image_lines(rows: &[Option<RowSource>], parity: u8) -> Vec<Option<LineSource>> {
+    let (h, o) = (2 * rows.len(), parity as usize & 1);
+    let mut out = vec![None; h];
+    for (j, r) in rows.iter().enumerate() {
+        let Some(r) = r else { continue };
+        let Ok(row) = usize::try_from(r.row) else { continue };
+        if row < rows.len() {
+            let own = r.track.rem_euclid(2) as usize;
+            out[2 * j + o] = Some(LineSource { track: r.track, line: 2 * row + own });
+            out[2 * j + 1 - o] = Some(LineSource { track: r.track, line: 2 * row + 1 - own });
+        }
+    }
+    out
+}
+
 /// 1 走査ぶんの再生信号の状態 (フィールドバッファのラインごと)。テープの処理に渡す
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TapeScan {
@@ -141,6 +164,8 @@ pub struct TapeScan {
     pub skew: Vec<f32>,
     /// ヘッド切替のライン (ドラムの速度補正で 1 走査のライン数が変わるので動く)
     pub head_switch: usize,
+    /// 画像の各行の内容 (None = 映像なし)。録画した画像に焼き込んだ文字を並べ直すのに使う
+    pub lines: Vec<Option<LineSource>>,
 }
 
 /// 1 走査の結果
@@ -356,7 +381,7 @@ impl Deck {
 
         let u0 = self.pos;
         let mut out = DeckScan {
-            tape: TapeScan { rf: vec![1.0; s.raster_lines], skew: vec![0.0; s.raster_lines], head_switch },
+            tape: TapeScan { rf: vec![1.0; s.raster_lines], skew: vec![0.0; s.raster_lines], head_switch, lines: Vec::new() },
             rows: vec![None; s.field_lines],
         };
         for l in 0..s.raster_lines {
@@ -395,6 +420,7 @@ impl Deck {
                 out.rows[l - active] = Some(RowSource { track, row: (l - active) as i32 + shift });
             }
         }
+        out.tape.lines = image_lines(&out.rows, parity);
         out
     }
 }
