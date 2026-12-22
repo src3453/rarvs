@@ -3865,6 +3865,7 @@ dependencies = [
  "rarvs-core",
  "rarvs-magnetic-core",
  "rayon",
+ "serde",
 ]
 
 [[package]]

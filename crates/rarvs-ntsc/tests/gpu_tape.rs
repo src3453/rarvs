@@ -9,7 +9,7 @@ use rarvs_composite::gpu::reference::test_pattern;
 use rarvs_composite::{CompositeParams, GpuComposite, GpuContext, wgpu};
 use rarvs_ntsc::Field;
 use rarvs_ntsc::TvStandard;
-use rarvs_ntsc::params::{DecoderParams, EncoderParams, TapeParams, TransportParams};
+use rarvs_ntsc::params::{DecoderParams, EncoderParams, EqBand, EqKind, TapeParams, TransportParams};
 use rarvs_ntsc::tape::TapeSim;
 use rarvs_ntsc::tape::gpu::GpuTape;
 
@@ -107,6 +107,21 @@ fn tape_default_ntsc() {
 #[test]
 fn tape_default_pal() {
     check(TvStandard::Pal, &TapeParams::default(), &TransportParams::default());
+}
+
+/// 再生輝度の EQ を全バンド使う
+#[test]
+fn tape_luma_eq() {
+    let mut tp = TapeParams::default();
+    tp.luma_eq.enabled = true;
+    tp.luma_eq.bands = [
+        EqBand { kind: EqKind::LowShelf, freq_mhz: 0.3, gain_db: -2.0, q: 0.7 },
+        EqBand { kind: EqKind::Peaking, freq_mhz: 1.3, gain_db: 5.0, q: 1.0 },
+        EqBand { kind: EqKind::Peaking, freq_mhz: 2.0, gain_db: 3.0, q: 2.0 },
+        EqBand { kind: EqKind::HighShelf, freq_mhz: 3.0, gain_db: -6.0, q: 0.7 },
+    ];
+    check(TvStandard::Ntsc, &tp, &TransportParams::default());
+    check(TvStandard::Pal, &tp, &TransportParams::default());
 }
 
 /// ドロップアウト・しわ・目詰まり・トラッキングずれ・垂直揺れ・ヘッド切替ノイズを強めにかける

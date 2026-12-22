@@ -7,7 +7,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStderr, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use rarvs_hdr::{HdrConfig, HdrConverter, HdrFormat};
@@ -422,7 +422,7 @@ pub(crate) fn drain_stderr(stderr: ChildStderr, tail: Arc<Mutex<String>>) -> Joi
 }
 
 /// 1 フレームぶん読む。`Ok(false)` はフレーム境界での終わり (残り 0 バイト)
-fn read_frame(stdout: &mut impl Read, buf: &mut [u8]) -> std::io::Result<bool> {
+pub(crate) fn read_frame(stdout: &mut impl Read, buf: &mut [u8]) -> std::io::Result<bool> {
     let mut filled = 0;
     while filled < buf.len() {
         match stdout.read(&mut buf[filled..]) {
@@ -448,6 +448,8 @@ fn read_frame(stdout: &mut impl Read, buf: &mut [u8]) -> std::io::Result<bool> {
 pub struct FrameStream {
     child: Option<Child>,
     pub rx: Receiver<StreamFrame>,
+    /// 先に受け取っておいた最初のフレーム ([`Self::wait_first`])
+    first: Option<StreamFrame>,
     _reader: Option<JoinHandle<()>>,
     /// 入力を止めるためのもの (ウィンドウキャプチャ)。捨てると止まる
     _guard: Option<Box<dyn Send>>,
@@ -467,6 +469,17 @@ impl FrameStream {
     /// ffmpeg の出力がフレーム境界で終わった (最後まで読めた) か
     pub fn ended(&self) -> bool {
         self.eof.load(Ordering::Relaxed)
+    }
+
+    /// 最初のフレームが届くまで待つ (次の [`Self::recv_timeout`] で受け取れる)
+    pub fn wait_first(&mut self) -> Result<(), String> {
+        let f = self.rx.recv_timeout(std::time::Duration::from_secs(5));
+        self.first = Some(f.map_err(|_| "フレームを読めません".to_string())?);
+        Ok(())
+    }
+
+    pub fn recv_timeout(&mut self, t: std::time::Duration) -> Result<StreamFrame, RecvTimeoutError> {
+        self.first.take().map_or_else(|| self.rx.recv_timeout(t), Ok)
     }
 
     /// ffmpeg が最後に出力したログ (末尾)。プロセスの終了を少しだけ待ってから読む
@@ -496,6 +509,7 @@ impl FrameStream {
         Self {
             child: None,
             rx,
+            first: None,
             _reader: None,
             _guard: Some(guard),
             eof: Arc::new(AtomicBool::new(false)),
@@ -666,6 +680,7 @@ impl FrameStream {
         Ok(Self {
             child: Some(child),
             rx,
+            first: None,
             _reader: Some(reader),
             _guard: None,
             eof,

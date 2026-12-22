@@ -32,6 +32,11 @@ public struct TapeParams
     public Coeffs de;
     public Coeffs noiseLp;
     public Coeffs sharp;
+    /// 再生輝度の EQ (使わない段は恒等)
+    public Coeffs eq0;
+    public Coeffs eq1;
+    public Coeffs eq2;
+    public Coeffs eq3;
     public Coeffs cBp;
     public Coeffs cLp;
     public Coeffs cnLp;
@@ -239,6 +244,10 @@ void tapeLine(uint3 tid : SV_DispatchThreadID)
     Biquad de = biquad(p.de);
     Biquad noiseLp = biquad(p.noiseLp);
     Biquad sharp = biquad(p.sharp);
+    Biquad eq0 = biquad(p.eq0);
+    Biquad eq1 = biquad(p.eq1);
+    Biquad eq2 = biquad(p.eq2);
+    Biquad eq3 = biquad(p.eq3);
     Biquad cBp = biquad(p.cBp);
     Biquad lpI = biquad(p.cLp);
     Biquad lpQ = biquad(p.cLp);
@@ -306,7 +315,7 @@ void tapeLine(uint3 tid : SV_DispatchThreadID)
             beardLeft -= 1;
             yd = yd * 0.15 - 5.0;
         }
-        tapeY[o + n] = sharp.process(yd);
+        tapeY[o + n] = eq3.process(eq2.process(eq1.process(eq0.process(sharp.process(yd)))));
     }
 }
 

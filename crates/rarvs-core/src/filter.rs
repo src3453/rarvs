@@ -134,6 +134,37 @@ impl Biquad {
         )
     }
 
+    /// Q を指定するシェルビング EQ (`high` = true なら高域側、false なら低域側を `gain_db` 持ち上げる)
+    pub fn shelf_q_at(high: bool, fc: f32, q: f32, gain_db: f32, fs: f32) -> Self {
+        if gain_db.abs() < 1e-4 {
+            return Self::IDENTITY;
+        }
+        let (c, s) = Self::w0(fc, fs);
+        let a = 10f32.powf(gain_db / 40.0);
+        let sa = 2.0 * a.sqrt() * s / (2.0 * q);
+        // 低域側は高域側の式で cos の符号を反転し、奇数次の係数の符号を入れ替えたもの
+        let (c, sign) = if high { (c, 1.0) } else { (-c, -1.0) };
+        Self::norm(
+            a * ((a + 1.0) + (a - 1.0) * c + sa),
+            sign * -2.0 * a * ((a - 1.0) + (a + 1.0) * c),
+            a * ((a + 1.0) + (a - 1.0) * c - sa),
+            (a + 1.0) - (a - 1.0) * c + sa,
+            sign * 2.0 * ((a - 1.0) - (a + 1.0) * c),
+            (a + 1.0) - (a - 1.0) * c - sa,
+        )
+    }
+
+    /// 周波数 f での利得 [dB]
+    pub fn gain_db(&self, f: f32, fs: f32) -> f32 {
+        let w = 2.0 * PI * f / fs;
+        let power = |p: [f32; 3]| {
+            let re = p[0] + p[1] * w.cos() + p[2] * (2.0 * w).cos();
+            let im = p[1] * w.sin() + p[2] * (2.0 * w).sin();
+            re * re + im * im
+        };
+        10.0 * (power([self.b0, self.b1, self.b2]) / power([1.0, self.a1, self.a2]).max(1e-20)).max(1e-20).log10()
+    }
+
     /// 周波数 f での群遅延 [サンプル]。伝達関数の零点の真上 (バンドパスの直流など) では意味を持たない
     pub fn group_delay(&self, f: f32, fs: f32) -> f32 {
         // 多項式 Σ p_n z^-n の群遅延 = Re(Σ n p_n e^{-jωn} / Σ p_n e^{-jωn})
@@ -461,6 +492,31 @@ mod tests {
         assert!((gain_at(f, 50e3) - 1.0).abs() < 0.02);
         assert!((gain_at(f, 1.0e6) - 0.7071).abs() < 0.03);
         assert!(gain_at(f, 4.0e6) < 0.01);
+    }
+
+    /// EQ の各形が狙った利得になり、`gain_db` が実際に通したときの利得と合う
+    #[test]
+    fn eq_sections_hit_their_gain() {
+        let peak = Biquad::peaking_at(1.3e6, 1.0, 6.0, FS);
+        let low = Biquad::shelf_q_at(false, 1.0e6, 0.7, 6.0, FS);
+        let high = Biquad::shelf_q_at(true, 1.0e6, 0.7, 6.0, FS);
+        for (name, f, freq, want) in [
+            ("peak", peak, 1.3e6, 6.0),
+            ("peak far below", peak, 20e3, 0.0),
+            ("low shelf below", low, 20e3, 6.0),
+            ("low shelf above", low, 6.5e6, 0.0),
+            ("low shelf corner", low, 1.0e6, 3.0),
+            ("high shelf below", high, 20e3, 0.0),
+            ("high shelf above", high, 6.5e6, 6.0),
+            ("high shelf corner", high, 1.0e6, 3.0),
+        ] {
+            let got = f.gain_db(freq, FS);
+            assert!((got - want).abs() < 0.1, "{name}: {got} dB");
+        }
+        for fr in [0.3e6, 1.3e6, 3.0e6] {
+            let run = 20.0 * gain_at(Cascade::new(&[peak]), fr).log10();
+            assert!((run - peak.gain_db(fr, FS)).abs() < 0.15, "{fr}: {run} dB");
+        }
     }
 
     #[test]

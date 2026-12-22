@@ -176,7 +176,7 @@ pub fn render_line(s: &Standard, info: &LineInfo, p: &VbiParams, base: usize, y:
             let pair = caption_pair(p, info.frame, second_field);
             render_caption(s, pair, y);
         }
-        VbiService::Vitc => render_vitc(s, info.frame, second_field, y),
+        VbiService::Vitc => render_vitc(s, p.timecode.unwrap_or(info.frame), second_field, y),
         VbiService::VitsComposite => render_vits_composite(s, base, y, c),
         VbiService::VitsMultiburst => render_multiburst(s, y),
         VbiService::Teletext => render_teletext(s, info, p, y),
@@ -276,6 +276,107 @@ fn timecode(s: &Standard, frame: u64) -> (u64, u64, u64, u64, bool) {
         }
         TvStandard::Pal => (frame / 90000 % 24, frame / 1500 % 60, frame / 25 % 60, frame % 25, false),
     }
+}
+
+/// タイムコードの値
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Timecode {
+    pub hours: u8,
+    pub minutes: u8,
+    pub seconds: u8,
+    pub frames: u8,
+    pub drop_frame: bool,
+}
+
+impl Timecode {
+    /// 通しのフレーム番号から (NTSC はドロップフレーム)
+    pub fn from_frame(s: &Standard, frame: u64) -> Self {
+        let (h, m, sec, f, drop_frame) = timecode(s, frame);
+        Self { hours: h as u8, minutes: m as u8, seconds: sec as u8, frames: f as u8, drop_frame }
+    }
+}
+
+/// 時:分:秒:フレーム。ドロップフレームならフレームの前を `;` にする
+impl std::fmt::Display for Timecode {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let sep = if self.drop_frame { ';' } else { ':' };
+        write!(f, "{:02}:{:02}:{:02}{sep}{:02}", self.hours, self.minutes, self.seconds, self.frames)
+    }
+}
+
+/// フィールドの中の VITC を読む。CRC は 8 ビットしかなく雑音でも偶然合うので、2 本のラインの値が一致したときだけ使う
+pub fn read_vitc(field: &crate::frame::Field) -> Option<Timecode> {
+    let s = field.std;
+    let lines: [usize; 2] = match (s.kind, field.parity & 1) {
+        (TvStandard::Ntsc, 0) => [14, 16],
+        (TvStandard::Ntsc, _) => [277, 279],
+        (TvStandard::Pal, 0) => [19, 21],
+        (TvStandard::Pal, _) => [332, 334],
+    };
+    let first = s.raster_first_line[field.parity as usize & 1];
+    let [a, b] = lines.map(|n| {
+        let l = (n - first) * s.line_samples;
+        slice_vitc(s, field.data.get(l..l + s.line_samples)?)
+    });
+    a.filter(|_| a == b)
+}
+
+/// 1 ラインから VITC を読み取る。同期ビットと CRC が合わなければ None
+pub fn slice_vitc(s: &Standard, line: &[f32]) -> Option<Timecode> {
+    let ntsc = s.kind == TvStandard::Ntsc;
+    let tb = s.line_samples as f32 / if ntsc { 115.0 } else { 116.0 };
+    // 約 1/2 ビットの移動平均で雑音を落とす
+    let half = (tb * 0.25) as usize;
+    let x: Vec<f32> = (0..line.len())
+        .map(|n| {
+            let w = &line[n.saturating_sub(half)..(n + half + 1).min(line.len())];
+            w.iter().sum::<f32>() / w.len() as f32
+        })
+        .collect();
+    let start = us(s, 11.2);
+    // 0 と 1 は同じくらい出るので、上下の端の中央で切る
+    let mut sorted = x[start as usize..((start + 90.0 * tb) as usize).min(x.len())].to_vec();
+    sorted.sort_by(f32::total_cmp);
+    let (lo, hi) = (sorted[sorted.len() / 10], sorted[sorted.len() * 9 / 10]);
+    if hi - lo < 25.0 {
+        return None;
+    }
+    let mid = 0.5 * (lo + hi);
+    // 最初の同期ビットの立ち上がり (時間軸の揺れを見込んで前後を探す)
+    let from = (start - us(s, 1.5)).max(1.0) as usize;
+    let edge = (from..(start + us(s, 1.5)) as usize).find(|&n| x[n - 1] < mid && x[n] >= mid)?;
+    let mut t0 = edge as f32 - (x[edge] - mid) / (x[edge] - x[edge - 1]);
+    let at = |t: f32| {
+        let i = t.max(0.0) as usize;
+        let f = t - i as f32;
+        x.get(i).zip(x.get(i + 1)).map(|(a, b)| a * (1.0 - f) + b * f)
+    };
+    let mut bits = [false; 90];
+    for g in 0..9 {
+        for k in 0..10 {
+            bits[10 * g + k] = at(t0 + ((10 * g + k) as f32 + 0.5) * tb)? > mid;
+        }
+        if !bits[10 * g] || bits[10 * g + 1] {
+            return None;
+        }
+        // 同期ビット (1 → 0) の変わり目に位相を合わせ直す
+        let want = t0 + (10 * g + 1) as f32 * tb;
+        let near = (want - 0.5 * tb) as usize..(want + 0.5 * tb) as usize + 1;
+        if let Some(n) = near.into_iter().find(|&n| x[n - 1] >= mid && x[n] < mid) {
+            t0 += 0.5 * (n as f32 - (mid - x[n]) / (x[n - 1] - x[n]) - want);
+        }
+    }
+    // G(x) = x⁸ + 1: 全体を 8 つおきに足すと 0 になる
+    if (0..8).any(|i| (i..90).step_by(8).fold(false, |a, k| a ^ bits[k])) {
+        return None;
+    }
+    let get = |g: usize, n: usize| (0..n).fold(0u8, |a, i| a | (bits[10 * g + 2 + i] as u8) << i);
+    let bcd = |g: usize, tens: usize| {
+        let units = get(g, 4);
+        (units < 10).then(|| 10 * get(g + 1, tens) + units)
+    };
+    let tc = Timecode { frames: bcd(0, 2)?, seconds: bcd(2, 3)?, minutes: bcd(4, 3)?, hours: bcd(6, 2)?, drop_frame: bits[14] };
+    (tc.frames < 30 && tc.seconds < 60 && tc.minutes < 60 && tc.hours < 24).then_some(tc)
 }
 
 /// VITC の 90 ビット
@@ -643,6 +744,31 @@ mod tests {
                 assert!(corrected <= 2, "{corrected}");
             }
         }
+    }
+
+    /// 作った波形を読み戻せる。位置のずれと雑音に耐え、壊れたラインは読まない
+    #[test]
+    fn vitc_round_trip() {
+        let mut rng = rarvs_core::rng::Rng::derive(1, 2, 3, 4);
+        for s in [&NTSC, &PAL] {
+            for (frame, shift) in [(0u64, 0usize), (12345, 9), (1_800_000, 3)] {
+                let mut y = vec![0f32; s.line_samples];
+                render_vitc(s, frame, false, &mut y);
+                y.rotate_right(shift);
+                for v in &mut y {
+                    *v += 6.0 * rng.normal();
+                }
+                assert_eq!(slice_vitc(s, &y), Some(Timecode::from_frame(s, frame)), "{frame}");
+                // データの 1 ビットを反転する
+                let tb = s.line_samples / 115;
+                let at = us(s, 11.2) as usize + shift + 16 * s.line_samples / 115;
+                y[at..at + tb].iter_mut().for_each(|v| *v = 80.0 - *v);
+                assert_eq!(slice_vitc(s, &y), None);
+            }
+            assert_eq!(slice_vitc(s, &vec![0.0; s.line_samples]), None);
+        }
+        assert_eq!(Timecode::from_frame(&NTSC, 1800).to_string(), "00:01:00;02");
+        assert_eq!(Timecode::from_frame(&PAL, 1500).to_string(), "00:01:00:00");
     }
 
     #[test]

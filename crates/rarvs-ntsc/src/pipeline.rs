@@ -12,7 +12,8 @@ use rarvs_composite::frame::{Field, LinearFrame, RgbFrame, RgbaFrame, VideoFrame
 use rarvs_composite::osd::Osd;
 use crate::params::{Connection, DecoderParams, OsdMode, OsdParams, Params};
 use rarvs_fx::rf::RfSim;
-use crate::tape::TapeSim;
+use crate::tape::{TapeScan, TapeSim};
+use rarvs_composite::vbi::Timecode;
 use rarvs_fx::tbc::Tbc;
 use crate::timing::Standard;
 use rayon::prelude::*;
@@ -75,6 +76,12 @@ pub struct Pipeline {
     video: VideoFrame,
     output: RgbaFrame,
     field_index: u64,
+    /// 特殊再生の走査 (最後の世代のデッキに掛ける)
+    scan: Option<TapeScan>,
+    /// 入力のフレーム番号 (動画の再生位置)。None なら処理の通し番号
+    timecode: Option<u64>,
+    /// タイムコードの文字
+    tcr: Osd,
     pub timings: StageTimings,
 }
 
@@ -112,6 +119,9 @@ impl Pipeline {
             video: VideoFrame::new(w, h),
             output: RgbaFrame::new(w, h),
             field_index: 0,
+            scan: None,
+            timecode: None,
+            tcr: Osd::with_vcr_face(std),
             timings: StageTimings::default(),
         }
     }
@@ -139,6 +149,17 @@ impl Pipeline {
     /// 座標系・タグは通常の OSD と同じ ([`crate::osd::markup`])。
     pub fn set_menu(&mut self, markup: Option<String>) {
         self.menu_params = markup.map(|markup| OsdParams { enabled: true, markup, scale: 2, ..OsdParams::default() });
+    }
+
+    /// 次のフィールドの走査の状態 (早送り・巻き戻し・スチル)。None で通常再生に戻す。
+    /// 入力には、その走査で読める行を並べた画像を渡すこと ([`crate::tape::deck`])
+    pub fn set_tape_scan(&mut self, scan: Option<TapeScan>) {
+        self.scan = scan;
+    }
+
+    /// 次のフィールドの入力のフレーム番号 (タイムコードの元)。None なら処理の通し番号を使う
+    pub fn set_timecode(&mut self, frame: Option<u64>) {
+        self.timecode = frame;
     }
 
     /// 現在のテレビ方式
@@ -244,6 +265,12 @@ impl Pipeline {
         let opacity = p.osd.opacity.clamp(0.0, 1.0);
         let menu = self.menu_params.as_ref().is_some_and(|m| self.menu.update(m, self.field_index));
 
+        // VITC には入力のフレーム番号を載せる (特殊再生では、そのとき読んでいるトラックの番号が渡ってくる)
+        let mut vbi = std::borrow::Cow::Borrowed(&p.vbi);
+        if vbi.enabled && vbi.vitc && self.timecode.is_some() {
+            vbi.to_mut().timecode = self.timecode;
+        }
+
         let tc = Instant::now();
         // 撮像管カメラ (OSD の日付などはカメラの後段で焼き込まれる)
         let burn = osd == Some(OsdMode::Tape);
@@ -296,9 +323,9 @@ impl Pipeline {
                 // 帰線区間の VBI データ・試験信号も送出側で載せる
                 self.field.set_separate(false);
                 if let Some(yiq) = yiq {
-                    encode_field_full_yiq(yiq, &mut self.field, &p.encoder, &p.signal, &p.vbi, p.seed);
+                    encode_field_full_yiq(yiq, &mut self.field, &p.encoder, &p.signal, &vbi, p.seed);
                 } else {
-                    encode_field_full(input, &mut self.field, &p.encoder, &p.signal, &p.vbi, p.seed);
+                    encode_field_full(input, &mut self.field, &p.encoder, &p.signal, &vbi, p.seed);
                 }
             }
             t1 = Instant::now();
@@ -328,11 +355,19 @@ impl Pipeline {
                     } else {
                         (&mut self.dub_tapes[g - 1], &mut self.dub_tbcs[g - 1])
                     };
+                    tape.set_scan(if last { self.scan.clone() } else { None });
                     tape.process(&mut self.field, &p.tape, &p.transport, seed);
                     // 再生機の TBC (デッキの OSD はその後で重ねる)
                     if p.tbc.enabled {
                         tbc.process(&mut self.field, &p.tbc, seed);
                     }
+                }
+            }
+            // タイムコードリーダー: 再生信号の VITC を読む。なければ (読めなければ) 再生位置から作る
+            if p.timecode.enabled {
+                let read = rarvs_composite::vbi::read_vitc(&self.field);
+                if update_tcr(&mut self.tcr, p, read, self.timecode, &self.field) {
+                    self.tcr.insert_composite(&mut self.field, 1.0);
                 }
             }
             // デッキ OSD は再生信号に同期してテープ後の出力へ混ぜる。後段の RF・復調処理は受ける。
@@ -396,6 +431,9 @@ impl Pipeline {
         }
         // コンポジット経路がない場合だけ、OSD をデジタル映像へ直接重ねる。
         if !encoded {
+            if p.timecode.enabled && update_tcr(&mut self.tcr, p, None, self.timecode, &self.field) {
+                self.tcr.burn_into_rgba(&mut self.output, 1.0);
+            }
             if osd == Some(OsdMode::Composite) {
                 self.osd.burn_into_rgba(&mut self.output, opacity);
             }
@@ -430,6 +468,15 @@ impl Pipeline {
     pub fn composite(&self) -> &Field {
         &self.field
     }
+}
+
+/// タイムコードの表示を描く。`read` は VITC から読んだ値、`frame` は入力のフレーム番号
+fn update_tcr(osd: &mut Osd, p: &Params, read: Option<Timecode>, frame: Option<u64>, field: &Field) -> bool {
+    let tc = read.unwrap_or_else(|| Timecode::from_frame(field.std, frame.unwrap_or(field.frame)));
+    let (x, y, align) = p.timecode.position.layout();
+    let bg = if p.timecode.background { "black" } else { "none" };
+    let markup = format!("<pos={x},{y}><align={align}><edge=black><bg={bg}>TCR {tc}</bg></edge>");
+    osd.update(&OsdParams { enabled: true, markup, scale: 2, ..OsdParams::default() }, field.index)
 }
 
 /// ダイレクト (HDMI) 接続のときの受像機側の処理: デッキの中のデジタイザが同期を取って標本化し、
@@ -501,5 +548,42 @@ mod dub_tests {
         let (a, b, c) = (run(0), run(0), run(3));
         assert_eq!(a, b, "same params must be deterministic");
         assert_ne!(a, c, "extra dubs must change the output");
+    }
+}
+
+#[cfg(test)]
+mod timecode_tests {
+    use super::*;
+    use crate::params::{LumaModel, TvStandard};
+
+    /// VHS を通した信号から VITC を読める (Simple / FM、NTSC / PAL)。テープに VITC がなければ読まない
+    #[test]
+    fn vitc_survives_the_tape() {
+        for standard in [TvStandard::Ntsc, TvStandard::Pal] {
+            for luma in [LumaModel::Simple, LumaModel::Fm] {
+                let mut p = Params { standard, ..Params::default() };
+                (p.encoder.enabled, p.tape.enabled, p.tape.luma_model) = (true, true, luma);
+                (p.vbi.enabled, p.vbi.vitc) = (true, true);
+                let mut pipe = Pipeline::new(p.clone());
+                let (w, h) = pipe.input_size();
+                let img = RgbFrame::new(w, h);
+                let mut ok = 0;
+                for i in 0..20 {
+                    pipe.set_timecode(Some(54_321 + i));
+                    pipe.process_field(&img);
+                    let want = Timecode::from_frame(pipe.standard(), 54_321 + i);
+                    match rarvs_composite::vbi::read_vitc(&pipe.field) {
+                        Some(t) if t == want => ok += 1,
+                        Some(t) => panic!("{standard:?} {luma:?}: {t} != {want}"),
+                        None => {}
+                    }
+                }
+                assert!(ok >= 15, "{standard:?} {luma:?}: {ok}/20");
+                p.vbi.vitc = false;
+                pipe.set_params(p);
+                pipe.process_field(&img);
+                assert_eq!(rarvs_composite::vbi::read_vitc(&pipe.field), None);
+            }
+        }
     }
 }

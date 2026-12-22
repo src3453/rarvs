@@ -201,6 +201,7 @@
     "劣化したテープ": "WORN TAPE",
     "TBC 付き S-VHS デッキ": "S-VHS + TBC",
     "TBC が暴れる劣化テープ": "TBC ERROR",
+    "輪郭強調の強いデッキ": "EDGE ENHANCE",
     "Hi-Fi デッキ": "HI-FI DECK",
     "RF 接続のブラウン管": "RF CRT",
     "電波の弱い放送を録画": "WEAK SIGNAL",

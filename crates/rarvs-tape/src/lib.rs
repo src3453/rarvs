@@ -1,5 +1,6 @@
 //! Format-neutral FM recording channel and head spacing loss.
 
+pub mod deck;
 pub mod defects;
 pub mod tape;
 

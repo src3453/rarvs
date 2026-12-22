@@ -3,7 +3,7 @@
 //! 処理は実機の信号経路に沿って 3 段階に分かれる。
 //!
 //! 1. 記録/再生の信号経路 (ライン並列)
-//!    - 輝度: Y/C 分離 → 帯域制限 → エンファシス → ホワイトクリップ → FM 伝送 → ディエンファシス → ピーキング。
+//!    - 輝度: Y/C 分離 → 帯域制限 → エンファシス → ホワイトクリップ → FM 伝送 → ディエンファシス → ピーキング → EQ。
 //!      FM 伝送は 2 通り: Simple (加算ノイズと確率的なベアディングで近似) と Fm (変調・伝送路・復調を計算、[`fm`])
 //!    - 色: バンドパス → 低域変換 (複素包絡線で等価的に扱う) → 狭帯域化 → 磁気飽和 → AM/位相ノイズ
 //!      → 再生時の高域変換
@@ -32,15 +32,16 @@ use magnetic::MagneticTransfer;
 use rayon::prelude::*;
 
 crate::simd::x8_kernel! {
-    /// 8 ライン (ライン長 `ls` おき) にディエンファシスとシャープネスを掛ける (縦方向 SIMD)。
-    /// 各レーンは `sharp.process(de.process(x))` をラインごとに回すのと同じ演算
-    fn de_sharp_x8(de: &Biquad, sharp: &Biquad, buf: &mut [f32], ls: usize) {
+    /// 8 ライン (ライン長 `ls` おき) にディエンファシス・シャープネス・EQ を掛ける (縦方向 SIMD)。
+    /// 各レーンは `eq.process(sharp.process(de.process(x)))` をラインごとに回すのと同じ演算
+    fn de_sharp_x8(de: &Biquad, sharp: &Biquad, eq: &Cascade, buf: &mut [f32], ls: usize) {
         use crate::simd::{F32x8, rows_mut};
         let mut rows = rows_mut(buf, ls);
         let mut f = Cascade::new(&[*de, *sharp]).lanes::<F32x8>();
+        let mut eq = eq.lanes::<F32x8>();
         for n in 0..ls {
             let x = F32x8::from_fn(|l| rows[l][n]);
-            f.process(x).scatter(&mut rows, n);
+            eq.process(f.process(x)).scatter(&mut rows, n);
         }
     }
 }
@@ -54,6 +55,7 @@ pub use rarvs_tape::tape::DROPOUT_EDGE;
 
 /// ドロップアウト: [開始, 終了) [サンプル] と、その間のスペーシング [m]
 pub use rarvs_tape::Dropout;
+pub use rarvs_tape::deck::{self, TapeScan};
 pub use rarvs_tape::defects::{DefectConfig, DefectReader, DefectTimeline};
 
 /// 映像のテープ設定から、音声と共有する欠陥タイムラインの設定を作る
@@ -147,6 +149,8 @@ pub struct TapeSim {
     prev_y: Vec<f32>,
     prev_c: Vec<f32>,
     prev_parity: Option<u8>,
+    /// 特殊再生の走査 (None = 通常再生)
+    scan: Option<TapeScan>,
 }
 
 /// 色の低域変換記録 → 再生 (複素包絡線で等価的に扱う)
@@ -240,6 +244,8 @@ struct SimplePath {
     de: Biquad,
     noise_lp: Cascade,
     sharp: Biquad,
+    /// 再生輝度のパラメトリック EQ (無効なら段数 0)
+    eq: Cascade,
     c_bp: Cascade,
     c_lp: Cascade,
     cn_lp: Cascade,
@@ -326,8 +332,8 @@ impl SimpleLine {
 
 /// 1 ラインを記録・再生する。`co` は 0 で埋めてから渡す
 fn simple_line(p: &SimplePath, x: &[f32], mut line: SimpleLine, yo: &mut [f32], co: &mut [f32]) {
-    let (mut rec_notch, mut rec_lp, mut pre, mut de, mut noise_lp, mut sharp) =
-        (p.rec_notch, p.rec_lp, p.pre, p.de, p.noise_lp, p.sharp);
+    let (mut rec_notch, mut rec_lp, mut pre, mut de, mut noise_lp, mut sharp, mut eq) =
+        (p.rec_notch, p.rec_lp, p.pre, p.de, p.noise_lp, p.sharp, p.eq);
     let c_lp = p.c_lp;
     let mut chroma =
         ChromaRec { c_bp: p.c_bp, lp_i: c_lp, lp_q: c_lp, n_i: p.cn_lp, n_q: p.cn_lp, mag: p.mag.clone(), cn: line.cn };
@@ -355,7 +361,7 @@ fn simple_line(p: &SimplePath, x: &[f32], mut line: SimpleLine, yo: &mut [f32], 
 
         let imd = line.imd(p, bi, bq);
         let yd = line.bearded(de.process(pe + noise + imd));
-        yo[n] = sharp.process(yd);
+        yo[n] = eq.process(sharp.process(yd));
     }
 }
 
@@ -368,6 +374,7 @@ crate::simd::x8_kernel! {
         let (mut rec_notch, mut pre, mut de, mut sharp, mut c_bp) =
             (one(&p.rec_notch), one(&p.pre), one(&p.de), one(&p.sharp), p.c_bp.lanes::<F32x8>());
         let (mut rec_lp, mut noise_lp) = (p.rec_lp.lanes::<F32x8>(), p.noise_lp.lanes::<F32x8>());
+        let mut eq = p.eq.lanes::<F32x8>();
         let (mut lp_i, mut lp_q) = (p.c_lp.lanes::<F32x8>(), p.c_lp.lanes::<F32x8>());
         let (mut n_i, mut n_q) = (p.cn_lp.lanes::<F32x8>(), p.cn_lp.lanes::<F32x8>());
         let noise_gain = F32x8::from_fn(|l| lines[l].noise_gain);
@@ -420,7 +427,7 @@ crate::simd::x8_kernel! {
             }
             let yd = de.process(pe + noise + imd);
             let yd = F32x8::from_fn(|l| lines[l].bearded(yd.0[l]));
-            sharp.process(yd).scatter(&mut ys, n);
+            eq.process(sharp.process(yd)).scatter(&mut ys, n);
         }
     }
 }
@@ -436,6 +443,7 @@ impl SimplePath {
         let de = Biquad::high_shelf_at(tp.emphasis_mhz * 1e6, -tp.emphasis_db, fs);
         let noise_lp = Cascade::butter_lowpass_at(2, tp.luma_bw_mhz * 1e6, fs);
         let sharp = Biquad::high_shelf_at(2.0e6, tp.sharpness_db, fs);
+        let eq = tp.luma_eq.cascade(fs);
         let c_bp = Cascade::new(&[Biquad::bandpass_at(s.fsc, 2.5, fs)]);
         let c_lp = Cascade::butter_lowpass_at(2, tp.chroma_bw_khz * 1e3, fs);
         let cn_lp = Cascade::butter_lowpass_at(2, tp.chroma_bw_khz * 1e3, fs);
@@ -465,6 +473,7 @@ impl SimplePath {
             de,
             noise_lp,
             sharp,
+            eq,
             c_bp,
             c_lp,
             cn_lp,
@@ -531,15 +540,27 @@ impl TapeSim {
             prev_y: vec![0.0; n],
             prev_c: vec![0.0; n],
             prev_parity: None,
+            scan: None,
         }
     }
 }
 
 impl TapeSim {
+    /// 次に処理するフィールドの走査の状態 (特殊再生)。None で通常再生に戻す
+    pub fn set_scan(&mut self, scan: Option<TapeScan>) {
+        self.defects.scan_rf.clear();
+        if let Some(s) = &scan {
+            self.defects.scan_rf.extend_from_slice(&s.rf);
+        }
+        self.scan = scan;
+    }
+
     /// 1 フィールドを記録・再生する。`field.separate` が立っていれば Y/C を分けたまま (S 映像) 出力する
     pub fn process(&mut self, field: &mut Field, tp: &TapeParams, tr: &TransportParams, seed: u64) {
         if self.y_buf.len() != field.data.len() {
+            let scan = self.scan.take();
             *self = Self::new(field.std);
+            self.set_scan(scan);
         }
         let sm = SpacingModel::new(tp, field.std);
         // 欠陥のタイムラインを進める (音声も同じ設定・シードで同じ欠陥を再生する)。
@@ -576,7 +597,7 @@ impl TapeSim {
         });
         let drops = &defects.drops;
         let (rf_track, line_spacing) = (&defects.rf_track, &defects.line_spacing);
-        let (de, sharp, delay) = (path.de, path.sharp, path.delay);
+        let (de, sharp, eq, delay) = (path.de, path.sharp, path.eq, path.delay);
 
         if let Some(fm) = &fm {
             // ---- Fm モデル: 記録する輝度と色をラインごとに作り、FM の伝送は 8 ラインずつまとめて回す ----
@@ -630,16 +651,16 @@ impl TapeSim {
                         let lsp: [f32; LANES] = std::array::from_fn(|k| line_spacing[l0 + k]);
                         let dr: [&[Dropout]; LANES] = std::array::from_fn(|k| drops[l0 + k].as_slice());
                         fm.process_lines_x8(ls, &rec, &cu_i, &cu_q, &amp, &lsp, &dr, &mut rngs, ys);
-                        de_sharp_x8(&de, &sharp, ys, ls);
+                        de_sharp_x8(&de, &sharp, &eq, ys, ls);
                     } else {
                         for (k, rng) in rngs.iter_mut().enumerate() {
                             let l = l0 + k;
                             let r = k * ls..(k + 1) * ls;
                             let yo = &mut ys[r.clone()];
                             fm.process_line(&rec[r.clone()], &cu_i[r.clone()], &cu_q[r], rf_track[l], line_spacing[l], &drops[l], rng, yo);
-                            let (mut de, mut sharp) = (de, sharp);
+                            let (mut de, mut sharp, mut eq) = (de, sharp, eq);
                             for v in yo.iter_mut() {
-                                *v = sharp.process(de.process(*v));
+                                *v = eq.process(sharp.process(de.process(*v)));
                             }
                         }
                     }
@@ -725,7 +746,11 @@ impl TapeSim {
         self.switch_wander = 0.8 * self.switch_wander + rng.normal() * 0.6;
         let hs_lines = (tr.head_switch_lines as f32 + self.switch_wander.max(-(tr.head_switch_lines as f32))).max(0.0);
         let active_end = (s.active_raster_index(parity) + s.field_lines) as f32;
-        let hs_start = ((active_end - hs_lines).round().max(0.0) as usize).min(rl);
+        let hs_start = match &self.scan {
+            // 特殊再生ではドラムの速度補正で 1 走査のライン数が変わり、切替の位置も動く
+            Some(scan) => scan.head_switch.min(rl),
+            None => ((active_end - hs_lines).round().max(0.0) as usize).min(rl),
+        };
         // 垂直揺れ: フィールド単位で同期ごと信号全体が遅れる (整数ライン)。受像機は垂直同期に追従するので
         // 画面全体が上下に揺れる。進む側には動かせない (もう出力した前のフィールドに垂直同期が入ってしまう) ので
         // 遅れだけにし、有効映像がバッファに収まる範囲に抑える
@@ -745,7 +770,12 @@ impl TapeSim {
                 off += tr.head_switch_offset * f * f;
             }
             let rf = self.defects.rf_level[l];
-            off += (1.0 - rf) * 6.0 * rng.normal();
+            // 特殊再生でヘッドがトラックを少し外しただけなら、リミッタが効いて同期は乱れない
+            let loss = if self.scan.is_some() { (1.0 - rf) * (1.0 - rf) } else { 1.0 - rf };
+            off += loss * 6.0 * rng.normal();
+            if let Some(skew) = self.scan.as_ref().and_then(|s| s.skew.get(l)) {
+                off += skew;
+            }
             self.offsets[l] = off;
         }
         TransportPlan { hs_start, v_cur, v_next }

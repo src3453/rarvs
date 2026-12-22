@@ -6,6 +6,8 @@
     pause: "M6 19h4V5H6v14zm8-14v14h4V5h-4z",
     stop: "M6 6h12v12H6z",
     fiber_manual_record: "M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16z",
+    fast_forward: "M4 18l8.5-6L4 6v12zm9-12v12l8.5-6L13 6z",
+    fast_rewind: "M11 18V6l-8.5 6 8.5 6zm.5-6l8.5 6V6l-8.5 6z",
     skip_previous: "M6 6h2v12H6zm3.5 6 8.5 6V6z",
     refresh:
       "M17.65 6.35A7.95 7.95 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z",

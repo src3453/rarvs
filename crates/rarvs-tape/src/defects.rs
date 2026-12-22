@@ -69,6 +69,8 @@ pub struct DefectTimeline {
     pub crease_spacing: Vec<f32>,
     pub rf_level: Vec<f32>,
     pub drops: Vec<Vec<Dropout>>,
+    /// 特殊再生でヘッドがトラックを踏む割合による RF レベル (空 = 通常再生)。次の `step` で `rf_track` に掛ける
+    pub scan_rf: Vec<f32>,
     /// 進行中のしわ: (残りフィールド数, 中心ライン, 1 フィールドあたりの移動量, 帯の高さ)
     crease: Option<(f32, f32, f32, f32)>,
     /// ヘッド目詰まりの残りフィールド数
@@ -83,6 +85,7 @@ impl DefectTimeline {
             crease_spacing: vec![0.0; raster_lines],
             rf_level: vec![1.0; raster_lines],
             drops: vec![Vec::new(); raster_lines],
+            scan_rf: Vec::new(),
             crease: None,
             clog_left: 0.0,
         }
@@ -108,6 +111,9 @@ impl DefectTimeline {
             let bump = (-d * d * 2.0).exp();
             // トラッキングがずれると全体の RF もいくらか落ちる
             *rf = (1.0 - te * (0.3 + 0.7 * bump)).max(0.02);
+        }
+        for (rf, scan) in self.rf_track.iter_mut().zip(&self.scan_rf) {
+            *rf = (*rf * scan).max(0.02);
         }
         self.line_spacing.fill(0.0);
         self.crease_spacing.fill(0.0);

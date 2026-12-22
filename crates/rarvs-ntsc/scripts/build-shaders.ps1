@@ -4,7 +4,7 @@
 #
 # timing / filter モジュールは crates/rarvs-composite/shaders から import する。
 # slangc は $env:SLANGC か PATH から探す。生成物はリポジトリに入れておき、slangc なしでもビルドできるようにする。
-# リポジトリの生成物は slangc 2026.22 で作成している。
+# リポジトリの生成物は slangc 2026.23 で作成している。
 
 $ErrorActionPreference = 'Stop'
 

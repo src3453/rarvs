@@ -1,6 +1,8 @@
 // rarvs-ntsc の Params と対応する型と、GUI 用のパラメータ定義。
 // Rust 側 (crates/rarvs-ntsc/src/params.rs) を変更したらここも合わせる。
 
+import type { EqBand } from "#lib/lumaEq.ts";
+
 export type Standard = "ntsc" | "pal";
 export type TapeFormat = "vhs" | "svhs" | "beta" | "super_beta" | "video8" | "hi8" | "dv" | "digital8" | "custom";
 /** DV 方式 (デジタル記録) のフォーマット */
@@ -123,6 +125,7 @@ export type Params = {
     bearding_strength: number;
     luma_noise_ire: number;
     sharpness_db: number;
+    luma_eq: { enabled: boolean; bands: EqBand[] };
     chroma_bw_khz: number;
     chroma_noise_ire: number;
     chroma_phase_noise_deg: number;
@@ -332,6 +335,23 @@ export type Params = {
     font_dots: number;
     font_rounding: boolean;
   };
+  /** タイムコードの表示 (TCR 00:00:00;00) */
+  timecode: {
+    enabled: boolean;
+    position: "top_left" | "top" | "top_right" | "bottom_left" | "bottom" | "bottom_right";
+    background: boolean;
+  };
+  /** 動画ファイルの早送り・巻き戻し・スチル */
+  deck: {
+    enabled: boolean;
+    heads: "two" | "wide_two" | "four";
+    tape_speed: "sp" | "lp" | "ep";
+    search_speed: number;
+    servo: "capstan" | "reel";
+    tracking: number;
+    pseudo_vsync: boolean;
+    accel_ms: number;
+  };
   /** ブラウン管 (RetroArch slang シェーダー)。GUI 側の専用パネルで操作する */
   crt: {
     enabled: boolean;
@@ -497,7 +517,8 @@ export type Control =
   | { kind: "select"; path: string; label: string; options: { value: string; label: string }[] }
   | { kind: "text"; path: string; label: string; placeholder?: string }
   | { kind: "markup"; path: string; label: string }
-  | { kind: "font"; path: string; label: string };
+  | { kind: "font"; path: string; label: string }
+  | { kind: "eq"; path: string; label: string };
 
 export type Group = { title: string; note?: string; controls: Control[] };
 
@@ -860,6 +881,25 @@ export const groups: Group[] = [
     ],
   },
   {
+    title: "タイムコード表示",
+    note: "TCR 00:00:00;00 の形でデッキの出力に重ねる。再生信号に VITC があればその値を読んで出す (VBI の VITC を入れると記録される)。VITC がない、または雑音で読めないときは動画の再生位置から作る。NTSC はドロップフレーム。",
+    controls: [
+      b("timecode.enabled", "タイムコードを表示"),
+      {
+        kind: "select", path: "timecode.position", label: "表示位置",
+        options: [
+          { value: "top_left", label: "左上" },
+          { value: "top", label: "上" },
+          { value: "top_right", label: "右上" },
+          { value: "bottom_left", label: "左下" },
+          { value: "bottom", label: "下" },
+          { value: "bottom_right", label: "右下" },
+        ],
+      },
+      b("timecode.background", "文字の背景を黒く塗る"),
+    ],
+  },
+  {
     title: "テープ: フォーマット",
     note:
       "フォーマットを選ぶと搬送波周波数・低域変換周波数・帯域などをまとめて設定し、FM モデルに切り替える " +
@@ -946,6 +986,8 @@ export const groups: Group[] = [
       r("tape.bearding_threshold_ire", "ベアディング閾値", 100, 250, 1, "IRE"),
       r("tape.bearding_strength", "ベアディング強度", 0, 3, 0.05),
       r("tape.sharpness_db", "再生ピーキング", -12, 12, 0.5, "dB"),
+      b("tape.luma_eq.enabled", "再生 EQ"),
+      { kind: "eq", path: "tape.luma_eq.bands", label: "再生 EQ の特性" },
     ],
   },
   {
@@ -1040,6 +1082,40 @@ export const groups: Group[] = [
       r("transport.tracking_error", "トラッキングずれ", 0, 1, 0.01),
       r("transport.tracking_speed", "ノイズバー速度", -10, 10, 0.1, "line/f"),
       r("transport.vertical_jitter", "垂直揺れ", 0, 4, 0.05, "line"),
+    ],
+  },
+  {
+    title: "早送り・巻き戻し・スチル",
+    note: "動画ファイルの再生バーで切り替える。テープの速さ・ヘッドの軌跡・サーボの動きから、ノイズバーの本数と位置、停止時の画を計算する。プレビューと録画に効き、動画の書き出しには掛からない。",
+    controls: [
+      b("deck.enabled", "テープの走行を再現する"),
+      {
+        kind: "select", path: "deck.heads", label: "ビデオヘッド",
+        options: [
+          { value: "two", label: "標準 2 ヘッド" },
+          { value: "wide_two", label: "幅広 2 ヘッド" },
+          { value: "four", label: "4 ヘッド" },
+        ],
+      },
+      {
+        kind: "select", path: "deck.tape_speed", label: "録画時のテープ速度",
+        options: [
+          { value: "sp", label: "標準 (SP)" },
+          { value: "lp", label: "LP" },
+          { value: "ep", label: "3 倍 (EP)" },
+        ],
+      },
+      r("deck.search_speed", "サーチ速度", 2, 21, 1, "倍"),
+      {
+        kind: "select", path: "deck.servo", label: "サーチ中のテープ駆動",
+        options: [
+          { value: "capstan", label: "キャプスタン (位相を合わせる)" },
+          { value: "reel", label: "リール (速さだけ合わせる)" },
+        ],
+      },
+      r("deck.tracking", "トラッキング調整", -1, 1, 0.01, "トラック"),
+      b("deck.pseudo_vsync", "擬似垂直同期を差し込む"),
+      r("deck.accel_ms", "加速にかかる時間", 50, 1500, 10, "ms"),
     ],
   },
   {
@@ -1689,6 +1765,17 @@ export const help: Record<string, string> = {
   "camera.camera_gamma": "カメラのガンマ補正。ターゲット γ × ガンマ補正 ≒ 0.45 で元の階調になる。",
 
   // OSD
+  "timecode.enabled": "タイムコードを TCR 00:00:00;00 の形で重ねる。VITC があればテープから読んだ値になる。",
+  "timecode.position": "タイムコードを出す場所。",
+  "timecode.background": "文字の後ろを黒い帯にする。オフなら縁取りだけ。",
+  "deck.enabled": "一時停止をテープのスチル再生にし、早送り・巻き戻しを使えるようにする。オフなら普通の一時停止。",
+  "deck.heads": "スチルの画質が変わる。標準 2 ヘッドは片方のフィールドがトラックを外れてノイズが出る。幅広 2 ヘッドはノイズの少ない位置に合わせて止まり、両フィールドの画を出す。4 ヘッドは同じアジマスのヘッドで 1 本のトラックを読む。",
+  "deck.tape_speed": "隣り合うトラックの水平同期のずれ (SP 1.5H、LP 0.75H、EP 0.5H) が変わり、サーチ中の画面の継ぎ目の段差とドラムの補正量が変わる。",
+  "deck.search_speed": "通常再生の何倍で送るか。N 倍の早送りでは 1 フィールドに N−1 本、巻き戻しでは N+1 本のトラックを横切り、その半分の本数のノイズバーが出る。偶数倍ではフィールドごとにノイズバーが入れ替わる。",
+  "deck.servo": "キャプスタンは CTL パルスに位相を合わせるのでノイズバーが止まる。リールは速さだけを合わせるのでノイズバーが流れる。",
+  "deck.tracking": "再生ヘッドとトラックの位置関係をずらす。サーチとスチルのノイズの位置が動く。",
+  "deck.pseudo_vsync": "ヘッド切替から作った垂直同期を差し込む。切ると、ノイズバーが垂直同期に掛かったとき画面が流れる。",
+  "deck.accel_ms": "停止から通常の 9 倍まで加速するのにかかる時間。",
   "osd.enabled": "デッキやカメラの画面表示 (PLAY、カウンタ、日付など) を重ねる。",
   "osd.mode":
     "ダイレクト: すべての映像処理の後で画面に重ねる (文字はテープや受像機の劣化を受けない)。\n" +
@@ -1717,6 +1804,8 @@ export const help: Record<string, string> = {
   "tape.bearding_threshold_ire": "FM 過変調で白が黒く反転 (ベアディング) し始めるレベル。低いほど起きやすい。",
   "tape.bearding_strength": "ベアディング (明るい輪郭の右側に出る黒い筋) の強さ。",
   "tape.sharpness_db": "再生時の輪郭強調。負で甘く、正でシャープ (リンギングが目立つ)。",
+  "tape.luma_eq.enabled": "再生した輝度信号にパラメトリック EQ を掛ける。デッキごとの画質回路の違いを作る。1〜2 MHz を持ち上げると輪郭が太く縁取られ、ダビングを重ねるほど強まる。",
+  "tape.luma_eq.bands": "点をドラッグして周波数と利得を決める (矢印キーでも動く。PageUp / PageDown で Q、Shift で細かく)。点のダブルクリックで既定値に戻る。線は「再生ピーキング」も含めた特性。",
 
   // テープ: 色
   "tape.chroma_bw_khz": "低域変換された色信号の帯域。小さいほど色がにじむ。VHS は約 500 kHz。",
@@ -2215,6 +2304,11 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
   "camera.": (p) => p.camera.enabled,
   "camera.act_level": (p) => p.camera.act,
 
+  // タイムコード・特殊再生 (受像機へ出す映像がデッキの経路を通るとき)
+  "timecode.": (p) => p.timecode.enabled,
+  "deck.enabled": analogTape,
+  "deck.": (p) => analogTape(p) && p.deck.enabled,
+
   // OSD
   "osd.": (p) => p.osd.enabled,
   "osd.font_index": (p) => /\.(ttc|otc)$/i.test(p.osd.font.trim()),
@@ -2222,6 +2316,7 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
 
   // テープ (アナログ)
   "tape.": analogTape,
+  "tape.luma_eq.bands": (p) => p.tape.luma_eq.enabled,
   "tape.format": (p) => p.tape.enabled,
   // 簡易モデルでも非線形磁性体なら、搬送波と色の相互変調の計算に搬送波・低域変換の値を使う
   "tape.fm_sync_mhz": (p) => fmModel(p) || nonlinearMag(p),
@@ -2407,6 +2502,8 @@ const ignoreGroup = new Set([
   "input.enabled",
   "camera.enabled",
   "osd.enabled",
+  "timecode.enabled",
+  "deck.enabled",
   "tape.enabled",
   "tape.format",
   "transport.tracking_error",
@@ -2619,6 +2716,23 @@ export const presets: { name: string; diff: DeepPartial<Params> }[] = [
       tape: { luma_noise_ire: 5, dropout_rate: 0.015, dropout_length: 80 },
       transport: { jitter_samples: 2.5, head_switch_offset: 24, tracking_error: 0.45, skew_samples: 12 },
       tbc: { enabled: true, window_samples: 20, gate_samples: 4, reacquire_lines: 6, error_rate: 0.004 },
+    },
+  },
+  {
+    // 実機の VHS で同じ映像を重ねてダビングした映像 (2〜10 世代) の帯域ごとの伸びに合わせた値
+    name: "輪郭強調の強いデッキ",
+    diff: {
+      tape: {
+        luma_eq: {
+          enabled: true,
+          bands: [
+            { kind: "peaking", freq_mhz: 0.5, gain_db: 0, q: 1 },
+            { kind: "peaking", freq_mhz: 1.5, gain_db: 4, q: 0.7 },
+            { kind: "peaking", freq_mhz: 2, gain_db: 0, q: 1 },
+            { kind: "peaking", freq_mhz: 3, gain_db: 0, q: 1 },
+          ],
+        },
+      },
     },
   },
   {

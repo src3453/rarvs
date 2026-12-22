@@ -15,6 +15,7 @@
   import DebugConsole from "#lib/DebugConsole.svelte";
   import { PERF_COLORS, PERF_INTERVALS, PERF_WINDOW_MS, perfMs, type PerfKey, type PerfSample } from "#lib/perf.ts";
   import ScopeOverlay from "#lib/ScopeOverlay.svelte";
+  import LumaEq from "#lib/LumaEq.svelte";
   import Immersive from "#lib/Immersive.svelte";
   import Menu from "#lib/Menu.svelte";
   import Tooltip from "#lib/Tooltip.svelte";
@@ -61,7 +62,8 @@
   type CrtInfo = { preset: string; loading: boolean; error: string | null; gpu: string | null; params: ShaderParam[] };
   type ExportProgress = { done: number; total: number | null; finished: boolean; error: string | null };
   /** 動画ファイルの再生状態 (ファイル以外は duration が null) */
-  type PlaybackInfo = { position: number; duration: number | null; paused: boolean };
+  type TapeMode = "play" | "cue" | "review" | "still";
+  type PlaybackInfo = { position: number; duration: number | null; paused: boolean; mode: TapeMode };
   type PerformanceSegment = { key: PerfKey; label: string; ms: number };
   type WindowInfo = { title: string; hwnd: number; width: number; height: number };
 
@@ -473,8 +475,17 @@
   };
   function togglePlayback() {
     if (playback?.duration == null) return;
-    run(() => invoke("playback_pause", { paused: !playback!.paused }));
+    setTapeMode(playback.mode === "play" ? "still" : "play");
   }
+  function setTapeMode(mode: TapeMode) {
+    run(() => invoke("playback_mode", { mode }));
+  }
+  /** 早送り・巻き戻し。もう一度押すと再生に戻る */
+  const toggleSearch = (mode: TapeMode) => setTapeMode(playback?.mode === mode ? "play" : mode);
+  /** 早送り・巻き戻しが使えるか (VHS のアナログ記録の経路だけ) */
+  const canSearch = $derived(
+    !!params && isActive(params, "deck.search_speed") && !params.dvd.enabled && !params.ld.enabled && !params.vcd.enabled,
+  );
   async function seekTo(seconds: number) {
     // エンジンがシークを終えるまでスライダーをつまんだ位置のままにする (位置の跳ね返りを防ぐ)
     seekPos = seconds;
@@ -707,6 +718,13 @@
       if (playback?.duration == null) return;
       e.preventDefault();
       togglePlayback();
+    } else if (
+      e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && !e.repeat &&
+      (e.key === "ArrowRight" || e.key === "ArrowLeft") &&
+      playback?.duration != null && canSearch && !onControl(e.target)
+    ) {
+      e.preventDefault();
+      toggleSearch(e.key === "ArrowRight" ? "cue" : "review");
     }
   }
 
@@ -1038,12 +1056,26 @@
     {#if playback?.duration != null}
       <div class="playbar">
         <button class="small" onclick={() => seekTo(0)} data-tip={t("playback.restart", "先頭から再生")} aria-label={t("playback.restart", "先頭から再生")}><Icon name="skip_previous" /></button>
+        {#snippet search(mode: TapeMode, icon: "fast_rewind" | "fast_forward", label: string)}
+          <span data-tip={canSearch ? label : t("playback.trickOff", "映像がアナログの VHS テープを通るときに使えます")}>
+            <button
+              class="small"
+              class:on={playback?.mode === mode}
+              disabled={!canSearch}
+              onclick={() => toggleSearch(mode)}
+              aria-label={label}
+              aria-pressed={playback?.mode === mode}
+            ><Icon name={icon} /></button>
+          </span>
+        {/snippet}
+        {@render search("review", "fast_rewind", t("playback.review", "映像を見ながら巻き戻し (Shift+←)"))}
         <button
           class="small"
           onclick={togglePlayback}
-          data-tip={`${playback.paused ? t("playback.play", "再生") : t("playback.pause", "一時停止")} (Space)`}
-          aria-label={playback.paused ? t("playback.play", "再生") : t("playback.pause", "一時停止")}
-        ><Icon name={playback.paused ? "play_arrow" : "pause"} /></button>
+          data-tip={`${playback.mode === "play" ? t("playback.pause", "一時停止") : t("playback.play", "再生")} (Space)`}
+          aria-label={playback.mode === "play" ? t("playback.pause", "一時停止") : t("playback.play", "再生")}
+        ><Icon name={playback.mode === "play" ? "pause" : "play_arrow"} /></button>
+        {@render search("cue", "fast_forward", t("playback.cue", "映像を見ながら早送り (Shift+→)"))}
         <input
           class="seek"
           type="range"
@@ -1310,6 +1342,18 @@
                   data-tip={`${pHelp(c.path, help[c.path] ?? "")}\n${t("crt.markup.tooltip", "(Alt+ダブルクリックで既定の内容に戻す)")}`.trim()}
                 ></textarea>
               </label>
+            {:else if c.kind === "eq"}
+              <div class="stack" class:off>
+                <span class="name" data-tip={pHelp(c.path, help[c.path] ?? "")}>{@render label(pLabel(c.path, c.label), hit)}</span>
+                <LumaEq
+                  bands={getPath(params, c.path)}
+                  defaults={defaults ? getPath(defaults, c.path) : undefined}
+                  standard={params.standard}
+                  sharpness={params.tape.sharpness_db}
+                  disabled={off}
+                  onchange={(i, key, v) => setPath(params, `${c.path}.${i}.${key}`, v)}
+                />
+              </div>
             {:else}
               <label class="row" class:off data-tip={pHelp(c.path, help[c.path] ?? "")}>
                 <span class="name">{@render label(pLabel(c.path, c.label), hit)}</span>
@@ -1553,6 +1597,10 @@
     padding: 4px 10px;
     border-top: 1px solid var(--line);
     background: var(--panel);
+  }
+  .playbar button.on {
+    background: var(--accent);
+    color: #0b0d12;
   }
   .playbar .seek {
     flex: 1;

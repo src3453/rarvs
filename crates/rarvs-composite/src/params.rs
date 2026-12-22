@@ -52,6 +52,9 @@ pub struct VbiParams {
     pub caption_channel: u8,
     /// VITC (垂直間隔タイムコード、SMPTE 12M)。NTSC ライン 14/16、PAL ライン 19/21
     pub vitc: bool,
+    /// VITC で送るフレーム番号 (None なら送出の通し番号)。動画の再生位置に合わせるときに使う
+    #[serde(skip)]
+    pub timecode: Option<u64>,
     /// VITS (挿入試験信号: 白バー・2T パルス・変調階段波・マルチバースト)
     pub vits: bool,
     /// 文字多重 (PAL: WST テレテキスト、NTSC: [`TeletextSystem`])
@@ -81,6 +84,7 @@ impl Default for VbiParams {
             caption_mode: rarvs_cc::CaptionMode::PopOn,
             caption_channel: 1,
             vitc: false,
+            timecode: None,
             vits: true,
             teletext: false,
             teletext_system: TeletextSystem::Nabts,

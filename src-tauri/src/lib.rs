@@ -1,5 +1,6 @@
 mod crt;
 mod debuglog;
+mod deck;
 mod engine;
 mod ffmpeg;
 mod muse;
@@ -335,6 +336,12 @@ async fn playback_pause(engine: State<'_, Engine>, paused: bool) -> Result<(), S
     engine.set_paused(paused)
 }
 
+/// デッキの動作 (再生 / 早送り / 巻き戻し / スチル) を切り替える
+#[tauri::command]
+async fn playback_mode(engine: State<'_, Engine>, mode: rarvs_ntsc::tape::deck::TapeMode) -> Result<(), String> {
+    engine.set_tape_mode(mode)
+}
+
 /// 動画ファイルを `seconds` 秒へシークする
 #[tauri::command]
 async fn playback_seek(engine: State<'_, Engine>, seconds: f64) -> Result<(), String> {
@@ -480,6 +487,7 @@ pub fn run() {
             stop_recording,
             get_playback,
             playback_pause,
+            playback_mode,
             playback_seek,
             set_monitor_volume,
             start_export,

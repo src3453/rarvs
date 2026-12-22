@@ -16,6 +16,7 @@ pub use rarvs_fx::params::{
     DeinterlaceParams, RfParams, RfPlacement, TbcParams,
 };
 pub use rarvs_ld::LdParams;
+pub use rarvs_tape::deck::{DeckParams, HeadSet, SearchServo, TapeMode, TapeSpeed};
 pub use rarvs_magnetic_core::{JaSolver, MagneticMedia, MagneticModel};
 pub use rarvs_vcd::{DiscParams as VcdDiscParams, VcdParams};
 
@@ -51,6 +52,8 @@ pub struct Params {
     /// LaserDisc (LaserVision) の CAV/CLV 機構・FM 映像・VBI・ディスク欠陥
     pub ld: LdParams,
     pub transport: TransportParams,
+    /// 早送り・巻き戻し・一時停止のときのデッキの動き。動画ファイルのプレビューで GUI 側が使う
+    pub deck: DeckParams,
     /// 再生機のタイムベースコレクタ (テープの後、受像機の前)
     pub tbc: TbcParams,
     /// VCR → TV の RF (アンテナ) 接続
@@ -62,6 +65,8 @@ pub struct Params {
     pub audio: AudioParams,
     pub output: OutputParams,
     pub osd: OsdParams,
+    /// タイムコードの表示
+    pub timecode: TimecodeParams,
     /// ブラウン管の表示 (RetroArch slang シェーダー)。rarvs-ntsc 自体は使わず、GUI 側の GPU 処理で適用する
     pub crt: CrtParams,
     /// 静止画入力の配置・パン。rarvs-ntsc 自体は使わず、GUI 側で入力画像を作るときに使う
@@ -240,6 +245,77 @@ pub enum LumaModel {
     Fm,
 }
 
+/// 再生輝度 EQ の 1 バンドの種類
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum EqKind {
+    /// 中心周波数のまわりだけを上げ下げする (LC 共振のピーキング)
+    #[default]
+    Peaking,
+    /// 周波数より下をまとめて上げ下げする
+    LowShelf,
+    /// 周波数より上をまとめて上げ下げする
+    HighShelf,
+}
+
+/// 再生輝度 EQ の 1 バンド。`gain_db` = 0 なら何もしない
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct EqBand {
+    pub kind: EqKind,
+    /// 中心周波数 (シェルフは折れ点) [MHz]
+    pub freq_mhz: f32,
+    pub gain_db: f32,
+    /// 鋭さ。大きいほど幅が狭い
+    pub q: f32,
+}
+
+impl Default for EqBand {
+    fn default() -> Self {
+        Self { kind: EqKind::Peaking, freq_mhz: 1.3, gain_db: 0.0, q: 1.0 }
+    }
+}
+
+impl EqBand {
+    /// サンプリング周波数 `fs` でのフィルタ (範囲外の値は安定な範囲に収める)
+    pub fn biquad(&self, fs: f32) -> crate::filter::Biquad {
+        use crate::filter::Biquad;
+        let (fc, q, gain) = (self.freq_mhz.max(0.01) * 1e6, self.q.clamp(0.1, 10.0), self.gain_db.clamp(-24.0, 24.0));
+        match self.kind {
+            EqKind::Peaking => Biquad::peaking_at(fc, q, gain, fs),
+            EqKind::LowShelf => Biquad::shelf_q_at(false, fc, q, gain, fs),
+            EqKind::HighShelf => Biquad::shelf_q_at(true, fc, q, gain, fs),
+        }
+    }
+}
+
+/// 再生輝度 EQ のバンド数
+pub const LUMA_EQ_BANDS: usize = 4;
+
+/// 再生輝度のパラメトリック EQ (FM 復調・ディエンファシス・再生ピーキングの後)。
+/// デッキごとに違う復調出力のピーキング回路やピクチャーコントロールの特性を作る
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct LumaEqParams {
+    pub enabled: bool,
+    pub bands: [EqBand; LUMA_EQ_BANDS],
+}
+
+impl Default for LumaEqParams {
+    fn default() -> Self {
+        let band = |freq_mhz| EqBand { freq_mhz, ..EqBand::default() };
+        Self { enabled: false, bands: [band(0.5), band(1.3), band(2.0), band(3.0)] }
+    }
+}
+
+impl LumaEqParams {
+    /// 全バンドの縦続接続 (無効、または全バンド 0 dB なら段数 0)
+    pub fn cascade(&self, fs: f32) -> crate::filter::Cascade {
+        let active = self.bands.iter().filter(|b| self.enabled && b.gain_db.abs() >= 1e-4);
+        crate::filter::Cascade::new(&active.map(|b| b.biquad(fs)).collect::<Vec<_>>())
+    }
+}
+
 /// 記録・テープ媒体・再生の信号経路
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -288,6 +364,8 @@ pub struct TapeParams {
     pub luma_noise_ire: f32,
     /// 再生ピーキング [dB] (負で甘く、正でシャープ)
     pub sharpness_db: f32,
+    /// 再生輝度のパラメトリック EQ
+    pub luma_eq: LumaEqParams,
 
     // --- 色 (低域変換記録) 経路 ---
     /// 低域変換クロマの帯域 (片側) [kHz]
@@ -360,6 +438,7 @@ impl Default for TapeParams {
             bearding_strength: 1.0,
             luma_noise_ire: 2.0,
             sharpness_db: 0.0,
+            luma_eq: LumaEqParams::default(),
             chroma_bw_khz: 500.0,
             chroma_noise_ire: 1.0,
             chroma_phase_noise_deg: 3.0,
@@ -380,6 +459,48 @@ impl Default for TapeParams {
             crease_fields: 20.0,
             head_clog_rate: 0.0,
         }
+    }
+}
+
+/// タイムコード表示の位置
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TimecodePosition {
+    TopLeft,
+    Top,
+    TopRight,
+    BottomLeft,
+    #[default]
+    Bottom,
+    BottomRight,
+}
+
+impl TimecodePosition {
+    /// OSD の座標 (754×480) と揃え
+    pub fn layout(self) -> (u32, u32, &'static str) {
+        let y = if matches!(self, Self::TopLeft | Self::Top | Self::TopRight) { 40 } else { 408 };
+        match self {
+            Self::TopLeft | Self::BottomLeft => (56, y, "left"),
+            Self::Top | Self::Bottom => (377, y, "center"),
+            Self::TopRight | Self::BottomRight => (698, y, "right"),
+        }
+    }
+}
+
+/// タイムコードの表示 (`TCR 00:00:00;00`)。デッキの出力に文字を重ねる。
+/// 再生信号に VITC があればそれを読み、なければ入力の位置から作る
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct TimecodeParams {
+    pub enabled: bool,
+    pub position: TimecodePosition,
+    /// 文字の後ろを黒く塗る
+    pub background: bool,
+}
+
+impl Default for TimecodeParams {
+    fn default() -> Self {
+        Self { enabled: false, position: TimecodePosition::Bottom, background: true }
     }
 }
 
@@ -763,5 +884,8 @@ mod tests {
         // 古い設定 (source がない) は引き伸ばし
         let old: Params = serde_json::from_str("{\"seed\":1}").unwrap();
         assert_eq!(old.source.fit, SourceFit::Stretch);
+        // EQ がない設定は無効のまま
+        assert_eq!(old.tape.luma_eq, LumaEqParams::default());
+        assert!(old.tape.luma_eq.cascade(14.318e6).sections().is_empty());
     }
 }

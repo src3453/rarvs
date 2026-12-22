@@ -159,6 +159,8 @@ impl Drop for LiveAudio {
 pub struct FileAudio {
     stop: Arc<AtomicBool>,
     paused: Arc<AtomicBool>,
+    /// 音を出さず無音を流し続ける (特殊再生)。録音も無音で続く
+    muted: Arc<AtomicBool>,
     /// 再開・シークする位置 [秒]。読み取ったら消す
     request: Arc<Mutex<Option<f64>>>,
     thread: Option<JoinHandle<()>>,
@@ -176,17 +178,19 @@ impl FileAudio {
     ) -> Result<Self, String> {
         let stop = Arc::new(AtomicBool::new(false));
         let paused = Arc::new(AtomicBool::new(false));
+        let muted = Arc::new(AtomicBool::new(false));
         let request: Arc<Mutex<Option<f64>>> = Arc::new(Mutex::new(None));
         let sink: Arc<Mutex<Option<WavSink>>> = Arc::new(Mutex::new(None));
         let (rtx, rrx) = channel();
         let (s2, k2, p2, r2) = (stop.clone(), sink.clone(), paused.clone(), request.clone());
+        let m2 = muted.clone();
         let thread = std::thread::Builder::new()
             .name("vhs-file-audio".into())
             .spawn(move || {
                 unsafe {
                     let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
                 }
-                run_file(&path, start, looped, monitor, &shared, &s2, &p2, &r2, &k2, rtx);
+                run_file(&path, start, looped, monitor, &shared, &s2, &p2, &m2, &r2, &k2, rtx);
                 unsafe { CoUninitialize() };
             })
             .map_err(|e| e.to_string())?;
@@ -194,6 +198,7 @@ impl FileAudio {
             Ok(Ok(())) => Ok(Self {
                 stop,
                 paused,
+                muted,
                 request,
                 thread: Some(thread),
                 sink,
@@ -219,7 +224,17 @@ impl FileAudio {
     /// `at` 秒から再開する。一時停止を解く前に位置を渡すので、再開位置を取り違えない
     pub fn resume(&self, at: f64) {
         *self.request.lock().unwrap() = Some(at);
+        self.muted.store(false, Ordering::Relaxed);
         self.paused.store(false, Ordering::Relaxed);
+    }
+
+    /// 音声を切る (デッキの早送り・巻き戻し・スチルと同じ)。一時停止と違い、無音のまま流れ続ける。
+    /// 戻すときは [`Self::seek`] で位置を渡してから解く
+    pub fn set_muted(&self, muted: bool) {
+        self.muted.store(muted, Ordering::Relaxed);
+        if muted {
+            self.paused.store(false, Ordering::Relaxed);
+        }
     }
 
     /// `at` 秒へシークする (再生中でも出力デバイスは開き直さない)
@@ -602,6 +617,7 @@ fn run_file(
     shared: &Shared,
     stop: &AtomicBool,
     paused: &AtomicBool,
+    muted: &AtomicBool,
     request: &Mutex<Option<f64>>,
     sink: &Mutex<Option<WavSink>>,
     ready: Sender<Result<(), String>>,
@@ -679,6 +695,30 @@ fn run_file(
             proc = p.audio.enabled.then(|| AudioProcessor::new(&p.audio, &p.audio_env(), AUDIO_RATE));
             latency = proc.as_ref().map_or(0, AudioProcessor::latency);
             seen = shared.params_version();
+        }
+
+        // ---- 特殊再生: 無音を流す。読み出しはパイプが詰まって待つので、戻るときすぐ鳴らせる ----
+        if muted.load(Ordering::Relaxed) {
+            queue.clear();
+            let space = match &render {
+                Some(r) => r.space().unwrap_or(0) as usize,
+                None => ((clock.elapsed().as_secs_f64() * rate as f64) as usize).saturating_sub(played),
+            };
+            let n = space.min(out.len() / 2);
+            if n > 0 {
+                let out = &mut out[..n * 2];
+                out.fill(0.0);
+                played += n;
+                if let Some(s) = sink.lock().unwrap().as_mut() {
+                    s.write(out, latency);
+                }
+                if let Some(r) = &render {
+                    let _ = r.write(out);
+                }
+            }
+            primed = true;
+            std::thread::sleep(Duration::from_millis(3));
+            continue;
         }
 
         // ---- 出力へ渡す ----
