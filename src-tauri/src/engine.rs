@@ -6,6 +6,7 @@ use crate::ffmpeg::{
     AUDIO_RATE, AudioTrack, FrameStream, Recorder, StreamSpec, VideoFormat, probe_duration,
     process_audio,
 };
+use crate::outputs::Outputs;
 use crate::muse::{HdChain, MuseChain, MuseIn, MuseOwnedIn, MuseWorker};
 use crate::scope::{ScopeField, ScopeRing};
 use crate::still::{Raster, Still, StillFrame};
@@ -85,9 +86,9 @@ fn video_to_rgba(src: &rarvs_ntsc::VideoFrame, out: &mut RgbaFrame) {
     }
 }
 
-#[cfg(windows)]
 use crate::levels::{AudioLevels, Envelope};
-use crate::procaudio::{FileAudio, LiveAudio, WavSink};
+#[cfg(windows)]
+use crate::procaudio::{FileAudio, LiveAudio, LiveInput, WavSink};
 
 /// 入力の音声 (ウィンドウのアプリ / 動画ファイル)。捨てると止まる
 #[cfg(windows)]
@@ -422,6 +423,8 @@ pub struct Shared {
     stats_interval_ms: AtomicU32,
     /// 鳴らしている音声のピーク (OSD のレベルメーター)
     pub(crate) audio_levels: AudioLevels,
+    /// NDI / Spout への送信
+    pub outputs: Outputs,
 }
 
 impl Shared {
@@ -514,6 +517,8 @@ fn source_name(spec: &SourceSpec) -> String {
         ),
         SourceSpec::Stream(StreamSpec::Camera { device, .. }) => format!("カメラ: {device}"),
         SourceSpec::Stream(StreamSpec::Window { title, .. }) => format!("ウィンドウ: {title}"),
+        SourceSpec::Stream(StreamSpec::Ndi { name, .. }) => format!("NDI: {name}"),
+        SourceSpec::Stream(StreamSpec::Spout { name, .. }) => format!("Spout: {name}"),
         SourceSpec::Stream(StreamSpec::File { path, .. }) => {
             format!(
                 "動画: {}",
@@ -535,9 +540,16 @@ fn open_audio(spec: &SourceSpec, shared: &Arc<Shared>) -> Option<SourceAudio> {
             monitor_audio,
             ..
         }) => crate::wgc::resolve_window(title, *hwnd).and_then(|h| {
-            LiveAudio::start(crate::wgc::window_pid(h), *monitor_audio, shared.clone())
-                .map(SourceAudio::Live)
+            let input = LiveInput::Process(crate::wgc::window_pid(h));
+            LiveAudio::start(input, *monitor_audio, shared.clone()).map(SourceAudio::Live)
         }),
+        SourceSpec::Stream(StreamSpec::Ndi {
+            name,
+            capture_audio: true,
+            monitor_audio,
+            ..
+        }) => LiveAudio::start(LiveInput::Ndi(name.clone()), *monitor_audio, shared.clone())
+            .map(SourceAudio::Live),
         SourceSpec::Stream(StreamSpec::File {
             path,
             start,
@@ -609,6 +621,8 @@ fn spec_fit(spec: &SourceSpec) -> Option<SourceFit> {
     match spec {
         SourceSpec::Stream(StreamSpec::Camera { fit, .. })
         | SourceSpec::Stream(StreamSpec::Window { fit, .. })
+        | SourceSpec::Stream(StreamSpec::Ndi { fit, .. })
+        | SourceSpec::Stream(StreamSpec::Spout { fit, .. })
         | SourceSpec::Stream(StreamSpec::File { fit, .. }) => Some(*fit),
         _ => None,
     }
@@ -616,60 +630,18 @@ fn spec_fit(spec: &SourceSpec) -> Option<SourceFit> {
 
 /// 映像入力の配置だけを変えた指定 (映像以外はそのまま)
 fn with_fit(spec: &SourceSpec, new_fit: SourceFit) -> SourceSpec {
-    match spec {
-        SourceSpec::Stream(StreamSpec::Camera {
-            device,
-            width,
-            height,
-            fps,
-            scaling,
-            ..
-        }) => SourceSpec::Stream(StreamSpec::Camera {
-            device: device.clone(),
-            width: *width,
-            height: *height,
-            fps: *fps,
-            scaling: *scaling,
-            fit: new_fit,
-        }),
-        SourceSpec::Stream(StreamSpec::Window {
-            title,
-            hwnd,
-            capture_audio,
-            monitor_audio,
-            crop_x,
-            crop_y,
-            crop_width,
-            crop_height,
-            scaling,
-            ..
-        }) => SourceSpec::Stream(StreamSpec::Window {
-            title: title.clone(),
-            hwnd: *hwnd,
-            capture_audio: *capture_audio,
-            monitor_audio: *monitor_audio,
-            crop_x: *crop_x,
-            crop_y: *crop_y,
-            crop_width: *crop_width,
-            crop_height: *crop_height,
-            scaling: *scaling,
-            fit: new_fit,
-        }),
-        SourceSpec::Stream(StreamSpec::File {
-            path,
-            looped,
-            realtime,
-            start,
-            ..
-        }) => SourceSpec::Stream(StreamSpec::File {
-            path: path.clone(),
-            looped: *looped,
-            realtime: *realtime,
-            start: *start,
-            fit: new_fit,
-        }),
-        other => other.clone(),
+    let mut spec = spec.clone();
+    if let SourceSpec::Stream(
+        StreamSpec::Camera { fit, .. }
+        | StreamSpec::Window { fit, .. }
+        | StreamSpec::Ndi { fit, .. }
+        | StreamSpec::Spout { fit, .. }
+        | StreamSpec::File { fit, .. },
+    ) = &mut spec
+    {
+        *fit = new_fit;
     }
+    spec
 }
 
 /// `start` 秒の最初の 1 フレームを読む (一時停止中のシークで表示するため)
@@ -713,6 +685,7 @@ impl Engine {
             monitor_gain: AtomicU32::new(1.0f32.to_bits()),
             stats_interval_ms: AtomicU32::new(500),
             audio_levels: AudioLevels::default(),
+            outputs: Outputs::default(),
         });
         let (tx, rx) = channel();
         let sh = shared.clone();
@@ -1549,6 +1522,20 @@ fn start_playback(
     Ok(source)
 }
 
+/// 処理した映像を NDI / Spout へ渡す。送信が止まっていたら理由を画面に出す
+fn send_outputs(
+    shared: &Shared,
+    width: u32,
+    height: u32,
+    aspect: (u32, u32),
+    rate: (u32, u32),
+    rgba: &[u8],
+) {
+    if let Some(e) = shared.outputs.push_video(width, height, aspect, rate, rgba) {
+        shared.stats.lock().unwrap().error = Some(e);
+    }
+}
+
 fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
     let mut pipeline = Pipeline::new(shared.params.lock().unwrap().clone());
     let mut hd_adjust = InputAdjust::default();
@@ -2352,6 +2339,9 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                 slot.bytes.extend_from_slice(&conv.aspect.0.to_le_bytes());
                 slot.bytes.extend_from_slice(&conv.aspect.1.to_le_bytes());
                 slot.bytes.extend_from_slice(&muse_rgba);
+                drop(slot);
+                let rate = video_format(tv, muse_on).rate;
+                send_outputs(&shared, w as u32, h as u32, conv.aspect, rate, &muse_rgba);
             }
             // 録画は入力の周波数で、最後に復号したフレームを繰り返して書く
             if let Some(r) = &recorder
@@ -2546,7 +2536,8 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
         let vh = shared.viewport_height.load(Ordering::Relaxed);
         let height = match &recorder {
             Some(r) => r.rec.size.1,
-            None if vh > 0 => vh,
+            // 送信中も、プレビューの大きさで送り先の画像の大きさが変わらないようにする
+            None if vh > 0 && !shared.outputs.active() => vh,
             None => crt_params.height,
         };
         let t = Instant::now();
@@ -2573,6 +2564,8 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                 slot.bytes.extend_from_slice(&out.data);
             }
         }
+        let rate = video_format(tv, muse_on).rate;
+        send_outputs(&shared, dw, dh, screen_aspect, rate, dpx);
         if let Some(r) = &recorder {
             let err = if r.rec.size != (dw, dh) {
                 Some("CRT シェーダーの切り替えで画像の大きさが変わったため録画を停止しました")
@@ -3084,6 +3077,126 @@ mod tests {
             text.contains("codec_type=video") && text.contains("codec_type=audio"),
             "{text}"
         );
+    }
+
+    /// 送信元の絵を取り込んで処理し、NDI / Spout へ出すところまで通す
+    fn through_engine(spec: SourceSpec, kind: crate::outputs::OutputKind) -> Engine {
+        let engine = Engine::start();
+        engine.open(spec).unwrap();
+        let info = engine.shared.outputs.start(kind, "RARVS engine test", true).unwrap();
+        println!("{info:?}");
+        engine
+    }
+
+    /// GPU と ffmpeg が必要: `cargo test -p rarvs-gui spout -- --ignored --nocapture`
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn spout_through_engine() {
+        use crate::livein::LiveSource;
+        use crate::outputs::{OutputKind, Sink, VideoInfo};
+        let mut tx = crate::spout::Sender::create("RARVS engine source").unwrap();
+        let info = VideoInfo { width: 1280, height: 720, aspect: (16, 9), rate: (60, 1) };
+        let red = [220u8, 30, 30, 255].repeat(1280 * 720);
+        tx.video(&info, &red).unwrap();
+        let spec = SourceSpec::Stream(StreamSpec::Spout {
+            name: tx.name(),
+            scaling: Default::default(),
+            fit: Default::default(),
+        });
+        let engine = through_engine(spec, OutputKind::Spout);
+        let name = engine.shared.outputs.list()[0].name.clone();
+        let t = Instant::now();
+        let mut rx = None;
+        let mut last = None;
+        while t.elapsed() < Duration::from_secs(5) {
+            tx.video(&info, &red).unwrap();
+            if rx.is_none() {
+                rx = crate::spout::Receiver::open(&name).ok();
+            }
+            last = rx.as_mut().and_then(|r| r.latest()).or(last);
+            std::thread::sleep(Duration::from_millis(16));
+        }
+        let stats = engine.shared.stats.lock().unwrap().clone();
+        let f = last.expect("絵が出てこない");
+        let c = &f.data[(240 * 640 + 320) * 4..][..4];
+        println!("{}x{} 中央 BGRA {c:?}, {} fps, {:?}", f.width, f.height, stats.fields_per_sec, stats.error);
+        assert_eq!((f.width, f.height), (640, 480));
+        assert!(c[2] > 120 && c[0] < 110 && c[1] < 110, "赤くない: {c:?}");
+        assert_eq!(stats.error, None);
+        engine.shared.outputs.stop_all();
+        assert!(!crate::spout::list_senders().iter().any(|s| s.name == name));
+    }
+
+    /// NDI ランタイムと ffmpeg が必要: `cargo test -p rarvs-gui ndi -- --ignored --nocapture`
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn ndi_through_engine() {
+        use crate::livein::LiveSource;
+        use crate::outputs::{OutputKind, Sink, VideoInfo};
+        let find = |part: &str| {
+            let t = Instant::now();
+            loop {
+                if let Some(n) = crate::ndi::list_sources().unwrap().into_iter().find(|n| n.contains(part)) {
+                    return n;
+                }
+                assert!(t.elapsed() < Duration::from_secs(15), "{part} が見つからない");
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        let s2 = stop.clone();
+        let source = std::thread::spawn(move || {
+            let mut tx = crate::ndi::Sender::create("RARVS engine source").unwrap();
+            let info = VideoInfo { width: 1280, height: 720, aspect: (16, 9), rate: (60, 1) };
+            let red = [220u8, 30, 30, 255].repeat(1280 * 720);
+            let start = Instant::now();
+            let mut n = 0usize;
+            while !s2.load(Ordering::Relaxed) {
+                tx.video(&info, &red).unwrap();
+                let due = (start.elapsed().as_secs_f64() * 48000.0) as usize;
+                let block: Vec<f32> = (n..due)
+                    .flat_map(|i| [(i as f32 % 48000.0 * 440.0 * std::f32::consts::TAU / 48000.0).sin() * 0.3; 2])
+                    .collect();
+                n = due;
+                tx.audio(&block);
+                std::thread::sleep(Duration::from_millis(16));
+            }
+        });
+        let spec = SourceSpec::Stream(StreamSpec::Ndi {
+            name: find("RARVS engine source"),
+            capture_audio: true,
+            monitor_audio: false,
+            scaling: Default::default(),
+            fit: Default::default(),
+        });
+        let engine = through_engine(spec, OutputKind::Ndi);
+        let out = find("RARVS engine test");
+        let mut video = crate::ndi::VideoReceiver::open(&out).unwrap();
+        let mut audio = crate::ndi::AudioReceiver::open(&out).unwrap();
+        let (mut last, mut heard) = (None, Vec::new());
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_secs(6) {
+            audio.read(&mut heard, 10);
+            last = video.latest().or(last);
+        }
+        let stats = engine.shared.stats.lock().unwrap().clone();
+        engine.shared.outputs.stop_all();
+        stop.store(true, Ordering::Relaxed);
+        source.join().unwrap();
+        let f = last.expect("絵が出てこない");
+        let c = &f.data[(240 * 640 + 320) * 4..][..4];
+        let tail = &heard[heard.len().saturating_sub(48000)..];
+        let rms = (tail.iter().map(|v| v * v).sum::<f32>() / tail.len().max(1) as f32).sqrt();
+        println!(
+            "{}x{} 中央 RGBA {c:?}, 音声 {} サンプル rms {rms}, {} fps, {:?}",
+            f.width, f.height, heard.len() / 2, stats.fields_per_sec, stats.error
+        );
+        assert_eq!((f.width, f.height), (640, 480));
+        assert!(c[0] > 120 && c[1] < 110 && c[2] < 110, "赤くない: {c:?}");
+        assert!(heard.len() / 2 > 3 * 48000 && rms > 0.02);
+        assert_eq!(stats.error, None);
     }
 
     /// MUSE の経路を有効にすると 1122×1032 の復号フレームが出て、切ると方式の大きさに戻る

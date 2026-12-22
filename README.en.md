@@ -180,12 +180,26 @@ npm install
 npm run tauri dev
 ```
 
-Inputs are test patterns, cameras (DirectShow; OBS virtual camera works too), videos and still images.
+Inputs are test patterns, cameras (DirectShow; OBS virtual camera works too), windows, NDI, Spout, videos and still images.
 Camera, video and window inputs can use the "Video Input (Camera / File)" scaling: stretch, keep aspect ratio (black borders) or original size (keep pixels). Changing it reopens the open input (a video resumes from its current position).
 Opening a video file runs its picture through the tape chain and its audio through the tape audio track (linear/Hi-Fi, hiss, wow/flutter, ...), played on the default output device; while recording, that audio is recorded with the picture.
 Video files have a seek bar below the screen and play / pause / restart buttons (playback stops at the end). When the picture goes through a VHS tape, pause becomes a tape still and fast forward / rewind with picture are available (Shift+→ / Shift+←; [details and sources](docs/vcr-trick-play.md), in Japanese). Space also toggles play/pause, and parameter changes apply to the picture while paused.
 Speaker volume is adjustable from the slider below the screen and in the window capture menu (it does not affect recorded or exported audio).
 Recording and offline export (with audio) use ffmpeg (libx264).
+
+### NDI / Spout
+
+Send the processed picture to other apps ("Output"), or use other apps' video as the input ("NDI / Spout").
+
+| | Peers | Audio | OS | Requires |
+| --- | --- | --- | --- | --- |
+| NDI | Devices and apps on the network | In and out (both Windows only) | Windows / macOS / Linux | NDI runtime (included in [NDI Tools](https://ndi.video/tools/)) |
+| Spout | Apps on the same PC (same GPU) | None | Windows | Nothing |
+
+- The NDI runtime is not bundled. If it is not in the default location, set the environment variable `RARVS_NDI_LIB` to the full path of the library
+- By default the output is converted to square pixels (NTSC 754×480 becomes 640×480). Turn off "Convert to square pixels" to send the processed pixels as they are; NDI then carries the aspect ratio
+- If a sender disappears, the last picture stays until a sender with the same name returns
+- NDI® is a registered trademark of Vizrt NDI AB
 
 ### Immersive mode
 

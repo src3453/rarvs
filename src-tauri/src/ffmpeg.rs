@@ -337,6 +337,26 @@ pub enum StreamSpec {
         #[serde(default)]
         fit: SourceFit,
     },
+    /// NDI のソース (ネットワーク)
+    Ndi {
+        name: String,
+        #[serde(default = "yes")]
+        capture_audio: bool,
+        #[serde(default = "yes")]
+        monitor_audio: bool,
+        #[serde(default)]
+        scaling: ScalingMethod,
+        #[serde(default)]
+        fit: SourceFit,
+    },
+    /// Spout の送信元 (同じ PC のアプリ。Windows のみ)
+    Spout {
+        name: String,
+        #[serde(default)]
+        scaling: ScalingMethod,
+        #[serde(default)]
+        fit: SourceFit,
+    },
     File {
         path: PathBuf,
         #[serde(default)]
@@ -537,9 +557,10 @@ impl FrameStream {
 
     pub fn open(spec: &StreamSpec, lossy: bool, fmt: VideoFormat) -> Result<Self, String> {
         let (scaling, fit) = match spec {
-            StreamSpec::Camera { scaling, fit, .. } | StreamSpec::Window { scaling, fit, .. } => {
-                (*scaling, *fit)
-            }
+            StreamSpec::Camera { scaling, fit, .. }
+            | StreamSpec::Window { scaling, fit, .. }
+            | StreamSpec::Ndi { scaling, fit, .. }
+            | StreamSpec::Spout { scaling, fit, .. } => (*scaling, *fit),
             StreamSpec::File { fit, .. } => (ScalingMethod::Area, *fit),
         };
         #[cfg(windows)]
@@ -562,6 +583,16 @@ impl FrameStream {
                 lossy,
                 fmt,
             );
+        }
+        const WHOLE: (u32, u32, u32, u32) = (0, 0, 0, 0);
+        if let StreamSpec::Ndi { name, .. } = spec {
+            let input = crate::ndi::VideoReceiver::open(name)?;
+            return crate::livein::open_stream(input, WHOLE, scaling, fit, lossy, fmt);
+        }
+        #[cfg(windows)]
+        if let StreamSpec::Spout { name, .. } = spec {
+            let input = crate::spout::Receiver::open(name)?;
+            return crate::livein::open_stream(input, WHOLE, scaling, fit, lossy, fmt);
         }
         let (iw, ih) = fmt.size;
         let mut clock_start = None;
@@ -605,6 +636,10 @@ impl FrameStream {
             StreamSpec::Window { .. } => {
                 return Err("ウィンドウキャプチャは Windows でのみ利用できます".into());
             }
+            StreamSpec::Spout { .. } => {
+                return Err("Spout は Windows でのみ利用できます".into());
+            }
+            StreamSpec::Ndi { .. } => unreachable!("上で livein に回している"),
             StreamSpec::File {
                 path,
                 looped,

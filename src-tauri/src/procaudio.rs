@@ -1,4 +1,4 @@
-//! ウィンドウのアプリの音声を取り込む (WASAPI のプロセスループバック、Windows 10 2004 以降)。
+//! ライブ入力の音声を取り込む: ウィンドウのアプリ (WASAPI のプロセスループバック、Windows 10 2004 以降) と NDI。
 //!
 //! 取り込んだ音声はテープの音声処理に通し、既定の出力デバイスで鳴らす (モニター) と同時に、
 //! 録画中なら一時 WAV に書く。録画の終わりに映像と多重化する。
@@ -101,7 +101,15 @@ impl WavSink {
     }
 }
 
-/// プロセスの音声の取り込み。捨てると止まる
+/// ライブ音声の取り込み元
+pub enum LiveInput {
+    /// プロセス (と子プロセス)
+    Process(u32),
+    /// NDI のソース名
+    Ndi(String),
+}
+
+/// ライブ音声の取り込み。捨てると止まる
 pub struct LiveAudio {
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
@@ -110,8 +118,7 @@ pub struct LiveAudio {
 }
 
 impl LiveAudio {
-    /// プロセス `pid` (と子プロセス) の音声を取り込み始める
-    pub fn start(pid: u32, monitor: bool, shared: Arc<Shared>) -> Result<Self, String> {
+    pub fn start(input: LiveInput, monitor: bool, shared: Arc<Shared>) -> Result<Self, String> {
         let stop = Arc::new(AtomicBool::new(false));
         let sink: Arc<Mutex<Option<WavSink>>> = Arc::new(Mutex::new(None));
         let (rtx, rrx) = channel();
@@ -122,7 +129,7 @@ impl LiveAudio {
                 unsafe {
                     let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
                 }
-                run(pid, monitor, &shared, &s2, &k2, rtx);
+                run(input, monitor, &shared, &s2, &k2, rtx);
                 unsafe { CoUninitialize() };
             })
             .map_err(|e| e.to_string())?;
@@ -360,6 +367,65 @@ fn open_capture(pid: u32) -> Result<Capture, String> {
     }
 }
 
+impl Capture {
+    /// 届いた音声を `buf` に足す (48 kHz ステレオ、インターリーブ)。最大 20 ms 待つ
+    fn read(&mut self, buf: &mut Vec<f32>) -> Result<(), String> {
+        unsafe { WaitForSingleObject(self.event, 20) };
+        loop {
+            let n = unsafe { self.capture.GetNextPacketSize() }
+                .map_err(|e| format!("音声の取り込みが止まりました: {e}"))?;
+            if n == 0 {
+                return Ok(());
+            }
+            let mut data = std::ptr::null_mut();
+            let mut frames = 0u32;
+            let mut flags = 0u32;
+            if unsafe {
+                self.capture
+                    .GetBuffer(&mut data, &mut frames, &mut flags, None, None)
+            }
+            .is_err()
+            {
+                return Ok(());
+            }
+            let len = frames as usize * 2;
+            if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || data.is_null() {
+                buf.resize(buf.len() + len, 0.0);
+            } else {
+                let s = unsafe { std::slice::from_raw_parts(data as *const f32, len) };
+                buf.extend_from_slice(s);
+            }
+            unsafe {
+                let _ = self.capture.ReleaseBuffer(frames);
+            }
+        }
+    }
+}
+
+enum Feed {
+    Process(Capture),
+    Ndi(crate::ndi::AudioReceiver),
+}
+
+impl Feed {
+    fn open(input: LiveInput) -> Result<Self, String> {
+        match input {
+            LiveInput::Process(pid) => open_capture(pid).map(Self::Process),
+            LiveInput::Ndi(name) => crate::ndi::AudioReceiver::open(&name).map(Self::Ndi),
+        }
+    }
+
+    fn read(&mut self, buf: &mut Vec<f32>) -> Result<(), String> {
+        match self {
+            Self::Process(c) => c.read(buf),
+            Self::Ndi(r) => {
+                r.read(buf, 20);
+                Ok(())
+            }
+        }
+    }
+}
+
 struct Render {
     client: IAudioClient,
     render: IAudioRenderClient,
@@ -456,14 +522,14 @@ fn open_monitor(shared: &Shared) -> Option<Render> {
 }
 
 fn run(
-    pid: u32,
+    input: LiveInput,
     monitor: bool,
     shared: &Shared,
     stop: &AtomicBool,
     sink: &Mutex<Option<WavSink>>,
     ready: Sender<Result<(), String>>,
 ) {
-    let cap = match open_capture(pid) {
+    let mut feed = match Feed::open(input) {
         Ok(c) => c,
         Err(e) => {
             let _ = ready.send(Err(e));
@@ -485,7 +551,11 @@ fn run(
     let mut primed = false;
 
     while !stop.load(Ordering::Relaxed) {
-        unsafe { WaitForSingleObject(cap.event, 20) };
+        buf.clear();
+        if let Err(e) = feed.read(&mut buf) {
+            shared.stats.lock().unwrap().error = Some(e);
+            return;
+        }
 
         // パラメータが変わったら作り直す
         let v = shared.params_version();
@@ -496,41 +566,6 @@ fn run(
             latency = proc.as_ref().map_or(0, AudioProcessor::latency);
         }
 
-        buf.clear();
-        loop {
-            let n = match unsafe { cap.capture.GetNextPacketSize() } {
-                Ok(n) => n,
-                Err(e) => {
-                    shared.stats.lock().unwrap().error =
-                        Some(format!("音声の取り込みが止まりました: {e}"));
-                    return;
-                }
-            };
-            if n == 0 {
-                break;
-            }
-            let mut data = std::ptr::null_mut();
-            let mut frames = 0u32;
-            let mut flags = 0u32;
-            if unsafe {
-                cap.capture
-                    .GetBuffer(&mut data, &mut frames, &mut flags, None, None)
-            }
-            .is_err()
-            {
-                break;
-            }
-            let len = frames as usize * 2;
-            if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || data.is_null() {
-                buf.resize(buf.len() + len, 0.0);
-            } else {
-                let s = unsafe { std::slice::from_raw_parts(data as *const f32, len) };
-                buf.extend_from_slice(s);
-            }
-            unsafe {
-                let _ = cap.capture.ReleaseBuffer(frames);
-            }
-        }
         // 対象のアプリが鳴っていないとパケットが来ないことがある。
         // 録画の音声が映像より短くならないよう、時計に対して 100 ms 以上遅れたら無音で埋める
         let expected = (start.elapsed().as_secs_f64() * rate as f64) as usize;
@@ -547,6 +582,7 @@ fn run(
             p.process(&mut buf);
         }
         levels.push(&buf);
+        shared.outputs.push_audio(&buf, Duration::ZERO);
         if let Some(s) = sink.lock().unwrap().as_mut() {
             s.write(&buf, latency);
         }
@@ -746,6 +782,9 @@ fn run_file(
             }
             played += n;
             levels.push(out);
+            // 出力デバイスで鳴るのは、いま溜まっている分のあと。送信もその時刻に合わせる
+            let ahead = render.as_ref().map_or(0, |r| (r.frames as usize).saturating_sub(space));
+            shared.outputs.push_audio(out, Duration::from_secs_f64(ahead as f64 / rate as f64));
             if let Some(s) = sink.lock().unwrap().as_mut() {
                 s.write(out, latency);
             }
@@ -840,7 +879,7 @@ mod tests {
             p.audio.enabled = false;
             engine.set_params(p);
         }
-        let a = LiveAudio::start(pid, false, engine.shared.clone()).unwrap();
+        let a = LiveAudio::start(LiveInput::Process(pid), false, engine.shared.clone()).unwrap();
         let path = std::env::temp_dir().join("vhs_test_live.wav");
         *a.sink.lock().unwrap() = Some(WavSink::create(path.clone()).unwrap());
         std::thread::sleep(Duration::from_secs(3));
@@ -895,7 +934,7 @@ mod tests {
 
         let a = FileAudio::start(src.clone(), 0.0, false, true, engine.shared.clone()).unwrap();
         // 再生が始まってから自分のプロセスの出力を録る
-        let cap = LiveAudio::start(std::process::id(), false, engine.shared.clone()).unwrap();
+        let cap = LiveAudio::start(LiveInput::Process(std::process::id()), false, engine.shared.clone()).unwrap();
         let path = dir.join(format!("vhs_test_monitor_cap_{}.wav", std::process::id()));
         *cap.sink.lock().unwrap() = Some(WavSink::create(path.clone()).unwrap());
         std::thread::sleep(Duration::from_secs(4));
@@ -1024,7 +1063,7 @@ mod tests {
             }))
             .unwrap();
 
-        let cap = LiveAudio::start(std::process::id(), false, engine.shared.clone()).unwrap();
+        let cap = LiveAudio::start(LiveInput::Process(std::process::id()), false, engine.shared.clone()).unwrap();
         let path = dir.join(format!("vhs_test_resume_cap_{}.wav", std::process::id()));
         *cap.sink.lock().unwrap() = Some(WavSink::create(path.clone()).unwrap());
         std::thread::sleep(Duration::from_millis(1200));
@@ -1110,7 +1149,7 @@ mod tests {
             }))
             .unwrap();
 
-        let cap = LiveAudio::start(std::process::id(), false, engine.shared.clone()).unwrap();
+        let cap = LiveAudio::start(LiveInput::Process(std::process::id()), false, engine.shared.clone()).unwrap();
         let path = dir.join(format!("vhs_test_modes_cap_{}.wav", std::process::id()));
         *cap.sink.lock().unwrap() = Some(WavSink::create(path.clone()).unwrap());
         std::thread::sleep(Duration::from_millis(1000));
@@ -1189,7 +1228,7 @@ mod tests {
                 fit: Default::default(),
             }))
             .unwrap();
-        let cap = LiveAudio::start(std::process::id(), false, engine.shared.clone()).unwrap();
+        let cap = LiveAudio::start(LiveInput::Process(std::process::id()), false, engine.shared.clone()).unwrap();
         let path = dir.join(format!("vhs_test_pseek_cap_{}.wav", std::process::id()));
         *cap.sink.lock().unwrap() = Some(WavSink::create(path.clone()).unwrap());
         std::thread::sleep(Duration::from_millis(1000));

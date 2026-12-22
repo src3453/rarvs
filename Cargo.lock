@@ -3717,6 +3717,7 @@ name = "rarvs-gui"
 version = "0.1.0"
 dependencies = [
  "image",
+ "libloading 0.9.1",
  "librashader",
  "pollster",
  "rarvs-composite",

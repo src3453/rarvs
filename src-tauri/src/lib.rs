@@ -4,10 +4,15 @@ mod deck;
 mod engine;
 mod ffmpeg;
 mod levels;
+mod livein;
 mod muse;
+mod ndi;
+mod outputs;
 #[cfg(windows)]
 mod procaudio;
 mod scope;
+#[cfg(windows)]
+mod spout;
 mod still;
 mod syncview;
 #[cfg(windows)]
@@ -17,10 +22,11 @@ mod wvhs;
 
 use engine::{Engine, PlaybackInfo, SourceSpec, Stats};
 use ffmpeg::{ScalingMethod, StreamSpec};
+use outputs::{OutputInfo, OutputKind};
 use serde::Deserialize;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use tauri::State;
+use tauri::{Manager, State};
 use tauri::ipc::Response;
 use rarvs_composite::osd::{OsdScene, SceneInput};
 use rarvs_composite::vbi::Timecode;
@@ -53,6 +59,20 @@ enum OpenRequest {
         crop_y: u32,
         crop_width: u32,
         crop_height: u32,
+        #[serde(default)]
+        scaling: ScalingMethod,
+    },
+    Ndi {
+        name: String,
+        #[serde(default = "yes")]
+        capture_audio: bool,
+        #[serde(default = "yes")]
+        monitor_audio: bool,
+        #[serde(default)]
+        scaling: ScalingMethod,
+    },
+    Spout {
+        name: String,
         #[serde(default)]
         scaling: ScalingMethod,
     },
@@ -118,6 +138,48 @@ async fn list_windows() -> Vec<winlist::WindowInfo> {
     winlist::list_windows()
 }
 
+/// ネットワーク上の NDI ソースの名前。ランタイムがなければエラー
+#[tauri::command]
+async fn list_ndi_sources() -> Result<Vec<String>, String> {
+    ndi::list_sources()
+}
+
+/// Spout の送信元 (Windows 以外なら null)
+#[cfg(windows)]
+#[tauri::command]
+async fn list_spout_senders() -> Option<Vec<spout::SenderInfo>> {
+    Some(spout::list_senders())
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+async fn list_spout_senders() -> Option<Vec<()>> {
+    None
+}
+
+/// 送信中の NDI / Spout 出力
+#[tauri::command]
+fn list_outputs(engine: State<'_, Engine>) -> Vec<OutputInfo> {
+    engine.shared.outputs.list()
+}
+
+/// 処理した映像 (NDI は音声も) の送信を始める。`square` なら正方画素に直して送る
+#[tauri::command]
+async fn start_output(
+    engine: State<'_, Engine>,
+    kind: OutputKind,
+    name: String,
+    square: bool,
+) -> Result<OutputInfo, String> {
+    engine.shared.outputs.start(kind, &name, square)
+}
+
+#[tauri::command]
+async fn stop_output(engine: State<'_, Engine>, kind: OutputKind) -> Result<(), String> {
+    engine.shared.outputs.stop(kind);
+    Ok(())
+}
+
 #[tauri::command]
 async fn open_source(engine: State<'_, Engine>, req: OpenRequest) -> Result<(), String> {
     // 映像入力の配置 (引き伸ばし / アスペクト比維持 / オリジナルサイズ) は設定から取る
@@ -162,6 +224,21 @@ async fn open_source(engine: State<'_, Engine>, req: OpenRequest) -> Result<(), 
             scaling,
             fit,
         }),
+        OpenRequest::Ndi {
+            name,
+            capture_audio,
+            monitor_audio,
+            scaling,
+        } => SourceSpec::Stream(StreamSpec::Ndi {
+            name,
+            capture_audio,
+            monitor_audio,
+            scaling,
+            fit,
+        }),
+        OpenRequest::Spout { name, scaling } => {
+            SourceSpec::Stream(StreamSpec::Spout { name, scaling, fit })
+        }
         OpenRequest::File { path } => {
             let ext = path
                 .extension()
@@ -526,6 +603,11 @@ pub fn run() {
             set_video_codec,
             list_cameras,
             list_windows,
+            list_ndi_sources,
+            list_spout_senders,
+            list_outputs,
+            start_output,
+            stop_output,
             open_source,
             get_frame,
             get_composite,
@@ -553,6 +635,12 @@ pub fn run() {
             set_viewport,
             startup_mode,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while running tauri application")
+        .run(|app, event| {
+            // 送信元の一覧に名前を残さないように、送信を終えてから閉じる
+            if let tauri::RunEvent::Exit = event {
+                app.state::<Engine>().shared.outputs.stop_all();
+            }
+        });
 }

@@ -2,16 +2,12 @@
 //!
 //! gdigrab (GDI の BitBlt) では GPU で描くウィンドウ (ブラウザ・ゲームなど) が真っ黒になり、
 //! タイトルに日本語などを含むウィンドウも見つけられないので、ウィンドウハンドルを直接 WGC に渡す。
-//! 取り込んだクライアント領域をフィールド周波数で ffmpeg に流し、切り抜き・縮小・RGB24 変換をさせる。
+//! 取り込んだクライアント領域は [`crate::livein`] がフィールド周波数で読み出す。
 
-use crate::ffmpeg::{FrameStream, ScalingMethod, VideoFormat, command, ffmpeg_path};
-use std::io::{Read, Write};
-use std::process::{Child, ChildStdin, Stdio};
+use crate::ffmpeg::{FrameStream, ScalingMethod, VideoFormat};
+use crate::livein::{LiveSource, RawFrame};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
-use rarvs_ntsc::RgbFrame;
 use windows::Foundation::TypedEventHandler;
 use windows::Graphics::Capture::{
     Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession,
@@ -85,13 +81,6 @@ pub fn window_pid(handle: u64) -> u32 {
     pid
 }
 
-/// 取り込んだクライアント領域 (BGRA)
-pub struct BgraFrame {
-    pub width: u32,
-    pub height: u32,
-    pub data: Vec<u8>,
-}
-
 /// キャプチャ中のフレーム内でのクライアント領域 (x, y, 幅, 高さ)。
 /// WGC はウィンドウの枠 (DWM の拡張フレーム) ごと取り込むので、そこからの位置を求める
 fn client_area(h: HWND, content: SizeInt32) -> (u32, u32, u32, u32) {
@@ -143,7 +132,7 @@ unsafe impl Send for CopyState {}
 pub struct WindowCapture {
     session: GraphicsCaptureSession,
     pool: Direct3D11CaptureFramePool,
-    pub latest: Arc<Mutex<Option<Arc<BgraFrame>>>>,
+    pub latest: Arc<Mutex<Option<Arc<RawFrame>>>>,
     pub closed: Arc<AtomicBool>,
 }
 
@@ -185,7 +174,7 @@ impl WindowCapture {
         let format = DirectXPixelFormat::B8G8R8A8UIntNormalized;
         let size = item.Size()?;
         let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&d3d, format, 2, size)?;
-        let latest: Arc<Mutex<Option<Arc<BgraFrame>>>> = Arc::new(Mutex::new(None));
+        let latest: Arc<Mutex<Option<Arc<RawFrame>>>> = Arc::new(Mutex::new(None));
         let closed = Arc::new(AtomicBool::new(false));
 
         let state = Mutex::new(CopyState {
@@ -257,9 +246,11 @@ impl WindowCapture {
                     }
                     context.Unmap(staging, 0);
                 }
-                *out.lock().unwrap() = Some(Arc::new(BgraFrame {
+                *out.lock().unwrap() = Some(Arc::new(RawFrame {
                     width: w,
                     height: hh,
+                    pix_fmt: "bgra",
+                    dar: None,
                     data,
                 }));
                 Ok(())
@@ -294,102 +285,13 @@ impl Drop for WindowCapture {
     }
 }
 
-/// BGRA の生フレームを受けて縮小・RGB24 に変換する ffmpeg。入力の大きさが変わったら作り直す
-struct Scaler {
-    child: Child,
-    stdin: Option<ChildStdin>,
-    size: (u32, u32),
-}
-
-impl Scaler {
-    fn spawn(
-        size: (u32, u32),
-        scaling: ScalingMethod,
-        fit: rarvs_ntsc::params::SourceFit,
-        fmt: VideoFormat,
-        tx: SyncSender<crate::ffmpeg::StreamFrame>,
-        lossy: bool,
-    ) -> Result<Self, String> {
-        let (iw, ih) = fmt.size;
-        let (n, d) = fmt.rate;
-        let mut cmd = command(&ffmpeg_path());
-        cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin"]);
-        cmd.args([
-            "-f",
-            "rawvideo",
-            "-pix_fmt",
-            "bgra",
-            "-s",
-            &format!("{}x{}", size.0, size.1),
-            "-framerate",
-            &format!("{n}/{d}"),
-            "-i",
-            "-",
-            "-vf",
-            &crate::ffmpeg::scale_filter(fit, fmt.size, fmt.aspect, scaling),
-            "-pix_fmt",
-            "rgb24",
-            "-f",
-            "rawvideo",
-            "-",
-        ]);
-        cmd.stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = cmd
-            .spawn()
-            .map_err(|e| format!("ffmpeg を起動できません: {e}"))?;
-        let stdin = child.stdin.take();
-        let mut stdout = child.stdout.take().unwrap();
-        let stderr = child.stderr.take().unwrap();
-        std::thread::spawn(move || {
-            use std::io::BufRead;
-            for line in std::io::BufReader::new(stderr).lines().map_while(Result::ok) {
-                crate::debuglog::push("ffmpeg window", &line);
-            }
-        });
-        std::thread::spawn(move || {
-            let bytes = iw * ih * 3;
-            loop {
-                let mut buf = vec![0u8; bytes];
-                if stdout.read_exact(&mut buf).is_err() {
-                    break;
-                }
-                let frame = crate::ffmpeg::StreamFrame::Rgb(RgbFrame::from_raw(iw, ih, buf).unwrap());
-                let r = if lossy {
-                    !matches!(tx.try_send(frame), Err(TrySendError::Disconnected(_)))
-                } else {
-                    tx.send(frame).is_ok()
-                };
-                if !r {
-                    break;
-                }
-            }
-        });
-        Ok(Self { child, stdin, size })
+impl LiveSource for WindowCapture {
+    fn latest(&mut self) -> Option<Arc<RawFrame>> {
+        self.latest.lock().unwrap().clone()
     }
-}
 
-impl Drop for Scaler {
-    fn drop(&mut self) {
-        self.stdin.take();
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-/// ウィンドウキャプチャを止めるためのもの (FrameStream が持つ)
-struct Pump {
-    stop: Arc<AtomicBool>,
-    thread: Option<std::thread::JoinHandle<()>>,
-}
-
-impl Drop for Pump {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-        if let Some(t) = self.thread.take() {
-            let _ = t.join();
-        }
+    fn closed(&self) -> bool {
+        self.closed.load(Ordering::Relaxed)
     }
 }
 
@@ -402,81 +304,13 @@ pub fn open_stream(
     lossy: bool,
     fmt: VideoFormat,
 ) -> Result<FrameStream, String> {
-    let (cx, cy, cw, ch) = crop;
-    if (cw == 0) != (ch == 0) {
-        return Err("クロップ幅と高さは 1 以上にしてください".into());
-    }
-    let capture = WindowCapture::start(handle)?;
-    let (tx, rx) = sync_channel::<crate::ffmpeg::StreamFrame>(2);
-    let stop = Arc::new(AtomicBool::new(false));
-    let stop2 = stop.clone();
-    let thread = std::thread::Builder::new()
-        .name("vhs-window".into())
-        .spawn(move || {
-            let period = fmt.period();
-            let mut next = Instant::now();
-            let mut scaler: Option<Scaler> = None;
-            let mut buf = Vec::new();
-            while !stop2.load(Ordering::Relaxed) && !capture.closed.load(Ordering::Relaxed) {
-                let now = Instant::now();
-                if next > now {
-                    std::thread::sleep(next - now);
-                }
-                next = (next + period).max(Instant::now() - period);
-                let Some(f) = capture.latest.lock().unwrap().clone() else {
-                    continue;
-                };
-                // 切り抜き (はみ出す分は詰める)
-                let (x, y, w, h) = if cw == 0 {
-                    (0, 0, f.width, f.height)
-                } else {
-                    let x = cx.min(f.width.saturating_sub(1));
-                    let y = cy.min(f.height.saturating_sub(1));
-                    (x, y, cw.min(f.width - x), ch.min(f.height - y))
-                };
-                if w == 0 || h == 0 {
-                    continue;
-                }
-                // 奇数幅の rawvideo も扱えるが、縮小フィルタの都合で偶数に揃える
-                let (w, h) = ((w & !1).max(2).min(f.width), (h & !1).max(2).min(f.height));
-                if scaler.as_ref().is_none_or(|s| s.size != (w, h)) {
-                    scaler = None;
-                    match Scaler::spawn((w, h), scaling, fit, fmt, tx.clone(), lossy) {
-                        Ok(s) => scaler = Some(s),
-                        Err(e) => {
-                            crate::debuglog::push("wgc", &e.to_string());
-                            break;
-                        }
-                    }
-                }
-                buf.clear();
-                let stride = f.width as usize * 4;
-                for r in y..y + h {
-                    let s = r as usize * stride + x as usize * 4;
-                    buf.extend_from_slice(&f.data[s..s + w as usize * 4]);
-                }
-                let s = scaler.as_mut().unwrap();
-                if s.stdin.as_mut().is_none_or(|i| i.write_all(&buf).is_err()) {
-                    break;
-                }
-            }
-            drop(scaler);
-            drop(capture);
-        })
-        .map_err(|e| e.to_string())?;
-    Ok(FrameStream::from_parts(
-        rx,
-        Box::new(Pump {
-            stop,
-            thread: Some(thread),
-        }),
-    ))
+    crate::livein::open_stream(WindowCapture::start(handle)?, crop, scaling, fit, lossy, fmt)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     /// 実在のウィンドウが必要:
     /// `VHS_TEST_WINDOW=タイトル VHS_TEST_OUT=out.png cargo test -p rarvs-gui wgc -- --ignored --nocapture`

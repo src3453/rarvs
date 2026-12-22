@@ -165,6 +165,11 @@
     padding: 5px 8px;
     color: var(--muted);
   }
+  .pop :global(.empty.wrap) {
+    max-width: 300px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
   .pop :global(.list) {
     max-height: 320px;
     overflow-y: auto;

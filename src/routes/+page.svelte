@@ -3,6 +3,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { open, save } from "@tauri-apps/plugin-dialog";
+  import { openUrl } from "@tauri-apps/plugin-opener";
   import { onMount, untrack } from "svelte";
   import { parseQuery, search, segments, type SearchResult } from "#lib/search.ts";
   import { groups, help, getPath, setPath, isActive, presets, applyDiff, retarget, setDvdCodec, pathSwitches, type Params, type Standard, type TapeFormat } from "#lib/params.ts";
@@ -66,6 +67,9 @@
   type TapeMode = "play" | "cue" | "review" | "still";
   type PlaybackInfo = { position: number; duration: number | null; paused: boolean; mode: TapeMode };
   type PerformanceSegment = { key: PerfKey; label: string; ms: number };
+  type SpoutSender = { name: string; width: number; height: number };
+  type OutputKind = "ndi" | "spout";
+  type OutputInfo = { kind: OutputKind; name: string };
   type WindowInfo = { title: string; hwnd: number; width: number; height: number };
 
   let params = $state<Params | null>(null);
@@ -111,6 +115,34 @@
   let windowCropWidth = $state(1280);
   let windowCropHeight = $state(720);
   let windowScaling = $state("area");
+  // ---- NDI / Spout ----
+  let ndiSources = $state<string[]>([]);
+  /** NDI を使えない理由 (ランタイムがないなど) */
+  let ndiError = $state<string | null>(null);
+  /** null なら Spout のない OS */
+  let spoutSenders = $state<SpoutSender[] | null>(null);
+  let feedsLoading = $state(false);
+  let feedScaling = $state("area");
+  let ndiAudio = $state(true);
+  let ndiMonitor = $state(true);
+  let outputs = $state<OutputInfo[]>([]);
+  const OUTPUT_KEY = "vhs-output";
+  let outputPrefs = $state<{ name: string; square: boolean }>(
+    (() => {
+      const d = { name: "RARVS", square: true };
+      try {
+        return { ...d, ...JSON.parse(localStorage.getItem(OUTPUT_KEY) ?? "{}") };
+      } catch {
+        return d;
+      }
+    })(),
+  );
+  $effect(() => {
+    const s = JSON.stringify(outputPrefs);
+    try {
+      localStorage.setItem(OUTPUT_KEY, s);
+    } catch {}
+  });
   const PATTERNS = [
     { kind: "pattern", key: "pattern.diagnostic", ja: "診断パターン" },
     { kind: "smpte", key: "pattern.smpte", ja: "SMPTE カラーバー" },
@@ -450,6 +482,46 @@
         },
       }),
     );
+  }
+
+  async function refreshFeeds() {
+    feedsLoading = true;
+    // NDI は見つかるまで時間がかかるので、Spout を先に出す
+    await Promise.all([
+      invoke<SpoutSender[] | null>("list_spout_senders").then((s) => (spoutSenders = s), (e) => (message = String(e))),
+      invoke<string[]>("list_ndi_sources").then(
+        (s) => ([ndiSources, ndiError] = [s, null]),
+        (e) => ([ndiSources, ndiError] = [[], String(e)]),
+      ),
+    ]);
+    feedsLoading = false;
+  }
+
+  function openNdi(name: string) {
+    run(() =>
+      invoke("open_source", {
+        req: { kind: "ndi", name, capture_audio: ndiAudio, monitor_audio: ndiMonitor, scaling: feedScaling },
+      }),
+    );
+  }
+
+  function openSpout(name: string) {
+    run(() => invoke("open_source", { req: { kind: "spout", name, scaling: feedScaling } }));
+  }
+
+  async function refreshOutputs() {
+    outputs = await invoke<OutputInfo[]>("list_outputs");
+  }
+
+  function toggleOutput(kind: OutputKind) {
+    run(async () => {
+      try {
+        if (outputs.some((o) => o.kind === kind)) await invoke("stop_output", { kind });
+        else await invoke("start_output", { kind, name: outputPrefs.name, square: outputPrefs.square });
+      } finally {
+        await refreshOutputs();
+      }
+    });
   }
 
   function openPattern(kind: string) {
@@ -885,6 +957,11 @@
   {#each segments(text, hit?.labelHits ?? []) as seg}{#if seg.hit}<mark>{seg.t}</mark>{:else}{seg.t}{/if}{/each}
 {/snippet}
 
+{#snippet ndiHelp(error: string)}
+  <div class="empty wrap">{error}</div>
+  <button class="item" onclick={() => run(() => openUrl("https://ndi.video/tools/"))}>{t("feeds.ndi.get", "NDI Tools の入手先を開く (ランタイムを含む)")}</button>
+{/snippet}
+
 <Tooltip />
 
 {#if immersive && params}
@@ -1001,6 +1078,54 @@
           {/if}
         {/snippet}
       </Menu>
+      <Menu label="NDI / Spout" title={t("toolbar.feeds.title", "NDI (ネットワーク) か Spout (同じ PC のアプリ) の映像を入力にする")} onopen={refreshFeeds}>
+        {#snippet children(close)}
+          <div class="head">
+            NDI
+            <button class="small" onclick={refreshFeeds} data-tip={t("feeds.refresh", "一覧を更新")} aria-label={t("feeds.refresh", "一覧を更新")}><Icon name="refresh" /></button>
+          </div>
+          <div class="list">
+            {#each ndiSources as n (n)}
+              <button class="item" class:current={stats?.source === `NDI: ${n}`} data-tip={n} data-tip-plain onclick={() => { close(); openNdi(n); }}>{n}</button>
+            {:else}
+              {#if ndiError}
+                {@render ndiHelp(ndiError)}
+              {:else}
+                <div class="empty">{feedsLoading ? t("feeds.searching", "探しています…") : t("feeds.ndi.empty", "NDI のソースが見つかりません")}</div>
+              {/if}
+            {/each}
+          </div>
+          {#if !ndiError}
+            <label class="field" data-tip={t("feeds.audio.title", "NDI の音声を取り込み、テープの音声処理に通して録画にも入れる")}>
+              <input type="checkbox" bind:checked={ndiAudio} /> {t("window.audio", "音声も取り込む")}
+            </label>
+            {#if ndiAudio}
+              <label class="field" data-tip={t("feeds.monitor.title", "処理した音声を既定の出力デバイスで鳴らす")}>
+                <input type="checkbox" bind:checked={ndiMonitor} /> {t("window.monitor", "処理した音をスピーカーで鳴らす")}
+              </label>
+            {/if}
+          {/if}
+          {#if spoutSenders}
+            <div class="sep"></div>
+            <div class="head">Spout</div>
+            <div class="list">
+              {#each spoutSenders as s (s.name)}
+                <button class="item" class:current={stats?.source === `Spout: ${s.name}`} data-tip={s.name} data-tip-plain onclick={() => { close(); openSpout(s.name); }}>
+                  <span class="title">{s.name}</span><span class="sub">{s.width}×{s.height}</span>
+                </button>
+              {:else}
+                <div class="empty">{t("feeds.spout.empty", "Spout で送信中のアプリがありません")}</div>
+              {/each}
+            </div>
+          {/if}
+          <div class="sep"></div>
+          <label class="field">{t("window.interpolation", "補間方式")}
+            <select bind:value={feedScaling} data-tip={t("feeds.interpolation.title", "NDI / Spout の拡大・縮小の補間方式")}>
+              {#each SCALINGS as m (m.value)}<option value={m.value}>{m.label}</option>{/each}
+            </select>
+          </label>
+        {/snippet}
+      </Menu>
       <Menu label={t("toolbar.settings", "設定")} title={t("toolbar.settings.title", "グラフの表示・更新間隔と ffmpeg の場所")} onopen={refreshFfmpeg}>
         {#snippet children(close)}
           <div class="head">{t("graph.heading", "パフォーマンス")}</div>
@@ -1058,6 +1183,32 @@
           <option value="en">English</option>
         </select>
       </label>
+      <Menu
+        label={outputs.length ? t("toolbar.outputOn", "送信中") : t("toolbar.output", "外部出力")}
+        title={t("toolbar.output.title", "処理した映像を NDI / Spout でほかのアプリへ送る")}
+        onopen={() => { run(refreshOutputs); refreshFeeds(); }}
+      >
+        {#snippet children()}
+          {#each [["ndi", "NDI"], ["spout", "Spout"]] as const as [kind, label] (kind)}
+            {@const on = outputs.find((o) => o.kind === kind)}
+            {#if kind === "ndi" || spoutSenders}
+              <label class="field" data-tip={kind === "ndi" ? t("output.ndi.title", "ネットワークへ映像と音声を送る") : t("output.spout.title", "同じ PC のアプリへ映像を送る (音声はなし)")}>
+                <input type="checkbox" checked={!!on} disabled={kind === "ndi" && !!ndiError && !on} onchange={() => toggleOutput(kind)} />
+                {label}
+                {#if on}<span class="sub">{on.name}</span>{/if}
+              </label>
+            {/if}
+          {/each}
+          {#if ndiError}{@render ndiHelp(ndiError)}{/if}
+          <div class="sep"></div>
+          <label class="field" data-tip={t("output.locked", "送信を止めると変えられます")}>{t("output.name", "名前")}
+            <input type="text" maxlength="60" bind:value={outputPrefs.name} disabled={outputs.length > 0} />
+          </label>
+          <label class="field" data-tip={t("output.square.title", "画素の縦横比を見ない受け手でも正しい形に見えるように、幅だけを直して送る (NTSC の 754×480 は 640×480)。切ると処理したままの画素で送る")}>
+            <input type="checkbox" bind:checked={outputPrefs.square} disabled={outputs.length > 0} /> {t("output.square", "正方画素に直す")}
+          </label>
+        {/snippet}
+      </Menu>
       <button class:rec={!!stats?.recording} onclick={toggleRecording} data-tip={t("toolbar.record.title", "いまプレビューに映っている映像 (カメラ・ウィンドウ・再生中の動画) をリアルタイムで録画する")}>
         <Icon name={stats?.recording ? "stop" : "fiber_manual_record"} />
         {stats?.recording ? t("toolbar.stop", "録画停止") : t("toolbar.record", "録画")}
