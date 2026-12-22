@@ -3510,6 +3510,54 @@ mod tests {
         let _ = std::fs::remove_file(&made);
     }
 
+    /// 早送り・巻き戻しへの切り替えで処理時間が跳ねないかを測る。`VHS_TRICK_IN` に 60 秒ほどの動画を渡す
+    ///
+    /// `cargo test -p rarvs-gui tape_trick_spike -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn tape_trick_spike() {
+        let path = PathBuf::from(std::env::var_os("VHS_TRICK_IN").expect("VHS_TRICK_IN に動画を指定してください"));
+        let engine = Engine::start();
+        engine.shared.set_stats_interval(50);
+        let mut p = Params::default();
+        p.tape.enabled = true;
+        p.encoder.enabled = true;
+        engine.set_params(p);
+        engine
+            .open(SourceSpec::Stream(StreamSpec::File { path, looped: false, realtime: true, start: 0.0, fit: Default::default() }))
+            .unwrap();
+        // 区間ごとに、1 フィールドの処理時間の平均・最大 (と最大のときの各段) と、最も遅い速さ・テープの進みを出す
+        let measure = |name: &str, ms: u64| {
+            let (t0, a) = (Instant::now(), engine.shared.playback_info().position);
+            let (mut sum, mut n, mut peak, mut slow) = (0.0, 0, [0.0f32; 7], f32::MAX);
+            while t0.elapsed() < Duration::from_millis(ms) {
+                std::thread::sleep(Duration::from_millis(25));
+                let st = engine.shared.stats.lock().unwrap();
+                let v = [st.camera_ms, st.encode_ms, st.tape_ms, st.rf_ms, st.decode_ms, st.capture_ms, st.crt_ms];
+                let total: f32 = v.iter().sum();
+                if total > peak.iter().sum() {
+                    peak = v;
+                }
+                slow = slow.min(st.fields_per_sec);
+                (sum, n) = (sum + total, n + 1);
+            }
+            let moved = (engine.shared.playback_info().position - a) / t0.elapsed().as_secs_f64();
+            println!("{name:<8} avg {:6.2} ms  peak {:6.2} ms {peak:5.1?}  min {slow:5.1} fields/s  x{moved:.2}", sum / n as f32, peak.iter().sum::<f32>());
+        };
+        std::thread::sleep(Duration::from_secs(6));
+        measure("play", 2000);
+        for _ in 0..2 {
+            engine.set_tape_mode(TapeMode::Cue).unwrap();
+            measure("cue 0-1s", 1000);
+            measure("cue", 2000);
+            engine.set_tape_mode(TapeMode::Review).unwrap();
+            measure("rev 0-1s", 1000);
+            measure("rev", 1500);
+        }
+        engine.set_tape_mode(TapeMode::Play).unwrap();
+        measure("resume", 3000);
+    }
+
     /// `cargo test -p rarvs-gui file_playback_stops_cleanly_at_end -- --ignored --nocapture`
     #[test]
     #[ignore]

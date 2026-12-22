@@ -187,6 +187,21 @@ pub(crate) fn command(program: &Path) -> Command {
     c
 }
 
+/// 先読み用: 通常より低い優先度で動かし、信号処理のスレッドから CPU を奪わないようにする
+pub(crate) fn background_command(program: &Path) -> Command {
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut c = command(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // creation_flags は上書きなので、command と同じ CREATE_NO_WINDOW も付け直す
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
+        c.creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS);
+    }
+    c
+}
+
 /// DirectShow のビデオデバイス名一覧
 pub fn list_cameras() -> Result<Vec<String>, String> {
     let out = command(&ffmpeg_path())

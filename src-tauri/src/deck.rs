@@ -4,7 +4,7 @@
 //! 動画の 1 フィールドを 1 本のトラックとみなして必要なところを先読みし、1 走査で読める行を並べた画像を作る。
 //! 通常再生に戻るときは、走行が落ち着いてから普段の連続した読み出し ([`FrameStream`]) に引き継ぐ。
 
-use crate::ffmpeg::{FrameStream, StreamFrame, StreamSpec, VideoFormat, command, ffmpeg_path, probe_hdr, read_frame, scale_filter};
+use crate::ffmpeg::{FrameStream, StreamFrame, StreamSpec, VideoFormat, background_command, ffmpeg_path, probe_hdr, read_frame, scale_filter};
 use rarvs_hdr::{HdrConfig, HdrConverter, HdrFormat};
 use rarvs_ntsc::params::SourceFit;
 use rarvs_ntsc::tape::TapeScan;
@@ -22,6 +22,9 @@ use std::time::{Duration, Instant};
 const CHUNK: i64 = 64;
 /// サーチ中に並べて読む数 (起動とシークの待ちを隠す)
 const PARALLEL: i64 = 5;
+/// 1 つの ffmpeg の復号スレッド数。既定 (全コア) のまま並べると、サーチの開始時に CPU を使い切って信号処理が遅れる。
+/// 並べて読むので、絞っても全体の速さはほとんど変わらない
+const DECODE_THREADS: &str = "2";
 /// 通常再生へ戻るとき、連続した読み出しを何秒先から始めるか
 const HANDOFF_LEAD_S: f64 = 0.8;
 /// 音声の読み出しを何秒先から始めるか
@@ -102,7 +105,8 @@ impl Media {
         // 開始時刻に映っているフレームはその前から始まっているので、少し手前から復号する
         let pre = start.min(0.2);
         let (w, h) = self.fmt.size;
-        let mut cmd = command(&ffmpeg_path());
+        let mut cmd = background_command(&ffmpeg_path());
+        cmd.args(["-threads", DECODE_THREADS, "-filter_threads", "1"]);
         cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-ss", &format!("{:.6}", start - pre), "-i"])
             .arg(&self.path)
             .args(["-an", "-sn", "-vf"])
