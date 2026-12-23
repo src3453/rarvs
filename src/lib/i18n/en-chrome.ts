@@ -85,6 +85,11 @@ export const chrome: Record<string, string> = {
     "Play the sounds of the deck itself (cassette insert and eject, tape loading, drum, transport and search) through the speakers. Only while a video file goes through VHS. Not saved in presets.",
   "deckSound.volume": "Mechanism volume",
   "deckSound.volume.title": "Speakers also follow the monitor volume. Recordings and exports use this volume as is.",
+  "deckSound.dull": "Soften the mechanism sounds",
+  "deckSound.dull.title":
+    "Low-pass filter the mechanism sounds so voices and music in the video stay clear. The video's own audio is not filtered. Also applies to the sounds in recordings and exports.",
+  "deckSound.cutoff": "Cutoff frequency [Hz]",
+  "deckSound.cutoff.title": "Softens sounds above this frequency (12 dB/oct). Lower values sound more muffled and quieter.",
   "deckSound.wait": "Hold playback until the sounds finish",
   "deckSound.wait.title":
     "When opening a video or playing from stop, show the picture only after the cassette insert and tape loading sounds finish. Delays the start of playback by up to about 5.5 seconds. Press play while waiting to start immediately.",

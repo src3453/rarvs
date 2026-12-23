@@ -5,6 +5,7 @@
 use crate::SAMPLE_RATE;
 use crate::assets::{Assets, Shot};
 use crate::layers::{Layers, Motion};
+use crate::lowpass::LowPass;
 use rarvs_core::rng::Rng;
 use std::sync::Arc;
 
@@ -47,10 +48,12 @@ pub struct DeckState {
     pub motion: Motion,
     /// 音量。VHS の経路から外れているときなどは 0
     pub gain: f32,
+    /// これより高い音を抑える [Hz]。0 なら掛けない
+    pub low_pass: f32,
 }
 
 impl DeckState {
-    pub const EMPTY: Self = Self { mechanism: Mechanism::Empty, tape: 0, motion: Motion::STOPPED, gain: 0.0 };
+    pub const EMPTY: Self = Self { mechanism: Mechanism::Empty, tape: 0, motion: Motion::STOPPED, gain: 0.0, low_pass: 0.0 };
 }
 
 /// 状態の変化で起こる音
@@ -129,6 +132,7 @@ pub struct DeckSound {
     last_clunk: usize,
     state: DeckState,
     gain: f32,
+    low_pass: LowPass,
     /// 鳴らしているものを含む、残りの手順
     steps: Steps,
     voices: [Option<Voice>; VOICES],
@@ -143,6 +147,7 @@ impl DeckSound {
             last_clunk: 0,
             state: DeckState::EMPTY,
             gain: 0.0,
+            low_pass: LowPass::default(),
             steps: Steps::default(),
             voices: [None; VOICES],
         }
@@ -235,6 +240,7 @@ impl DeckSound {
                 self.start(s, true);
             }
         }
+        self.low_pass.process(self.state.low_pass, out);
         let k = 1.0 - (-1.0 / (GAIN_S * SAMPLE_RATE as f32)).exp();
         for o in out {
             self.gain += (self.state.gain - self.gain) * k;
@@ -256,7 +262,7 @@ mod tests {
             Review => -9.0,
             _ => 0.0,
         };
-        DeckState { mechanism, tape, motion: Motion { drum: mechanism.threaded(), velocity, ..Motion::STOPPED }, gain: 1.0 }
+        DeckState { mechanism, tape, motion: Motion { drum: mechanism.threaded(), velocity, ..Motion::STOPPED }, gain: 1.0, low_pass: 0.0 }
     }
 
     /// 「動作と音」の表
@@ -321,6 +327,24 @@ mod tests {
         let (cue, still, stop) = (settled(state(Cue, 1)), settled(state(Still, 1)), settled(state(Stop, 1)));
         assert!(cue > 1.5 * play && play > still && still > 100.0 * stop, "{play} {cue} {still} {stop}");
         assert!(settled(DeckState { gain: 0.0, ..state(Play, 1) }) < 1e-5);
+    }
+
+    /// ローパスは連続音にも単発にも掛かる
+    #[test]
+    fn low_pass_dulls_everything() {
+        // 2 サンプルの差で、高い音の強さを見る
+        let high = |x: &[f32]| rms(&x.windows(2).map(|w| w[1] - w[0]).collect::<Vec<_>>());
+        for (from, to, seconds) in [(Play, Play, 2.0), (Cue, Cue, 2.0), (Empty, Loading, 3.0)] {
+            let sound = |low_pass| {
+                let mut d = DeckSound::new(Assets::get(), 1);
+                d.set_state(DeckState { low_pass, ..state(from, 1) });
+                d.set_state(DeckState { low_pass, ..state(to, 1) });
+                run(&mut d, seconds)
+            };
+            let (a, b) = (sound(0.0), sound(800.0));
+            println!("{to:?}: 全体 {:.1} dB、高い音 {:.1} dB", 20.0 * (rms(&b) / rms(&a)).log10(), 20.0 * (high(&b) / high(&a)).log10());
+            assert!(high(&b) < 0.3 * high(&a) && rms(&b) > 0.05 * rms(&a), "{to:?}");
+        }
     }
 
     #[test]

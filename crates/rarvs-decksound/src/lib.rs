@@ -6,6 +6,7 @@ pub mod assets;
 pub mod deck;
 pub mod grain;
 pub mod layers;
+mod lowpass;
 pub mod wav;
 
 /// 素材と出力のサンプルレート [Hz]

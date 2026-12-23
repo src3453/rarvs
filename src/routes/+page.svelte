@@ -99,7 +99,7 @@
   });
   /** デッキの動作音。プリセットには入れない */
   const DECK_SOUND_KEY = "vhs-deck-sound";
-  type DeckSound = { enabled: boolean; volume: number; wait: boolean; record: boolean; export_insert: boolean };
+  type DeckSound = { enabled: boolean; volume: number; dull: boolean; cutoff: number; wait: boolean; record: boolean; export_insert: boolean };
   function loadDeckSound(): DeckSound {
     try {
       const s = JSON.parse(localStorage.getItem(DECK_SOUND_KEY) ?? "null");
@@ -108,17 +108,20 @@
         return {
           enabled: s.enabled === true,
           volume: Math.min(1, Math.max(0, v)),
+          dull: s.dull === true,
+          cutoff: Math.min(8000, Math.max(200, Number(s.cutoff) || 800)),
           wait: s.wait !== false,
           record: s.record === true,
           export_insert: s.export_insert === true,
         };
     } catch {}
-    return { enabled: true, volume: 0.5, wait: true, record: false, export_insert: false };
+    return { enabled: true, volume: 0.5, dull: false, cutoff: 800, wait: true, record: false, export_insert: false };
   }
   let deckSound = $state(loadDeckSound());
   $effect(() => {
     const settings = $state.snapshot(deckSound);
-    invoke("set_deck_sound", { settings });
+    const { dull, cutoff, ...rest } = settings;
+    invoke("set_deck_sound", { settings: { ...rest, low_pass: dull ? cutoff : 0 } });
     try {
       localStorage.setItem(DECK_SOUND_KEY, JSON.stringify(settings));
     } catch {}
@@ -1604,6 +1607,19 @@
                 <span class="name">{t("deckSound.volume", "動作音の音量")}</span>
                 <input type="range" use:numeric min="0" max="1" step="0.01" disabled={off || !deckSound.enabled} bind:value={deckSound.volume} ondblclick={() => (deckSound.volume = 0.5)} />
                 <span class="val">{fmt(deckSound.volume, 0.01)}</span>
+              </label>
+            </div>
+            <div class="ctl">
+              <label class="row check" class:off={off || !deckSound.enabled} data-tip={t("deckSound.dull.title", "動作音にローパスフィルタを掛け、動画の声や音楽を聞き取りやすくする。動画の音声には掛からない。録画と書き出しに入れる動作音にも効く。")}>
+                <input type="checkbox" disabled={off || !deckSound.enabled} bind:checked={deckSound.dull} />
+                <span>{t("deckSound.dull", "動作音の高い音を抑える")}</span>
+              </label>
+            </div>
+            <div class="ctl">
+              <label class="row" class:off={off || !deckSound.enabled || !deckSound.dull} data-tip={t("deckSound.cutoff.title", "これより高い音を抑える (12 dB/oct)。下げるほどこもった小さな音になる。")}>
+                <span class="name">{t("deckSound.cutoff", "抑え始める周波数 [Hz]")}</span>
+                <input type="range" use:numeric min="200" max="8000" step="50" disabled={off || !deckSound.enabled || !deckSound.dull} bind:value={deckSound.cutoff} ondblclick={() => (deckSound.cutoff = 800)} />
+                <span class="val">{fmt(deckSound.cutoff, 50)}</span>
               </label>
             </div>
             <div class="ctl">

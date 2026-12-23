@@ -957,7 +957,8 @@ impl DeckExport {
         }
         let state = |m| {
             let state = DeckState { mechanism: m, tape: (m != Mechanism::Empty) as u32, ..DeckState::EMPTY };
-            deck_state(state, None, params.tv(), params.deck.tape_speed.alignment(), s.volume)
+            let state = deck_state(state, None, params.tv(), params.deck.tape_speed.alignment(), s.volume);
+            DeckState { low_pass: s.low_pass, ..state }
         };
         let (empty, loading) = (state(Mechanism::Empty), state(Mechanism::Loading));
         let mut track = DeckTrack::default();
@@ -2401,7 +2402,8 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             let audible = settings.enabled && deck::available(pipeline.params()) && shared.export_cancel.lock().unwrap().is_none();
             let gain = if audible { settings.volume } else { 0.0 };
             let state = mechanism(&shared.playback.lock().unwrap(), tape, pending.is_some());
-            deck_state(state, velocity, tv, pipeline.params().deck.tape_speed.alignment(), gain)
+            let state = deck_state(state, velocity, tv, pipeline.params().deck.tape_speed.alignment(), gain);
+            DeckState { low_pass: settings.low_pass, ..state }
         };
         let state = settings.enabled.then(|| DeckState { gain: recorded_deck.gain * shared.monitor_volume(), ..recorded_deck });
         deck_sound.update(state, {
@@ -4258,12 +4260,13 @@ mod tests {
         // 1 秒で、黒から白へ、無音から 1 kHz へ変わる 2 秒の動画
         ffmpeg("-f lavfi -i color=black:size=640x480:rate=30:duration=2,drawbox=c=white:t=fill:enable='gte(t,1)' -f lavfi -i aevalsrc=0.4*sin(2*PI*1000*t)*gte(t\\,1):s=48000:d=2 -c:v mpeg4 -q:v 2 -pix_fmt yuv420p -c:a pcm_s16le -f mov", &input, "");
         ffmpeg("-f lavfi -i color=black:size=640x480:rate=30:duration=2 -c:v mpeg4 -q:v 2 -pix_fmt yuv420p", &silent, "");
+        let low_pass = std::cell::Cell::new(0.0);
         let run = |file: &Path, processed: bool, record: bool, export_insert: bool| {
             let mut p = Params::default();
             (p.tape.enabled, p.encoder.enabled, p.audio.enabled, p.deck.blue_back) = (true, true, processed, true);
             let fmt = video_format(p.tv(), false);
             let total = probe_duration(file).map(|d| (d * fmt.rate.0 as f64 / fmt.rate.1 as f64) as u64);
-            let s = DeckSoundSettings { enabled: true, volume: 1.0, wait: true, record, export_insert };
+            let s = DeckSoundSettings { enabled: true, volume: 1.0, low_pass: low_pass.get(), wait: true, record, export_insert };
             let cancel = AtomicBool::new(false);
             let deck = DeckExport::new(s, &p, fmt.rate);
             assert_eq!(deck.is_some(), record);
@@ -4312,6 +4315,14 @@ mod tests {
             assert!(level(&audio[(lead * 48_000.0) as usize..]) > 0.001);
             assert!(run(&silent, processed, false, false).1.is_empty());
         }
+        // ローパスは動作音だけに掛かる
+        let high = |x: &[f32]| level(&x.windows(2).map(|w| w[1] - w[0]).collect::<Vec<_>>());
+        let open = run(&input, false, true, false).1;
+        low_pass.set(500.0);
+        let dull = run(&input, false, true, false).1;
+        let (deck, tone) = ([&open, &dull].map(|x| high(&x[14_400..38_400])), [&open, &dull].map(|x| level(&x[57_600..86_400])));
+        println!("ローパス: 動作音の高い音 {deck:.5?}、1 kHz {tone:.4?}");
+        assert!(deck[1] < 0.4 * deck[0] && (tone[1] / tone[0] - 1.0).abs() < 0.05);
         let _ = [&input, &silent, &out].map(|p| std::fs::remove_file(p).unwrap());
     }
 
@@ -4332,7 +4343,7 @@ mod tests {
         engine.set_params(p);
         let sleep = |s: f32| std::thread::sleep(Duration::from_secs_f32(s));
         for (what, file, record) in [("音声あり・オフ", &sound, false), ("音声あり・オン", &sound, true), ("音声なし・オフ", &silent, false), ("音声なし・オン", &silent, true)] {
-            *engine.shared.deck_sound.lock().unwrap() = DeckSoundSettings { enabled: true, volume: 1.0, wait: false, record, export_insert: false };
+            *engine.shared.deck_sound.lock().unwrap() = DeckSoundSettings { enabled: true, volume: 1.0, wait: false, record, ..Default::default() };
             let spec = StreamSpec::File { path: file.clone(), looped: false, realtime: true, start: 0.0, fit: Default::default() };
             engine.open(SourceSpec::Stream(spec)).unwrap();
             sleep(4.0);

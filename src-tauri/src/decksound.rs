@@ -28,6 +28,8 @@ const FADE_OUT: Duration = Duration::from_millis(150);
 pub struct DeckSoundSettings {
     pub enabled: bool,
     pub volume: f32,
+    /// これより高い音を抑える [Hz]。0 なら掛けない
+    pub low_pass: f32,
     /// 挿入音・装填音が終わるまで再生を待たせる
     pub wait: bool,
     /// 録画と書き出しにも入れる
@@ -39,7 +41,7 @@ pub struct DeckSoundSettings {
 /// 画面から設定が届くまでの値。アプリの既定 (オン) は画面の側が持つ
 impl Default for DeckSoundSettings {
     fn default() -> Self {
-        Self { enabled: false, volume: 0.5, wait: true, record: false, export_insert: false }
+        Self { enabled: false, volume: 0.5, low_pass: 0.0, wait: true, record: false, export_insert: false }
     }
 }
 
@@ -307,6 +309,7 @@ mod tests {
         tape: 1,
         motion: Motion { drum: true, velocity: 1.0, ..Motion::STOPPED },
         gain: 1.0,
+        low_pass: 0.0,
     };
 
     #[test]

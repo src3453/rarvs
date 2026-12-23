@@ -447,7 +447,8 @@ fn set_monitor_volume(engine: State<'_, Engine>, volume: f32) {
 #[tauri::command]
 fn set_deck_sound(engine: State<'_, Engine>, settings: decksound::DeckSoundSettings) {
     let volume = if settings.volume.is_finite() { settings.volume.clamp(0.0, 1.0) } else { 0.0 };
-    *engine.shared.deck_sound.lock().unwrap() = decksound::DeckSoundSettings { volume, ..settings };
+    let low_pass = if settings.low_pass > 0.0 { settings.low_pass.clamp(100.0, 20_000.0) } else { 0.0 };
+    *engine.shared.deck_sound.lock().unwrap() = decksound::DeckSoundSettings { volume, low_pass, ..settings };
 }
 
 #[tauri::command]
