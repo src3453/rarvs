@@ -38,6 +38,10 @@ pollster = "0.4"
 # NDI のランタイムを実行時に読み込む (再配布の条件があるので同梱しない)
 libloading = "0.9"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "webp", "exr"] }
+# デッキの動作音 (動画の音声とは別の出力ストリーム)
+rarvs-decksound = { path = "../crates/rarvs-decksound" }
+cpal = "0.18"
+rtrb = "0.4"
 
 # ウィンドウキャプチャ (Windows Graphics Capture)、アプリ音声のループバック (WASAPI)、Spout (D3D11 の共有テクスチャ)
 [target.'cfg(windows)'.dependencies]

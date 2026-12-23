@@ -236,6 +236,11 @@ impl DeckRun {
         }
     }
 
+    /// テープの速さ。1 が通常再生、負が逆向き
+    pub fn velocity(&self) -> f64 {
+        self.deck.velocity()
+    }
+
     /// テープの位置 [秒]
     pub fn position(&self) -> f64 {
         (self.deck.position() / self.media.rate()).clamp(0.0, self.duration)

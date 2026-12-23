@@ -97,6 +97,32 @@
       localStorage.setItem(VOLUME_KEY, String(v));
     } catch {}
   });
+  /** デッキの動作音。プリセットには入れない */
+  const DECK_SOUND_KEY = "vhs-deck-sound";
+  type DeckSound = { enabled: boolean; volume: number; wait: boolean; record: boolean; export_insert: boolean };
+  function loadDeckSound(): DeckSound {
+    try {
+      const s = JSON.parse(localStorage.getItem(DECK_SOUND_KEY) ?? "null");
+      const v = Number(s?.volume);
+      if (s && Number.isFinite(v))
+        return {
+          enabled: s.enabled === true,
+          volume: Math.min(1, Math.max(0, v)),
+          wait: s.wait !== false,
+          record: s.record === true,
+          export_insert: s.export_insert === true,
+        };
+    } catch {}
+    return { enabled: true, volume: 0.5, wait: true, record: false, export_insert: false };
+  }
+  let deckSound = $state(loadDeckSound());
+  $effect(() => {
+    const settings = $state.snapshot(deckSound);
+    invoke("set_deck_sound", { settings });
+    try {
+      localStorage.setItem(DECK_SOUND_KEY, JSON.stringify(settings));
+    } catch {}
+  });
   let cameras = $state<string[]>([]);
   let camera = $state("");
   let cameraScaling = $state("area");
@@ -1565,6 +1591,40 @@
             </div>
             {/if}
           {/each}
+          {#if g.title === "早送り・巻き戻し・スチル" && !searching}
+            {@const off = !isActive(params, "deck.heads")}
+            <div class="ctl">
+              <label class="row check" class:off data-tip={t("deckSound.enabled.title", "デッキ本体の音 (カセットの挿入と排出、テープの装填、ドラム、走行、サーチ) をスピーカーから鳴らす。動画ファイルを VHS に通しているときだけ鳴る。プリセットには保存しない。")}>
+                <input type="checkbox" disabled={off} bind:checked={deckSound.enabled} />
+                <span>{t("deckSound.enabled", "デッキの動作音")}</span>
+              </label>
+            </div>
+            <div class="ctl">
+              <label class="row" class:off={off || !deckSound.enabled} data-tip={t("deckSound.volume.title", "スピーカーではモニター音量にも従う。録画と書き出しには、この音量のまま入る。")}>
+                <span class="name">{t("deckSound.volume", "動作音の音量")}</span>
+                <input type="range" use:numeric min="0" max="1" step="0.01" disabled={off || !deckSound.enabled} bind:value={deckSound.volume} ondblclick={() => (deckSound.volume = 0.5)} />
+                <span class="val">{fmt(deckSound.volume, 0.01)}</span>
+              </label>
+            </div>
+            <div class="ctl">
+              <label class="row check" class:off={off || !deckSound.enabled} data-tip={t("deckSound.wait.title", "動画を開いたときと停止から再生するときに、カセットの挿入音や装填音が終わってから映像を出す。オンだと再生の開始が最大で約 5.5 秒遅れる。待っているあいだに再生を押すと、すぐ始まる。")}>
+                <input type="checkbox" disabled={off || !deckSound.enabled} bind:checked={deckSound.wait} />
+                <span>{t("deckSound.wait", "動作音が終わるまで再生を待たせる")}</span>
+              </label>
+            </div>
+            <div class="ctl">
+              <label class="row check" class:off={off || !deckSound.enabled} data-tip={t("deckSound.record.title", "録画と書き出しの音声に動作音を混ぜる。録画では、録画を始めたときの設定が最後まで続く。コンポジット raw の書き出しには音声がないので入らない。")}>
+                <input type="checkbox" disabled={off || !deckSound.enabled} bind:checked={deckSound.record} />
+                <span>{t("deckSound.record", "録画と書き出しにも動作音を入れる")}</span>
+              </label>
+            </div>
+            <div class="ctl">
+              <label class="row check" class:off={off || !deckSound.enabled || !deckSound.record} data-tip={t("deckSound.exportInsert.title", "書き出す動画の前に、カセットを入れてテープを装填するまでの約 3 秒を足す。そのあいだの映像は停止中の画面 (ブルーバックか黒) になる。")}>
+                <input type="checkbox" disabled={off || !deckSound.enabled || !deckSound.record} bind:checked={deckSound.export_insert} />
+                <span>{t("deckSound.exportInsert", "書き出しをテープの挿入から始める")}</span>
+              </label>
+            </div>
+          {/if}
         </details>
       {/each}
 

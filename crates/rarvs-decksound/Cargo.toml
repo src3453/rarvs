@@ -1,0 +1,9 @@
+[package]
+name = "rarvs-decksound"
+description = "VHS deck mechanism sounds (drum, transport, search) for RARVS"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rarvs-core = { path = "../rarvs-core" }
