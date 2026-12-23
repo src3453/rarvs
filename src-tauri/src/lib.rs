@@ -443,11 +443,11 @@ fn set_monitor_volume(engine: State<'_, Engine>, volume: f32) {
     engine.shared.set_monitor_volume(volume);
 }
 
-/// デッキの動作音。スピーカーだけに出し、録画・書き出しには入らない
+/// デッキの動作音の設定。録画・書き出しには `record` のときだけ入れる
 #[tauri::command]
-fn set_deck_sound(engine: State<'_, Engine>, enabled: bool, volume: f32, wait: bool) {
-    let volume = if volume.is_finite() { volume.clamp(0.0, 1.0) } else { 0.0 };
-    *engine.shared.deck_sound.lock().unwrap() = decksound::DeckSoundSettings { enabled, volume, wait };
+fn set_deck_sound(engine: State<'_, Engine>, settings: decksound::DeckSoundSettings) {
+    let volume = if settings.volume.is_finite() { settings.volume.clamp(0.0, 1.0) } else { 0.0 };
+    *engine.shared.deck_sound.lock().unwrap() = decksound::DeckSoundSettings { volume, ..settings };
 }
 
 #[tauri::command]

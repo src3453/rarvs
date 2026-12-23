@@ -82,12 +82,18 @@ export const chrome: Record<string, string> = {
   "playback.volume.title": "Speaker volume. Does not affect recorded or exported audio",
   "deckSound.enabled": "Deck mechanism sounds",
   "deckSound.enabled.title":
-    "Play the sounds of the deck itself (cassette insert and eject, tape loading, drum, transport and search) through the speakers. Only while a video file goes through VHS; never recorded or exported. Not saved in presets.",
+    "Play the sounds of the deck itself (cassette insert and eject, tape loading, drum, transport and search) through the speakers. Only while a video file goes through VHS. Not saved in presets.",
   "deckSound.volume": "Mechanism volume",
-  "deckSound.volume.title": "Also follows the monitor volume.",
+  "deckSound.volume.title": "Speakers also follow the monitor volume. Recordings and exports use this volume as is.",
   "deckSound.wait": "Hold playback until the sounds finish",
   "deckSound.wait.title":
     "When opening a video or playing from stop, show the picture only after the cassette insert and tape loading sounds finish. Delays the start of playback by up to about 5.5 seconds. Press play while waiting to start immediately.",
+  "deckSound.record": "Include the sounds in recordings and exports",
+  "deckSound.record.title":
+    "Mix the mechanism sounds into recorded and exported audio. A recording keeps the setting it started with. Raw composite exports have no audio, so nothing is added there.",
+  "deckSound.exportInsert": "Start exports from the tape insert",
+  "deckSound.exportInsert.title":
+    "Add about 3 seconds before the exported video for inserting the cassette and loading the tape. The picture is the stop screen (blue or black) during that time.",
   "window.volume": "Monitor volume",
   "window.volume.title": "Speaker volume. Does not affect the recorded audio",
   "language.label": "Language",

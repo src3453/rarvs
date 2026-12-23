@@ -1,6 +1,7 @@
 //! デッキの動作音の設定と、スピーカーへの出力。
 //!
-//! 音は動画の音声と別の出力ストリームで鳴らす。録画・書き出し・NDI には入らない。
+//! 音は動画の音声と別の出力ストリームで鳴らす。録画・書き出しには、設定したときだけ後から混ぜる ([`DeckTrack`])。
+//! NDI には入らない。
 //! 状態は固定長のキューでコールバックに渡し、コールバックではロックもメモリの確保もしない。
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -8,7 +9,11 @@ use cpal::{ErrorKind, FromSample, SampleFormat, SizedSample};
 use rarvs_decksound::SAMPLE_RATE;
 use rarvs_decksound::assets::Assets;
 use rarvs_decksound::deck::{DeckSound, DeckState};
+use crate::ffmpeg::write_wav_header;
 use rtrb::{Consumer, Producer, RingBuffer};
+use std::fs::File;
+use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -19,18 +24,22 @@ const RETRY: Duration = Duration::from_secs(3);
 const FADE_OUT: Duration = Duration::from_millis(150);
 
 /// アプリの設定 (`Params` には入れない)
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize)]
 pub struct DeckSoundSettings {
     pub enabled: bool,
     pub volume: f32,
     /// 挿入音・装填音が終わるまで再生を待たせる
     pub wait: bool,
+    /// 録画と書き出しにも入れる
+    pub record: bool,
+    /// 書き出しをカセットの挿入から始める (`record` のときだけ)
+    pub export_insert: bool,
 }
 
 /// 画面から設定が届くまでの値。アプリの既定 (オン) は画面の側が持つ
 impl Default for DeckSoundSettings {
     fn default() -> Self {
-        Self { enabled: false, volume: 0.5, wait: true }
+        Self { enabled: false, volume: 0.5, wait: true, record: false, export_insert: false }
     }
 }
 
@@ -218,6 +227,75 @@ impl Voice {
     }
 }
 
+/// 録画・書き出しに入れる動作音。状態の移り変わりだけを控えておき、最後に音にして動画の音声と混ぜる
+#[derive(Default)]
+pub struct DeckTrack {
+    /// (時刻 [48 kHz のサンプル]、状態)
+    states: Vec<(u64, DeckState)>,
+}
+
+impl DeckTrack {
+    /// 時刻の順に呼ぶ
+    pub fn push(&mut self, at: u64, state: DeckState) {
+        if self.states.last().is_none_or(|(_, s)| *s != state) {
+            self.states.push((at, state));
+        }
+    }
+
+    pub fn audible(&self) -> bool {
+        self.states.iter().any(|(_, s)| s.gain > 0.0)
+    }
+
+    /// `lead` サンプルの無音の後に `tape` (`write_wav_header` の形式の WAV) を置き、動作音を足して `output` に書く。
+    /// 長さは `len` サンプル以上
+    pub fn mix(&self, tape: Option<&Path>, lead: u64, len: u64, output: &Path, cancel: &AtomicBool) -> Result<(), String> {
+        const BLOCK: usize = 64;
+        let err = |e: std::io::Error| format!("動作音を混ぜられません: {e}");
+        let mut header = Vec::new();
+        write_wav_header(&mut header, 0).map_err(err)?;
+        let mut tape = match tape {
+            Some(p) => {
+                let mut f = File::open(p).map_err(err)?;
+                let frames = f.metadata().map_err(err)?.len().saturating_sub(header.len() as u64) / 8;
+                f.seek(SeekFrom::Start(header.len() as u64)).map_err(err)?;
+                Some((BufReader::new(f), frames))
+            }
+            None => None,
+        };
+        let mut left = tape.as_ref().map_or(0, |t| t.1);
+        let total = len.max(lead + left);
+        let mut out = BufWriter::new(File::create(output).map_err(err)?);
+        write_wav_header(&mut out, total * 8).map_err(err)?;
+        let mut sound = DeckSound::new(Assets::get(), 1);
+        let mut states = self.states.iter().peekable();
+        let mut at = 0u64;
+        while at < total {
+            if cancel.load(Ordering::Relaxed) {
+                return Err("キャンセルしました".into());
+            }
+            while let Some((_, s)) = states.next_if(|(t, _)| *t <= at) {
+                sound.set_state(*s);
+            }
+            let mut deck = [0.0f32; BLOCK];
+            sound.render(&mut deck);
+            let n = (total - at).min(BLOCK as u64) as usize;
+            for (i, d) in deck[..n].iter().enumerate() {
+                let mut lr = [0u8; 8];
+                if let Some((r, _)) = tape.as_mut().filter(|_| left > 0 && at + i as u64 >= lead) {
+                    r.read_exact(&mut lr).map_err(err)?;
+                    left -= 1;
+                }
+                for c in lr.chunks_exact(4) {
+                    let v = f32::from_le_bytes(c.try_into().unwrap()) + d;
+                    out.write_all(&v.clamp(-1.0, 1.0).to_le_bytes()).map_err(err)?;
+                }
+            }
+            at += n as u64;
+        }
+        out.flush().map_err(err)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -249,6 +327,37 @@ mod tests {
             assert!(run(0.1) < 1e-3);
             assert!(closed.load(Ordering::Acquire));
         }
+    }
+
+    #[test]
+    fn deck_track_mixes_after_the_lead() {
+        let dir = std::env::temp_dir();
+        let (tape, out) = (dir.join(format!("vhs_test_tape_{}.wav", std::process::id())), dir.join(format!("vhs_test_mix_{}.wav", std::process::id())));
+        let mut f = Vec::new();
+        write_wav_header(&mut f, 48_000 * 8).unwrap();
+        let header = f.len();
+        (0..48_000 * 2).for_each(|_| f.extend(0.25f32.to_le_bytes()));
+        std::fs::write(&tape, f).unwrap();
+        let samples = |t: &DeckTrack, len| {
+            t.mix(Some(&tape), 10_001, len, &out, &AtomicBool::new(false)).unwrap();
+            let b = std::fs::read(&out).unwrap();
+            b[header..].chunks_exact(8).map(|c| f32::from_le_bytes(c[..4].try_into().unwrap())).collect::<Vec<_>>()
+        };
+        // 動作音がなければ、元の音声が無音の後にそのまま入る
+        let mut t = DeckTrack::default();
+        t.push(0, DeckState { gain: 0.0, ..PLAY });
+        assert!(!t.audible());
+        let x = samples(&t, 0);
+        assert_eq!(x.len(), 58_001);
+        assert!(x[..10_001].iter().all(|v| *v == 0.0) && x[10_001..].iter().all(|v| *v == 0.25));
+        // 音声より長い映像の終わりまで動作音が続く
+        t.push(20_000, PLAY);
+        assert!(t.audible());
+        let x = samples(&t, 100_000);
+        assert_eq!(x.len(), 100_000);
+        assert!(x[..10_001].iter().all(|v| *v == 0.0));
+        assert!(x[60_000..].iter().any(|v| v.abs() > 0.01));
+        let _ = (std::fs::remove_file(&tape), std::fs::remove_file(&out));
     }
 
     /// 実際のデバイスで鳴らす: `cargo test -p rarvs-gui plays_on_the_default_device -- --ignored`

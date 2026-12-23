@@ -2,7 +2,7 @@
 
 use crate::crt::{Crt, CrtInfo};
 use crate::deck::{self, DeckRun, Handoff};
-use crate::decksound::{DeckSoundOutput, DeckSoundSettings};
+use crate::decksound::{DeckSoundOutput, DeckSoundSettings, DeckTrack};
 use crate::ffmpeg::{
     AUDIO_RATE, AudioTrack, FrameStream, Recorder, StreamFrame, StreamSpec, VideoFormat,
     probe_duration, process_audio,
@@ -116,23 +116,27 @@ impl SourceAudio {
 #[cfg(not(windows))]
 enum SourceAudio {}
 
-/// 録画中のファイル。ライブ音声があるときは映像を一時ファイルに書き、終わりに音声と多重化する
+/// 録画中のファイル。音声を入れるときは映像を一時ファイルに書き、終わりに音声と多重化する
 struct Recording {
     rec: Recorder,
-    #[cfg(windows)]
     mux: Option<Mux>,
+    /// 書いたフレーム数と、1 秒あたりのフレーム数
+    frames: u64,
+    rate: (u32, u32),
 }
 
-#[cfg(windows)]
 struct Mux {
     output: PathBuf,
     video: PathBuf,
-    sink: Arc<Mutex<Option<WavSink>>>,
+    /// 入力の音声の書き込み先
+    #[cfg(windows)]
+    sink: Option<Arc<Mutex<Option<WavSink>>>>,
+    /// デッキの動作音
+    deck: Option<DeckTrack>,
     kbps: u32,
     mono: bool,
 }
 
-#[cfg(windows)]
 fn temp_path(tag: &str, ext: &str) -> PathBuf {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -141,84 +145,97 @@ fn temp_path(tag: &str, ext: &str) -> PathBuf {
     std::env::temp_dir().join(format!("vhs_{tag}_{}_{nanos}.{ext}", std::process::id()))
 }
 
+/// `frames` フレームぶんの音声のサンプル数
+fn audio_samples(frames: u64, rate: (u32, u32)) -> u64 {
+    (frames as u128 * AUDIO_RATE as u128 * rate.1 as u128 / rate.0 as u128) as u64
+}
+
 impl Recording {
+    /// `deck` ならデッキの動作音も入れる
     fn start(
         path: PathBuf,
         fmt: VideoFormat,
         square: Option<(u32, u32)>,
         audio: Option<&SourceAudio>,
+        deck: bool,
         params: &Params,
     ) -> Result<Self, String> {
-        #[cfg(windows)]
-        if let Some(a) = audio {
-            let ext = path
-                .extension()
-                .and_then(|e| e.to_str())
-                .unwrap_or("mp4")
-                .to_string();
-            let video = temp_path("rec", &ext);
-            let wav = WavSink::create(temp_path("rec_audio", "wav"))?;
-            let rec = Recorder::start(&video, None, fmt, square)?;
-            *a.sink().lock().unwrap() = Some(wav);
-            return Ok(Self {
-                rec,
-                mux: Some(Mux {
-                    output: path,
-                    video,
-                    sink: a.sink().clone(),
-                    kbps: params.audio.codec_kbps,
-                    mono: params.audio.mono,
-                }),
-            });
+        let rate = fmt.rate;
+        if audio.is_none() && !deck {
+            return Ok(Self { rec: Recorder::start(&path, None, fmt, square)?, mux: None, frames: 0, rate });
         }
-        let _ = (audio, params);
-        Ok(Self {
-            rec: Recorder::start(&path, None, fmt, square)?,
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("mp4").to_string();
+        let video = temp_path("rec", &ext);
+        #[cfg(windows)]
+        let wav = audio.map(|_| WavSink::create(temp_path("rec_audio", "wav"))).transpose()?;
+        let rec = Recorder::start(&video, None, fmt, square)?;
+        #[cfg(windows)]
+        let sink = audio.map(|a| {
+            *a.sink().lock().unwrap() = wav;
+            a.sink().clone()
+        });
+        let mux = Mux {
+            output: path,
+            video,
             #[cfg(windows)]
-            mux: None,
-        })
+            sink,
+            deck: deck.then(DeckTrack::default),
+            kbps: params.audio.codec_kbps,
+            mono: params.audio.mono,
+        };
+        Ok(Self { rec, mux: Some(mux), frames: 0, rate })
+    }
+
+    /// 入力の音声も録っている
+    fn has_audio(&self) -> bool {
+        #[cfg(windows)]
+        return self.mux.as_ref().is_some_and(|m| m.sink.is_some());
+        #[cfg(not(windows))]
+        false
+    }
+
+    /// 1 フレーム書く。`deck` はそのときのデッキの状態
+    fn push(&mut self, rgba: &[u8], deck: DeckState) -> bool {
+        if let Some(t) = self.mux.as_mut().and_then(|m| m.deck.as_mut()) {
+            t.push(audio_samples(self.frames, self.rate), deck);
+        }
+        self.frames += 1;
+        self.rec.push(rgba)
     }
 
     fn display_path(&self) -> String {
-        #[cfg(windows)]
-        if let Some(m) = &self.mux {
-            return m.output.display().to_string();
-        }
-        self.rec.path.display().to_string()
+        self.mux.as_ref().map_or(&self.rec.path, |m| &m.output).display().to_string()
     }
 
     fn finish(self) -> Result<(), String> {
         let r = self.rec.finish();
+        let Some(m) = self.mux else { return r };
+        let video = TempFile(m.video);
         #[cfg(windows)]
-        if let Some(m) = self.mux {
-            let wav = m.sink.lock().unwrap().take();
-            let wav = match wav.map(WavSink::finish).transpose() {
-                Ok(w) => w.flatten(),
-                Err(e) => {
-                    let _ = std::fs::rename(&m.video, &m.output);
-                    return r.and(Err(e));
-                }
-            };
-            if let Err(e) = r {
-                let _ = std::fs::remove_file(&m.video);
-                if let Some(w) = wav {
-                    let _ = std::fs::remove_file(w);
-                }
-                return Err(e);
+        let tape = m.sink.and_then(|s| s.lock().unwrap().take()).map(WavSink::finish).transpose();
+        #[cfg(not(windows))]
+        let tape: Result<Option<Option<PathBuf>>, String> = Ok(None);
+        let tape = match tape {
+            Ok(t) => t.flatten().map(TempFile),
+            Err(e) => {
+                let _ = std::fs::rename(&video.0, &m.output);
+                return r.and(Err(e));
             }
-            let res = match &wav {
-                Some(w) => crate::ffmpeg::mux_audio(&m.video, w, &m.output, m.kbps, m.mono),
-                None => std::fs::copy(&m.video, &m.output)
-                    .map(|_| ())
-                    .map_err(|e| e.to_string()),
-            };
-            let _ = std::fs::remove_file(&m.video);
-            if let Some(w) = wav {
-                let _ = std::fs::remove_file(w);
-            }
-            return res;
+        };
+        r?;
+        // 動作音を混ぜられなくても、録画は残す
+        let mut mixed = Ok(None);
+        if let Some(deck) = m.deck.filter(DeckTrack::audible) {
+            let out = TempFile(temp_path("rec_mix", "wav"));
+            let len = audio_samples(self.frames, self.rate);
+            mixed = deck.mix(tape.as_ref().map(|t| t.0.as_path()), 0, len, &out.0, &AtomicBool::new(false)).map(|_| Some(out));
         }
-        r
+        let audio = mixed.as_ref().ok().and_then(|t| t.as_ref()).or(tape.as_ref());
+        match audio {
+            Some(a) => crate::ffmpeg::mux_audio(&video.0, &a.0, &m.output, m.kbps, m.mono)?,
+            None => std::fs::copy(&video.0, &m.output).map(|_| ()).map_err(|e| e.to_string())?,
+        }
+        mixed.map(|_| ())
     }
 }
 
@@ -822,11 +839,12 @@ impl Engine {
         let cancel = Arc::new(AtomicBool::new(false));
         *guard = Some(cancel.clone());
         let params = self.shared.params.lock().unwrap().clone();
+        let deck = *self.shared.deck_sound.lock().unwrap();
         let shared = self.shared.clone();
         std::thread::Builder::new()
             .name("vhs-export".into())
             .spawn(move || {
-                let r = export(&app, &input, &output, params, &cancel);
+                let r = export(&app, &input, &output, params, deck, &cancel);
                 let _ = app.emit(
                     "export-progress",
                     ExportProgress {
@@ -863,6 +881,7 @@ fn export(
     input: &Path,
     output: &Path,
     params: Params,
+    deck: DeckSoundSettings,
     cancel: &AtomicBool,
 ) -> Result<(), String> {
     let tv = params.tv();
@@ -891,50 +910,9 @@ fn export(
         return export_raw(app, input, output, params, format, total, cancel);
     }
 
-    // 音声は先に全部処理して一時 WAV にする (映像より桁違いに軽い)
-    let mut audio_tmp = None;
-    // 音声のレベルメーターを出すときは、フィールドごとのピークも控える
-    let metered = params.osd.shows_audio();
-    let mut envelope = None;
-    if params.audio.enabled || metered {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        let tmp = TempFile(
-            std::env::temp_dir().join(format!("vhs_audio_{}_{nanos}.wav", std::process::id())),
-        );
-        let mut proc =
-            params.audio.enabled.then(|| AudioProcessor::new(&params.audio, &params.audio_env(), AUDIO_RATE));
-        let latency = proc.as_ref().map_or(0, AudioProcessor::latency);
-        let mut env = Envelope::new(AUDIO_RATE, fmt.rate.0 as f64 / fmt.rate.1 as f64, latency);
-        let found = process_audio(input, &tmp.0, latency, cancel, |buf| {
-            if let Some(p) = &mut proc {
-                p.process(buf);
-            }
-            if metered {
-                env.push(buf);
-            }
-        })?;
-        if found {
-            envelope = metered.then_some(env);
-            audio_tmp = params.audio.enabled.then_some(tmp);
-        }
-    }
-    let audio = match &audio_tmp {
-        Some(t) => Some(AudioTrack {
-            path: &t.0,
-            kbps: params.audio.codec_kbps,
-            mono: params.audio.mono,
-        }),
-        None if params.audio.enabled => None,
-        // 音声処理を切っているときは元の音声をそのまま使う
-        None => Some(AudioTrack {
-            path: input,
-            kbps: params.audio.codec_kbps,
-            mono: false,
-        }),
-    };
+    let deck = DeckExport::new(deck, &params, fmt.rate);
+    let sound = export_sound(input, &params, fmt.rate, total, deck.as_ref(), cancel)?;
+    let audio = sound.track(input, &params);
 
     let stream = FrameStream::open(
         &StreamSpec::File {
@@ -959,6 +937,120 @@ fn export(
     if params.vcd.enabled {
         return export_vcd(app, stream, output, audio, params, total, cancel);
     }
+    let lead = deck.map_or(0, |d| d.lead);
+    let total = total.map(|t| t + lead);
+    export_tape(stream, output, audio, sound.envelope.as_ref(), lead, params, fmt, cancel, |done| emit_progress(app, done, total))
+}
+
+/// 書き出しに入れるデッキの動作音
+struct DeckExport {
+    track: DeckTrack,
+    /// 動画の前に置く、カセットの挿入と装填のフィールド数 (停止の画面を出す)
+    lead: u64,
+}
+
+impl DeckExport {
+    /// 動作音を入れないときは None
+    fn new(s: DeckSoundSettings, params: &Params, rate: (u32, u32)) -> Option<Self> {
+        if !(s.enabled && s.record && s.volume > 0.0 && deck::available(params)) {
+            return None;
+        }
+        let state = |m| {
+            let state = DeckState { mechanism: m, tape: (m != Mechanism::Empty) as u32, ..DeckState::EMPTY };
+            deck_state(state, None, params.tv(), params.deck.tape_speed.alignment(), s.volume)
+        };
+        let (empty, loading) = (state(Mechanism::Empty), state(Mechanism::Loading));
+        let mut track = DeckTrack::default();
+        let mut lead = 0;
+        if s.export_insert {
+            lead = (seconds_to_settle(&empty, &loading) as f64 * rate.0 as f64 / rate.1 as f64).ceil() as u64;
+            track.push(0, empty);
+            track.push(0, loading);
+        }
+        track.push(audio_samples(lead, rate), state(Mechanism::Play));
+        Some(Self { track, lead })
+    }
+}
+
+/// 書き出しに使う、処理し終えた音声
+struct ExportSound {
+    /// 一時 WAV。None なら `processed` でない限り元の音声を使う
+    file: Option<TempFile>,
+    /// 音声の処理をした (音声がなければ無音)
+    processed: bool,
+    /// 音声のレベルメーターに出す、フィールドごとのピーク
+    envelope: Option<Envelope>,
+}
+
+impl ExportSound {
+    fn track<'a>(&'a self, input: &'a Path, params: &Params) -> Option<AudioTrack<'a>> {
+        let path = match &self.file {
+            Some(t) => &t.0,
+            None if self.processed => return None,
+            // 音声処理を切っているときは元の音声をそのまま使う
+            None => input,
+        };
+        Some(AudioTrack { path, kbps: params.audio.codec_kbps, mono: params.audio.enabled && params.audio.mono })
+    }
+}
+
+/// 音声は先に全部処理して一時 WAV にする (映像より桁違いに軽い)。`total` は動画のフィールド数
+fn export_sound(
+    input: &Path,
+    params: &Params,
+    rate: (u32, u32),
+    total: Option<u64>,
+    deck: Option<&DeckExport>,
+    cancel: &AtomicBool,
+) -> Result<ExportSound, String> {
+    // 音声のレベルメーターを出すときは、フィールドごとのピークも控える
+    let metered = params.osd.shows_audio();
+    let mut sound = ExportSound { file: None, processed: params.audio.enabled, envelope: None };
+    if params.audio.enabled || metered || deck.is_some() {
+        let tmp = TempFile(temp_path("audio", "wav"));
+        let mut proc =
+            params.audio.enabled.then(|| AudioProcessor::new(&params.audio, &params.audio_env(), AUDIO_RATE));
+        let latency = proc.as_ref().map_or(0, AudioProcessor::latency);
+        let mut env = Envelope::new(AUDIO_RATE, rate.0 as f64 / rate.1 as f64, latency);
+        let found = process_audio(input, &tmp.0, latency, cancel, |buf| {
+            if let Some(p) = &mut proc {
+                p.process(buf);
+            }
+            if metered {
+                env.push(buf);
+            }
+        })?;
+        if found {
+            sound.envelope = metered.then_some(env);
+            sound.file = (params.audio.enabled || deck.is_some()).then_some(tmp);
+        }
+    }
+    if let Some(d) = deck {
+        let total = total.ok_or("動画の長さが分からないので、デッキの動作音を入れて書き出せません")?;
+        let mixed = TempFile(temp_path("audio_mix", "wav"));
+        // 長さの見積もりが映像より短いと終わりが切れるので、1 秒の余裕を持たせる (余りは映像に合わせて切られる)
+        let len = audio_samples(d.lead + total, rate) + AUDIO_RATE as u64;
+        let tape = sound.file.as_ref().map(|t| t.0.as_path());
+        d.track.mix(tape, audio_samples(d.lead, rate), len, &mixed.0, cancel)?;
+        sound.file = Some(mixed);
+    }
+    Ok(sound)
+}
+
+/// VHS / コンポジットの経路で全フィールドを処理して動画に書き出す。
+/// `lead` フィールドのあいだ停止の画面を出してから、動画を始める
+#[allow(clippy::too_many_arguments)]
+fn export_tape(
+    stream: FrameStream,
+    output: &Path,
+    audio: Option<AudioTrack<'_>>,
+    envelope: Option<&Envelope>,
+    lead: u64,
+    params: Params,
+    fmt: VideoFormat,
+    cancel: &AtomicBool,
+    progress: impl Fn(u64),
+) -> Result<(), String> {
     let out_fmt = output_format(fmt, aspect::FOUR_THREE, &params);
     let mut crt = Crt::new(false);
     let square = if crt.prepare(&params.crt)? {
@@ -969,17 +1061,31 @@ fn export(
     let rec = Recorder::start(output, audio, out_fmt, square)?;
     let crt_params = params.crt.clone();
     let output_params = params.output.clone();
+    let mut blank = RgbFrame::new(fmt.size.0, fmt.size.1);
+    let color = standby_color(&params);
+    blank.data.chunks_exact_mut(3).for_each(|px| px.copy_from_slice(&color));
     let mut pipeline = Pipeline::new(params);
     let mut aspect_rgba = RgbaFrame::new(0, 0);
     let mut done = 0u64;
-    for frame in stream.rx.iter().map(crate::ffmpeg::StreamFrame::into_rgb) {
+    let mut frames = stream.rx.iter().map(crate::ffmpeg::StreamFrame::into_rgb);
+    loop {
+        let read = if done < lead { None } else { frames.next() };
+        let frame = match &read {
+            Some(f) => f,
+            None if done < lead => &blank,
+            None => break,
+        };
         if cancel.load(Ordering::Relaxed) {
             drop(rec);
             let _ = std::fs::remove_file(output);
             return Err("キャンセルしました".into());
         }
-        pipeline.set_audio_levels(envelope.as_ref().map(|e| e.get(done)));
-        let out = pipeline.process_field(&frame);
+        if lead > 0 {
+            // タイムコードは動画の頭から数える
+            pipeline.set_timecode(Some(done.saturating_sub(lead) / 2));
+        }
+        pipeline.set_audio_levels(envelope.map(|e| if done < lead { [0.0; 2] } else { e.get(done - lead) }));
+        let out = pipeline.process_field(frame);
         let conv = aspect::convert(
             out,
             aspect::FOUR_THREE,
@@ -1004,17 +1110,10 @@ fn export(
         }
         done += 1;
         if done % 30 == 0 {
-            let _ = app.emit(
-                "export-progress",
-                ExportProgress {
-                    done,
-                    total,
-                    finished: false,
-                    error: None,
-                },
-            );
+            progress(done);
         }
     }
+    drop(frames);
     drop(stream);
     rec.finish()
 }
@@ -1512,8 +1611,7 @@ fn export_muse_signal(
 
 /// 音声付きの録画は途中で音声を継ぎ足せないので終える
 fn finish_mux_recording(recorder: &mut Option<Recording>, shared: &Shared) {
-    #[cfg(windows)]
-    if recorder.as_ref().is_some_and(|r| r.mux.is_some()) {
+    if recorder.as_ref().is_some_and(Recording::has_audio) {
         let r = recorder.take().unwrap().finish();
         let mut st = shared.stats.lock().unwrap();
         st.recording = None;
@@ -1522,7 +1620,6 @@ fn finish_mux_recording(recorder: &mut Option<Recording>, shared: &Shared) {
             Err(e) => e,
         });
     }
-    let _ = (recorder, shared);
 }
 
 /// 音声の取り込みを止める。音声付きで録画中なら録画も終える
@@ -1809,7 +1906,11 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                     } else {
                         audio.as_ref()
                     };
-                    let r = Recording::start(path, fmt, square, live_audio, pipeline.params())
+                    let deck_audio = {
+                        let s = *shared.deck_sound.lock().unwrap();
+                        s.enabled && s.record && deck::available(p)
+                    };
+                    let r = Recording::start(path, fmt, square, live_audio, deck_audio, pipeline.params())
                         .map(|r| {
                             shared.stats.lock().unwrap().recording = Some(r.display_path());
                             recorder = Some(r);
@@ -2269,7 +2370,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                         Handoff::Unmute => match audio.as_ref() {
                             Some(SourceAudio::File(a)) if a.alive() => a.set_muted(false),
                             // 音声が先に終わっていた。音声付きで録画中なら、録画を切らずに無音のまま続ける
-                            _ if recorder.as_ref().is_none_or(|r| r.mux.is_none()) => {
+                            _ if !recorder.as_ref().is_some_and(Recording::has_audio) => {
                                 audio = with_start(&spec, d.position()).and_then(|s| open_audio(&s, &shared));
                             }
                             _ => {}
@@ -2294,13 +2395,15 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
 
         // ---- デッキの動作音 ----
         let settings = *shared.deck_sound.lock().unwrap();
-        let state = settings.enabled.then(|| {
+        // 録画に入れる音には、モニター音量を掛けない
+        let recorded_deck = {
             let velocity = if let Source::Deck(d) = &source { Some(d.velocity()) } else { None };
-            let audible = deck::available(pipeline.params()) && shared.export_cancel.lock().unwrap().is_none();
-            let gain = if audible { settings.volume * shared.monitor_volume() } else { 0.0 };
+            let audible = settings.enabled && deck::available(pipeline.params()) && shared.export_cancel.lock().unwrap().is_none();
+            let gain = if audible { settings.volume } else { 0.0 };
             let state = mechanism(&shared.playback.lock().unwrap(), tape, pending.is_some());
             deck_state(state, velocity, tv, pipeline.params().deck.tape_speed.alignment(), gain)
-        });
+        };
+        let state = settings.enabled.then(|| DeckState { gain: recorded_deck.gain * shared.monitor_volume(), ..recorded_deck });
         deck_sound.update(state, {
             let shared = shared.clone();
             move |e| shared.stats.lock().unwrap().error = Some(e)
@@ -2591,9 +2694,9 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                 send_outputs(&shared, w as u32, h as u32, conv.aspect, rate, &muse_rgba);
             }
             // 録画は入力の周波数で、最後に復号したフレームを繰り返して書く
-            if let Some(r) = &recorder
+            if let Some(r) = &mut recorder
                 && !muse_rgba.is_empty()
-                && !r.rec.push(&muse_rgba)
+                && !r.push(&muse_rgba, recorded_deck)
             {
                 if let Some(r) = recorder.take() {
                     let _ = r.finish();
@@ -2819,10 +2922,10 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
         }
         let rate = video_format(tv, muse_on).rate;
         send_outputs(&shared, dw, dh, screen_aspect, rate, dpx);
-        if let Some(r) = &recorder {
+        if let Some(r) = &mut recorder {
             let err = if r.rec.size != (dw, dh) {
                 Some("CRT シェーダーの切り替えで画像の大きさが変わったため録画を停止しました")
-            } else if !r.rec.push(dpx) {
+            } else if !r.push(dpx, recorded_deck) {
                 Some("録画が中断されました")
             } else {
                 None
@@ -4021,7 +4124,7 @@ mod tests {
         let mut p = Params::default();
         (p.tape.enabled, p.encoder.enabled) = (true, true);
         engine.set_params(p.clone());
-        let set = |enabled, volume, wait| *engine.shared.deck_sound.lock().unwrap() = DeckSoundSettings { enabled, volume, wait };
+        let set = |enabled, volume, wait| *engine.shared.deck_sound.lock().unwrap() = DeckSoundSettings { enabled, volume, wait, ..Default::default() };
         let sleep = |s: f32| std::thread::sleep(Duration::from_secs_f32(s));
         let mode = || engine.shared.playback_info().mode;
         let open = || {
@@ -4105,6 +4208,150 @@ mod tests {
         }
         assert_eq!(engine.shared.stats.lock().unwrap().error, None);
         let _ = (std::fs::remove_file(&path), std::fs::remove_file(&rec));
+    }
+
+    fn ffmpeg(args: &str, path: &Path, more: &str) -> Vec<u8> {
+        let mut c = std::process::Command::new(crate::ffmpeg::ffmpeg_path());
+        let input = args.is_empty();
+        c.args("-hide_banner -loglevel error -y".split(' ')).args(args.split_whitespace());
+        if input {
+            c.arg("-i").arg(path);
+        }
+        c.args(more.split_whitespace());
+        let out = if input { c.arg("-") } else { c.arg(path) }.output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        out.stdout
+    }
+
+    /// 音声 (48 kHz モノラル)。音声がなければ空
+    fn read_audio(path: &Path) -> Vec<f32> {
+        let info = std::process::Command::new(crate::ffmpeg::ffmpeg_path()).arg("-i").arg(path).output().unwrap();
+        if !String::from_utf8_lossy(&info.stderr).contains("Audio:") {
+            return Vec::new();
+        }
+        let b = ffmpeg("", path, "-map 0:a -ac 1 -ar 48000 -f f32le");
+        b.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect()
+    }
+
+    /// フィールドごとの平均の色
+    fn read_colors(path: &Path) -> Vec<[u8; 3]> {
+        let b = ffmpeg("", path, "-map 0:v -vf scale=1:1:flags=area -pix_fmt rgb24 -f rawvideo");
+        b.chunks_exact(3).map(|c| c.try_into().unwrap()).collect()
+    }
+
+    fn level(x: &[f32]) -> f32 {
+        (x.iter().map(|v| v * v).sum::<f32>() / x.len().max(1) as f32).sqrt()
+    }
+
+    /// 書き出したファイルで、動作音と、挿入から始めたときの映像と音声のずれを確かめる。
+    /// `cargo test -p rarvs-gui deck_sound_in_exports -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn deck_sound_in_exports() {
+        let dir = std::env::temp_dir();
+        let name = |s: &str| dir.join(format!("vhs_test_export_{s}_{}.mp4", std::process::id()));
+        let (input, silent, out) = (name("in"), name("silent"), name("out"));
+        // 1 秒で、黒から白へ、無音から 1 kHz へ変わる 2 秒の動画
+        ffmpeg("-f lavfi -i color=black:size=640x480:rate=30:duration=2,drawbox=c=white:t=fill:enable='gte(t,1)' -f lavfi -i aevalsrc=0.4*sin(2*PI*1000*t)*gte(t\\,1):s=48000:d=2 -c:v mpeg4 -q:v 2 -pix_fmt yuv420p -c:a pcm_s16le -f mov", &input, "");
+        ffmpeg("-f lavfi -i color=black:size=640x480:rate=30:duration=2 -c:v mpeg4 -q:v 2 -pix_fmt yuv420p", &silent, "");
+        let run = |file: &Path, processed: bool, record: bool, export_insert: bool| {
+            let mut p = Params::default();
+            (p.tape.enabled, p.encoder.enabled, p.audio.enabled, p.deck.blue_back) = (true, true, processed, true);
+            let fmt = video_format(p.tv(), false);
+            let total = probe_duration(file).map(|d| (d * fmt.rate.0 as f64 / fmt.rate.1 as f64) as u64);
+            let s = DeckSoundSettings { enabled: true, volume: 1.0, wait: true, record, export_insert };
+            let cancel = AtomicBool::new(false);
+            let deck = DeckExport::new(s, &p, fmt.rate);
+            assert_eq!(deck.is_some(), record);
+            let sound = export_sound(file, &p, fmt.rate, total, deck.as_ref(), &cancel).unwrap();
+            let spec = StreamSpec::File { path: file.into(), looped: false, realtime: false, start: 0.0, fit: Default::default() };
+            let stream = FrameStream::open(&spec, false, fmt).unwrap();
+            let lead = deck.map_or(0, |d| d.lead);
+            let track = sound.track(file, &p);
+            export_tape(stream, &out, track, None, lead, p, fmt, &cancel, |_| ()).unwrap();
+            (read_colors(&out), read_audio(&out), lead as f32 * fmt.rate.1 as f32 / fmt.rate.0 as f32)
+        };
+        let field = 1001.0 / 60_000.0;
+        for processed in [false, true] {
+            let mut quiet = 0.0;
+            for (record, insert) in [(false, true), (true, false), (true, true)] {
+                let (video, audio, lead) = run(&input, processed, record, insert);
+                let sec = |a: f32, b: f32| &audio[((lead + a) * 48_000.0) as usize..((lead + b) * 48_000.0) as usize];
+                let white = video.iter().position(|c| c[0] > 120).unwrap() as f32 * field - lead;
+                // 1 kHz の強さが半分を超える所
+                let tone = audio.chunks_exact(240).position(|b| {
+                    let (s, c) = b.iter().enumerate().fold((0.0, 0.0), |(s, c), (i, v)| {
+                        let a = std::f32::consts::TAU * i as f32 / 48.0;
+                        (s + v * a.sin(), c + v * a.cos())
+                    });
+                    s.hypot(c) / 120.0 > 0.15
+                }).unwrap() as f32 * 0.005 - lead;
+                let (len, alen) = (video.len() as f32 * field - lead, audio.len() as f32 / 48_000.0 - lead);
+                let hum = level(sec(0.3, 0.8));
+                println!("音声処理 {processed} 動作音 {record} 挿入 {insert}: 冒頭 {lead:.3} 秒、映像 {len:.3}、音声 {alen:.3}、白 {white:.3}、1 kHz {tone:.3}、無音部 {hum:.5}");
+                assert_eq!(lead > 2.0, record && insert);
+                assert!((len - 2.0).abs() < 0.05 && (alen - len).abs() < 0.1, "長さ {len} {alen}");
+                assert!((white - 1.0).abs() < 0.05 && (tone - 1.0).abs() < 0.05, "ずれ {white} {tone}");
+                if record { assert!(hum > quiet * 1.5 + 0.001, "動作音がない") } else { quiet = hum }
+                if record && insert {
+                    // 冒頭は青い画面で、挿入と装填の音が鳴る
+                    let intro = &video[10..(lead / field) as usize - 5];
+                    assert!(intro.iter().all(|c| c[2] > 120 && c[0] < 90), "{:?}", &intro[..3]);
+                    let l = [level(sec(-lead, 1.4 - lead)), level(sec(1.6 - lead, 2.9 - lead))];
+                    println!("  挿入 {:.4} 装填 {:.4}", l[0], l[1]);
+                    assert!(l.iter().all(|v| *v > 0.005));
+                }
+            }
+            // 音声のない動画にも入る
+            let (video, audio, lead) = run(&silent, processed, true, true);
+            assert!((audio.len() as f32 / 48_000.0 - video.len() as f32 * field).abs() < 0.1);
+            assert!(level(&audio[(lead * 48_000.0) as usize..]) > 0.001);
+            assert!(run(&silent, processed, false, false).1.is_empty());
+        }
+        let _ = [&input, &silent, &out].map(|p| std::fs::remove_file(p).unwrap());
+    }
+
+    /// 録画したファイルに、設定したときだけ動作音が入ることを確かめる (実時間、スピーカーは無音)。
+    /// `cargo test -p rarvs-gui deck_sound_in_recordings -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn deck_sound_in_recordings() {
+        let dir = std::env::temp_dir();
+        let name = |s: &str| dir.join(format!("vhs_test_rec_{s}_{}.mp4", std::process::id()));
+        let (sound, silent, out) = (name("sound"), name("silent"), name("out"));
+        ffmpeg("-f lavfi -i testsrc=size=640x480:rate=30:duration=60 -f lavfi -i anullsrc=r=48000:cl=stereo -shortest -c:v mpeg4 -q:v 2 -pix_fmt yuv420p", &sound, "");
+        ffmpeg("-f lavfi -i testsrc=size=640x480:rate=30:duration=60 -c:v mpeg4 -q:v 2 -pix_fmt yuv420p", &silent, "");
+        let engine = Engine::start();
+        engine.shared.set_monitor_volume(0.0);
+        let mut p = Params::default();
+        (p.tape.enabled, p.encoder.enabled, p.audio.enabled) = (true, true, false);
+        engine.set_params(p);
+        let sleep = |s: f32| std::thread::sleep(Duration::from_secs_f32(s));
+        for (what, file, record) in [("音声あり・オフ", &sound, false), ("音声あり・オン", &sound, true), ("音声なし・オフ", &silent, false), ("音声なし・オン", &silent, true)] {
+            *engine.shared.deck_sound.lock().unwrap() = DeckSoundSettings { enabled: true, volume: 1.0, wait: false, record, export_insert: false };
+            let spec = StreamSpec::File { path: file.clone(), looped: false, realtime: true, start: 0.0, fit: Default::default() };
+            engine.open(SourceSpec::Stream(spec)).unwrap();
+            sleep(4.0);
+            engine.start_recording(out.clone()).unwrap();
+            sleep(1.5);
+            engine.set_tape_mode(TapeMode::Cue).unwrap();
+            sleep(1.5);
+            engine.stop_recording().unwrap();
+            let (video, audio) = (read_colors(&out).len() as f32 * 1001.0 / 60_000.0, read_audio(&out));
+            let alen = audio.len() as f32 / 48_000.0;
+            let l = if alen > 2.5 { [level(&audio[9600..62_400]), level(&audio[105_600..120_000])] } else { [0.0; 2] };
+            println!("{what}: 映像 {video:.2} 秒、音声 {alen:.2} 秒、再生 {:.5}、早送り {:.5}", l[0], l[1]);
+            assert_eq!(engine.shared.stats.lock().unwrap().error, None);
+            assert!((2.6..3.4).contains(&video));
+            if record {
+                assert!((alen - video).abs() < 0.15);
+                assert!(l[0] > 0.001 && l[1] > l[0]);
+            } else {
+                assert!(l[0].max(l[1]) < 1e-4);
+                assert_eq!(audio.is_empty(), !cfg!(windows) || file == &silent);
+            }
+        }
+        let _ = [&sound, &silent, &out].map(|p| std::fs::remove_file(p).unwrap());
     }
 
     #[test]
