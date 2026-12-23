@@ -80,6 +80,14 @@ export const chrome: Record<string, string> = {
   "playback.seek": "Playback position",
   "playback.volume": "Volume",
   "playback.volume.title": "Speaker volume. Does not affect recorded or exported audio",
+  "deckSound.enabled": "Deck mechanism sounds",
+  "deckSound.enabled.title":
+    "Play the sounds of the deck itself (cassette insert and eject, tape loading, drum, transport and search) through the speakers. Only while a video file goes through VHS; never recorded or exported. Not saved in presets.",
+  "deckSound.volume": "Mechanism volume",
+  "deckSound.volume.title": "Also follows the monitor volume.",
+  "deckSound.wait": "Hold playback until the sounds finish",
+  "deckSound.wait.title":
+    "When opening a video or playing from stop, show the picture only after the cassette insert and tape loading sounds finish. Delays the start of playback by up to about 5.5 seconds. Press play while waiting to start immediately.",
   "window.volume": "Monitor volume",
   "window.volume.title": "Speaker volume. Does not affect the recorded audio",
   "language.label": "Language",

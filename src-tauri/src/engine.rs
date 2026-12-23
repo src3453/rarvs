@@ -2,6 +2,7 @@
 
 use crate::crt::{Crt, CrtInfo};
 use crate::deck::{self, DeckRun, Handoff};
+use crate::decksound::{DeckSoundOutput, DeckSoundSettings};
 use crate::ffmpeg::{
     AUDIO_RATE, AudioTrack, FrameStream, Recorder, StreamFrame, StreamSpec, VideoFormat,
     probe_duration, process_audio,
@@ -12,6 +13,8 @@ use crate::scope::{ScopeField, ScopeRing};
 use crate::still::{Raster, Still, StillFrame};
 use rarvs_composite::rawout::{RawChannel, RawOptions, RawWriter, SampleFormat, describe};
 use rarvs_core::aspect;
+use rarvs_decksound::deck::{DeckState, Mechanism, seconds_to_settle};
+use rarvs_decksound::layers::Motion;
 use rarvs_dvdvideo::{DvdFormat, DvdSim};
 use rarvs_fx::audio::AudioProcessor;
 use rarvs_ld::{LdFormat, LdSim};
@@ -402,6 +405,42 @@ impl Playback {
     }
 }
 
+/// 装填音が終わるのを待っている (画面は停止と同じ)
+#[derive(Clone, Copy, Debug)]
+struct Pending {
+    until: Instant,
+    /// 待った後の動作
+    mode: TapeMode,
+    /// 待ち始めたときに、トラッキングをずらした
+    disturbed: bool,
+}
+
+/// 入っているカセットの状態。`tape` は動画を開くたびに変わる番号
+fn mechanism(p: &Playback, tape: u32, pending: bool) -> DeckState {
+    let mechanism = match p.mode() {
+        _ if p.duration.is_none() => Mechanism::Empty,
+        _ if pending => Mechanism::Loading,
+        TapeMode::Play => Mechanism::Play,
+        TapeMode::Cue => Mechanism::Cue,
+        TapeMode::Review => Mechanism::Review,
+        TapeMode::Still => Mechanism::Still,
+        TapeMode::Stop => Mechanism::Stop,
+    };
+    DeckState { mechanism, tape, ..DeckState::EMPTY }
+}
+
+/// 動作音に渡すデッキの状態。`velocity` は特殊再生中のテープの速さ
+fn deck_state(state: DeckState, velocity: Option<f64>, tv: &Standard, track_shift: f32, gain: f32) -> DeckState {
+    let motion = Motion {
+        drum: state.mechanism.threaded(),
+        velocity: velocity.map_or((state.mechanism == Mechanism::Play) as u8 as f32, |v| v as f32),
+        drum_hz: tv.field_rate / 2.0,
+        field_lines: tv.total_lines_per_field as f32,
+        track_shift,
+    };
+    DeckState { motion, gain, ..state }
+}
+
 /// 再生位置の表示 (フロントエンドへ渡す)
 #[derive(Clone, Debug, Serialize)]
 pub struct PlaybackInfo {
@@ -438,6 +477,8 @@ pub struct Shared {
     pub playback: Mutex<Playback>,
     /// モニター (スピーカー) の音量。録音・書き出しの音声には掛けない
     monitor_gain: AtomicU32,
+    /// デッキの動作音
+    pub deck_sound: Mutex<DeckSoundSettings>,
     /// 統計をまとめる間隔 [ms]。GUI の「更新間隔」に合わせる
     stats_interval_ms: AtomicU32,
     /// 鳴らしている音声のピーク (OSD のレベルメーター)
@@ -706,6 +747,7 @@ impl Engine {
             scope: Mutex::new(ScopeRing::default()),
             playback: Mutex::new(Playback::default()),
             monitor_gain: AtomicU32::new(1.0f32.to_bits()),
+            deck_sound: Mutex::default(),
             stats_interval_ms: AtomicU32::new(500),
             audio_levels: AudioLevels::default(),
             outputs: Outputs::default(),
@@ -1649,6 +1691,12 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
     // 映像が長さより先に終わった (音声だけが残っている)。最後のフレームを出したまま、再生時計が長さに着くまで待つ
     let mut holding_tail = false;
     let mut tracking = Tracking::default();
+    let mut deck_sound = DeckSoundOutput::default();
+    // 入っているカセットの番号と、装填待ち
+    let mut tape = 0u32;
+    let mut pending: Option<Pending> = None;
+    // 装填待ちを切り上げた後に処理する命令
+    let mut held: Option<Cmd> = None;
     // 停止中の画面
     let mut blank = RgbFrame::new(0, 0);
     let (mut window_start, mut window_count) = (Instant::now(), 0u32);
@@ -1656,14 +1704,49 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
     loop {
         // ---- コマンド処理 ----
         loop {
-            let cmd = match rx.try_recv() {
-                Ok(c) => c,
-                Err(std::sync::mpsc::TryRecvError::Empty) => break,
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => return,
+            // 装填音を待つか。鳴らない音は待たない
+            let waits = {
+                let s = *shared.deck_sound.lock().unwrap();
+                s.enabled
+                    && s.wait
+                    && s.volume * shared.monitor_volume() > 0.0
+                    && deck_sound.usable()
+                    && deck::available(&shared.params.lock().unwrap())
+            };
+            // 待ち終わったら、停止から動かす命令と同じ処理で始める
+            let mut waited: Option<Pending> = None;
+            let cmd = if let Some(p) = pending.take_if(|p| !waits || Instant::now() >= p.until) {
+                waited = Some(p);
+                // テープの経路から外れていたら、サーチはできないので再生する
+                let search = matches!(p.mode, TapeMode::Cue | TapeMode::Review);
+                let lost = search && !deck::available(&shared.params.lock().unwrap());
+                Cmd::TapeMode(if lost { TapeMode::Play } else { p.mode }, channel().0)
+            } else if let Some(c) = held.take() {
+                c
+            } else {
+                match rx.try_recv() {
+                    Ok(c) => c,
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => return,
+                }
+            };
+            let cmd = match cmd {
+                // 停止からの再生・一時停止は、テープの動作として扱う
+                Cmd::SetPaused(paused, reply) if matches!(source, Source::Stopped) => {
+                    Cmd::TapeMode(if paused { TapeMode::Stop } else { TapeMode::Play }, reply)
+                }
+                // 音声は再生を始めてから開くので、先に待ちを切り上げる (音声のない録画にしない)
+                Cmd::StartRecording(..) if pending.is_some() => {
+                    held = Some(cmd);
+                    pending.as_mut().unwrap().until = Instant::now();
+                    continue;
+                }
+                c => c,
             };
             match cmd {
                 Cmd::Open(new_spec, reply) => {
                     holding_tail = false;
+                    let before = mechanism(&shared.playback.lock().unwrap(), tape, pending.take().is_some());
                     // 先に古いソースを閉じる (同じカメラを開き直す場合のため)
                     source = Source::Still(rarvs_composite::pattern::color_bars(tv));
                     spec = SourceSpec::Pattern;
@@ -1677,9 +1760,23 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                     };
                     let is_file = matches!(new_spec, SourceSpec::Stream(StreamSpec::File { .. }));
                     let r = open_source(&new_spec, tv, muse_on).map(|s| {
-                        source = s;
-                        audio = open_audio(&new_spec, &shared);
-                        shared.playback.lock().unwrap().open(duration, is_file);
+                        tape = tape.wrapping_add(1);
+                        if waits && is_file && duration.is_some() {
+                            // 開けることは確かめた。挿入音と装填音が終わるまで、停止の画面で待つ
+                            drop(s);
+                            source = Source::Stopped;
+                            (muse_render, next_deadline) = (0, Instant::now());
+                            let mut p = shared.playback.lock().unwrap();
+                            p.open(duration, false);
+                            p.trick = Some(TapeMode::Stop);
+                            let seconds = seconds_to_settle(&before, &mechanism(&p, tape, true));
+                            let until = Instant::now() + Duration::from_secs_f32(seconds);
+                            pending = Some(Pending { until, mode: TapeMode::Play, disturbed: true });
+                        } else {
+                            source = s;
+                            audio = open_audio(&new_spec, &shared);
+                            shared.playback.lock().unwrap().open(duration, is_file);
+                        }
                         let mut st = shared.stats.lock().unwrap();
                         st.source = source_name(&new_spec);
                         st.video_path = match &new_spec {
@@ -1844,7 +1941,26 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                     let _ = reply.send(r);
                 }
                 Cmd::TapeMode(mode, reply) => {
-                    let relock = mode == TapeMode::Play && shared.playback.lock().unwrap().relocks();
+                    let cut = pending.take();
+                    if cut.is_some() && mode == TapeMode::Still {
+                        // 待ちをやめて、停止のままにする
+                        let _ = reply.send(Ok(()));
+                        continue;
+                    }
+                    let idle = cut.is_none() && waited.is_none();
+                    if idle && waits && mode != TapeMode::Stop && matches!(source, Source::Stopped) {
+                        let disturbed = mode == TapeMode::Play;
+                        if disturbed {
+                            tracking.disturb(&pipeline.params().deck, pipeline.params().seed);
+                        }
+                        let p = shared.playback.lock().unwrap();
+                        let seconds = seconds_to_settle(&mechanism(&p, tape, false), &mechanism(&p, tape, true));
+                        pending = Some(Pending { until: Instant::now() + Duration::from_secs_f32(seconds), mode, disturbed });
+                        let _ = reply.send(Ok(()));
+                        continue;
+                    }
+                    let done = waited.or(cut).is_some_and(|p| p.disturbed);
+                    let relock = mode == TapeMode::Play && !done && shared.playback.lock().unwrap().relocks();
                     let r = (|| -> Result<(), String> {
                         let (duration, playing, at) = {
                             let p = shared.playback.lock().unwrap();
@@ -1937,6 +2053,9 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                     })();
                     if relock && r.is_ok() {
                         tracking.disturb(&pipeline.params().deck, pipeline.params().seed);
+                    }
+                    if let (Some(_), Err(e)) = (waited, &r) {
+                        shared.stats.lock().unwrap().error = Some(e.clone());
                     }
                     let _ = reply.send(r);
                 }
@@ -2172,6 +2291,20 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
         if !matches!(source, Source::Deck(_)) {
             pipeline.set_tape_scan(None);
         }
+
+        // ---- デッキの動作音 ----
+        let settings = *shared.deck_sound.lock().unwrap();
+        let state = settings.enabled.then(|| {
+            let velocity = if let Source::Deck(d) = &source { Some(d.velocity()) } else { None };
+            let audible = deck::available(pipeline.params()) && shared.export_cancel.lock().unwrap().is_none();
+            let gain = if audible { settings.volume * shared.monitor_volume() } else { 0.0 };
+            let state = mechanism(&shared.playback.lock().unwrap(), tape, pending.is_some());
+            deck_state(state, velocity, tv, pipeline.params().deck.tape_speed.alignment(), gain)
+        });
+        deck_sound.update(state, {
+            let shared = shared.clone();
+            move |e| shared.stats.lock().unwrap().error = Some(e)
+        });
 
         // 書き出し中はプレビューを止めて、書き出し処理に CPU/GPU を譲る
         if shared.export_cancel.lock().unwrap().is_some() {
@@ -3868,6 +4001,131 @@ mod tests {
         );
         assert!(i.paused, "再生が終わらない");
         assert_eq!(error, None);
+    }
+
+    /// 動作音が終わるまで再生を待たせる。スピーカーから小さく音が出る。
+    /// 録画に AV1 を使うので、libsvtav1 の入った ffmpeg を `VHS_FFMPEG` で指定する。
+    /// `cargo test -p rarvs-gui deck_sound_holds_playback -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn deck_sound_holds_playback() {
+        let path = std::env::temp_dir().join(format!("vhs_test_wait_{}.mp4", std::process::id()));
+        let status = std::process::Command::new(crate::ffmpeg::ffmpeg_path())
+            .args("-hide_banner -loglevel error -y -f lavfi -i testsrc=size=640x480:rate=30:duration=60 -f lavfi -i sine=frequency=440:duration=60 -c:v mpeg4 -q:v 2 -pix_fmt yuv420p -c:a aac -shortest".split(' '))
+            .arg(&path)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let engine = Engine::start();
+        engine.shared.set_monitor_volume(0.1);
+        let mut p = Params::default();
+        (p.tape.enabled, p.encoder.enabled) = (true, true);
+        engine.set_params(p.clone());
+        let set = |enabled, volume, wait| *engine.shared.deck_sound.lock().unwrap() = DeckSoundSettings { enabled, volume, wait };
+        let sleep = |s: f32| std::thread::sleep(Duration::from_secs_f32(s));
+        let mode = || engine.shared.playback_info().mode;
+        let open = || {
+            let file = StreamSpec::File { path: path.clone(), looped: false, realtime: true, start: 0.0, fit: Default::default() };
+            engine.open(SourceSpec::Stream(file)).unwrap();
+        };
+        // 停止の画面から動き出すまでの時間
+        let held = |what: &str, range: std::ops::Range<f32>| {
+            let t = Instant::now();
+            while mode() == TapeMode::Stop {
+                assert!(t.elapsed() < Duration::from_secs(10), "{what}: 始まらない");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let s = t.elapsed().as_secs_f32();
+            println!("{what}: {s:.2} 秒 → {:?}", mode());
+            assert!(range.contains(&s), "{what}: {s}");
+        };
+        let now = 0.0..0.4;
+        set(true, 0.5, true);
+        sleep(1.5);
+
+        open();
+        assert_eq!((mode(), engine.shared.playback_info().position), (TapeMode::Stop, 0.0));
+        held("開く", 2.6..3.4);
+        assert_eq!(mode(), TapeMode::Play);
+        sleep(0.5);
+        open();
+        held("差し替え", 5.0..5.9);
+
+        // 停止から。待っているあいだのシークは、始める位置だけを変える
+        engine.set_tape_mode(TapeMode::Stop).unwrap();
+        engine.set_tape_mode(TapeMode::Play).unwrap();
+        sleep(0.3);
+        engine.seek(20.0).unwrap();
+        assert_eq!(mode(), TapeMode::Stop);
+        held("停止から再生", 0.8..1.5);
+        assert!((20.0..21.0).contains(&engine.shared.playback_info().position));
+        engine.set_tape_mode(TapeMode::Stop).unwrap();
+        engine.set_tape_mode(TapeMode::Cue).unwrap();
+        held("停止から早送り", 1.2..1.9);
+        assert_eq!(mode(), TapeMode::Cue);
+
+        // もう一度の再生で切り上げ、一時停止で取り消す
+        engine.set_tape_mode(TapeMode::Stop).unwrap();
+        engine.set_paused(false).unwrap();
+        engine.set_tape_mode(TapeMode::Play).unwrap();
+        held("切り上げ", now.clone());
+        engine.set_tape_mode(TapeMode::Stop).unwrap();
+        engine.set_tape_mode(TapeMode::Play).unwrap();
+        engine.set_tape_mode(TapeMode::Still).unwrap();
+        sleep(2.0);
+        assert_eq!(mode(), TapeMode::Stop, "取り消したのに始まった");
+
+        // 待っているあいだに録画を始めると、すぐ再生して音声も録る
+        engine.set_tape_mode(TapeMode::Play).unwrap();
+        let rec = path.with_extension("rec.mp4");
+        engine.start_recording(rec.clone()).unwrap();
+        held("録画", now.clone());
+        sleep(1.5);
+        engine.stop_recording().unwrap();
+        let info = std::process::Command::new(crate::ffmpeg::ffmpeg_path()).arg("-i").arg(&rec).output().unwrap();
+        assert!(!cfg!(windows) || String::from_utf8_lossy(&info.stderr).contains("Audio:"), "音声が録れていない");
+
+        // 待っているあいだに条件が外れたら、すぐ始める
+        engine.set_tape_mode(TapeMode::Stop).unwrap();
+        engine.set_tape_mode(TapeMode::Cue).unwrap();
+        p.tape.enabled = false;
+        engine.set_params(p.clone());
+        held("経路から外す", now.clone());
+        assert_eq!(mode(), TapeMode::Play);
+        p.tape.enabled = true;
+        engine.set_params(p.clone());
+        sleep(0.3);
+
+        // 待たない設定
+        for (what, enabled, volume, wait) in [("待たせない", true, 0.5, false), ("音量 0", true, 0.0, true), ("無効", false, 0.5, true)] {
+            set(enabled, volume, wait);
+            engine.set_tape_mode(TapeMode::Stop).unwrap();
+            engine.set_tape_mode(TapeMode::Play).unwrap();
+            held(what, now.clone());
+        }
+        assert_eq!(engine.shared.stats.lock().unwrap().error, None);
+        let _ = (std::fs::remove_file(&path), std::fs::remove_file(&rec));
+    }
+
+    #[test]
+    fn deck_sound_follows_the_playback() {
+        let ntsc = rarvs_ntsc::params::TvStandard::Ntsc.spec();
+        let state = |p: &Playback, v| deck_state(mechanism(p, 1, false), v, ntsc, 1.5, 0.5);
+        let mut p = Playback::default();
+        assert_eq!(state(&p, None).mechanism, Mechanism::Empty);
+        p.open(Some(10.0), true);
+        let s = state(&p, None);
+        assert_eq!((s.mechanism, s.motion.drum, s.motion.velocity), (Mechanism::Play, true, 1.0));
+        assert!((s.motion.drum_hz - 29.97).abs() < 0.01);
+        p.trick = Some(TapeMode::Review);
+        assert_eq!(state(&p, Some(-8.5)).motion.velocity, -8.5);
+        // 一時停止と、終わりまで再生した後はスチル (ドラムは回り続ける)
+        p.pause();
+        let s = state(&p, None);
+        assert_eq!((s.mechanism, s.motion.drum, s.motion.velocity), (Mechanism::Still, true, 0.0));
+        p.trick = Some(TapeMode::Stop);
+        assert!(!state(&p, None).motion.drum);
+        assert_eq!(mechanism(&p, 1, true).mechanism, Mechanism::Loading);
     }
 
     /// 停止 (ブルーバック) と、トラッキングのずれ・自動補正。`VHS_TRICK_OUT` を指定すると画面を保存する。

@@ -1,6 +1,7 @@
 mod crt;
 mod debuglog;
 mod deck;
+mod decksound;
 mod engine;
 mod ffmpeg;
 mod levels;
@@ -442,6 +443,13 @@ fn set_monitor_volume(engine: State<'_, Engine>, volume: f32) {
     engine.shared.set_monitor_volume(volume);
 }
 
+/// デッキの動作音。スピーカーだけに出し、録画・書き出しには入らない
+#[tauri::command]
+fn set_deck_sound(engine: State<'_, Engine>, enabled: bool, volume: f32, wait: bool) {
+    let volume = if volume.is_finite() { volume.clamp(0.0, 1.0) } else { 0.0 };
+    *engine.shared.deck_sound.lock().unwrap() = decksound::DeckSoundSettings { enabled, volume, wait };
+}
+
 #[tauri::command]
 fn start_export(
     app: tauri::AppHandle,
@@ -628,6 +636,7 @@ pub fn run() {
             playback_mode,
             playback_seek,
             set_monitor_volume,
+            set_deck_sound,
             start_export,
             cancel_export,
             save_preset,
