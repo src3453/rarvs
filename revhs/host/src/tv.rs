@@ -127,11 +127,17 @@ impl Tv {
         self.status.cable.unwrap_or(Cable::Composite).name()
     }
 
+    /// いま映しているもの: 入力の名前か、チャンネルの番号
+    fn source(&self) -> String {
+        if self.status.video { self.input_name().to_owned() } else { self.status.channel.to_string() }
+    }
+
     pub fn press(&mut self, b: TvButton) {
         let s = &mut self.status;
         if b == TvButton::Power {
             s.power = !s.power;
-            self.osd = None;
+            // 管面が温まって絵が見えてくるまでのぶん、長めに出しておく
+            self.osd = s.power.then(|| (self.source(), 330));
             return;
         }
         if !s.power {
@@ -155,8 +161,7 @@ impl Tv {
         }
         let s = self.status;
         let text = match b {
-            TvButton::Input | TvButton::ChUp | TvButton::ChDown if s.video => self.input_name().to_owned(),
-            TvButton::Input | TvButton::ChUp | TvButton::ChDown => format!("{}", s.channel),
+            TvButton::Input | TvButton::ChUp | TvButton::ChDown => self.source(),
             TvButton::BrightUp | TvButton::BrightDown => format!("BRIGHT {:2}", s.brightness),
             _ if s.mute => "MUTE".to_owned(),
             _ => format!("VOL {:2}", s.volume),
@@ -254,6 +259,18 @@ mod tests {
         tv.press(TvButton::Power);
         tv.plug(Some(Cable::Composite));
         assert_eq!(tv.osd(), Some("VIDEO"));
+    }
+
+    #[test]
+    fn turning_on_shows_the_source() {
+        let mut tv = Tv::new();
+        tv.press(TvButton::Power);
+        assert_eq!(tv.osd(), Some("VIDEO"));
+        tv.press(TvButton::ChUp);
+        tv.press(TvButton::Power);
+        assert_eq!(tv.osd(), None);
+        tv.press(TvButton::Power);
+        assert_eq!(tv.osd(), Some("1"));
     }
 
     #[test]

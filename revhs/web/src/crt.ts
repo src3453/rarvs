@@ -31,7 +31,7 @@ vec3 primitive(vec3 u) { return u * (1.0 + u * u * (0.5 * abs(u) - 1.0)); }`;
 /** 横の走査: 明るいほど太いビームを、走査線に沿って重ねる */
 const BEAM = `
 precision highp float;
-uniform sampler2D tFrame;
+uniform sampler2D tFrame, tOsd;
 uniform vec2 uSize;
 in vec2 vUv;
 layout(location = 0) out vec4 oEnergy;
@@ -39,10 +39,16 @@ layout(location = 1) out vec4 oWidth;
 const float MIN_WIDTH = ${f(MAX_SPOT * MIN_SPOT)}, MAX_WIDTH = ${f(MAX_SPOT)};
 ${PRIMITIVE}
 
+// 届いた映像に、テレビが自分の文字 (チャンネルや音量) を重ねたもの。ここから先は文字も絵も同じビームで描く
+vec3 picture(float x) {
+  vec2 at = vec2(x, vUv.y);
+  return mix(textureLod(tFrame, at, 0.0).rgb, vec3(0.28, 1.0, 0.48), textureLod(tOsd, at, 0.0).a);
+}
+
 vec3 signal(float x) {
   // 左右の端ほど、赤と青のビームがわずかにずれる
   float side = x - 0.5, off = side * abs(side) * 0.0022;
-  vec3 c = vec3(textureLod(tFrame, vec2(x + off, vUv.y), 0.0).r, textureLod(tFrame, vec2(x, vUv.y), 0.0).g, textureLod(tFrame, vec2(x - off, vUv.y), 0.0).b);
+  vec3 c = vec3(picture(x + off).r, picture(x).g, picture(x - off).b);
   return pow(max(c, 0.0), vec3(2.35));
 }
 
@@ -137,14 +143,14 @@ vec3 grille(vec3 c, float x) {
   return c + a1 * c1 + a2 * c2;
 }`;
 
-/** 映像が届くたびに、管面のシェーダーが読むテクスチャを作る */
+/** 映像が届くか、テレビの文字が変わるたびに、管面のシェーダーが読むテクスチャを作る */
 export class Beam {
   private lines = new THREE.WebGLRenderTarget(1, 1, {
     count: 2, type: THREE.HalfFloatType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false,
   });
   private small = [0, 1].map(() => new THREE.WebGLRenderTarget(GLOW.w, GLOW.h, { type: THREE.HalfFloatType, depthBuffer: false }));
   private quad = new FullScreenQuad();
-  private beam = pass(BEAM, { tFrame: { value: null }, uSize: { value: new THREE.Vector2() } });
+  private beam = pass(BEAM, { tFrame: { value: null }, tOsd: { value: null }, uSize: { value: new THREE.Vector2() } });
   private shrink = pass(SHRINK, { tFrom: { value: null } });
   private blur = pass(BLUR, { tFrom: { value: null }, uStep: { value: new THREE.Vector2() } });
 
@@ -160,7 +166,7 @@ export class Beam {
     return this.small[0].texture;
   }
 
-  render(renderer: THREE.WebGLRenderer, frame: THREE.DataTexture): void {
+  render(renderer: THREE.WebGLRenderer, frame: THREE.DataTexture, osd: THREE.Texture): void {
     const { width, height } = frame.image;
     this.lines.setSize(width, height);
     const before = renderer.getRenderTarget();
@@ -170,6 +176,7 @@ export class Beam {
       this.quad.render(renderer);
     };
     this.beam.uniforms.tFrame.value = frame;
+    this.beam.uniforms.tOsd.value = osd;
     this.beam.uniforms.uSize.value.set(width, height);
     draw(this.beam, this.lines);
     const [a, b] = this.small;

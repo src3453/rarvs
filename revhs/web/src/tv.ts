@@ -23,8 +23,7 @@ void main() {
 }`;
 
 const FRAG = `
-uniform sampler2D tOsd;
-uniform float uBright, uWarm, uShrink, uSpot, uLoad, uTime, uOsd;
+uniform float uBright, uWarm, uShrink, uSpot, uLoad, uTime;
 varying vec2 vUv;
 varying vec3 vView;
 varying vec3 vNormal2;
@@ -49,10 +48,6 @@ void main() {
   // 管面のガラスの中で散る光
   c = mix(c, texture2D(tGlow, uv).rgb, 0.06) * 0.93;
 
-  // チャンネルや音量の表示 (テレビが自分で重ねる)
-  c = mix(c, vec3(0.05, 1.0, 0.18) * 1.1, texture2D(tOsd, uv).a * uOsd);
-
-  // 明るさの調整は、テレビが重ねた文字にも効く
   c *= inside * uBright * uWarm * uWarm * (1.0 + 2.2 * (1.0 - uShrink));
   // 電源を切ったあとに中央に残る光
   c += vec3(0.72, 0.86, 1.0) * uSpot * (exp(-dot(p * vec2(4.0, 3.0), p * vec2(4.0, 3.0)) * 26.0) * 5.0 + exp(-dot(p, p) * 9.0) * 0.12);
@@ -74,17 +69,32 @@ const DOTS: Record<string, string> = {
   M: "fe403040fe", U: "fc020202fc", T: "8080fe8080", B: "fe9292926c", R: "fe90989462", G: "7c8292925e", H: "fe101010fe", S: "649292924c", "-": "1010101010", " ": "0000000000",
 };
 
+/**
+ * 1 文字を描く。`dot` は 1 ドットの大きさ (偶数)。
+ * 文字発生器 SAA5050 と同じく、斜めだけでつながる 2 ドットの角を半ドットで埋めて、斜めの線を滑らかにする
+ */
+function drawGlyph(g: CanvasRenderingContext2D, bits: string, x: number, y: number, dot: number): void {
+  const on = (i: number, j: number) => i >= 0 && i < 5 && j >= 0 && j < 7 && (parseInt(bits.slice(i * 2, i * 2 + 2), 16) & (0x80 >> j)) !== 0;
+  const half = dot / 2;
+  for (let j = 0; j < 7; j++) for (let i = 0; i < 5; i++) {
+    if (on(i, j)) {
+      g.fillRect(x + i * dot, y + j * dot, dot, dot);
+      continue;
+    }
+    // 消えているドットの四隅: 隣り合う 2 辺が点いていて、その間の角が消えていれば埋める
+    for (const dy of [-1, 1]) for (const dx of [-1, 1]) {
+      if (on(i + dx, j) && on(i, j + dy) && !on(i + dx, j + dy)) g.fillRect(x + i * dot + (dx > 0 ? half : 0), y + j * dot + (dy > 0 ? half : 0), half, half);
+    }
+  }
+}
+
 function drawOsd(g: CanvasRenderingContext2D, w: number, h: number, text: string): void {
   g.clearRect(0, 0, w, h);
   g.fillStyle = "#fff";
-  const dot = text.length <= 2 ? 7 : 4;
+  const dot = text.length <= 2 ? 8 : 4;
   let x = w - 44 - text.length * dot * 6;
   for (const c of text) {
-    const bits = DOTS[c] ?? DOTS[" "];
-    for (let i = 0; i < 5; i++) {
-      const column = parseInt(bits.slice(i * 2, i * 2 + 2), 16);
-      for (let j = 0; j < 7; j++) if (column & (0x80 >> j)) g.fillRect(x + i * dot, 40 + j * dot, dot, dot);
-    }
+    drawGlyph(g, DOTS[c] ?? DOTS[" "], x, 40, dot);
     x += dot * 6;
   }
   const level = /^(?:VOL|BRIGHT)\s+(\d+)$/.exec(text);
@@ -193,7 +203,6 @@ export class Television {
       tEnergy: { value: this.beam.energy },
       tWidth: { value: this.beam.width },
       tGlow: { value: this.beam.glow },
-      tOsd: { value: this.osd },
       uSize: { value: new THREE.Vector2(754, 480) },
       uBright: { value: 1 },
       uWarm: { value: 0 },
@@ -201,7 +210,6 @@ export class Television {
       uSpot: { value: 0 },
       uLoad: { value: 0 },
       uTime: { value: 0 },
-      uOsd: { value: 0 },
     };
     this.setup(754, 480);
     this.screen = new THREE.Mesh(tube, new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader: VERT, fragmentShader: FRAG }));
@@ -281,11 +289,11 @@ export class Television {
     }
   }
 
-  /** 部屋を描く前に、届いた映像をビームの走査に直す */
+  /** 部屋を描く前に、届いた映像とテレビの文字をビームの走査に直す */
   scan(renderer: THREE.WebGLRenderer): void {
     if (!this.fresh) return;
     this.fresh = false;
-    this.beam.render(renderer, this.frame);
+    this.beam.render(renderer, this.frame, this.osd);
   }
 
   setState(s: TvState, osd: string | null): void {
@@ -299,8 +307,8 @@ export class Television {
       const c = this.osd.image as HTMLCanvasElement;
       drawOsd(c.getContext("2d")!, c.width, c.height, osd ?? "");
       this.osd.needsUpdate = true;
+      this.fresh = true;
     }
-    this.uniforms.uOsd.value = osd ? 1 : 0;
   }
 
   update(dt: number): void {
