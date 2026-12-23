@@ -11,6 +11,7 @@ fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 fn main() {
+    static_vcruntime::metabuild();
     let dist = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("../web/dist");
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed={}", dist.display());

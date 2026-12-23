@@ -22,3 +22,7 @@ nanomp3 = "0.2"
 tao = "0.38"
 wry = "0.58"
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+
+[build-dependencies]
+# VC++ 再頒布可能パッケージの無い Windows でも、実行ファイルだけで動かす
+static_vcruntime = "3"

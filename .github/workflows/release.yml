@@ -42,6 +42,7 @@ jobs:
             build-essential \
             curl \
             file \
+            libasound2-dev \
             libayatana-appindicator3-dev \
             librsvg2-dev \
             libssl-dev \
@@ -87,6 +88,45 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  revhs:
+    name: Build reVHS (windows)
+    if: "!startsWith(github.ref, 'refs/tags/')"
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: revhs/web/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install JavaScript dependencies
+        run: npm --prefix revhs/web ci
+
+      - name: Check frontend
+        run: npm --prefix revhs/web run check
+
+      # The page is embedded in the executable, so it has to be built first
+      - name: Build frontend
+        run: npm --prefix revhs/web run build
+
+      - name: Build application
+        run: cargo build --release --locked -p revhs
+
+      - name: Upload executable
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: revhs-windows
+          path: target/release/revhs.exe
+          if-no-files-found: error
+          retention-days: 7
+
   publish-release:
     name: Publish tagged release
     if: startsWith(github.ref, 'refs/tags/v')
@@ -109,7 +149,7 @@ jobs:
   publish-nightly:
     name: Update nightly release
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/master')
-    needs: build
+    needs: [build, revhs]
     runs-on: ubuntu-latest
     concurrency:
       group: nightly-release
@@ -128,11 +168,19 @@ jobs:
           path: release-assets
           merge-multiple: true
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: revhs-windows
+          path: release-assets
+
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: nightly
           name: RARVS Nightly
-          body: Automated nightly build from the master branch.
+          body: |
+            Automated nightly build from the master branch.
+
+            `revhs.exe` is reVHS, a VCR simulator for Windows. It runs without installation, but needs `ffmpeg.exe` and `ffprobe.exe` on PATH or in the same folder.
           prerelease: true
           make_latest: false
           files: release-assets/**

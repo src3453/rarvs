@@ -8,6 +8,10 @@
 
 ## 動かす
 
+Windows では、[nightly リリース](https://github.com/src3453/rarvs/releases/tag/nightly)の `revhs.exe` をそのまま動かせます。`ffmpeg.exe` と `ffprobe.exe` は、PATH に通すか、隣に置いてください。
+
+### ソースから動かす
+
 必要なもの: Rust、Node.js、`ffmpeg` と `ffprobe` (PATH に通す)。Windows では WebView2 も要りますが、Windows 11 には最初から入っています。
 
 ```powershell
