@@ -1,0 +1,23 @@
+{
+  "name": "revhs-web",
+  "version": "0.1.0",
+  "description": "The room, the deck and the television of reVHS",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@fontsource/dseg7-classic": "^5.3.1",
+    "@fontsource/yomogi": "^5.3.2",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.188.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5"
+  }
+}

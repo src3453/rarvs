@@ -1,0 +1,650 @@
+// reVHS - Built on the RARVS Project
+//
+// 部屋とカメラと手。デッキとテレビの状態は `revhs/host` から届き、ここではそれを見せて、触った結果を返す。
+import "@fontsource/yomogi/400.css";
+import "@fontsource/dseg7-classic/700.css";
+import "./style.css";
+import * as THREE from "three";
+import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
+import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
+import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
+import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
+import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
+import { RoomAudio } from "./audio.ts";
+import { Cassette } from "./cassette.ts";
+import { VideoDeck } from "./deck.ts";
+import { type Card, type DeckState, Link, type Shelf, type TvState } from "./link.ts";
+import { Remote } from "./remote.ts";
+import { BOARD, Room } from "./room.ts";
+import { WallShelf } from "./shelf.ts";
+import { grain } from "./textures.ts";
+import { type Touch, touchOf, touchable } from "./touch.ts";
+import { Television } from "./tv.ts";
+import { say } from "./words.ts";
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const view = $<HTMLCanvasElement>("room");
+const hint = $<HTMLDivElement>("hint");
+const note = $<HTMLDivElement>("note");
+const pen = $<HTMLInputElement>("pen");
+
+const renderer = new THREE.WebGLRenderer({ canvas: view, antialias: false, powerPreference: "high-performance" });
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.toneMapping = THREE.NeutralToneMapping;
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(36, 1, 0.1, 80);
+scene.add(camera);
+
+// ---- 部屋に置くもの ----
+
+const TV_AT = new THREE.Vector3(-3.1, BOARD + 0.2, 2.4);
+const DECK_AT = new THREE.Vector3(3.75, BOARD, 2.8);
+const SCREEN_AT = TV_AT.clone().add(new THREE.Vector3(0, 3.17, 2.3));
+const audio = new RoomAudio(
+  SCREEN_AT.clone().add(new THREE.Vector3(-2.98, 0, 0)),
+  SCREEN_AT.clone().add(new THREE.Vector3(2.98, 0, 0)),
+  DECK_AT.clone().add(new THREE.Vector3(-0.8, 0.4, 0.6)),
+);
+
+let deckState: DeckState | null = null;
+let tvState: TvState | null = null;
+const cards = new Map<string, Card>();
+
+const link = new Link({
+  state: onState,
+  shelf: onShelf,
+  card: onCard,
+  message: (text) => tell(text),
+  sound: (samples, levels) => {
+    audio.push(samples);
+    deck.levels = levels;
+  },
+  connected: onConnected,
+});
+
+const rough = grain();
+const room = new Room(scene, renderer, SCREEN_AT, () => pullCord());
+const tv = new Television(link, (at, down) => audio.key(at, down), rough);
+tv.group.position.copy(TV_AT);
+scene.add(tv.group);
+const deck = new VideoDeck(link, (kind, at, down) => (kind === "relay" ? audio.relay(at) : audio.key(at, down)), rough);
+deck.group.position.copy(DECK_AT);
+deck.group.add(deck.cassette.group);
+scene.add(deck.group);
+const shelf = new WallShelf({
+  pick: (card, from) => pick(card, from),
+  open: (path) => {
+    audio.box(shelf.group.localToWorld(new THREE.Vector3(3.5, 2.3, 1)));
+    link.browse(path);
+  },
+  turn: () => audio.put(shelf.group.localToWorld(new THREE.Vector3(3.5, 2.3, 1))),
+  busy: () => !!drag,
+});
+shelf.group.position.set(0.95, 6.55, 0.02);
+scene.add(shelf.group);
+const remote = new Remote(link, new THREE.Vector3(7.25, BOARD, 3.1), (at, down) => audio.rubber(at, down), () => toggleRemote(), rough);
+scene.add(remote.group);
+
+// ---- 視点 ----
+
+type ViewName = "room" | "tv" | "deck" | "inside" | "shelf";
+const VIEWS: Record<ViewName, { at: [number, number, number]; look: [number, number, number]; width: number }> = {
+  room: { at: [0.6, 8.0, 19.4], look: [0.6, 7.1, 0], width: 1.62 },
+  tv: { at: [-3.1, 7.7, 13.2], look: [-3.1, 7.5, 4.6], width: 1.3 },
+  deck: { at: [3.75, 6.7, 10.6], look: [3.75, 4.95, 3.6], width: 1.2 },
+  inside: { at: [3.35, 9.5, 6.6], look: [3.35, 4.7, 2.75], width: 1.3 },
+  shelf: { at: [4.65, 8.9, 10.6], look: [4.65, 8.75, 0.9], width: 1.5 },
+};
+let where: ViewName = "room";
+const eye = new THREE.Vector3(...VIEWS.room.at);
+const aim = new THREE.Vector3(...VIEWS.room.look);
+/** 見回したぶん (左右・上下) と、近寄ったぶん */
+const turn = new THREE.Vector2();
+let zoom = 1;
+const mouse = new THREE.Vector2(0, 0);
+const drift = new THREE.Vector2();
+
+function go(to: ViewName): void {
+  // 離れるときは、棚の前をふさがないように蓋を閉める。中を見るときは開ける
+  if (to === "inside") openLid(true);
+  else if (to !== "deck") openLid(false);
+  where = to;
+  turn.set(0, 0);
+  zoom = 1;
+}
+
+function openLid(on: boolean): void {
+  if (deck.opened === on) return;
+  deck.opened = on;
+  audio.lid(DECK_AT.clone().add(new THREE.Vector3(0, 1, 0)), on);
+}
+
+function moveCamera(dt: number): void {
+  const v = VIEWS[where];
+  const k = 1 - Math.exp(-dt / 0.22);
+  const look = new THREE.Vector3(...v.look);
+  // 細長い窓では、入りきるまで下がる
+  const back = Math.max(1, v.width / camera.aspect) * zoom;
+  const at = new THREE.Vector3(...v.at).sub(look).multiplyScalar(back);
+  drift.lerp(mouse, 1 - Math.exp(-dt / 0.35));
+  const right = new THREE.Vector3(1, 0, 0);
+  at.applyAxisAngle(new THREE.Vector3(0, 1, 0), -turn.x - drift.x * 0.035);
+  at.applyAxisAngle(right, -turn.y - drift.y * 0.02);
+  eye.lerp(at.add(look), k);
+  aim.lerp(look, k);
+  camera.position.copy(eye);
+  camera.lookAt(aim);
+  camera.updateMatrixWorld();
+}
+
+// ---- 手に持ったテープ ----
+
+const hand = new Cassette();
+hand.group.visible = false;
+scene.add(hand.group);
+/** 手に持っている・じっくり見ている・デッキへ運んでいる・棚へ戻している */
+let grip: "none" | "hold" | "look" | "carry" | "shelve" = "none";
+const spin = new THREE.Vector2();
+let trip: { t: number; from: THREE.Vector3; turn: THREE.Quaternion; sent: boolean } | null = null;
+/** 抜いたばかりで、まだデッキの状態に残っているテープ */
+let taken: string | null = null;
+
+touchable(hand.group, {
+  hint: () => (grip === "look" ? say("ドラッグで裏返す", "Drag to turn it over") : say("手に取って見る", "Look closer")),
+  off: () => grip !== "hold" && grip !== "look",
+  click: () => {
+    grip = grip === "look" ? "hold" : "look";
+    spin.set(0, 0);
+    audio.rattle(hand.group.position);
+  },
+});
+touchable(hand.label, {
+  hint: () => (grip === "look" ? say("ラベルを書き直す", "Rewrite the label") : say("手に取って見る", "Look closer")),
+  off: () => grip !== "look" && grip !== "hold",
+  click: () => {
+    if (grip === "look") return write();
+    grip = "look";
+    spin.set(0, 0);
+    audio.rattle(hand.group.position);
+  },
+});
+
+function pick(card: Card, from: THREE.Object3D): void {
+  // 先に持っていたテープは棚へ返す
+  if (grip !== "none") {
+    if (grip === "carry") return;
+    stopWriting(true);
+  }
+  hand.show(cards.get(card.id) ?? card);
+  from.getWorldPosition(hand.group.position);
+  from.getWorldQuaternion(hand.group.quaternion);
+  hand.group.visible = true;
+  hand.open(0);
+  spin.set(0, 0);
+  trip = null;
+  grip = "hold";
+  away();
+  audio.pull(hand.group.position);
+  go("room");
+}
+
+function insert(): void {
+  if (grip !== "hold" && grip !== "look") return;
+  if (deckState?.tape) {
+    tell(say("デッキには、もうテープが入っています。", "There is already a tape in the deck."));
+    return;
+  }
+  stopWriting(true);
+  grip = "carry";
+  trip = { t: 0, from: hand.group.position.clone(), turn: hand.group.quaternion.clone(), sent: false };
+  if (where === "room" || where === "shelf") go("deck");
+}
+
+function shelve(): void {
+  if (grip !== "hold" && grip !== "look") return;
+  stopWriting(true);
+  grip = "shelve";
+  trip = { t: 0, from: hand.group.position.clone(), turn: hand.group.quaternion.clone(), sent: false };
+}
+
+function takeOut(): void {
+  const c = deck.cassette.card;
+  if (!c || deckState?.mode !== "out" || grip === "carry") return;
+  hand.show(cards.get(c.id) ?? c);
+  hand.wind(deckState.wound, deckState.seconds);
+  deck.cassette.group.getWorldPosition(hand.group.position);
+  deck.cassette.group.getWorldQuaternion(hand.group.quaternion);
+  hand.group.visible = true;
+  deck.holding = false;
+  deck.cassette.group.visible = false;
+  taken = c.id;
+  trip = null;
+  spin.set(0, 0);
+  grip = "hold";
+  audio.pull(hand.group.position);
+  link.send({ t: "take" });
+  go("room");
+}
+
+const ease = (t: number) => t * t * (3 - 2 * t);
+
+function moveHand(dt: number): void {
+  if (grip === "none") return;
+  const g = hand.group;
+  if (grip === "hold" || grip === "look") {
+    const near = grip === "look";
+    const z = near ? 3.5 : 5.4;
+    const half = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * z;
+    const side = near ? 0 : -Math.min(Math.max(0, half * camera.aspect - 1.05), half * 1.0);
+    const p = camera.localToWorld(new THREE.Vector3(side, near ? 0 : -half + 0.56, -z));
+    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2 - (near ? 0.12 : 0.35) + spin.y, spin.x + (near ? 0 : 0.16), 0, "YXZ"));
+    const k = 1 - Math.exp(-dt / 0.10);
+    g.position.lerp(p, k);
+    g.quaternion.slerp(camera.quaternion.clone().multiply(q), k);
+    return;
+  }
+  const t = trip!;
+  if (grip === "carry") {
+    // 口の前まで運び、まっすぐ差し込む
+    t.t += dt;
+    const a = ease(Math.min(1, t.t / 0.62)), b = ease(Math.min(1, Math.max(0, (t.t - 0.66) / 0.26)));
+    g.position.lerpVectors(t.from, deck.mouth(true), a).lerp(deck.mouth(false), b);
+    g.position.y += Math.sin(a * Math.PI) * 0.25;
+    g.quaternion.slerpQuaternions(t.turn, deck.group.quaternion, a);
+    if (b >= 1 && !t.sent) {
+      t.sent = true;
+      link.send({ t: "insert", id: hand.card!.id });
+    }
+    return;
+  }
+  t.t += dt;
+  const a = ease(Math.min(1, t.t / 0.5));
+  const to = shelf.slot(hand.card!.id);
+  g.position.lerpVectors(t.from, to, a);
+  g.quaternion.slerpQuaternions(t.turn, new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, -Math.PI / 2)), a);
+  if (t.t >= 0.55) {
+    audio.put(to);
+    grip = "none";
+    trip = null;
+    g.visible = false;
+    away();
+  }
+}
+
+/** 手元かデッキにあるテープを、棚から抜いておく */
+function away(): void {
+  shelf.setAway([grip === "none" ? null : hand.card?.id, deckState?.tape === taken ? null : deckState?.tape]);
+}
+
+// ---- ラベルを書く ----
+
+let writing = false;
+
+function write(): void {
+  if (!hand.card) return;
+  writing = true;
+  pen.value = hand.card.title;
+  pen.focus();
+  hand.paint(pen.value);
+}
+
+function stopWriting(keep: boolean): void {
+  if (!writing) return;
+  writing = false;
+  const c = hand.card;
+  if (c && keep && pen.value.trim() !== c.title) link.send({ t: "label", id: c.id, text: pen.value.trim() });
+  hand.paint(null);
+  pen.blur();
+}
+
+pen.addEventListener("input", () => {
+  if (!writing) return;
+  void fonts(pen.value).then(() => writing && hand.paint(pen.value));
+  audio.pen(hand.group.position);
+});
+pen.addEventListener("blur", () => stopWriting(true));
+pen.addEventListener("keydown", (e) => {
+  e.stopPropagation();
+  if (e.isComposing) return;
+  if (e.key === "Enter") stopWriting(true);
+  if (e.key === "Escape") stopWriting(false);
+});
+
+// ---- デッキ本体からの知らせ ----
+
+/** 描く前に、手書きの字体を読み込んでおく (日本語は字ごとに分かれている) */
+async function fonts(text: string): Promise<void> {
+  const wait = new Promise<void>((r) => setTimeout(r, 2500));
+  const all = Promise.all([document.fonts.load('48px "Yomogi"', text + "0123456789"), document.fonts.load('700 48px "DSEG7 Classic"', "0:")]);
+  await Promise.race([all.then(() => {}, () => {}), wait]);
+}
+
+const PRINTED = "年回本時間分秒EPSP'…無題0123456789";
+
+let asked = 0;
+async function onShelf(s: Shelf): Promise<void> {
+  const n = ++asked;
+  for (const c of s.tapes) cards.set(c.id, c);
+  await fonts(PRINTED + s.name + s.folders.map((f) => f.name).join("") + s.tapes.map((t) => t.title + t.note).join(""));
+  if (n !== asked) return;
+  shelf.show(s);
+  away();
+  if (s.error) tell(say(`この箱は開けられません。\n${s.error}`, `This box cannot be opened.\n${s.error}`));
+}
+
+async function onCard(c: Card): Promise<void> {
+  cards.set(c.id, c);
+  await fonts(PRINTED + c.title + c.note);
+  shelf.refresh(c);
+  if (hand.card?.id === c.id) {
+    hand.show(c);
+    if (writing) hand.paint(pen.value);
+  }
+  if (deckState?.tape === c.id && taken !== c.id) deck.cassette.show(c);
+}
+
+function onState(d: DeckState, t: TvState, osd: string | null): void {
+  if (tvState && tvState.power !== t.power) audio.mains(SCREEN_AT, t.power);
+  const changed = deckState?.tape !== d.tape || deckState?.mode !== d.mode;
+  deckState = d;
+  tvState = t;
+  deck.state = d;
+  tv.setState(t, osd);
+  audio.setTv(t.power, t.volume, t.mute);
+  if (!d.tape) taken = null;
+  if (!changed) return;
+  const inside = !!d.tape && d.mode !== "loading" && d.tape !== taken;
+  if (inside && !deck.holding) {
+    // 手から離れて、デッキに引き込まれる
+    const c = cards.get(d.tape!);
+    if (c) deck.cassette.show(c);
+    deck.holding = true;
+    if (grip === "carry") {
+      grip = "none";
+      trip = null;
+      hand.group.visible = false;
+    }
+  } else if (!inside && deck.holding) deck.holding = false;
+  deck.cassette.group.visible = deck.holding;
+  away();
+}
+
+let noteTimer = 0;
+function tell(text: string, keep = false): void {
+  clearTimeout(noteTimer);
+  note.textContent = text;
+  note.hidden = false;
+  if (!keep) noteTimer = window.setTimeout(() => (note.hidden = true), 5000);
+  // 読めなかったテープは、手元に戻る
+  if (grip === "carry" && trip?.sent) {
+    grip = "hold";
+    trip = null;
+  }
+}
+
+let connected = false;
+function onConnected(on: boolean): void {
+  if (on) {
+    connected = true;
+    note.hidden = true;
+    link.browse(shelf?.shelf?.path ?? "");
+  } else {
+    tell(
+      connected
+        ? say("デッキとの接続が切れました。つなぎ直しています。", "Lost the deck. Reconnecting.")
+        : say("デッキ本体が動いていません。\nリポジトリのフォルダで cargo run --release -p revhs を実行してください。", "The deck is not running.\nRun: cargo run --release -p revhs"),
+      true,
+    );
+  }
+}
+
+// ---- 触るもの ----
+
+function pullCord(): void {
+  const first = !room.lit;
+  room.toggle();
+  void audio.start().then(() => {
+    if (tvState) audio.setTv(tvState.power, tvState.volume, tvState.mute);
+    if (first) audio.cord(room.bead.getWorldPosition(new THREE.Vector3()));
+  });
+  if (!first) audio.cord(room.bead.getWorldPosition(new THREE.Vector3()));
+  started = true;
+}
+let started = false;
+
+function toggleRemote(): void {
+  remote.held = !remote.held;
+  audio.lift(remote.group.position, remote.held);
+}
+
+function lidPressed(): void {
+  if (!deck.opened) return go("inside");
+  openLid(false);
+  go("deck");
+}
+
+touchable(tv.group, {
+  hint: () => (where === "tv" ? "" : say("テレビに近づく", "Move closer to the TV")),
+  click: () => go("tv"),
+});
+touchable(deck.group, {
+  hint: () => (grip === "hold" || grip === "look" ? say("テープを入れる", "Insert the tape") : where === "deck" ? "" : say("ビデオデッキに近づく", "Move closer to the deck")),
+  click: () => (grip === "hold" || grip === "look" ? insert() : go("deck")),
+});
+touchable(deck.lid, {
+  hint: () => (grip === "hold" || grip === "look" ? say("テープを入れる", "Insert the tape") : deck.opened ? say("蓋を閉める", "Close the lid") : say("蓋を開ける", "Open the lid")),
+  click: () => (grip === "hold" || grip === "look" ? insert() : lidPressed()),
+});
+touchable(deck.cassette.group, {
+  hint: () => say("テープを取り出す", "Take the tape out"),
+  off: () => deckState?.mode !== "out",
+  click: takeOut,
+});
+touchable(shelf.group, {
+  hint: () => (grip === "hold" || grip === "look" ? say("棚に戻す", "Put it back") : where === "shelf" ? "" : say("棚に近づく", "Move closer to the shelf")),
+  click: () => (grip === "hold" || grip === "look" ? shelve() : go("shelf")),
+});
+
+const ray = new THREE.Raycaster();
+
+function find(e: PointerEvent): { touch: Touch | null; object: THREE.Object3D | null } {
+  ray.setFromCamera(new THREE.Vector2((e.clientX / innerWidth) * 2 - 1, 1 - (e.clientY / innerHeight) * 2), camera);
+  for (const h of ray.intersectObjects(scene.children, true)) {
+    let shown = true;
+    for (let o: THREE.Object3D | null = h.object; o; o = o.parent) shown &&= o.visible;
+    if (shown) return { touch: touchOf(h.object), object: h.object };
+  }
+  return { touch: null, object: null };
+}
+
+let drag: { x: number; y: number; moved: boolean; touch: Touch | null; hand: boolean } | null = null;
+
+function inHand(o: THREE.Object3D | null): boolean {
+  for (let p = o; p; p = p.parent) if (p === hand.group) return grip === "hold" || grip === "look";
+  return false;
+}
+
+view.addEventListener("pointerdown", (e) => {
+  if (e.button !== 0 || drag) return;
+  if (writing) stopWriting(true);
+  view.setPointerCapture(e.pointerId);
+  const { touch, object } = find(e);
+  drag = { x: e.clientX, y: e.clientY, moved: false, touch, hand: inHand(object) };
+  if (started) touch?.press?.();
+});
+
+view.addEventListener("pointermove", (e) => {
+  mouse.set((e.clientX / innerWidth) * 2 - 1, (e.clientY / innerHeight) * 2 - 1);
+  if (!drag) return;
+  if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return;
+  drag.moved = true;
+  if (drag.touch?.press) return;
+  const [dx, dy] = [e.movementX, e.movementY];
+  if (drag.hand) spin.set(spin.x + dx * 0.009, spin.y + dy * 0.009);
+  else {
+    turn.x = THREE.MathUtils.clamp(turn.x + dx * 0.0022, -0.55, 0.55);
+    turn.y = THREE.MathUtils.clamp(turn.y + dy * 0.0018, -0.18, 0.22);
+  }
+});
+
+function up(e: PointerEvent): void {
+  const d = drag;
+  if (!d || e.button > 0) return;
+  drag = null;
+  if (!started) return pullCord();
+  if (d.touch?.press) return d.touch.release?.();
+  if (d.moved || e.type === "pointercancel") return;
+  if (d.touch?.click) d.touch.click();
+  else back();
+}
+view.addEventListener("pointerup", up);
+view.addEventListener("pointercancel", up);
+
+function back(): void {
+  if (grip === "look") {
+    grip = "hold";
+    spin.set(0, 0);
+  } else if (where === "inside") go("deck");
+  else go("room");
+}
+
+view.addEventListener("contextmenu", (e) => {
+  e.preventDefault();
+  back();
+});
+
+let wheel = 0;
+view.addEventListener(
+  "wheel",
+  (e) => {
+    e.preventDefault();
+    const step = e.deltaY * (e.deltaMode === 1 ? 32 : 1);
+    if (where === "shelf" || shelfUnder) {
+      // 棚は、まとまった量だけ回すと次の列へ
+      wheel += step;
+      if (Math.abs(wheel) < 80) return;
+      const moved = shelf.page(wheel);
+      wheel = 0;
+      if (moved || where === "shelf") return;
+    }
+    zoom = THREE.MathUtils.clamp(zoom * Math.exp(step * 0.0006), 0.6, 1.12);
+  },
+  { passive: false },
+);
+
+addEventListener("keydown", (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+  if (!started) return pullCord();
+  const keys: Record<string, () => void> = {
+    " ": () => link.deck(deckState?.mode === "play" ? "pause" : "play"),
+    s: () => link.deck("stop"),
+    ArrowLeft: () => link.deck("rew"),
+    ArrowRight: () => link.deck("ff"),
+    ArrowUp: () => link.tv("vol_up"),
+    ArrowDown: () => link.tv("vol_down"),
+    e: () => link.deck("eject"),
+    p: () => link.tv("power"),
+    v: () => link.tv("input"),
+    r: toggleRemote,
+    l: pullCord,
+    Escape: back,
+    "1": () => go("room"),
+    "2": () => go("tv"),
+    "3": () => go("deck"),
+    "4": () => go("inside"),
+    "5": () => go("shelf"),
+  };
+  const f = keys[e.key.length === 1 ? e.key.toLowerCase() : e.key];
+  if (!f) return;
+  e.preventDefault();
+  f();
+});
+
+let last: PointerEvent | null = null;
+let shelfUnder = false;
+view.addEventListener("pointermove", (e) => (last = e));
+view.addEventListener("pointerleave", () => (last = null));
+
+function point(): void {
+  if (!last || drag || last.pointerType === "touch") {
+    hint.classList.remove("on");
+    if (!last) shelf.point(null);
+    return;
+  }
+  const { touch, object } = find(last);
+  shelfUnder = false;
+  for (let o = object; o; o = o.parent) shelfUnder ||= o === shelf.group;
+  shelf.point(started ? object : null);
+  const text = started ? (touch?.hint?.() ?? "") : say("ひもを引いて、灯りをつける", "Pull the cord to light the room");
+  view.style.cursor = !started || touch?.click || touch?.press ? "pointer" : "default";
+  if (text) hint.textContent = text;
+  hint.classList.toggle("on", !!text);
+  const w = hint.offsetWidth, h = hint.offsetHeight;
+  hint.style.translate = `${Math.min(innerWidth - w - 8, last.clientX + 16)}px ${last.clientY + 22 + h > innerHeight ? last.clientY - h - 12 : last.clientY + 22}px`;
+}
+
+// ---- 描く ----
+
+const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 }));
+composer.addPass(new RenderPass(scene, camera));
+const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.15, 0.42, 0.95);
+composer.addPass(bloom);
+composer.addPass(new OutputPass());
+const film = new ShaderPass({
+  uniforms: { tDiffuse: { value: null }, uTime: { value: 0 } },
+  vertexShader: "varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+  fragmentShader: `
+    uniform sampler2D tDiffuse; uniform float uTime; varying vec2 vUv;
+    float rnd(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233)) + uTime) * 43758.5453); }
+    void main() {
+      vec3 c = texture2D(tDiffuse, vUv).rgb;
+      vec2 d = vUv - 0.5;
+      c *= 1.0 - 0.55 * dot(d, d);
+      gl_FragColor = vec4(c + (rnd(gl_FragCoord.xy) - 0.5) * 0.014, 1.0);
+    }`,
+});
+composer.addPass(film);
+
+let ratio = Math.min(devicePixelRatio, 2);
+function resize(): void {
+  const w = innerWidth, h = innerHeight;
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  renderer.setPixelRatio(ratio);
+  renderer.setSize(w, h, false);
+  composer.setPixelRatio(ratio);
+  composer.setSize(w, h);
+}
+addEventListener("resize", resize);
+resize();
+
+let before = performance.now();
+let slow = 0;
+function draw(now: number): void {
+  requestAnimationFrame(draw);
+  const raw = (now - before) / 1000;
+  const dt = Math.min(0.05, Math.max(0.001, raw));
+  before = now;
+  // 描画が追いつかない状態が続いたら、細かさを落とす
+  slow = raw > 0.024 && raw < 0.2 ? slow + 1 : Math.max(0, slow - 0.5);
+  if (slow > 90 && ratio > 0.75) {
+    ratio = Math.max(0.75, ratio * 0.8);
+    slow = 0;
+    resize();
+  }
+  const f = link.take();
+  if (f) tv.show(f);
+  moveCamera(dt);
+  moveHand(dt);
+  remote.update(dt, camera);
+  shelf.update(dt);
+  tv.update(dt);
+  deck.update(dt);
+  room.update(dt, tv.glow);
+  audio.listen(camera);
+  point();
+  film.uniforms.uTime.value = (now / 1000) % 10;
+  composer.render(dt);
+}
+requestAnimationFrame(draw);

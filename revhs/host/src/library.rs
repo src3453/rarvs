@@ -1,0 +1,439 @@
+//! 棚。フォルダが 1 段の棚で、動画ファイル 1 つがテープ 1 本、サブフォルダは棚に置いた箱になる。
+//!
+//! 巻き位置・傷み・ラベルの文字は、動画ファイルには触れずに別の場所へ書いておく。
+
+use crate::media::{Reel, probe_seconds};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const VIDEO: &[&str] = &[
+    "mp4", "mkv", "mov", "avi", "webm", "m4v", "mpg", "mpeg", "ts", "m2ts", "mts", "wmv", "flv", "vob", "3gp", "ogv", "mxf", "dv",
+];
+/// 1 段に並べる数の上限
+const LIMIT: usize = 3000;
+/// 空のテープの長さ [秒]
+const BLANK_SECONDS: f64 = 1800.0;
+
+/// 棚に最初からあるテープ: (名前, 題, 添え書き, 傷み, 録画した年)
+const DEMOS: [(&str, &str, &str, f32, i32); 8] = [
+    ("bars", "調整用テープ", "カラーバー 1kHz", 0.0, 1995),
+    ("fireworks", "花火大会", "'91 8/10 川べりにて", 42.0, 1991),
+    ("highway", "深夜の環状線", "ドライブ用", 18.0, 1993),
+    ("sunset", "海 夕日", "環境ビデオ", 12.0, 1990),
+    ("cg", "CG デモリール", "RENDER '87", 34.0, 1987),
+    ("weather", "天気予報", "消すな!!", 55.0, 1989),
+    ("aquarium", "熱帯魚", "店頭用", 26.0, 1992),
+    ("blank", "", "", 4.0, 1996),
+];
+
+/// テープごとに覚えておくこと
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Memory {
+    /// 巻き位置 [トラック]
+    pub pos: f64,
+    /// 傷み (0..100)。再生するほど増える
+    pub wear: f32,
+    pub plays: u32,
+    /// 書き直したラベル
+    pub label: Option<String>,
+    /// 調べてある長さ [秒] と、そのときのファイルの更新時刻
+    seconds: Option<f64>,
+    stamp: u64,
+}
+
+#[derive(Clone, Debug)]
+enum Origin {
+    Demo(&'static str),
+    File(PathBuf),
+}
+
+#[derive(Clone, Debug)]
+pub struct Tape {
+    pub id: String,
+    origin: Origin,
+    title: String,
+    note: String,
+    /// ファイルの更新時刻 [Unix 秒]
+    stamp: u64,
+    size: u64,
+    year: i32,
+}
+
+/// 画面に送るテープの情報
+#[derive(Clone, Debug, Serialize)]
+pub struct TapeCard {
+    pub id: String,
+    pub title: String,
+    pub note: String,
+    /// 録画した年。ラベルの焼け具合にも使う
+    pub year: i32,
+    /// 調べ終わるまでは None
+    pub seconds: Option<f64>,
+    /// 巻き位置 (0 = 巻き戻してある、1 = 終わりまで巻いてある)
+    pub wound: f32,
+    pub wear: f32,
+    pub plays: u32,
+    /// ラベルに貼る写真があるか
+    pub photo: bool,
+    pub folder: String,
+    pub size: u64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Folder {
+    pub path: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Shelf {
+    pub path: String,
+    pub name: String,
+    /// 1 つ上。一番上の棚なら None
+    pub parent: Option<String>,
+    pub folders: Vec<Folder>,
+    pub tapes: Vec<TapeCard>,
+    pub error: Option<String>,
+}
+
+pub struct Library {
+    file: PathBuf,
+    memory: HashMap<String, Memory>,
+    tapes: HashMap<String, Tape>,
+    dirty: bool,
+}
+
+/// テープに録画された速さ
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Speed {
+    Sp,
+    Ep,
+}
+
+pub struct Loaded {
+    pub id: String,
+    pub reel: Reel,
+    pub memory: Memory,
+    /// 色あせ (0..100)。録画した年から決める
+    pub fade: f32,
+    pub speed: Speed,
+    pub seed: i32,
+    /// つめが折ってある (入れると自動で再生が始まる)
+    pub protected: bool,
+}
+
+fn fnv(s: &str) -> u64 {
+    s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3))
+}
+
+/// Unix 秒 → 西暦
+fn year_of(stamp: u64) -> i32 {
+    (1970.0 + stamp as f64 / 31_556_952.0) as i32
+}
+
+fn this_year() -> i32 {
+    year_of(SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()))
+}
+
+/// 数字の並びを値として比べる (第2話 < 第10話)
+fn natural(a: &str, b: &str) -> std::cmp::Ordering {
+    let (mut a, mut b) = (a.chars().peekable(), b.chars().peekable());
+    let number = |it: &mut std::iter::Peekable<std::str::Chars>| {
+        let mut n = 0u128;
+        while let Some(d) = it.peek().and_then(|c| c.to_digit(10)) {
+            n = n.saturating_mul(10).saturating_add(d as u128);
+            it.next();
+        }
+        n
+    };
+    loop {
+        let o = match (a.peek().copied(), b.peek().copied()) {
+            (None, None) => return std::cmp::Ordering::Equal,
+            (None, _) => return std::cmp::Ordering::Less,
+            (_, None) => return std::cmp::Ordering::Greater,
+            (Some(x), Some(y)) if x.is_ascii_digit() && y.is_ascii_digit() => number(&mut a).cmp(&number(&mut b)),
+            (Some(x), Some(y)) => {
+                a.next();
+                b.next();
+                x.to_lowercase().cmp(y.to_lowercase())
+            }
+        };
+        if o.is_ne() {
+            return o;
+        }
+    }
+}
+
+fn hidden(name: &str, meta: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const HIDDEN_OR_SYSTEM: u32 = 0x2 | 0x4;
+        if meta.file_attributes() & HIDDEN_OR_SYSTEM != 0 {
+            return true;
+        }
+    }
+    let _ = meta;
+    name.starts_with('.') || name.starts_with('$')
+}
+
+fn home() -> Option<PathBuf> {
+    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from)
+}
+
+/// 覚え書きを置く場所。環境変数 `REVHS_HOME` で変えられる
+fn data_dir() -> PathBuf {
+    if let Some(d) = std::env::var_os("REVHS_HOME") {
+        return d.into();
+    }
+    match std::env::var_os(if cfg!(windows) { "APPDATA" } else { "XDG_CONFIG_HOME" }) {
+        Some(d) => PathBuf::from(d).join("reVHS"),
+        None => home().unwrap_or_default().join(".config").join("revhs"),
+    }
+}
+
+impl Library {
+    pub fn open() -> Self {
+        let file = data_dir().join("tapes.json");
+        let memory = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let mut s = Self { file, memory, tapes: HashMap::new(), dirty: false };
+        for (name, title, note, wear, year) in DEMOS {
+            let id = format!("demo-{name}");
+            s.memory.entry(id.clone()).or_insert(Memory { wear, ..Default::default() });
+            let t = Tape { id: id.clone(), origin: Origin::Demo(name), title: title.into(), note: note.into(), stamp: 0, size: 0, year };
+            s.tapes.insert(id, t);
+        }
+        s
+    }
+
+    /// 変わっていれば書き出す
+    pub fn save(&mut self) {
+        if !std::mem::take(&mut self.dirty) {
+            return;
+        }
+        let write = || -> std::io::Result<()> {
+            if let Some(d) = self.file.parent() {
+                std::fs::create_dir_all(d)?;
+            }
+            let tmp = self.file.with_extension("tmp");
+            std::fs::write(&tmp, serde_json::to_vec_pretty(&self.memory)?)?;
+            std::fs::rename(tmp, &self.file)
+        };
+        if let Err(e) = write() {
+            eprintln!("巻き位置を保存できません ({}): {e}", self.file.display());
+        }
+    }
+
+    pub fn update(&mut self, id: &str, f: impl FnOnce(&mut Memory)) {
+        f(self.memory.entry(id.to_owned()).or_default());
+        self.dirty = true;
+    }
+
+    pub fn card(&self, id: &str) -> Option<TapeCard> {
+        let t = self.tapes.get(id)?;
+        let blank = Memory::default();
+        let m = self.memory.get(id).unwrap_or(&blank);
+        let seconds = match &t.origin {
+            Origin::Demo(name) => Some(crate::programs::by_name(name).map_or(BLANK_SECONDS, |p| p.seconds())),
+            Origin::File(_) => m.seconds.filter(|_| m.stamp == t.stamp),
+        };
+        Some(TapeCard {
+            id: t.id.clone(),
+            title: m.label.clone().unwrap_or_else(|| t.title.clone()),
+            note: t.note.clone(),
+            year: t.year,
+            seconds,
+            wound: seconds.map_or(0.0, |s| (m.pos / (s * crate::media::FIELD_RATE)).clamp(0.0, 1.0) as f32),
+            wear: m.wear,
+            plays: m.plays,
+            photo: matches!(t.origin, Origin::File(_)),
+            folder: match &t.origin {
+                Origin::File(p) => p.parent().map_or(String::new(), |p| p.to_string_lossy().into_owned()),
+                Origin::Demo(_) => String::new(),
+            },
+            size: t.size,
+        })
+    }
+
+    pub fn path(&self, id: &str) -> Option<PathBuf> {
+        match &self.tapes.get(id)?.origin {
+            Origin::File(p) => Some(p.clone()),
+            Origin::Demo(_) => None,
+        }
+    }
+
+    pub fn seconds(&self, id: &str) -> Option<f64> {
+        self.card(id)?.seconds
+    }
+
+    pub fn set_seconds(&mut self, id: &str, seconds: f64) {
+        let Some(stamp) = self.tapes.get(id).map(|t| t.stamp) else { return };
+        self.update(id, |m| (m.seconds, m.stamp) = (Some(seconds), stamp));
+    }
+
+    /// 棚の 1 段を見る。`path` が空なら一番上の棚
+    pub fn browse(&mut self, path: &str) -> Shelf {
+        if path.is_empty() {
+            return self.top();
+        }
+        let dir = PathBuf::from(path);
+        let parent = dir.parent().map_or(String::new(), |p| p.to_string_lossy().into_owned());
+        let mut shelf = Shelf {
+            path: path.to_owned(),
+            name: dir.file_name().map_or_else(|| path.to_owned(), |n| n.to_string_lossy().into_owned()),
+            parent: Some(parent),
+            folders: vec![],
+            tapes: vec![],
+            error: None,
+        };
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(e) => e,
+            Err(e) => {
+                shelf.error = Some(e.to_string());
+                return shelf;
+            }
+        };
+        let mut files = Vec::new();
+        for e in entries.flatten() {
+            // リンクの先を見る
+            let Ok(meta) = std::fs::metadata(e.path()) else { continue };
+            let name = e.file_name().to_string_lossy().into_owned();
+            if e.metadata().is_ok_and(|m| hidden(&name, &m)) {
+                continue;
+            }
+            if meta.is_dir() {
+                shelf.folders.push(Folder { path: e.path().to_string_lossy().into_owned(), name });
+            } else if e.path().extension().is_some_and(|x| VIDEO.contains(&x.to_string_lossy().to_lowercase().as_str())) {
+                files.push((name, e.path(), meta));
+            }
+        }
+        shelf.folders.sort_by(|a, b| natural(&a.name, &b.name));
+        files.sort_by(|a, b| natural(&a.0, &b.0));
+        shelf.folders.truncate(LIMIT);
+        files.truncate(LIMIT);
+        for (_, path, meta) in files {
+            let id = self.register(path, &meta);
+            shelf.tapes.extend(self.card(&id));
+        }
+        shelf
+    }
+
+    fn register(&mut self, path: PathBuf, meta: &std::fs::Metadata) -> String {
+        let id = format!("file-{:016x}", fnv(&path.to_string_lossy()));
+        let stamp = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+        let title = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        let note = path.extension().unwrap_or_default().to_string_lossy().to_uppercase();
+        self.tapes.insert(
+            id.clone(),
+            Tape { id: id.clone(), origin: Origin::File(path), title, note, stamp, size: meta.len(), year: year_of(stamp) },
+        );
+        id
+    }
+
+    /// 一番上の棚: 最初からあるテープと、よく使う場所の箱
+    fn top(&self) -> Shelf {
+        let mut folders = Vec::new();
+        if let Some(h) = home() {
+            for (dir, name) in [("Videos", "ビデオ"), ("Movies", "ムービー"), ("Desktop", "デスクトップ"), ("Downloads", "ダウンロード")] {
+                let p = h.join(dir);
+                if p.is_dir() {
+                    folders.push(Folder { path: p.to_string_lossy().into_owned(), name: name.into() });
+                }
+            }
+            folders.push(Folder { path: h.to_string_lossy().into_owned(), name: "ホーム".into() });
+        }
+        if cfg!(windows) {
+            for c in b'A'..=b'Z' {
+                let p = format!("{}:\\", c as char);
+                if Path::new(&p).is_dir() {
+                    folders.push(Folder { path: p, name: format!("{}ドライブ", c as char) });
+                }
+            }
+        } else {
+            folders.push(Folder { path: "/".into(), name: "/".into() });
+        }
+        Shelf {
+            path: String::new(),
+            name: "うちの棚".into(),
+            parent: None,
+            folders,
+            tapes: DEMOS.iter().filter_map(|d| self.card(&format!("demo-{}", d.0))).collect(),
+            error: None,
+        }
+    }
+
+    /// 必要なら長さを調べてから、デッキに入れる
+    pub fn load(library: &std::sync::Mutex<Self>, id: &str) -> Result<Loaded, String> {
+        let (tape, known) = {
+            let l = library.lock().unwrap();
+            (l.tapes.get(id).cloned().ok_or("棚にないテープです")?, l.seconds(id))
+        };
+        let reel = |seconds: f64| match &tape.origin {
+            Origin::Demo(name) => crate::programs::by_name(name).map_or_else(|| Reel::blank(BLANK_SECONDS), Reel::program),
+            Origin::File(p) => Reel::file(p, seconds),
+        };
+        let seconds = match (known, &tape.origin) {
+            (Some(s), _) => s,
+            (None, Origin::File(p)) => {
+                let s = probe_seconds(p).ok_or("映像を読めないテープです")?;
+                library.lock().unwrap().set_seconds(id, s);
+                s
+            }
+            _ => 0.0,
+        };
+        let memory = library.lock().unwrap().memory.get(id).cloned().unwrap_or_default();
+        Ok(Loaded {
+            id: id.to_owned(),
+            reel: reel(seconds),
+            memory,
+            fade: ((this_year() - tape.year) as f32 * 1.3).clamp(0.0, 60.0),
+            // T-120 に標準で入りきらない長さは 3 倍で録ってある
+            speed: if seconds > 7500.0 { Speed::Ep } else { Speed::Sp },
+            seed: (fnv(id) & 0x7FFF_FFFF) as i32,
+            protected: id != "demo-blank",
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cmp::Ordering::*;
+
+    #[test]
+    fn numbers_sort_by_value() {
+        assert_eq!(natural("第2話", "第10話"), Less);
+        assert_eq!(natural("a10", "a9"), Greater);
+        assert_eq!(natural("abc", "ABC"), Equal);
+        assert_eq!(natural("a", "a1"), Less);
+    }
+
+    #[test]
+    fn a_folder_becomes_a_shelf() {
+        let dir = std::env::temp_dir().join(format!("revhs-shelf-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("中の箱")).unwrap();
+        for f in ["第10話.MP4", "第2話.mkv", "memo.txt", ".hidden.mp4"] {
+            std::fs::write(dir.join(f), b"x").unwrap();
+        }
+        let mut l = Library { file: dir.join("tapes.json"), memory: HashMap::new(), tapes: HashMap::new(), dirty: false };
+        let s = l.browse(&dir.to_string_lossy());
+        assert_eq!(s.folders.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["中の箱"]);
+        assert_eq!(s.tapes.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["第2話", "第10話"]);
+        assert_eq!(s.parent.as_deref(), Some(&*dir.parent().unwrap().to_string_lossy()));
+        // 書き直したラベルと巻き位置は、ファイルに触れずに残る
+        let id = s.tapes[0].id.clone();
+        l.update(&id, |m| (m.label, m.pos) = (Some("最終回".into()), 600.0));
+        l.set_seconds(&id, 100.0);
+        l.save();
+        let card = l.browse(&dir.to_string_lossy()).tapes[0].clone();
+        assert_eq!((card.title.as_str(), card.seconds), ("最終回", Some(100.0)));
+        assert!((card.wound - 0.1).abs() < 0.01);
+        assert_eq!(std::fs::read(dir.join("第2話.mkv")).unwrap(), b"x");
+        assert!(dir.join("tapes.json").is_file());
+        assert!(l.browse(&dir.join("ない").to_string_lossy()).error.is_some());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

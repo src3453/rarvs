@@ -1,0 +1,19 @@
+[package]
+name = "revhs"
+description = "reVHS deck: a virtual VCR driven by the RARVS signal core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rarvs-core = { path = "../../crates/rarvs-core" }
+rarvs-ntsc = { path = "../../crates/rarvs-ntsc" }
+rarvs-fx = { path = "../../crates/rarvs-fx" }
+rarvs-tape = { path = "../../crates/rarvs-tape" }
+rarvs-ffi = { path = "../../crates/rarvs-ffi" }
+rarvs-decksound = { path = "../../crates/rarvs-decksound" }
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }

@@ -1,0 +1,67 @@
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: #07080a;
+  overflow: hidden;
+}
+
+#room {
+  display: block;
+  width: 100vw;
+  height: 100dvh;
+  touch-action: none;
+  outline: none;
+}
+
+/* マウスの先に出る、触れるものの名前 */
+#hint {
+  position: fixed;
+  left: 0;
+  top: 0;
+  max-width: min(22rem, 80vw);
+  padding: 0.3em 0.6em;
+  background: #101214e6;
+  color: #ece7da;
+  font: 13px/1.5 "Yu Gothic UI", "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+
+#hint.on {
+  opacity: 1;
+}
+
+/* デッキ本体につながらないときと、読めないテープの知らせ */
+#note {
+  position: fixed;
+  left: 50%;
+  bottom: 2rem;
+  translate: -50% 0;
+  max-width: min(36rem, 86vw);
+  padding: 0.8em 1.1em;
+  background: #ece7da;
+  color: #23211c;
+  font: 14px/1.7 "Yu Gothic UI", "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif;
+  white-space: pre-line;
+}
+
+#note code {
+  font-family: Consolas, monospace;
+}
+
+/* ラベルに書くための見えない入力欄 (日本語入力をそのまま使う) */
+#pen {
+  position: fixed;
+  left: 50%;
+  bottom: 12vh;
+  width: 1px;
+  height: 1em;
+  opacity: 0;
+  border: 0;
+  padding: 0;
+  pointer-events: none;
+}

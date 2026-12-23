@@ -1,0 +1,316 @@
+// 部屋の音。テープの音はテレビのスピーカーから、機構の音はデッキから、操作音は触った場所から鳴らす。
+import type { Camera, Vector3 } from "three";
+import { Vector3 as V3 } from "three";
+
+// 受け取った音を少しためてから流す。左右 (テレビ) と機構の 3 チャンネル
+const WORKLET = `
+class Tape extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.size = 48000;
+    this.ring = [0, 1, 2].map(() => new Float32Array(this.size));
+    this.read = 0; this.count = 0; this.running = false; this.gain = 0;
+    this.port.onmessage = (e) => {
+      const s = e.data, n = s.length / 3;
+      let w = (this.read + this.count) % this.size;
+      for (let i = 0; i < n; i++) {
+        for (let c = 0; c < 3; c++) this.ring[c][w] = s[i * 3 + c] / 32768;
+        w = (w + 1) % this.size;
+      }
+      this.count += n;
+      // 遅れがたまったら、古いぶんを飛ばす
+      if (this.count > 14400) { const skip = this.count - 4800; this.read = (this.read + skip) % this.size; this.count -= skip; }
+    };
+  }
+  process(_, outputs) {
+    const [tv, deck] = outputs, n = deck[0].length;
+    if (!this.running && this.count > 4320) this.running = true;
+    for (let i = 0; i < n; i++) {
+      const on = this.running && this.count > 0;
+      if (!on) this.running = false;
+      this.gain += ((on ? 1 : 0) - this.gain) * 0.01;
+      if (on) {
+        this.last = [0, 1, 2].map((c) => this.ring[c][this.read]);
+        this.read = (this.read + 1) % this.size; this.count--;
+      }
+      const v = this.last || [0, 0, 0];
+      tv[0][i] = v[0] * this.gain; tv[1][i] = v[1] * this.gain; deck[0][i] = v[2] * this.gain;
+    }
+    return true;
+  }
+}
+registerProcessor("revhs-tape", Tape);
+`;
+
+interface Tone {
+  /** 音の高さ [Hz] の始めと終わり */
+  from: number;
+  to?: number;
+  gain: number;
+  /** 消えるまでの時間 [秒] */
+  decay: number;
+  type?: OscillatorType;
+  at?: number;
+}
+
+interface Burst {
+  /** 雑音の中心の高さ [Hz] */
+  hz: number;
+  q?: number;
+  gain: number;
+  decay: number;
+  attack?: number;
+  at?: number;
+  /** 終わりの高さ */
+  to?: number;
+}
+
+export class RoomAudio {
+  private ctx: AudioContext | null = null;
+  private tape: AudioWorkletNode | null = null;
+  private tvGain: GainNode | null = null;
+  private whine: GainNode | null = null;
+  private room: ConvolverNode | null = null;
+  private noise: AudioBuffer | null = null;
+  private volume = 0;
+
+  constructor(
+    private tvLeft: Vector3,
+    private tvRight: Vector3,
+    private deckAt: Vector3,
+  ) {}
+
+  /** 最初の操作で呼ぶ (ブラウザは操作の前に音を出せない) */
+  async start(): Promise<void> {
+    if (this.ctx) return void this.ctx.resume();
+    const ctx = new AudioContext({ sampleRate: 48000, latencyHint: "interactive" });
+    this.ctx = ctx;
+    this.noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+    const d = this.noise.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+
+    const out = ctx.createDynamicsCompressor();
+    out.threshold.value = -8;
+    out.ratio.value = 6;
+    out.connect(ctx.destination);
+    // 家具とカーテンのある小さな部屋
+    this.room = ctx.createConvolver();
+    const ir = ctx.createBuffer(2, ctx.sampleRate * 0.45, ctx.sampleRate);
+    for (let c = 0; c < 2; c++) {
+      const r = ir.getChannelData(c);
+      let low = 0;
+      for (let i = 0; i < r.length; i++) {
+        const t = i / ctx.sampleRate;
+        low += ((Math.random() * 2 - 1) * Math.exp(-t * 15) - low) * (0.5 - 0.42 * Math.min(1, t * 5));
+        r[i] = t < 0.004 ? 0 : low;
+      }
+    }
+    this.room.buffer = ir;
+    const wet = ctx.createGain();
+    wet.gain.value = 0.22;
+    this.room.connect(wet).connect(out);
+    this.dry = out;
+
+    const url = URL.createObjectURL(new Blob([WORKLET], { type: "text/javascript" }));
+    await ctx.audioWorklet.addModule(url);
+    URL.revokeObjectURL(url);
+    this.tape = new AudioWorkletNode(ctx, "revhs-tape", { numberOfInputs: 0, numberOfOutputs: 2, outputChannelCount: [2, 1] });
+
+    // テレビの小さなスピーカー
+    this.tvGain = ctx.createGain();
+    this.tvGain.gain.value = this.volume;
+    const low = ctx.createBiquadFilter();
+    low.type = "highpass";
+    low.frequency.value = 110;
+    const box = ctx.createBiquadFilter();
+    box.type = "peaking";
+    box.frequency.value = 420;
+    box.gain.value = 3;
+    const high = ctx.createBiquadFilter();
+    high.type = "lowpass";
+    high.frequency.value = 11500;
+    const split = ctx.createChannelSplitter(2);
+    this.tape.connect(this.tvGain, 0).connect(low).connect(box).connect(high).connect(split);
+    split.connect(this.place(this.tvLeft), 0);
+    split.connect(this.place(this.tvRight), 1);
+
+    const deck = ctx.createGain();
+    deck.gain.value = 0.75;
+    this.tape.connect(deck, 1).connect(this.place(this.deckAt));
+
+    // 水平偏向 (15.734 kHz) のごく小さな鳴き
+    const osc = ctx.createOscillator();
+    osc.frequency.value = 15734;
+    this.whine = ctx.createGain();
+    this.whine.gain.value = 0;
+    osc.connect(this.whine).connect(this.place(this.tvLeft));
+    osc.start();
+  }
+
+  private dry: AudioNode | null = null;
+
+  private place(at: Vector3): PannerNode {
+    const p = this.ctx!.createPanner();
+    p.panningModel = "HRTF";
+    p.distanceModel = "inverse";
+    p.refDistance = 9;
+    p.rolloffFactor = 0.8;
+    p.positionX.value = at.x;
+    p.positionY.value = at.y;
+    p.positionZ.value = at.z;
+    p.connect(this.dry!);
+    p.connect(this.room!);
+    return p;
+  }
+
+  push(samples: Int16Array): void {
+    if (this.tape && this.ctx?.state === "running") this.tape.port.postMessage(samples);
+  }
+
+  setTv(on: boolean, volume: number, mute: boolean): void {
+    this.volume = on && !mute ? (volume / 30) ** 1.6 * 2.4 : 0;
+    if (!this.ctx) return;
+    this.tvGain?.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.03);
+    this.whine?.gain.setTargetAtTime(on ? 0.0012 : 0, this.ctx.currentTime, on ? 0.5 : 0.05);
+  }
+
+  listen(camera: Camera): void {
+    if (!this.ctx) return;
+    const l = this.ctx.listener;
+    const p = camera.getWorldPosition(new V3());
+    const f = camera.getWorldDirection(new V3());
+    const u = new V3(0, 1, 0).applyQuaternion(camera.quaternion);
+    if (l.positionX) {
+      const t = this.ctx.currentTime;
+      const set = (a: AudioParam, v: number) => a.setTargetAtTime(v, t, 0.03);
+      set(l.positionX, p.x), set(l.positionY, p.y), set(l.positionZ, p.z);
+      set(l.forwardX, f.x), set(l.forwardY, f.y), set(l.forwardZ, f.z);
+      set(l.upX, u.x), set(l.upY, u.y), set(l.upZ, u.z);
+    } else {
+      l.setPosition(p.x, p.y, p.z);
+      l.setOrientation(f.x, f.y, f.z, u.x, u.y, u.z);
+    }
+  }
+
+  // ---- 操作音 ----
+
+  private tones(at: Vector3, tones: Tone[], bursts: Burst[] = []): void {
+    const ctx = this.ctx;
+    if (!ctx || ctx.state !== "running") return;
+    const out = this.place(at);
+    const end = Math.max(...tones.map((t) => (t.at ?? 0) + t.decay * 7), ...bursts.map((b) => (b.at ?? 0) + (b.attack ?? 0) + b.decay * 7), 0.1);
+    const now = ctx.currentTime + 0.005;
+    // 押すたびに少しずつ違う
+    const vary = 0.96 + Math.random() * 0.08;
+    for (const t of tones) {
+      const o = ctx.createOscillator();
+      o.type = t.type ?? "sine";
+      const s = now + (t.at ?? 0);
+      o.frequency.setValueAtTime(t.from * vary, s);
+      if (t.to) o.frequency.exponentialRampToValueAtTime(t.to * vary, s + t.decay * 3);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0, s);
+      g.gain.linearRampToValueAtTime(t.gain, s + 0.001);
+      g.gain.setTargetAtTime(0, s + 0.001, t.decay);
+      o.connect(g).connect(out);
+      o.start(s);
+      o.stop(s + t.decay * 7);
+    }
+    for (const b of bursts) {
+      const n = ctx.createBufferSource();
+      n.buffer = this.noise;
+      n.loop = true;
+      const f = ctx.createBiquadFilter();
+      f.type = "bandpass";
+      const s = now + (b.at ?? 0);
+      f.frequency.setValueAtTime(b.hz * vary, s);
+      if (b.to) f.frequency.exponentialRampToValueAtTime(b.to * vary, s + (b.attack ?? 0) + b.decay * 3);
+      f.Q.value = b.q ?? 1;
+      const g = ctx.createGain();
+      const a = b.attack ?? 0.0008;
+      g.gain.setValueAtTime(0, s);
+      g.gain.linearRampToValueAtTime(b.gain, s + a);
+      g.gain.setTargetAtTime(0, s + a, b.decay);
+      n.connect(f).connect(g).connect(out);
+      n.start(s, Math.random());
+      n.stop(s + a + b.decay * 7);
+    }
+    setTimeout(() => out.disconnect(), (end + 0.6) * 1000);
+  }
+
+  /** デッキの樹脂のボタン (奥のタクトスイッチが鳴る) */
+  key(at: Vector3, down: boolean): void {
+    if (down) this.tones(at, [{ from: 1900, to: 1200, gain: 0.05, decay: 0.006 }, { from: 240, gain: 0.10, decay: 0.012 }], [{ hz: 3400, q: 1.2, gain: 0.30, decay: 0.005 }]);
+    else this.tones(at, [{ from: 2500, to: 1900, gain: 0.03, decay: 0.004 }], [{ hz: 4600, q: 1.4, gain: 0.15, decay: 0.004 }]);
+  }
+
+  /** リモコンのゴムのボタン */
+  rubber(at: Vector3, down: boolean): void {
+    this.tones(at, [{ from: down ? 170 : 210, gain: down ? 0.09 : 0.04, decay: 0.012 }], [{ hz: down ? 900 : 1500, q: 0.8, gain: down ? 0.12 : 0.05, decay: 0.008 }]);
+  }
+
+  /** テレビの主電源。重いラッチと、消磁コイルのうなり */
+  mains(at: Vector3, on: boolean): void {
+    const latch: Burst[] = [{ hz: 1500, gain: 0.55, decay: 0.012 }, { hz: 480, gain: 0.5, decay: 0.022, at: 0.012 }];
+    if (on) {
+      this.tones(
+        at,
+        [
+          { from: 120, gain: 0.30, decay: 0.24, type: "triangle", at: 0.12 },
+          { from: 240, gain: 0.10, decay: 0.18, type: "sawtooth", at: 0.12 },
+          { from: 58, gain: 0.35, decay: 0.05, at: 0.12 },
+        ],
+        // 管面に電荷がたまる音
+        [...latch, { hz: 6500, q: 0.5, gain: 0.05, attack: 0.25, decay: 0.35, at: 0.3 }],
+      );
+    } else {
+      this.tones(at, [{ from: 90, to: 45, gain: 0.25, decay: 0.05 }], [...latch, { hz: 7000, q: 0.4, gain: 0.08, decay: 0.12, at: 0.05 }]);
+    }
+  }
+
+  /** デッキの電源リレー */
+  relay(at: Vector3): void {
+    this.tones(at, [{ from: 620, gain: 0.08, decay: 0.01, at: 0.06 }], [{ hz: 2600, gain: 0.3, decay: 0.005, at: 0.06 }]);
+  }
+
+  /** 棚からテープを抜く (となりのケースとこすれる) */
+  pull(at: Vector3): void {
+    this.tones(at, [{ from: 260, gain: 0.05, decay: 0.02, at: 0.17 }], [{ hz: 1500, to: 2900, q: 0.9, gain: 0.16, attack: 0.09, decay: 0.05 }, { hz: 850, gain: 0.2, decay: 0.012, at: 0.17 }]);
+  }
+
+  /** テープを棚に戻す・置く */
+  put(at: Vector3): void {
+    this.tones(at, [{ from: 190, to: 130, gain: 0.22, decay: 0.03, at: 0.08 }], [{ hz: 2400, to: 1300, q: 0.9, gain: 0.12, attack: 0.05, decay: 0.03 }, { hz: 1100, gain: 0.4, decay: 0.012, at: 0.08 }, { hz: 2100, gain: 0.12, decay: 0.008, at: 0.125 }]);
+  }
+
+  /** 手の中でテープが鳴る */
+  rattle(at: Vector3): void {
+    this.tones(at, [], [{ hz: 2300, gain: 0.10, decay: 0.008 }, { hz: 1700, gain: 0.07, decay: 0.01, at: 0.05 }]);
+  }
+
+  /** 箱を開ける・引き出す */
+  box(at: Vector3): void {
+    this.tones(at, [{ from: 105, gain: 0.2, decay: 0.05, at: 0.14 }], [{ hz: 420, to: 760, q: 0.7, gain: 0.35, attack: 0.10, decay: 0.07 }, { hz: 300, gain: 0.4, decay: 0.03, at: 0.2 }]);
+  }
+
+  /** デッキの蓋 (薄い鉄板) を開ける・閉める */
+  lid(at: Vector3, open: boolean): void {
+    if (open) this.tones(at, [{ from: 410, to: 520, gain: 0.05, decay: 0.05 }], [{ hz: 1900, gain: 0.25, decay: 0.008 }, { hz: 700, to: 1300, q: 2, gain: 0.10, attack: 0.16, decay: 0.08, at: 0.03 }]);
+    else this.tones(at, [{ from: 150, to: 110, gain: 0.30, decay: 0.05, at: 0.24 }, { from: 640, gain: 0.06, decay: 0.07, at: 0.24 }], [{ hz: 1200, to: 600, q: 1.5, gain: 0.07, attack: 0.16, decay: 0.04 }, { hz: 1500, gain: 0.45, decay: 0.014, at: 0.24 }]);
+  }
+
+  /** リモコンを手に取る・置く */
+  lift(at: Vector3, up: boolean): void {
+    this.tones(at, [{ from: up ? 320 : 180, gain: 0.08, decay: 0.02 }], [{ hz: up ? 1400 : 900, gain: up ? 0.14 : 0.3, decay: 0.015 }]);
+  }
+
+  /** ひもスイッチ */
+  cord(at: Vector3): void {
+    this.tones(at, [{ from: 1500, to: 900, gain: 0.08, decay: 0.01, at: 0.05 }], [{ hz: 2900, gain: 0.45, decay: 0.007, at: 0.05 }, { hz: 2200, gain: 0.25, decay: 0.006, at: 0.17 }]);
+  }
+
+  /** ラベルに書く */
+  pen(at: Vector3): void {
+    this.tones(at, [], [{ hz: 3800, to: 3000, q: 1.5, gain: 0.05, attack: 0.02, decay: 0.03 }]);
+  }
+}
