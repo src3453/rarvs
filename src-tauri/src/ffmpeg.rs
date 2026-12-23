@@ -107,6 +107,14 @@ pub enum VideoCodec {
 }
 
 impl VideoCodec {
+    /// ffmpeg のエンコーダー名
+    fn encoder(self) -> &'static str {
+        match self {
+            Self::Av1 => "libsvtav1",
+            Self::H264 => "libx264",
+        }
+    }
+
     fn args(self) -> &'static [&'static str] {
         match self {
             Self::Av1 => &[
@@ -125,14 +133,25 @@ pub fn set_video_codec(c: VideoCodec) {
     *VIDEO_CODEC.lock().unwrap() = c;
 }
 
-/// 実際に使うコーデック。H.264 を選んでいても、ffmpeg に libx264 が無ければ AV1 にする
+/// 実際に使うコーデック。選んだほうのエンコーダーが ffmpeg に無ければ、もう一方にする
+/// (PATH 上の ffmpeg には libsvtav1 の無いビルドもあり、そのまま起動すると録画がすぐ途切れる)
 pub fn video_codec() -> VideoCodec {
-    let c = *VIDEO_CODEC.lock().unwrap();
-    if c == VideoCodec::H264 && !has_encoder("libx264") {
-        crate::debuglog::push("rec", "libx264 が無いので AV1 で録画します");
-        return VideoCodec::Av1;
+    let want = *VIDEO_CODEC.lock().unwrap();
+    let c = usable_codec(want, has_encoder);
+    if c != want {
+        let text = format!("{} が無いので {} で録画します", want.encoder(), c.encoder());
+        crate::debuglog::push("rec", &text);
     }
     c
+}
+
+/// `want` のエンコーダーが無く、もう一方があればそちら。どちらも無ければ `want` のまま
+fn usable_codec(want: VideoCodec, has: impl Fn(&str) -> bool) -> VideoCodec {
+    let other = match want {
+        VideoCodec::Av1 => VideoCodec::H264,
+        VideoCodec::H264 => VideoCodec::Av1,
+    };
+    if !has(want.encoder()) && has(other.encoder()) { other } else { want }
 }
 
 /// 設定画面に出す ffmpeg の情報
@@ -1228,6 +1247,17 @@ mod tests {
         assert!(mid(&original) > 200, "中央が白でない");
         let _ = std::fs::remove_file(&wide);
         let _ = std::fs::remove_file(&small);
+    }
+
+    #[test]
+    fn missing_encoder_falls_back_to_the_other() {
+        use VideoCodec::{Av1, H264};
+        let pick = |want, list: &[&str]| usable_codec(want, |n| list.contains(&n));
+        assert_eq!(pick(Av1, &["libsvtav1", "libx264"]), Av1);
+        assert_eq!(pick(H264, &["libsvtav1", "libx264"]), H264);
+        assert_eq!(pick(Av1, &["libx264"]), H264);
+        assert_eq!(pick(H264, &["libsvtav1"]), Av1);
+        assert_eq!(pick(Av1, &[]), Av1);
     }
 
     #[test]
