@@ -33,6 +33,8 @@ export interface TvState {
   channel: number;
   volume: number;
   mute: boolean;
+  /** 管面の明るさ (0〜30、標準は 15) */
+  brightness: number;
   /** ささっている映像の線。抜けていれば null */
   cable: Cable | null;
 }
@@ -75,7 +77,7 @@ export interface Shelf {
 export type DeckButton =
   | "power" | "play" | "stop" | "pause" | "ff" | "rew" | "eject" | "track_up" | "track_down" | "reset" | "display"
   | "up" | "down" | "left" | "right" | "back" | "enter";
-export type TvButton = "power" | "input" | "ch_up" | "ch_down" | "vol_up" | "vol_down" | "mute";
+export type TvButton = "power" | "input" | "ch_up" | "ch_down" | "vol_up" | "vol_down" | "mute" | "bright_up" | "bright_down";
 
 export interface Frame {
   width: number;

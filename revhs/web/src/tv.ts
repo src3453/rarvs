@@ -24,7 +24,7 @@ void main() {
 
 const FRAG = `
 uniform sampler2D tOsd;
-uniform float uWarm, uShrink, uSpot, uLoad, uTime, uOsd;
+uniform float uBright, uWarm, uShrink, uSpot, uLoad, uTime, uOsd;
 varying vec2 vUv;
 varying vec3 vView;
 varying vec3 vNormal2;
@@ -46,15 +46,14 @@ void main() {
   float inside = step(abs(q.x), 1.0) * step(abs(q.y), 1.0);
 
   vec3 c = grille(scanlines(uv), vUv.x);
-  // グリルを支える細い線
-  float wire = 1.0 - 0.35 * (smoothstep(0.0011, 0.0, abs(vUv.y - 0.335)) + smoothstep(0.0011, 0.0, abs(vUv.y - 0.665)));
   // 管面のガラスの中で散る光
-  c = mix(c * wire, texture2D(tGlow, uv).rgb, 0.06) * 0.93;
+  c = mix(c, texture2D(tGlow, uv).rgb, 0.06) * 0.93;
 
   // チャンネルや音量の表示 (テレビが自分で重ねる)
   c = mix(c, vec3(0.05, 1.0, 0.18) * 1.1, texture2D(tOsd, uv).a * uOsd);
 
-  c *= inside * uWarm * uWarm * (1.0 + 2.2 * (1.0 - uShrink));
+  // 明るさの調整は、テレビが重ねた文字にも効く
+  c *= inside * uBright * uWarm * uWarm * (1.0 + 2.2 * (1.0 - uShrink));
   // 電源を切ったあとに中央に残る光
   c += vec3(0.72, 0.86, 1.0) * uSpot * (exp(-dot(p * vec2(4.0, 3.0), p * vec2(4.0, 3.0)) * 26.0) * 5.0 + exp(-dot(p, p) * 9.0) * 0.12);
 
@@ -72,7 +71,7 @@ const DOTS: Record<string, string> = {
   "0": "7c8282827c", "1": "0042fe0200", "2": "4e92929262", "3": "44829292 6c".replace(" ", ""), "4": "182848fe08",
   "5": "e4a2a2a29c", "6": "3c5292920c", "7": "808e90a0c0", "8": "6c9292926c", "9": "609292947 8".replace(" ", ""),
   V: "f80402 04f8".replace(" ", ""), I: "0082fe8200", D: "fe8282827c", E: "fe92929282", O: "7c8282827c", L: "fe02020202",
-  M: "fe403040fe", U: "fc020202fc", T: "8080fe8080", S: "649292924c", "-": "1010101010", " ": "0000000000",
+  M: "fe403040fe", U: "fc020202fc", T: "8080fe8080", B: "fe9292926c", R: "fe90989462", G: "7c8292925e", H: "fe101010fe", S: "649292924c", "-": "1010101010", " ": "0000000000",
 };
 
 function drawOsd(g: CanvasRenderingContext2D, w: number, h: number, text: string): void {
@@ -88,9 +87,13 @@ function drawOsd(g: CanvasRenderingContext2D, w: number, h: number, text: string
     }
     x += dot * 6;
   }
-  const volume = /^VOL\s+(\d+)$/.exec(text);
-  if (volume) for (let i = 0; i < 30; i++) g.fillRect(w - 44 - (30 - i) * 7, 84, i < +volume[1] ? 4 : 1, 16);
+  const level = /^(?:VOL|BRIGHT)\s+(\d+)$/.exec(text);
+  if (level) for (let i = 0; i < 30; i++) g.fillRect(w - 44 - (30 - i) * 7, 84, i < +level[1] ? 4 : 1, 16);
 }
+
+/** 押し続けると繰り返すボタンと、繰り返し始めるまでと間隔 [秒] */
+const REPEATS = new Set<TvButton>(["vol_up", "vol_down", "bright_up", "bright_down"]);
+const REPEAT_AFTER = 0.45, REPEAT_EVERY = 0.09;
 
 export class Television {
   readonly group = new THREE.Group();
@@ -107,7 +110,7 @@ export class Television {
   private target = new THREE.Color(0, 0, 0);
   private tick = 0;
   readonly screen: THREE.Mesh;
-  readonly buttons: { mesh: THREE.Mesh; press: number; want: number }[] = [];
+  readonly buttons: { mesh: THREE.Mesh; press: number; want: number; held: number; send: (() => void) | null }[] = [];
 
   constructor(link: Link, sfx: (at: THREE.Vector3, down: boolean) => void, grain: THREE.Texture) {
     const shell = new THREE.MeshStandardMaterial({ color: "#26272a", roughness: 0.58, bumpMap: grain, bumpScale: 0.6 });
@@ -192,7 +195,7 @@ export class Television {
       tGlow: { value: this.beam.glow },
       tOsd: { value: this.osd },
       uSize: { value: new THREE.Vector2(754, 480) },
-      uParity: { value: 0 },
+      uBright: { value: 1 },
       uWarm: { value: 0 },
       uShrink: { value: 1 },
       uSpot: { value: 0 },
@@ -214,18 +217,20 @@ export class Television {
     add(new THREE.CircleGeometry(0.028, 16), this.lamp, 2.42, 0.72, 2.253);
     const button = (id: TvButton, x: number, w: number, label: string, name: string) => {
       const b = add(new RoundedBoxGeometry(w, 0.16, 0.12, 3, 0.03), gloss, x, 0.72, 2.26);
-      const e = { mesh: b, press: 0, want: 0 };
+      const e = { mesh: b, press: 0, want: 0, held: 0, send: REPEATS.has(id) ? () => link.tv(id) : null };
       this.buttons.push(e);
       const touch: Touch = {
         hint: () => name,
         press: () => {
           e.want = 1;
+          e.held = 0;
           if (id !== "power") sfx(b.getWorldPosition(new THREE.Vector3()), true);
         },
         release: () => {
           e.want = 0;
           if (id !== "power") sfx(b.getWorldPosition(new THREE.Vector3()), false);
-          link.tv(id);
+          // 押し続けて動かしたあとは、離したときの 1 回を足さない
+          if (!e.send || e.held < REPEAT_AFTER) link.tv(id);
         },
       };
       touchable(b, touch);
@@ -244,6 +249,8 @@ export class Television {
     button("vol_down", 1.68, 0.24, "VOL −", say("音量を下げる", "Volume down"));
     button("ch_up", 1.30, 0.24, "CH ∧", say("チャンネルを進める", "Channel up"));
     button("ch_down", 1.00, 0.24, "CH ∨", say("チャンネルを戻す", "Channel down"));
+    button("bright_up", -0.68, 0.24, "BRIGHT +", say("画面を明るくする", "Brightness up"));
+    button("bright_down", -1.02, 0.24, "BRIGHT −", say("画面を暗くする", "Brightness down"));
     button("input", -1.4, 0.36, "INPUT", say("ビデオ / テレビ", "Video / TV"));
   }
 
@@ -261,7 +268,6 @@ export class Television {
     this.frame.image.data = f.pixels;
     this.frame.needsUpdate = true;
     this.fresh = true;
-    this.uniforms.uParity.value = f.parity;
     // 部屋を照らす色: 画面全体をまばらに拾って平均する
     if (this.tick++ % 2 === 0) {
       let r = 0, g = 0, b = 0, n = 0;
@@ -284,6 +290,8 @@ export class Television {
 
   setState(s: TvState, osd: string | null): void {
     this.state = s;
+    // 12 目盛りで 2 倍。真ん中 (15) が標準
+    this.uniforms.uBright.value = 2 ** ((s.brightness - 15) / 12);
     this.lamp.emissive.set(s.power ? "#28ff50" : "#ff2010");
     this.lamp.color.set(s.power ? "#031" : "#300");
     if (osd !== this.osdText) {
@@ -315,10 +323,15 @@ export class Television {
       u.uSpot.value *= Math.exp(-dt / 0.32);
     }
     const k = 1 - Math.exp(-dt / 0.045);
-    const lit = on ? u.uWarm.value ** 2 : 0;
+    const lit = on ? u.uWarm.value ** 2 * u.uBright.value : 0;
     this.glow.lerp(new THREE.Color().copy(this.target).multiplyScalar(lit), k);
     u.uLoad.value += ((this.target.r + this.target.g + this.target.b) / 3 - u.uLoad.value) * (1 - Math.exp(-dt / 0.12));
     for (const b of this.buttons) {
+      if (b.send && b.want) {
+        const next = b.held < REPEAT_AFTER ? REPEAT_AFTER : b.held + REPEAT_EVERY - ((b.held - REPEAT_AFTER) % REPEAT_EVERY);
+        b.held += dt;
+        if (b.held >= next) b.send();
+      }
       b.press += (b.want - b.press) * (1 - Math.exp(-dt / 0.03));
       b.mesh.position.z = 2.26 - 0.035 * b.press;
     }

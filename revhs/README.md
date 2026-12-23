@@ -43,7 +43,7 @@ cargo run --release -p revhs
 | 壁の付箋 | クリックで、デバッグ表示を出し入れする |
 | 右の段ボール箱 | ラベルをクリックして YouTube の URL を書き、Enter を押すと、取り寄せたテープが中から出てくる |
 | リモコン | クリックで手に取る。本体を押すと置く |
-| テレビ | 電源、入力切替、チャンネル、音量。1・4・8・10 チャンネルで放送をしている |
+| テレビ | 電源、入力切替、チャンネル、音量、明るさ (BRIGHT)。音量と明るさは押し続けると続けて変わる。1・4・8・10 チャンネルで放送をしている |
 
 右クリックか Esc で一歩下がります。何もない所のドラッグで見回し、ホイールで寄り引きします。棚の上のホイールは、次の列へのめくりです。
 
@@ -140,7 +140,7 @@ revhs/web   TypeScript + Three.js。部屋、カメラ、手、管面のシェ�
 
 ## 管面のシェーダー
 
-走査線、アパーチャグリル、ガラスのにじみは、Andrew Duffey 氏の [crt-beans](https://github.com/libretro/slang-shaders/tree/master/crt/shaders/crt-beans) (MIT) を WebGL 2 に移したものです。ビームは明るいところほど太くなり、いま走査したフィールドが前のフィールドより明るく見えます。走査線とグリルは画素の細かさに合わせて計算するので、テレビから離れるか、ウィンドウが小さいと、縞を出さずに消えます。著作権表示は [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) にあります。
+走査線、アパーチャグリル、ガラスのにじみは、Andrew Duffey 氏の [crt-beans](https://github.com/libretro/slang-shaders/tree/master/crt/shaders/crt-beans) (MIT) を WebGL 2 に移したものです。ビームは明るいところほど太くなります。走査線は 240 本で、2 つのフィールドを同じ位置に重ねています。走査線とグリルは画素の細かさに合わせて計算するので、テレビから離れるか、ウィンドウが小さいと、縞を出さずに消えます。著作権表示は [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) にあります。
 
 ## 字体
 

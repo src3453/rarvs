@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const CHANNELS: u8 = 12;
+/// 音量と明るさの上限。明るさは真ん中が標準
+const LEVEL_MAX: u8 = 30;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -23,6 +25,8 @@ pub enum TvButton {
     VolUp,
     VolDown,
     Mute,
+    BrightUp,
+    BrightDown,
 }
 
 /// デッキからの映像をつなぐ線。音声は別の線なので、差し替えても切れない
@@ -63,6 +67,8 @@ pub struct TvStatus {
     pub channel: u8,
     pub volume: u8,
     pub mute: bool,
+    /// 管面の明るさ (0..=30)。どの入力にも効く
+    pub brightness: u8,
     /// ささっている映像の線。抜けていれば None
     pub cable: Option<Cable>,
 }
@@ -92,7 +98,7 @@ pub struct Tv {
 impl Tv {
     pub fn new() -> Self {
         Self {
-            status: TvStatus { power: false, video: true, channel: 1, volume: 14, mute: false, cable: Some(Cable::Composite) },
+            status: TvStatus { power: false, video: true, channel: 1, volume: 14, mute: false, brightness: LEVEL_MAX / 2, cable: Some(Cable::Composite) },
             air: None,
             frame: RgbFrame::new(WIDTH, HEIGHT),
             osd: None,
@@ -140,15 +146,18 @@ impl Tv {
                     s.channel = (s.channel + step) % CHANNELS + 1;
                 }
             }
-            TvButton::VolUp => (s.volume, s.mute) = ((s.volume + 1).min(30), false),
+            TvButton::VolUp => (s.volume, s.mute) = ((s.volume + 1).min(LEVEL_MAX), false),
             TvButton::VolDown => (s.volume, s.mute) = (s.volume.saturating_sub(1), false),
             TvButton::Mute => s.mute = !s.mute,
+            TvButton::BrightUp => s.brightness = (s.brightness + 1).min(LEVEL_MAX),
+            TvButton::BrightDown => s.brightness = s.brightness.saturating_sub(1),
             TvButton::Power => {}
         }
         let s = self.status;
         let text = match b {
             TvButton::Input | TvButton::ChUp | TvButton::ChDown if s.video => self.input_name().to_owned(),
             TvButton::Input | TvButton::ChUp | TvButton::ChDown => format!("{}", s.channel),
+            TvButton::BrightUp | TvButton::BrightDown => format!("BRIGHT {:2}", s.brightness),
             _ if s.mute => "MUTE".to_owned(),
             _ => format!("VOL {:2}", s.volume),
         };
@@ -245,6 +254,19 @@ mod tests {
         tv.press(TvButton::Power);
         tv.plug(Some(Cable::Composite));
         assert_eq!(tv.osd(), Some("VIDEO"));
+    }
+
+    #[test]
+    fn brightness_stays_in_range() {
+        let mut tv = Tv::new();
+        tv.press(TvButton::BrightUp);
+        assert_eq!(tv.status.brightness, 15, "電源が切れていれば何も起きない");
+        tv.press(TvButton::Power);
+        tv.press(TvButton::Mute);
+        (0..40).for_each(|_| tv.press(TvButton::BrightUp));
+        assert_eq!((tv.status.brightness, tv.osd()), (30, Some("BRIGHT 30")));
+        (0..40).for_each(|_| tv.press(TvButton::BrightDown));
+        assert_eq!((tv.status.brightness, tv.osd()), (0, Some("BRIGHT  0")));
     }
 
     #[test]
