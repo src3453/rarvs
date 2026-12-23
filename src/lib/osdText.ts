@@ -349,6 +349,7 @@ export const controlLabels: Record<string, string> = {
   "decoder.xz_cathode_k": "ｶｿｰﾄﾞ ｹﾂｺﾞｳ",
   "decoder.acc": "ACC",
   "decoder.color_killer": "ｶﾗｰｷﾗｰ",
+  "decoder.color_killer_threshold_ire": "ｶﾗｰｷﾗｰ ｼｷｲ",
   "decoder.h_pll": "ｽｲﾍｲ AFC",
   "decoder.burst_pll": "ｲﾛ PLL",
   "decoder.pal_delay_line": "PAL ﾁｴﾝｾﾝ",

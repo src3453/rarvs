@@ -99,11 +99,12 @@ pub struct CompositeParams {
     pub v_sync_window: f32,
     pub v_alpha: f32,
     pub vertical_position: f32,
-    /// 以下はフィールドごとにホストが書く
+    /// 以下の 3 つはフィールドごとにホストが書く
     pub start_slot: u32,
     pub valid_before: u32,
     pub reset: u32,
-    pub pad0: u32,
+    /// カラーキラーの検出閾値 [IRE]
+    pub killer_threshold_ire: f32,
 }
 
 const _: () = assert!(std::mem::size_of::<CompositeParams>() == 196);
@@ -166,7 +167,7 @@ impl CompositeParams {
             start_slot: 0,
             valid_before: 0,
             reset: 0,
-            pad0: 0,
+            killer_threshold_ire: dec.color_killer_threshold_ire,
         }
     }
 }

@@ -379,6 +379,9 @@ pub struct DecoderParams {
     pub acc: bool,
     /// バーストが弱いときに色を消す
     pub color_killer: bool,
+    /// カラーキラーの検出閾値 [IRE]。バースト振幅 (片側) がこれより小さいラインの色を消す。
+    /// PLL・PAL アイデントがバーストを有効とみなす振幅 ([`BURST_LOCK_IRE`]) には影響しない
+    pub color_killer_threshold_ire: f32,
     /// 水平 AFC の追従係数 (0 = 追従しない, 1 = 即時追従)
     pub h_pll: f32,
     /// 色副搬送波 PLL のバーストへの追従係数 (ライン単位。1 = ラインごとにバーストへ即時同期)。
@@ -423,6 +426,9 @@ pub struct DecoderParams {
     pub teletext_page: u8,
 }
 
+/// 色副搬送波 PLL と PAL アイデントがバーストを有効とみなす最小の振幅 [IRE]
+pub(crate) const BURST_LOCK_IRE: f32 = 3.0;
+
 impl Default for DecoderParams {
     fn default() -> Self {
         Self {
@@ -450,6 +456,7 @@ impl Default for DecoderParams {
             xz_cathode_k: 0.18,
             acc: true,
             color_killer: true,
+            color_killer_threshold_ire: BURST_LOCK_IRE,
             h_pll: 0.25,
             burst_pll: 0.7,
             clocks: ReceiverClocks::default(),

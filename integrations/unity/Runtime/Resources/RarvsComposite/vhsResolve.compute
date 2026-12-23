@@ -61,7 +61,7 @@ struct CompositeParams_0
     uint startSlot_0;
     uint validBefore_0;
     uint reset_0;
-    uint pad0_0;
+    float killerThresholdIre_0;
 };
 
 StructuredBuffer<CompositeParams_0 > paramBuffer : register(t0);

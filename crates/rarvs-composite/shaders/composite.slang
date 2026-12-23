@@ -88,7 +88,7 @@ public struct CompositeParams
     public uint startSlot;     // このフィールドの最初のラインのリングバッファの位置
     public uint validBefore;   // このフィールドの手前に途切れずに続いているライン数
     public uint reset;         // 1: ストリームが途切れた (最初のフィールド・シーク)。フィールドをまたぐ状態を初期化する
-    public uint pad0;
+    public float killerThresholdIre; // カラーキラーの検出閾値 [IRE] (バースト振幅)
 }
 
 /// フィールドの新しいラインごとの中間結果
@@ -959,7 +959,7 @@ void vhsBurstLock(uint3 gtid : SV_GroupThreadID)
         float gain = gain0;
         if (P.acc != 0)
             gain *= min(s.ire.burst / max(amp, 1e-3), 8.0);
-        if (P.colorKiller != 0 && !valid)
+        if (P.colorKiller != 0 && amp < P.killerThresholdIre)
             gain = 0.0;
         lineRefs[ringSlot(s, i)] = float4(phase, sv, gain, 0.0);
     }

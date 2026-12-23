@@ -49,7 +49,7 @@ struct CompositeParams_std430_0
     @align(4) startSlot_0 : u32,
     @align(4) validBefore_0 : u32,
     @align(4) reset_0 : u32,
-    @align(4) pad0_0 : u32,
+    @align(4) killerThresholdIre_0 : f32,
 };
 
 @binding(0) @group(0) var<storage, read> paramBuffer_0 : array<CompositeParams_std430_0>;
@@ -295,13 +295,13 @@ struct CompositeParams_0
      startSlot_0 : u32,
      validBefore_0 : u32,
      reset_0 : u32,
-     pad0_0 : u32,
+     killerThresholdIre_0 : f32,
 };
 
 fn params_0() -> CompositeParams_0
 {
     var _S14 : CompositeParams_std430_0 = paramBuffer_0[i32(0)];
-    var _S15 : CompositeParams_0 = CompositeParams_0( _S14.standard_0, _S14.parity_0, _S14.frameNo_0, _S14.fieldIndex_0, _S14.srcWidth_0, _S14.srcHeight_0, _S14.inputLinear_0, _S14.ycMode_0, _S14.lumaBwMhz_0, _S14.iBwMhz_0, _S14.qBwMhz_0, _S14.uvBwMhz_0, _S14.chromaGain_0, _S14.chromaBwMhz_0, _S14.hPll_0, _S14.burstPll_0, _S14.contrast_0, _S14.brightness_0, _S14.saturation_0, _S14.hueDeg_0, _S14.acc_0, _S14.colorKiller_0, _S14.palDelayLine_0, _S14.outputLinear_0, _S14.vcxoOffsetHz_0, _S14.encBlack_0, _S14.burstLevel_0, _S14.txExp_0, _S14.decBlack_0, _S14.rxExp_0, _S14.chromaBwBMhz_0, _S14.lumaShelfMhz_0, _S14.lumaShelfDb_0, _S14.chromaShelfMhz_0, _S14.chromaShelfDb_0, _S14.mR0_0, _S14.mR1_0, _S14.mG0_0, _S14.mG1_0, _S14.mB0_0, _S14.mB1_0, _S14.vPeriod_0, _S14.vSyncWindow_0, _S14.vAlpha_0, _S14.verticalPosition_0, _S14.startSlot_0, _S14.validBefore_0, _S14.reset_0, _S14.pad0_0 );
+    var _S15 : CompositeParams_0 = CompositeParams_0( _S14.standard_0, _S14.parity_0, _S14.frameNo_0, _S14.fieldIndex_0, _S14.srcWidth_0, _S14.srcHeight_0, _S14.inputLinear_0, _S14.ycMode_0, _S14.lumaBwMhz_0, _S14.iBwMhz_0, _S14.qBwMhz_0, _S14.uvBwMhz_0, _S14.chromaGain_0, _S14.chromaBwMhz_0, _S14.hPll_0, _S14.burstPll_0, _S14.contrast_0, _S14.brightness_0, _S14.saturation_0, _S14.hueDeg_0, _S14.acc_0, _S14.colorKiller_0, _S14.palDelayLine_0, _S14.outputLinear_0, _S14.vcxoOffsetHz_0, _S14.encBlack_0, _S14.burstLevel_0, _S14.txExp_0, _S14.decBlack_0, _S14.rxExp_0, _S14.chromaBwBMhz_0, _S14.lumaShelfMhz_0, _S14.lumaShelfDb_0, _S14.chromaShelfMhz_0, _S14.chromaShelfDb_0, _S14.mR0_0, _S14.mR1_0, _S14.mG0_0, _S14.mG1_0, _S14.mB0_0, _S14.mB1_0, _S14.vPeriod_0, _S14.vSyncWindow_0, _S14.vAlpha_0, _S14.verticalPosition_0, _S14.startSlot_0, _S14.validBefore_0, _S14.reset_0, _S14.killerThresholdIre_0 );
     return _S15;
 }
 
@@ -2893,7 +2893,7 @@ fn vhsBurstLock(@builtin(local_invocation_id) gtid_3 : vec3<u32>)
         }
         if((P_2.colorKiller_0) != u32(0))
         {
-            _S198 = !valid_0;
+            _S198 = amp_1 < (P_2.killerThresholdIre_0);
         }
         else
         {

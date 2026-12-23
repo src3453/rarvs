@@ -59,7 +59,7 @@ struct CompositeParams_0
     uint startSlot_0;
     uint validBefore_0;
     uint reset_0;
-    uint pad0_0;
+    float killerThresholdIre_0;
 };
 
 StructuredBuffer<CompositeParams_0 > paramBuffer : register(t0);
@@ -577,7 +577,7 @@ void vhsBurstLock(uint3 gtid_0 : SV_GroupThreadID)
         }
         if((P_0.colorKiller_0) != 0U)
         {
-            _S19 = !valid_0;
+            _S19 = amp_1 < (P_0.killerThresholdIre_0);
         }
         else
         {

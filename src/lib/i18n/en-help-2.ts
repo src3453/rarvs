@@ -83,6 +83,8 @@ export const help2: Record<string, string> = {
     "How fast the subcarrier PLL follows the burst (in lines). 1 = immediate per-line sync. Small cannot track line-by-line tape phase wobble: NTSC shows horizontal hue stripes, PAL shows saturation bands. Real APC is about 0.1–0.3, leaving oscillator frequency error as a steady hue shift.",
   "decoder.acc": "Automatically adjusts color intensity from the color burst amplitude (ACC).",
   "decoder.color_killer": "Kills color and shows monochrome when the color burst is weak.",
+  "decoder.color_killer_threshold_ire":
+    "Kills color on lines whose burst amplitude is below this value (nominal: 20 IRE for NTSC, about 21 IRE for PAL). Large goes monochrome even on slightly weak bursts; small keeps color on weak signals but lets color noise through.",
   "decoder.h_pll": "Horizontal sync (AFC) response. 0 = no tracking, 1 = immediate. Small lets time-base wobble show through.",
   "decoder.contrast": "Receiver contrast (video amplitude gain).",
   "decoder.brightness": "Receiver brightness (black-level offset).",

@@ -24,7 +24,7 @@
 use rarvs_core::filter::{Biquad, Cascade, fractional_shift};
 use crate::frame::{Field, RgbaFrame};
 use crate::nr::NoiseReduction;
-use crate::params::{ChromaDemod, DecoderParams, MotionFallback, YcSeparation};
+use crate::params::{BURST_LOCK_IRE, ChromaDemod, DecoderParams, MotionFallback, YcSeparation};
 use crate::raster;
 use crate::timing::*;
 use rarvs_cc::CaptionDecoder;
@@ -833,7 +833,7 @@ impl Decoder {
             let drift = (std::f64::consts::TAU * s.fsc as f64 * clk.freq_err * line_time) as f32;
             let jitter = (std::f64::consts::TAU * s.fsc as f64 * clk.jitter_s) as f32;
             let b = self.chunk_bursts[i];
-            let valid = b.amp >= 3.0;
+            let valid = b.amp >= BURST_LOCK_IRE;
             let mu = b.zi.atan2(b.zr) - FRAC_PI_2;
             let sv = if pal { self.pal_ident.update(sl, mu, valid, step) } else { 1.0 };
             // バーストから測った副搬送波位相
@@ -858,7 +858,7 @@ impl Decoder {
             if p.acc {
                 gain *= (s.ire.burst / b.amp.max(1e-3)).min(8.0);
             }
-            if p.color_killer && !valid {
+            if p.color_killer && b.amp < p.color_killer_threshold_ire {
                 gain = 0.0;
             }
             self.line_refs[(sl % cap) as usize] = LineRef { phase: phase + jitter, sv, gain };

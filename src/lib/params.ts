@@ -227,6 +227,7 @@ export type Params = {
     xz_cathode_k: number;
     acc: boolean;
     color_killer: boolean;
+    color_killer_threshold_ire: number;
     h_pll: number;
     burst_pll: number;
     clocks: { chroma: ClockParams; horizontal: ClockParams; vertical: ClockParams };
@@ -1330,6 +1331,7 @@ export const groups: Group[] = [
       r("decoder.xz_cathode_k", "共通カソード結合 k", 0, 0.333, 0.001),
       b("decoder.acc", "ACC"),
       b("decoder.color_killer", "カラーキラー"),
+      r("decoder.color_killer_threshold_ire", "カラーキラー検出閾値", 0, 40, 0.5, "IRE"),
       r("decoder.h_pll", "水平 AFC 追従", 0, 1, 0.01),
       r("decoder.burst_pll", "色副搬送波 PLL 追従", 0.02, 1, 0.01),
       b("decoder.pal_delay_line", "PAL 遅延線"),
@@ -2115,6 +2117,9 @@ export const help: Record<string, string> = {
     "縦横比を保つ: 元の縦横比を保って収め、余った部分を黒くする。16:9 素材を 4:3 で見ると上下に黒帯 (レターボックス)、" +
     "4:3 素材を 16:9 で見ると左右に黒帯 (ピラーボックス) が入る。",
   "decoder.color_killer": "カラーバーストが弱いとき色を消して白黒表示にする。",
+  "decoder.color_killer_threshold_ire":
+    "カラーバーストの振幅がこの値より小さいラインの色を消す (規格の振幅は NTSC で 20 IRE、PAL で約 21 IRE)。" +
+    "大きくすると少し弱いバーストでも白黒になり、小さくすると弱い信号でも色が残るが色ノイズが出やすい。",
   "decoder.h_pll": "水平同期 (AFC) の追従の速さ。0 = 追従しない、1 = 即時追従。小さいと時間軸の揺れがそのまま見える。",
   "decoder.contrast": "受像機のコントラスト (映像の振幅倍率)。",
   "decoder.brightness": "受像機の明るさ (黒レベルのオフセット)。",
@@ -2417,6 +2422,7 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
   "decoder.chroma_bw_mhz": chromaDemod,
   "decoder.acc": chromaDemod,
   "decoder.color_killer": chromaDemod,
+  "decoder.color_killer_threshold_ire": (p) => chromaDemod(p) && p.decoder.color_killer,
   "decoder.burst_pll": chromaDemod,
   "decoder.hue_deg": chromaDemod,
   "decoder.luma_shelf_db": analogRx,

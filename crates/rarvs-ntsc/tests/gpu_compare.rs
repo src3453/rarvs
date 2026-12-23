@@ -131,3 +131,12 @@ fn downscaled_linear_input_matches_cpu() {
         check(Case { standard, dec: DecoderParams::default(), host_size: Some((1920, 1080)) });
     }
 }
+
+/// カラーキラーの閾値をバースト振幅より上にすると、GPU 版も CPU 版と同じく白黒になる
+#[test]
+fn color_killer_threshold_matches_cpu() {
+    for standard in [TvStandard::Ntsc, TvStandard::Pal] {
+        let dec = DecoderParams { color_killer_threshold_ire: 30.0, ..DecoderParams::default() };
+        check(Case { standard, dec, host_size: None });
+    }
+}

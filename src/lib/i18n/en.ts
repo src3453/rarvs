@@ -418,6 +418,7 @@ const labels: Record<string, string> = {
   "decoder.xz_cathode_k": "Common cathode coupling k",
   "decoder.acc": "ACC",
   "decoder.color_killer": "Color killer",
+  "decoder.color_killer_threshold_ire": "Color killer threshold",
   "decoder.h_pll": "Horizontal AFC response",
   "decoder.burst_pll": "Subcarrier PLL response",
   "decoder.pal_delay_line": "PAL delay line",
