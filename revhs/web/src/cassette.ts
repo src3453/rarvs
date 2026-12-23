@@ -3,8 +3,8 @@
 // 座標は横が X、厚みが Y、奥行きが Z。背ラベルは +Z、テープの出る口は -Z の側にある。
 import * as THREE from "three";
 import type { Card } from "./link.ts";
-import { HAND, PRINT, canvas, fit, hash, random } from "./textures.ts";
-import { length } from "./words.ts";
+import { HAND, PRINT, canvas, column, fit, hash, random } from "./textures.ts";
+import { length, say, vertical } from "./words.ts";
 
 export const TAPE = { w: 1.87, h: 0.25, d: 1.03 };
 /** リールの中心 (左右) と、奥行き方向の位置 */
@@ -32,9 +32,7 @@ function look(c: Card): Look {
   return { band, band2, paper, ink: INKS[Math.floor(r() * INKS.length)] };
 }
 
-const CJK = /[\u3000-\u30ff\u3400-\u9fff\uff00-\uffef]/;
-
-/** 背ラベル。横が長い向きに描き、日本語の題は棚に立てたときに縦書きになるように回して置く */
+/** 背ラベル。横が長い向きに描き、日本語の画面での日本語の題は棚に立てたときに縦書きになるように回して置く */
 function drawSpine(card: Card): THREE.CanvasTexture {
   return canvas(1024, 128, (g, w, h) => {
     const l = look(card);
@@ -58,23 +56,15 @@ function drawSpine(card: Card): THREE.CanvasTexture {
     g.fillStyle = l.ink;
     g.textBaseline = "middle";
     const room = w - 26 - 78 - 170;
-    if (CJK.test(card.title)) {
-      const chars = [...card.title];
-      const size = Math.min(84, Math.max(40, room / Math.max(1, chars.length)));
-      const shown = chars.length * size > room ? [...chars.slice(0, Math.floor(room / size) - 1), "…"] : chars;
-      g.textAlign = "center";
-      g.font = `${size * 0.98}px ${HAND}`;
-      shown.forEach((c, i) => {
-        g.save();
-        g.translate(104 + size * (i + 0.5), h / 2);
-        // 長音やかっこは、縦書きでは寝かせる (= 回さない)
-        if (!/[ー〜…‥「」『』（）()\-]/.test(c)) g.rotate(-Math.PI / 2);
-        g.fillText(c, 0, 0);
-        g.restore();
-      });
+    if (vertical(card.title)) {
+      g.save();
+      g.translate(104, h / 2);
+      g.rotate(-Math.PI / 2);
+      column(g, card.title, 92, room, 0.45);
+      g.restore();
     } else if (card.title) {
       g.textAlign = "left";
-      fit(g, card.title, 104, h / 2 + 4, room, 78, HAND, 0.5);
+      fit(g, card.title, 104, h / 2 + 4, room, say(78, 96), HAND, 0.5);
     }
     g.textAlign = "right";
     g.font = `34px ${HAND}`;
@@ -123,21 +113,24 @@ function drawFace(card: Card, photo: HTMLImageElement | null, writing: string | 
     const title = writing ?? card.title;
     // 長い題は 2 行に分ける
     const room = w - 30 - left;
-    g.font = `62px ${HAND}`;
+    g.font = `72px ${HAND}`;
     let head = title;
     while (g.measureText(head).width > room && head.length > 1) head = head.slice(0, -1);
-    const rest = title.slice(head.length);
+    // 英語は、単語の切れ目で分ける
+    const space = head.length < title.length && title[head.length] !== " " ? head.lastIndexOf(" ") : -1;
+    if (space > 0) head = head.slice(0, space + 1);
+    const rest = title.slice(head.length).trimStart();
     g.fillText(head, left, 176);
-    if (rest) fit(g, rest, left, 262, room, 62, HAND, 0.5);
+    if (rest) fit(g, rest, left, 262, room, 72, HAND, 0.5);
     if (writing !== null) {
       const x = left + (rest ? Math.min(room, g.measureText(rest).width) : g.measureText(head).width) + 6;
       g.fillRect(x, rest ? 212 : 126, 4, 54);
     }
-    fit(g, card.note, 34, 348, w - 70, 46, HAND);
-    g.font = `42px ${HAND}`;
-    g.fillText(`${card.year}年`, 34, 434);
+    fit(g, card.note, 34, 348, w - 70, 54, HAND);
+    g.font = `50px ${HAND}`;
+    g.fillText(say(`${card.year}年`, `${card.year}`), 34, 434);
     if (card.seconds) g.fillText(length(card.seconds), 270, 434);
-    if (card.plays) g.fillText(`${card.plays}回`, 520, 434);
+    if (card.plays) g.fillText(say(`${card.plays}回`, card.plays === 1 ? "1 play" : `${card.plays} plays`), 520, 434);
     g.globalAlpha = 0.5;
     g.font = `20px ${PRINT}`;
     g.fillText("BE KIND, REWIND", 34, 520);

@@ -1,5 +1,5 @@
 // 起動したときに出す操作ガイド。閉じたあとは H で開き直せる。
-import { say } from "./words.ts";
+import { type Language, choose, language, say } from "./words.ts";
 
 /** CC BY 4.0 の表示。`revhs/host/assets/music/SOURCES.md` と合わせる */
 const MUSIC: [string, string][] = [
@@ -12,6 +12,8 @@ const MUSIC: [string, string][] = [
 ];
 
 const HIDE = "revhs-guide-hidden";
+/** 言語を変えて開き直したあとも、ガイドを出しておくための印 */
+const REOPEN = "revhs-guide-reopen";
 
 type Row = [string, string];
 
@@ -31,6 +33,21 @@ export class Guide {
     const title = el("h1", "reVHS");
     title.id = "guide-title";
     this.box.setAttribute("aria-labelledby", title.id);
+    const languages = el("fieldset", "", el("legend", say("言語", "Language")));
+    languages.id = "guide-language";
+    for (const [to, name] of [["ja", "日本語"], ["en", "English"]] as [Language, string][]) {
+      const pick = el("input");
+      pick.type = "radio";
+      pick.name = "language";
+      pick.checked = to === language;
+      pick.addEventListener("change", () => {
+        sessionStorage.setItem(REOPEN, "1");
+        choose(to);
+      });
+      const label = el("label", "", pick, name);
+      label.lang = to;
+      languages.append(label);
+    }
     const steps = el(
       "ol",
       "",
@@ -82,6 +99,7 @@ export class Guide {
       el(
         "div",
         "",
+        languages,
         title,
         el("p", say("夜ふかしの部屋に、ブラウン管がひとつ。\n棚からテープを抜いて、この前の続きを見よう。", "A dark room, a glowing tube, a shelf of tapes.\nPick one and carry on from where you stopped.")),
         el("h2", say("操作ガイド", "How to play a tape")),
@@ -100,7 +118,9 @@ export class Guide {
     );
     // 紙の外を押しても閉じる
     this.box.addEventListener("click", (e) => e.target === this.box && this.box.close());
-    if (this.wanted) this.show();
+    const reopen = sessionStorage.getItem(REOPEN) !== null;
+    sessionStorage.removeItem(REOPEN);
+    if (this.wanted || reopen) this.show();
   }
 
   private get wanted(): boolean {
@@ -112,6 +132,9 @@ export class Guide {
   }
 
   show(): void {
-    if (!this.box.open) this.box.showModal();
+    if (this.box.open) return;
+    this.box.showModal();
+    // 閉じるボタンに合わせて下まで送られるので、頭から見せる
+    this.box.scrollTop = 0;
   }
 }

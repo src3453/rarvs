@@ -302,7 +302,7 @@ impl Deck {
         let Some((_, rx)) = &self.loader else { return };
         let loaded = match rx.try_recv() {
             Err(mpsc::TryRecvError::Empty) => return,
-            Err(_) => Err("テープを読めません".to_owned()),
+            Err(_) => Err(crate::words::say("テープを読めません", "Cannot read the tape").to_owned()),
             Ok(r) => r,
         };
         self.loader = None;

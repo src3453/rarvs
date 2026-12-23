@@ -2,9 +2,9 @@
 import * as THREE from "three";
 import { SpineTape, TAPE } from "./cassette.ts";
 import type { Card, Shelf } from "./link.ts";
-import { HAND, canvas, fit, hash, random, wood } from "./textures.ts";
+import { HAND, canvas, column, fit, hash, random, wood } from "./textures.ts";
 import { touchable } from "./touch.ts";
-import { length, say } from "./words.ts";
+import { length, say, vertical } from "./words.ts";
 
 const W = 7.4, DEPTH = 1.45, TIER = 2.3, T = 0.12;
 const BOX = { w: 0.66, h: 1.86, d: 1.15 };
@@ -22,8 +22,6 @@ interface Item {
   delay: number;
   dispose(): void;
 }
-
-const CJK = /[\u3000-\u30ff\u3400-\u9fff\uff00-\uffef]/;
 
 /** 段ボール箱の正面。名前は手書きの紙に */
 function drawBox(name: string): THREE.CanvasTexture {
@@ -48,19 +46,8 @@ function drawBox(name: string): THREE.CanvasTexture {
     g.fillStyle = "#25211c";
     g.textAlign = "center";
     g.textBaseline = "middle";
-    if (CJK.test(name)) {
-      const chars = [...name];
-      const size = Math.min(104, Math.max(46, 490 / chars.length));
-      const n = Math.floor(490 / size);
-      const shown = chars.length > n ? [...chars.slice(0, n - 1), "…"] : chars;
-      g.font = `${size * 0.96}px ${HAND}`;
-      shown.forEach((c, i) => {
-        g.save();
-        g.translate(0, (i - (shown.length - 1) / 2) * size);
-        if (/[ー〜…‥「」『』（）()\-]/.test(c)) g.rotate(Math.PI / 2);
-        g.fillText(c, 0, 0);
-        g.restore();
-      });
+    if (vertical(name)) {
+      column(g, name, 116, 500, 0.42, true);
     } else {
       g.rotate(Math.PI / 2);
       fit(g, name, 0, 4, 500, 100, HAND, 0.42);
@@ -159,7 +146,7 @@ export class WallShelf {
         left = 118;
       }
       const n = shelf.tapes.length;
-      const count = n ? say(`${n}本`, `${n}`) : "";
+      const count = n ? say(`${n}本`, n === 1 ? "1 tape" : `${n} tapes`) : "";
       g.textAlign = "right";
       g.font = `48px ${HAND}`;
       g.fillText(count, w - 28, h / 2 + 3);

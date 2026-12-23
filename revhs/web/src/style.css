@@ -1,3 +1,17 @@
+/* 851手書き雑フォント。字間を詰めてある (scripts/build-font.py) */
+@font-face {
+  font-family: "851 Tegaki Zatsu";
+  src: url("./assets/851tegaki-zatsu-tight.woff2") format("woff2");
+}
+
+:root {
+  --ui: "Yu Gothic UI", "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif;
+}
+
+:root:lang(en) {
+  --ui: "Segoe UI", system-ui, "Yu Gothic UI", "Hiragino Sans", "Noto Sans JP", sans-serif;
+}
+
 html,
 body {
   margin: 0;
@@ -23,7 +37,7 @@ body {
   padding: 0.3em 0.6em;
   background: #101214e6;
   color: #ece7da;
-  font: 13px/1.5 "Yu Gothic UI", "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif;
+  font: 13px/1.5 var(--ui);
   white-space: pre-line;
   overflow-wrap: anywhere;
   pointer-events: none;
@@ -45,7 +59,7 @@ body {
   padding: 0.8em 1.1em;
   background: #ece7da;
   color: #23211c;
-  font: 14px/1.7 "Yu Gothic UI", "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif;
+  font: 14px/1.7 var(--ui);
   white-space: pre-line;
 }
 
@@ -79,7 +93,7 @@ body {
   overflow: hidden;
   background: #101214e6;
   color: #ece7da;
-  font: 12px/1.45 "Yu Gothic UI", "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif;
+  font: 12px/1.45 var(--ui);
   font-variant-numeric: tabular-nums;
   pointer-events: none;
 }
@@ -138,7 +152,7 @@ body {
   border: 0;
   background: #ece7da;
   color: #23211c;
-  font: 14px/1.6 "Yu Gothic UI", "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif;
+  font: 14px/1.6 var(--ui);
 }
 
 #guide::backdrop {
@@ -147,6 +161,22 @@ body {
 
 #guide > div {
   padding: 1.25rem 1.75rem;
+}
+
+/* 右上の、言語の選択 */
+#guide-language {
+  float: right;
+  display: flex;
+  gap: 1rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+#guide-language legend {
+  float: left;
+  padding: 0;
+  font-weight: 600;
 }
 
 #guide h1 {

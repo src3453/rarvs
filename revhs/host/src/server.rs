@@ -5,6 +5,7 @@
 
 use crate::Cmd;
 use crate::library::{Library, Shelf};
+use crate::words::{self, say};
 use serde::Deserialize;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -122,6 +123,8 @@ impl Site {
             // ブラウザは必ず Origin を付ける
             if head.origin.is_some() {
                 let _ = stream.set_read_timeout(None);
+                // 棚やテープの題を送る前に、ページの言語に合わせる
+                words::follow(&head.path);
                 self.websocket(stream);
             }
             return;
@@ -176,7 +179,11 @@ impl Site {
             _ if path == "/" => (
                 "200 OK",
                 "text/html; charset=utf-8",
-                "<meta charset=utf-8><p>画面のファイルがありません。<code>revhs/web</code> で <code>npm install && npm run build</code> を実行してから、reVHS をビルドし直してください。".into(),
+                say(
+                    "<meta charset=utf-8><p>画面のファイルがありません。<code>revhs/web</code> で <code>npm install && npm run build</code> を実行してから、reVHS をビルドし直してください。",
+                    "<meta charset=utf-8><p>The page files are missing. Run <code>npm install && npm run build</code> in <code>revhs/web</code>, then build reVHS again.",
+                )
+                .into(),
             ),
             _ => ("404 Not Found", "text/plain", vec![]),
         }
@@ -216,7 +223,7 @@ impl Site {
                 Ok(Request::Machine(c)) => {
                     let _ = self.engine.send(c);
                 }
-                Err(e) => eprintln!("読めない要求: {e}"),
+                Err(e) => eprintln!("{}: {e}", say("読めない要求", "Unreadable request")),
             }
         }
         generation.fetch_add(1, Ordering::AcqRel);

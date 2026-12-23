@@ -1,7 +1,7 @@
 // reVHS - Built on the RARVS Project
 //
 // 部屋とカメラと手。デッキとテレビの状態は `revhs/host` から届き、ここではそれを見せて、触った結果を返す。
-import "@fontsource/yomogi/400.css";
+import "@fontsource/covered-by-your-grace/400.css";
 import "@fontsource/dseg7-classic/700.css";
 import "./style.css";
 import * as THREE from "three";
@@ -18,10 +18,10 @@ import { type Card, type DeckButton, type DeckState, Link, type ParcelState, typ
 import { Guide } from "./guide.ts";
 import { Parcel, letter } from "./parcel.ts";
 import { Remote } from "./remote.ts";
-import { BOARD, Room } from "./room.ts";
+import { BOARD, MEMO, Room } from "./room.ts";
 import { WallShelf } from "./shelf.ts";
 import { Stats } from "./stats.ts";
-import { grain } from "./textures.ts";
+import { fonts, grain } from "./textures.ts";
 import { type Touch, touchOf, touchable } from "./touch.ts";
 import { Television } from "./tv.ts";
 import { say } from "./words.ts";
@@ -32,6 +32,8 @@ const hint = $<HTMLDivElement>("hint");
 const note = $<HTMLDivElement>("note");
 const pen = $<HTMLInputElement>("pen");
 const address = $<HTMLInputElement>("address");
+pen.ariaLabel = say("ラベル", "Label");
+address.ariaLabel = say("YouTube の URL", "YouTube URL");
 
 const renderer = new THREE.WebGLRenderer({ canvas: view, antialias: false, powerPreference: "high-performance" });
 renderer.shadowMap.enabled = true;
@@ -42,6 +44,9 @@ const camera = new THREE.PerspectiveCamera(36, 1, 0.1, 80);
 scene.add(camera);
 
 // ---- 部屋に置くもの ----
+
+// 付箋と、段ボール箱のラベルは、部屋を作るときに描く
+await fonts(MEMO + say("ここに動画の URL を書く", "Write a video URL here"));
 
 const TV_AT = new THREE.Vector3(-3.3, BOARD + 0.2, 2.4);
 const DECK_AT = new THREE.Vector3(4.05, BOARD, 2.8);
@@ -448,14 +453,7 @@ addEventListener("drop", (e) => {
 
 // ---- デッキ本体からの知らせ ----
 
-/** 描く前に、手書きの字体を読み込んでおく (日本語は字ごとに分かれている) */
-async function fonts(text: string): Promise<void> {
-  const wait = new Promise<void>((r) => setTimeout(r, 2500));
-  const all = Promise.all([document.fonts.load('48px "Yomogi"', text + "0123456789"), document.fonts.load('700 48px "DSEG7 Classic"', "0:")]);
-  await Promise.race([all.then(() => {}, () => {}), wait]);
-}
-
-const PRINTED = "年回本時間分秒EPSP'…無題0123456789";
+const PRINTED = say("年回本時間分秒…無題", "tapes plays h min") + "EPSP'…0123456789";
 
 let asked = 0;
 async function onShelf(s: Shelf): Promise<void> {

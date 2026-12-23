@@ -1,7 +1,26 @@
-// 画面に出る短い言葉。ブラウザの言語が日本語でなければ英語にする
-const ja = (navigator.language || "ja").toLowerCase().startsWith("ja");
+// 画面に出る短い言葉と、その言語。選んでいなければ OS の言語に合わせ、日本語でなければ英語にする
+export type Language = "ja" | "en";
 
-export const say = (japanese: string, english: string): string => (ja ? japanese : english);
+const CHOSEN = "revhs-language";
+/** OS の言語 (ウィンドウで動いているときは、WebView が OS の表示言語を返す) */
+const system: Language = (navigator.language || "ja").toLowerCase().startsWith("ja") ? "ja" : "en";
+const chosen = localStorage.getItem(CHOSEN);
+
+export const language: Language = chosen === "ja" || chosen === "en" ? chosen : system;
+document.documentElement.lang = language;
+
+/** 言語を選んで、ページを開き直す (描いてある字をすべて作り直すため)。OS と同じなら、選んだことを忘れて OS に従う */
+export function choose(to: Language): void {
+  if (to === system) localStorage.removeItem(CHOSEN);
+  else localStorage.setItem(CHOSEN, to);
+  location.reload();
+}
+
+export const say = <T>(japanese: T, english: T): T => (language === "ja" ? japanese : english);
+
+const CJK = /[\u3000-\u30ff\u3400-\u9fff\uff00-\uffef]/;
+/** 手書きの題を縦書きにするか。英語では、日本語の題も横に書く */
+export const vertical = (text: string): boolean => language === "ja" && CJK.test(text);
 
 export function length(seconds: number): string {
   const m = Math.max(1, Math.round(seconds / 60));

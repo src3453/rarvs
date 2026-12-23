@@ -28,6 +28,12 @@ cargo run --release -p revhs
 
 画面側を直しながら動かすときは、`cargo run --release -p revhs -- --serve` に加えて `npm --prefix revhs/web run dev` を動かし、`http://127.0.0.1:1430/` を開きます。
 
+## 表示の言語
+
+日本語と英語があります。はじめは OS の表示言語に合わせ、日本語でなければ英語になります。操作ガイドの右上で切り替えられ、選んだ言語は次からも使います。OS と同じ言語を選ぶと、また OS に合わせるようになります。`--serve` のときは、OS の代わりにブラウザの言語に合わせます。
+
+英語では、手書きの字体が変わり、テープや箱の題は日本語でも横書きになります。
+
 ## 触れるもの
 
 | もの | 操作 |
@@ -144,4 +150,6 @@ revhs/web   TypeScript + Three.js。部屋、カメラ、手、管面のシェ�
 
 ## 字体
 
-ラベルの手書き文字は [Yomogi](https://fonts.google.com/specimen/Yomogi)、表示管の数字は [DSEG](https://github.com/keshikan/DSEG) です。どちらも SIL Open Font License 1.1 で、ビルド結果に含まれます。配布するときは、それぞれのライセンス文を添えてください。
+ラベルの手書き文字は、8:51:22 pm 氏の [851手書き雑フォント](https://pm85122.onamae.jp/851fontpage.html)です。日本語と欧文に絞り、字間を詰めたものを使っています (作り直すには [web/scripts/build-font.py](web/scripts/build-font.py))。[改造と再配布は自由](https://pm85122.onamae.jp/851fontTerm.html)ですが、字体だけを売ることはできません。
+
+英語の表示では [Covered By Your Grace](https://fonts.google.com/specimen/Covered+By+Your+Grace) を使います。表示管の数字は [DSEG](https://github.com/keshikan/DSEG) です。この 2 つは SIL Open Font License 1.1 で、ビルド結果に含まれます。配布するときは、それぞれのライセンス文を添えてください。

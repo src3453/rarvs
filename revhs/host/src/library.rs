@@ -4,6 +4,7 @@
 
 use crate::media::{Reel, probe_seconds};
 use crate::osd::Settings;
+use crate::words::say;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -17,16 +18,19 @@ const LIMIT: usize = 3000;
 /// 空のテープの長さ [秒]
 const BLANK_SECONDS: f64 = 1800.0;
 
-/// 棚に最初からあるテープ: (名前, 題, 添え書き, 傷み, 録画した年)
-const DEMOS: [(&str, &str, &str, f32, i32); 8] = [
-    ("bars", "調整用テープ", "カラーバー 1kHz", 0.0, 1995),
-    ("fireworks", "花火大会", "'91 8/10 川べりにて", 42.0, 1991),
-    ("highway", "深夜の環状線", "ドライブ用", 18.0, 1993),
-    ("sunset", "海 夕日", "環境ビデオ", 12.0, 1990),
-    ("cg", "CG デモリール", "RENDER '87", 34.0, 1987),
-    ("weather", "天気予報", "消すな!!", 55.0, 1989),
-    ("aquarium", "熱帯魚", "店頭用", 26.0, 1992),
-    ("blank", "", "", 4.0, 1996),
+/// 題と添え書き
+type Words = (&'static str, &'static str);
+
+/// 棚に最初からあるテープ: (名前, 日本語の題と添え書き, 英語の題と添え書き, 傷み, 録画した年)
+const DEMOS: [(&str, Words, Words, f32, i32); 8] = [
+    ("bars", ("調整用テープ", "カラーバー 1kHz"), ("Alignment Tape", "color bars, 1 kHz"), 0.0, 1995),
+    ("fireworks", ("花火大会", "'91 8/10 川べりにて"), ("Fireworks", "Aug 10 '91, by the river"), 42.0, 1991),
+    ("highway", ("深夜の環状線", "ドライブ用"), ("Late-Night Loop Line", "for driving"), 18.0, 1993),
+    ("sunset", ("海 夕日", "環境ビデオ"), ("Sunset at Sea", "ambient video"), 12.0, 1990),
+    ("cg", ("CG デモリール", "RENDER '87"), ("CG Demo Reel", "RENDER '87"), 34.0, 1987),
+    ("weather", ("天気予報", "消すな!!"), ("Weather Forecast", "DO NOT ERASE!!"), 55.0, 1989),
+    ("aquarium", ("熱帯魚", "店頭用"), ("Tropical Fish", "for the shop window"), 26.0, 1992),
+    ("blank", ("", ""), ("", ""), 4.0, 1996),
 ];
 
 /// テープごとに覚えておくこと
@@ -61,8 +65,9 @@ enum Origin {
 pub struct Tape {
     pub id: String,
     origin: Origin,
-    title: String,
-    note: String,
+    /// 日本語と英語。ファイルなら、どちらも同じ
+    title: [String; 2],
+    note: [String; 2],
     /// ファイルの更新時刻 [Unix 秒]
     stamp: u64,
     size: u64,
@@ -254,10 +259,10 @@ impl Library {
         let file = dir.join("tapes.json");
         let (memory, settings) = (read_json(&file), read_json(&file.with_file_name("settings.json")));
         let mut s = Self { file, memory, tapes: HashMap::new(), dirty: false, settings };
-        for (name, title, note, wear, year) in DEMOS {
+        for (name, ja, en, wear, year) in DEMOS {
             let id = format!("demo-{name}");
             s.memory.entry(id.clone()).or_insert(Memory { wear, ..Default::default() });
-            let t = Tape { id: id.clone(), origin: Origin::Demo(name), title: title.into(), note: note.into(), stamp: 0, size: 0, year };
+            let t = Tape { id: id.clone(), origin: Origin::Demo(name), title: [ja.0.into(), en.0.into()], note: [ja.1.into(), en.1.into()], stamp: 0, size: 0, year };
             s.tapes.insert(id, t);
         }
         s
@@ -270,7 +275,7 @@ impl Library {
         }
         let settings = self.file.with_file_name("settings.json");
         if let Err(e) = write_json(&self.file, &self.memory).and_then(|_| write_json(&settings, &self.settings)) {
-            eprintln!("巻き位置と設定を保存できません ({}): {e}", self.file.display());
+            eprintln!("{} ({}): {e}", say("巻き位置と設定を保存できません", "Cannot save tape positions and settings"), self.file.display());
         }
     }
 
@@ -297,8 +302,8 @@ impl Library {
         };
         Some(TapeCard {
             id: t.id.clone(),
-            title: m.label.clone().unwrap_or_else(|| t.title.clone()),
-            note: t.note.clone(),
+            title: m.label.clone().unwrap_or_else(|| say(&t.title[0], &t.title[1]).clone()),
+            note: say(&t.note[0], &t.note[1]).clone(),
             year: m.year.unwrap_or(t.year),
             seconds,
             wound: seconds.map_or(0.0, |s| (m.pos / (s * crate::media::FIELD_RATE)).clamp(0.0, 1.0) as f32),
@@ -388,7 +393,7 @@ impl Library {
         let note = path.extension().unwrap_or_default().to_string_lossy().to_uppercase();
         self.tapes.insert(
             id.clone(),
-            Tape { id: id.clone(), origin: Origin::File(path), title, note, stamp, size: meta.len(), year: year_of(stamp) },
+            Tape { id: id.clone(), origin: Origin::File(path), title: [title.clone(), title], note: [note.clone(), note], stamp, size: meta.len(), year: year_of(stamp) },
         );
         id
     }
@@ -429,7 +434,7 @@ impl Library {
                     self.tapes.remove(&id);
                     gone.push(id);
                 }
-                Err(e) => eprintln!("古い動画を消せません ({}): {e}", path.display()),
+                Err(e) => eprintln!("{} ({}): {e}", say("古い動画を消せません", "Cannot delete an old video"), path.display()),
             }
         }
         gone
@@ -450,16 +455,16 @@ impl Library {
             for (dir, name) in [("Videos", "ビデオ"), ("Movies", "ムービー"), ("Desktop", "デスクトップ"), ("Downloads", "ダウンロード")] {
                 let p = h.join(dir);
                 if p.is_dir() {
-                    folders.push(Folder { path: p.to_string_lossy().into_owned(), name: name.into() });
+                    folders.push(Folder { path: p.to_string_lossy().into_owned(), name: say(name, dir).into() });
                 }
             }
-            folders.push(Folder { path: h.to_string_lossy().into_owned(), name: "ホーム".into() });
+            folders.push(Folder { path: h.to_string_lossy().into_owned(), name: say("ホーム", "Home").into() });
         }
         if cfg!(windows) {
             for c in b'A'..=b'Z' {
                 let p = format!("{}:\\", c as char);
                 if Path::new(&p).is_dir() {
-                    folders.push(Folder { path: p, name: format!("{}ドライブ", c as char) });
+                    folders.push(Folder { path: p, name: say(format!("{}ドライブ", c as char), format!("Drive {}", c as char)) });
                 }
             }
         } else {
@@ -467,7 +472,7 @@ impl Library {
         }
         Shelf {
             path: String::new(),
-            name: "うちの棚".into(),
+            name: say("うちの棚", "Home Shelf").into(),
             parent: None,
             folders,
             tapes: DEMOS.iter().filter_map(|d| self.card(&format!("demo-{}", d.0))).collect(),
@@ -479,7 +484,7 @@ impl Library {
     pub fn load(library: &std::sync::Mutex<Self>, id: &str) -> Result<Loaded, String> {
         let (tape, known) = {
             let l = library.lock().unwrap();
-            (l.tapes.get(id).cloned().ok_or("棚にないテープです")?, l.seconds(id))
+            (l.tapes.get(id).cloned().ok_or_else(|| say("棚にないテープです", "This tape is not on the shelf"))?, l.seconds(id))
         };
         let reel = |seconds: f64| match &tape.origin {
             Origin::Demo(name) => crate::programs::by_name(name).map_or_else(|| Reel::blank(BLANK_SECONDS), Reel::program),
@@ -488,7 +493,7 @@ impl Library {
         let seconds = match (known, &tape.origin) {
             (Some(s), _) => s,
             (None, Origin::File(p)) => {
-                let s = probe_seconds(p).ok_or("映像を読めないテープです")?;
+                let s = probe_seconds(p).ok_or_else(|| say("映像を読めないテープです", "This tape has no readable picture"))?;
                 library.lock().unwrap().set_seconds(id, s);
                 s
             }

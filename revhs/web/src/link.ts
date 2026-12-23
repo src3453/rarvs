@@ -1,4 +1,5 @@
 // デッキ本体 (revhs/host) との通信。機構の状態はすべて向こうが持ち、こちらは操作を伝えて結果を描く。
+import { language } from "./words.ts";
 
 export type Mode =
   | "empty" | "loading" | "insert" | "stop" | "thread" | "unthread" | "play" | "cue" | "review" | "still"
@@ -154,7 +155,7 @@ export class Link {
   }
 
   private open(): void {
-    this.worker.postMessage({ open: `ws://${location.host}/ws` });
+    this.worker.postMessage({ open: `ws://${location.host}/ws?lang=${language}` });
   }
 
   private turn(on: boolean): void {

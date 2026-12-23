@@ -55,7 +55,7 @@ pub fn run(port: u16, data: PathBuf, drop: impl Fn(Vec<PathBuf>) + 'static, quit
     let webview = {
         use tao::platform::unix::WindowExtUnix;
         use wry::WebViewBuilderExtUnix;
-        builder.build_gtk(window.default_vbox().ok_or("ウィンドウの中身を作れません")?)?
+        builder.build_gtk(window.default_vbox().ok_or_else(|| crate::words::say("ウィンドウの中身を作れません", "Cannot create the window contents"))?)?
     };
     let _ = webview.focus();
 

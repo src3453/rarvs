@@ -17,6 +17,7 @@ mod server;
 mod sound;
 mod tv;
 mod window;
+mod words;
 
 use deck::{Button, Deck};
 use fetch::Parcel;
@@ -31,6 +32,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 use tungstenite::Message;
 use tv::{Cable, Tv, TvButton};
+use words::say;
 
 const PORT: u16 = 7390;
 
@@ -177,7 +179,7 @@ impl Engine {
                         self.broadcast(server::json(&serde_json::json!({ "t": "card", "card": card })));
                         self.deck.swap(&card.id);
                     }
-                    None => self.deck.message = Some("動画ファイルではありません".to_owned()),
+                    None => self.deck.message = Some(say("動画ファイルではありません", "This is not a video file").to_owned()),
                 }
             }
             Cmd::Connect(Connection(c)) => {
@@ -311,7 +313,7 @@ impl Engine {
             self.busy += start.elapsed();
             if self.fields.is_multiple_of(600) {
                 if std::env::var_os("REVHS_STATS").is_some() {
-                    eprintln!("1 フィールド {:.1} ms", self.busy.as_secs_f64() * 1e3 / 600.0);
+                    eprintln!("{} {:.1} ms", say("1 フィールド", "One field"), self.busy.as_secs_f64() * 1e3 / 600.0);
                 }
                 self.busy = Duration::ZERO;
                 self.library.lock().unwrap().save();
@@ -378,15 +380,21 @@ fn main() {
         match a.as_str() {
             "--port" => match args.next().and_then(|p| p.parse().ok()) {
                 Some(p) => port = p,
-                None => return eprintln!("--port には番号を指定してください"),
+                None => return eprintln!("{}", say("--port には番号を指定してください", "--port needs a number")),
             },
             "--serve" => serve = true,
-            _ => return println!("使い方: revhs [--serve] [--port {PORT}]"),
+            _ => return println!("{}: revhs [--serve] [--port {PORT}]", say("使い方", "Usage")),
         }
     }
     let listener = match TcpListener::bind((Ipv4Addr::LOCALHOST, port)) {
         Ok(l) => l,
-        Err(e) => fail(&format!("ポート {port} が使われています。reVHS がもう動いていないか確かめてください。\n{e}"), !serve),
+        Err(e) => {
+            let why = say(
+                format!("ポート {port} が使われています。reVHS がもう動いていないか確かめてください。"),
+                format!("Port {port} is in use. Check whether reVHS is already running."),
+            );
+            fail(&format!("{why}\n{e}"), !serve)
+        },
     };
     // `--port 0` なら、空いている番号が決まる
     let port = listener.local_addr().map_or(port, |a| a.port());
@@ -415,7 +423,8 @@ fn main() {
         engine.run(rx);
     });
     if serve {
-        println!("ブラウザで http://127.0.0.1:{port}/ を開いてください (終わるには Ctrl+C)");
+        let url = format!("http://127.0.0.1:{port}/");
+        println!("{}", say(format!("ブラウザで {url} を開いてください (終わるには Ctrl+C)"), format!("Open {url} in a browser (Ctrl+C to quit)")));
         let _ = engine.join();
         return;
     }
@@ -430,7 +439,11 @@ fn main() {
         let _ = engine.join();
     };
     if let Err(e) = window::run(port, library::data_dir().join("webview"), drop, quit) {
-        fail(&format!("ウィンドウを開けません。revhs --serve で起動すると、ブラウザで使えます。\n{e}"), true);
+        let why = say(
+            "ウィンドウを開けません。revhs --serve で起動すると、ブラウザで使えます。",
+            "Cannot open the window. Run revhs --serve to use it in a browser.",
+        );
+        fail(&format!("{why}\n{e}"), true);
     }
 }
 

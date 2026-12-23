@@ -5,6 +5,9 @@ import { HAND, PRINT, blinds, canvas, wallpaper, wood } from "./textures.ts";
 import { touchable } from "./touch.ts";
 import { say } from "./words.ts";
 
+/** 壁の付箋の文字 */
+export const MEMO = say("見たら\n巻き戻して\n棚へ返す!", "Rewind it,\nthen put it\nback!");
+
 /** 台の上面の高さ */
 export const BOARD = 4.2;
 const LAMP = new THREE.Vector3(-8.3, 10.2, 2.6);
@@ -156,7 +159,7 @@ export class Room {
       g.fillRect(0, 0, w, h);
       g.fillStyle = "#33302a";
       g.font = `50px ${HAND}`;
-      say("見たら\n巻き戻して\n棚へ返す!", "Rewind it,\nthen put it\nback!").split("\n").forEach((t, i) => g.fillText(t, 40, 120 + i * 84));
+      MEMO.split("\n").forEach((t, i) => g.fillText(t, 40, 120 + i * 84));
     });
     // 上の端だけが壁に付いている
     const sheet = new THREE.PlaneGeometry(0.72, 0.72).translate(0, -0.36, 0);
