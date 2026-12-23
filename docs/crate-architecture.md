@@ -31,6 +31,7 @@
 | `rarvs-jtes` | JTES data, coding, waveform, program, and receiver | Current `crates/rarvs-jtes`; VBI integration lives in `rarvs-composite` |
 | `rarvs-muse` | MUSE CPU reference and GPU implementation in one crate | Current `crates/rarvs-muse` |
 | `rarvs-ffi` | C ABI for render hosts | Current `crates/rarvs-ffi` |
+| `rarvs-livein` | Live input and sharing: window capture (WGC), app audio loopback, NDI, Spout2, and the window list | Implemented in `crates/rarvs-livein`; has no dependency on the signal crates; used by `rarvs-gui` and `revhs` |
 | `rarvs-gui` | Tauri application, source management, preview, recording, and orchestration of the signal crates | Current `src-tauri` package |
 
 `rarvs-composite` owns the composite signal representation and its codec. `rarvs-ntsc` is the VHS/NTSC product pipeline built on it, and `rarvs-pal` owns the PAL GPU shader module. The PAL timing table and PAL CPU color math are shared codec code and therefore live in `rarvs-core`/`rarvs-composite`, not in the PAL product crate.
@@ -60,7 +61,9 @@ rarvs-wvhs ── rarvs-tape ── rarvs-magnetic-core
      └────── rarvs-core
 
 rarvs-gui ── rarvs-composite, rarvs-ntsc, rarvs-fx, rarvs-dvdvideo, rarvs-vcd,
-             rarvs-muse, rarvs-wvhs, rarvs-pal
+             rarvs-muse, rarvs-wvhs, rarvs-pal, rarvs-livein
+
+revhs ── rarvs-livein (also: rarvs-ntsc, rarvs-tape, rarvs-fx, rarvs-decksound)
 ```
 
 The composite boundary is deliberate: `rarvs-composite` has no dependency on a product pipeline. `rarvs-ntsc` and `rarvs-pal` depend on it, and `rarvs-ntsc` has no dependency on `rarvs-pal`. `rarvs-fx` uses `rarvs-composite::Field` and the shared filter/RNG primitives.

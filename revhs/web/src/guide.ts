@@ -20,8 +20,8 @@ type Row = [string, string];
 export class Guide {
   private box = document.getElementById("guide") as HTMLDialogElement;
 
-  /** `windowed` は、自前のウィンドウで動いているか (F11 を受けられるか) */
-  constructor(windowed: boolean) {
+  /** `windowed` は、自前のウィンドウで動いているか (F11 を受けられるか)。`reset` は、すべてをはじめの状態に戻す */
+  constructor(windowed: boolean, reset: () => void) {
     const el = <K extends keyof HTMLElementTagNameMap>(tag: K, text = "", ...inside: (Node | string)[]) => {
       const e = document.createElement(tag);
       if (text) e.textContent = text;
@@ -57,6 +57,7 @@ export class Guide {
         say("テープを持ったまま、デッキをクリックして入れる", "With the tape in hand, click the deck to insert it"),
         ...(windowed ? [say("動画ファイルをウィンドウに落とすと、すぐにデッキに入る", "Or drop a video file on the window; it goes straight into the deck")] : []),
         say("右の段ボール箱のラベルに YouTube の URL を書くと、テープが届く", "Write a YouTube URL on the cardboard box at the right to order a tape"),
+        say("カメラやほかのアプリの映像は、壁の箱で選び、箱の線をテレビの横にさして、V で VIDEO 2 に切り替える", "For a camera or another app, pick it on the wall box, plug the box's cable into the side of the TV, then press V for VIDEO 2"),
         say("テレビの POWER とデッキの PLAY を押す", "Press POWER on the TV and PLAY on the deck"),
       ].map((t) => el("li", t)),
     );
@@ -72,15 +73,17 @@ export class Guide {
       ["← →", say("巻き戻し / 早送り", "Rewind / fast forward")],
       ["E", say("取り出し", "Eject")],
       ["↑ ↓", say("音量", "Volume")],
-      ["Enter", say("設定メニューを開く・決定", "Open the setup menu, select")],
+      ["Enter", say("デッキの設定メニューを開く・決定", "Open the deck menu, select")],
       [say("メニュー中 ↑ ↓ ← →", "In menu ↑ ↓ ← →"), say("選ぶ・値を変える", "Move, adjust")],
       [say("メニュー中 Backspace", "In menu Backspace"), say("戻る・閉じる", "Back, close")],
       ["P", say("テレビの電源", "TV power")],
       ["V", say("入力切替", "TV input")],
+      ["M", say("テレビのメニュー", "TV menu")],
       ["C", say("映像の線の差し替え", "Swap the video cable")],
+      ["X", say("壁の箱の線をさす / 抜く", "Plug / unplug the wall box")],
       ["R", say("リモコン", "Remote control")],
       ["L", say("灯り", "Lamp")],
-      ["1 - 7", say("見る場所を変える", "Change the view")],
+      ["1 - 9", say("見る場所を変える", "Change the view")],
       ["D", say("デバッグ表示", "Debug overlay")],
       ...(windowed ? [["F11", say("全画面", "Full screen")] as Row] : []),
       ["H", say("このガイド", "This guide")],
@@ -94,6 +97,47 @@ export class Guide {
     close.type = "button";
     close.autofocus = true;
     close.addEventListener("click", () => this.box.close());
+
+    // 元に戻せないので、何が消えるかを見せてから、もう一度押してもらう
+    const button = (text: string, press: () => void) => {
+      const b = el("button", text);
+      b.type = "button";
+      b.addEventListener("click", press);
+      return b;
+    };
+    const ask = button(say("すべてリセット…", "Reset everything…"), () => sure(true));
+    const cancel = button(say("やめる", "Cancel"), () => sure(false));
+    const erase = button(say("リセットする", "Reset"), () => {
+      erase.disabled = true;
+      reset();
+    });
+    ask.className = cancel.className = "plain";
+    const warning = el(
+      "div",
+      "",
+      el(
+        "p",
+        say(
+          "巻き位置、再生回数、傷み、書き直したラベルと録画の年、デッキとテレビの設定、表示の言語を、はじめの状態に戻します。元には戻せません。デッキの中のテープは棚に戻ります。動画ファイルは消えません。",
+          "This resets tape positions, play counts, damage, rewritten labels and years, the deck and TV settings, and the language. It cannot be undone. A tape in the deck goes back to the shelf. Your video files are not deleted.",
+        ),
+      ),
+      cancel,
+      erase,
+    );
+    const sure = (open: boolean) => {
+      warning.hidden = !open;
+      ask.hidden = open;
+      erase.disabled = false;
+      if (open) {
+        warning.scrollIntoView({ block: "nearest" });
+        cancel.focus();
+      }
+    };
+    sure(false);
+    this.box.addEventListener("close", () => sure(false));
+    const wipe = el("section", "", el("h2", say("リセット", "Reset")), ask, warning);
+    wipe.id = "guide-reset";
 
     this.box.append(
       el(
@@ -113,6 +157,7 @@ export class Guide {
           el("p", MUSIC.map(([title, artist]) => `“${title}” ${artist}`).join(say("、", ", "))),
           el("p", say("出典: Free Music Archive。ライセンス: CC BY 4.0 (creativecommons.org/licenses/by/4.0)。音量と形式を変更。", "Source: Free Music Archive. License: CC BY 4.0 (creativecommons.org/licenses/by/4.0). Volume and format changed.")),
         ),
+        wipe,
         el("footer", "", el("label", "", again, say("起動時に表示する", "Show at startup")), close),
       ),
     );

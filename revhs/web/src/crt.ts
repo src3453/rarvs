@@ -42,7 +42,9 @@ ${PRIMITIVE}
 // 届いた映像に、テレビが自分の文字 (チャンネルや音量) を重ねたもの。ここから先は文字も絵も同じビームで描く
 vec3 picture(float x) {
   vec2 at = vec2(x, vUv.y);
-  return mix(textureLod(tFrame, at, 0.0).rgb, vec3(0.28, 1.0, 0.48), textureLod(tOsd, at, 0.0).a);
+  vec4 osd = textureLod(tOsd, at, 0.0);
+  // 白い文字は緑に光り、メニューの黒い地は絵を隠す
+  return textureLod(tFrame, at, 0.0).rgb * (1.0 - osd.a) + vec3(0.28, 1.0, 0.48) * osd.r;
 }
 
 vec3 signal(float x) {

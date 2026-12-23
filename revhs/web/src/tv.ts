@@ -23,7 +23,7 @@ void main() {
 }`;
 
 const FRAG = `
-uniform float uBright, uWarm, uShrink, uSpot, uLoad, uTime;
+uniform float uGrow, uBright, uWarm, uShrink, uSpot, uLoad, uTime;
 varying vec2 vUv;
 varying vec3 vView;
 varying vec3 vNormal2;
@@ -37,7 +37,7 @@ float corner(vec2 p, vec2 b, float r) {
 void main() {
   vec2 p = (vUv - 0.5) * 2.0;
   // 明るい絵では高圧が下がり、画面が少し膨らむ
-  float grow = 0.945 - 0.012 * uLoad + 0.10 * (1.0 - uWarm);
+  float grow = uGrow - 0.012 * uLoad + 0.10 * (1.0 - uWarm);
   vec2 q = p * grow;
   q.y /= max(uShrink, 0.002);
   q.x /= max(mix(1.0, uShrink * 8.0, step(uShrink, 0.12)), 0.004);
@@ -66,7 +66,9 @@ const DOTS: Record<string, string> = {
   "0": "7c8282827c", "1": "0042fe0200", "2": "4e92929262", "3": "44829292 6c".replace(" ", ""), "4": "182848fe08",
   "5": "e4a2a2a29c", "6": "3c5292920c", "7": "808e90a0c0", "8": "6c9292926c", "9": "609292947 8".replace(" ", ""),
   V: "f80402 04f8".replace(" ", ""), I: "0082fe8200", D: "fe8282827c", E: "fe92929282", O: "7c8282827c", L: "fe02020202",
-  M: "fe403040fe", U: "fc020202fc", T: "8080fe8080", B: "fe9292926c", R: "fe90989462", G: "7c8292925e", H: "fe101010fe", S: "649292924c", "-": "1010101010", " ": "0000000000",
+  M: "fe403040fe", U: "fc020202fc", T: "8080fe8080", B: "fe9292926c", R: "fe90989462", G: "7c8292925e", H: "fe101010fe", S: "649292924c", "-": "1010101010",
+  A: "7e8888887e", C: "7c82828244", N: "fe201008fe", J: "040282fc80", K: "fe10284482", X: "c6281028c6",
+  "%": "c4c8102646", ">": "8244281000", "<": "0010284482", ":": "006c6c0000", " ": "0000000000",
 };
 
 /**
@@ -88,8 +90,29 @@ function drawGlyph(g: CanvasRenderingContext2D, bits: string, x: number, y: numb
   }
 }
 
+/** テレビのメニュー。1 行目が題、2 行目が選んでいる項目 */
+function drawMenu(g: CanvasRenderingContext2D, title: string, row: string): void {
+  // 後ろの絵や、デッキのメニューと重なっても読めるように、地を黒くする
+  g.fillStyle = "#000";
+  g.fillRect(56, 120, 528, 240);
+  g.fillStyle = "#fff";
+  const put = (text: string, y: number) => [...text].forEach((c, i) => drawGlyph(g, DOTS[c] ?? DOTS[" "], 80 + i * 24, y, 4));
+  put(title, 140);
+  put(row, 192);
+  // 目盛り: 真ん中が 0、左がアンダースキャン、右がオーバースキャン
+  const at = (row.includes("UNDER") ? -1 : 1) * +/(\d+)%/.exec(row)![1];
+  for (let i = -12; i <= 12; i++) {
+    const tall = i === at ? 28 : i === 0 ? 16 : 6;
+    g.fillRect(320 + i * 16 - 2, 248 - tall / 2, i === at ? 8 : 4, tall);
+  }
+  put("< >:ADJUST OK:RESET", 284);
+  put("BACK:EXIT", 320);
+}
+
 function drawOsd(g: CanvasRenderingContext2D, w: number, h: number, text: string): void {
   g.clearRect(0, 0, w, h);
+  const [title, row] = text.split("\n");
+  if (row) return drawMenu(g, title, row);
   g.fillStyle = "#fff";
   const dot = text.length <= 2 ? 8 : 4;
   let x = w - 44 - text.length * dot * 6;
@@ -204,6 +227,7 @@ export class Television {
       tWidth: { value: this.beam.width },
       tGlow: { value: this.beam.glow },
       uSize: { value: new THREE.Vector2(754, 480) },
+      uGrow: { value: 1 },
       uBright: { value: 1 },
       uWarm: { value: 0 },
       uShrink: { value: 1 },
@@ -259,7 +283,7 @@ export class Television {
     button("ch_down", 1.00, 0.24, "CH ∨", say("チャンネルを戻す", "Channel down"));
     button("bright_up", -0.68, 0.24, "BRIGHT +", say("画面を明るくする", "Brightness up"));
     button("bright_down", -1.02, 0.24, "BRIGHT −", say("画面を暗くする", "Brightness down"));
-    button("input", -1.4, 0.36, "INPUT", say("ビデオ / テレビ", "Video / TV"));
+    button("input", -1.4, 0.36, "INPUT", say("ビデオ 1 / ビデオ 2 / テレビ", "Video 1 / Video 2 / TV"));
   }
 
   private setup(w: number, h: number): void {
@@ -300,6 +324,8 @@ export class Television {
     this.state = s;
     // 12 目盛りで 2 倍。真ん中 (15) が標準
     this.uniforms.uBright.value = 2 ** ((s.brightness - 15) / 12);
+    // 絵を広げるほど、端が枠に隠れる
+    this.uniforms.uGrow.value = 1 - s.overscan / 100;
     this.lamp.emissive.set(s.power ? "#28ff50" : "#ff2010");
     this.lamp.color.set(s.power ? "#031" : "#300");
     if (osd !== this.osdText) {

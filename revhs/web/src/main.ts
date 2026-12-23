@@ -14,7 +14,7 @@ import { RoomAudio } from "./audio.ts";
 import { Cables } from "./cable.ts";
 import { Cassette } from "./cassette.ts";
 import { VideoDeck } from "./deck.ts";
-import { type Card, type DeckButton, type DeckState, Link, type ParcelState, type Shelf, type TvState } from "./link.ts";
+import { type Card, type DeckButton, type DeckState, Link, type ParcelState, type Shelf, type TvState, type WallState } from "./link.ts";
 import { Guide } from "./guide.ts";
 import { Parcel, letter } from "./parcel.ts";
 import { Remote } from "./remote.ts";
@@ -24,6 +24,7 @@ import { Stats } from "./stats.ts";
 import { fonts, grain } from "./textures.ts";
 import { type Touch, touchOf, touchable } from "./touch.ts";
 import { Television } from "./tv.ts";
+import { WallBox } from "./wall.ts";
 import { say } from "./words.ts";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -51,6 +52,7 @@ await fonts(MEMO + say("ここに動画の URL を書く", "Write a video URL he
 const TV_AT = new THREE.Vector3(-3.3, BOARD + 0.2, 2.4);
 const DECK_AT = new THREE.Vector3(4.05, BOARD, 2.8);
 const SCREEN_AT = TV_AT.clone().add(new THREE.Vector3(0, 3.17, 2.3));
+const WALL_AT = new THREE.Vector3(0.74, 5.4, 0);
 const audio = new RoomAudio(
   SCREEN_AT.clone().add(new THREE.Vector3(-2.98, 0, 0)),
   SCREEN_AT.clone().add(new THREE.Vector3(2.98, 0, 0)),
@@ -69,6 +71,11 @@ const link = new Link({
   gone: (ids) => {
     // 見えている棚から消えたときだけ、並べ直す
     if (shelf.shelf?.tapes.some((t) => ids.includes(t.id))) link.browse(shelf.shelf.path);
+  },
+  reset: () => {
+    // 言語とガイドの表示も、はじめに戻す
+    localStorage.clear();
+    location.reload();
   },
   sound: (samples, levels) => {
     audio.push(samples);
@@ -112,6 +119,18 @@ const cables = new Cables(
 );
 scene.add(cables.group);
 
+const wall = new WallBox(
+  link,
+  WALL_AT,
+  { at: TV_AT.clone().add(new THREE.Vector3(3.302, 0.85, 1.99)), pitch: 0.3, upright: true },
+  BOARD,
+  rough,
+  { key: (at, down) => audio.key(at, down), plug: (at, into) => audio.plug(at, into, true) },
+  () => go("wall"),
+  () => moveWire(),
+);
+scene.add(wall.group);
+
 const parcel = new Parcel();
 parcel.group.position.set(9.95, 0, 2.3);
 parcel.group.rotation.y = -0.1;
@@ -121,7 +140,7 @@ const stats = new Stats(renderer, { traffic: () => link.traffic, sound: () => au
 
 // ---- 視点 ----
 
-type ViewName = "room" | "tv" | "deck" | "inside" | "shelf" | "cable" | "parcel";
+type ViewName = "room" | "tv" | "deck" | "inside" | "shelf" | "cable" | "parcel" | "wall" | "side";
 const VIEWS: Record<ViewName, { at: [number, number, number]; look: [number, number, number]; width: number }> = {
   room: { at: [1.5, 8.0, 19.4], look: [1.5, 7.1, 0], width: 1.76 },
   tv: { at: [-3.3, 7.7, 13.2], look: [-3.3, 7.5, 4.6], width: 1.3 },
@@ -129,6 +148,9 @@ const VIEWS: Record<ViewName, { at: [number, number, number]; look: [number, num
   inside: { at: [3.65, 9.5, 6.6], look: [3.65, 4.7, 2.75], width: 1.3 },
   // 端子と画面の両方が見えるところ
   cable: { at: [0.7, 7.3, 12.8], look: [-0.1, 5.7, 3.6], width: 1.5 },
+  wall: { at: [0.74, 5.75, 4.7], look: [0.74, 5.4, 0.2], width: 1.1 },
+  // テレビの右の側面にある、ビデオ 2 の端子
+  side: { at: [4.3, 6.7, 6.6], look: [0.25, 4.95, 3.9], width: 1.0 },
   parcel: { at: [9.6, 7.3, 9.6], look: [9.9, 5.55, 2.6], width: 1.0 },
   shelf: { at: [4.65, 8.9, 10.6], look: [4.65, 8.75, 0.9], width: 1.5 },
 };
@@ -478,7 +500,7 @@ async function onCard(c: Card): Promise<void> {
   if (deckState?.tape === c.id && taken !== c.id) deck.cassette.show(c);
 }
 
-function onState(d: DeckState, t: TvState, osd: string | null, p: ParcelState): void {
+function onState(d: DeckState, t: TvState, osd: string | null, p: ParcelState, w: WallState): void {
   if (tvState && tvState.power !== t.power) audio.mains(SCREEN_AT, t.power);
   const swapped = deckState?.tape !== d.tape;
   const changed = swapped || deckState?.mode !== d.mode;
@@ -487,6 +509,7 @@ function onState(d: DeckState, t: TvState, osd: string | null, p: ParcelState): 
   deck.state = d;
   tv.setState(t, osd);
   cables.set(t.cable);
+  wall.set(w, t.wire);
   audio.setTv(t.power, t.volume, t.mute);
   void onParcel(p);
   if (!d.tape) taken = null;
@@ -561,6 +584,12 @@ function swapCable(): void {
   // 部屋の全体を見ているときは、手元が見えるところまで寄る
   if (where !== "tv" && where !== "cable") go("cable");
   cables.change();
+}
+
+function moveWire(): void {
+  // 端子は正面から見えないので、横へ回り込む
+  if (where !== "side") go("side");
+  wall.change();
 }
 
 function toggleRemote(): void {
@@ -696,7 +725,7 @@ view.addEventListener(
 
 // 自前のウィンドウで動いているときだけある (`revhs/host/src/window.rs`)
 const shell = (window as { ipc?: { postMessage(m: string): void } }).ipc;
-const guide = new Guide(!!shell);
+const guide = new Guide(!!shell, () => link.send({ t: "reset" }));
 
 const MENU_KEYS: Record<string, DeckButton> = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", Backspace: "back" };
 
@@ -710,7 +739,7 @@ addEventListener("keydown", (e) => {
   if (guide.shown) return;
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   // メニューが画面に出ているあいだは、矢印で項目を選ぶ (押し続けると繰り返す)
-  const menu = started && deckState?.menu && tvState?.power && tvState.video ? MENU_KEYS[e.key] : undefined;
+  const menu = started && tvState?.power && (tvState.menu || (deckState?.menu && tvState.video)) ? MENU_KEYS[e.key] : undefined;
   if (menu) {
     e.preventDefault();
     return link.deck(menu);
@@ -729,9 +758,11 @@ addEventListener("keydown", (e) => {
     Enter: () => link.deck("enter"),
     p: () => link.tv("power"),
     v: () => link.tv("input"),
+    m: () => link.tv("menu"),
     r: toggleRemote,
     l: pullCord,
     c: swapCable,
+    x: moveWire,
     d: toggleStats,
     Escape: back,
     "1": () => go("room"),
@@ -741,6 +772,8 @@ addEventListener("keydown", (e) => {
     "5": () => go("shelf"),
     "6": () => go("cable"),
     "7": () => go("parcel"),
+    "8": () => go("wall"),
+    "9": () => go("side"),
   };
   const f = keys[e.key.length === 1 ? e.key.toLowerCase() : e.key];
   if (!f) return;
@@ -827,6 +860,7 @@ function draw(now: number): void {
   moveHand(dt);
   remote.update(dt, camera);
   cables.update(dt);
+  wall.update(dt);
   shelf.update(dt);
   parcel.update(dt);
   tv.update(dt);

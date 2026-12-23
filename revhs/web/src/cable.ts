@@ -8,7 +8,7 @@ import { say } from "./words.ts";
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 const UP = V(0, 1, 0);
-type Jack = Cable | "left" | "right";
+export type Jack = Cable | "left" | "right";
 /** 左からの並び */
 const ROW: Jack[] = ["s_video", "composite", "left", "right"];
 const NAMES: Record<Jack, string> = { s_video: "S-VIDEO", composite: "VIDEO", left: "AUDIO L", right: "AUDIO R" };
@@ -17,10 +17,12 @@ const NAMES: Record<Jack, string> = { s_video: "S-VIDEO", composite: "VIDEO", le
 export interface Panel {
   at: THREE.Vector3;
   pitch: number;
+  /** 縦に並べる */
+  upright?: boolean;
 }
 
 /** 抜く・さすのにかかる時間 [秒] */
-const MOVE = 0.55;
+export const MOVE = 0.55;
 
 interface End {
   plug: THREE.Group;
@@ -42,8 +44,75 @@ interface Lead {
   lane: number;
 }
 
-const ease = (t: number) => t * t * (3 - 2 * t);
-const part = (t: number, a: number, b: number) => ease(Math.min(1, Math.max(0, (t - a) / (b - a))));
+export const ease = (t: number) => t * t * (3 - 2 * t);
+export const part = (t: number, a: number, b: number) => ease(Math.min(1, Math.max(0, (t - a) / (b - a))));
+
+/** 端子の列とプラグを作る。できたものは `group` に入れる */
+export function fittings(group: THREE.Group, grain: THREE.Texture) {
+  const shell = new THREE.MeshStandardMaterial({ color: "#26272a", roughness: 0.58, bumpMap: grain, bumpScale: 0.5 });
+  const chrome = new THREE.MeshStandardMaterial({ color: "#c4c7ca", roughness: 0.25, metalness: 0.9 });
+  const dark = new THREE.MeshStandardMaterial({ color: "#060607", roughness: 0.8 });
+  const colors: Record<string, THREE.MeshStandardMaterial> = {};
+  for (const [k, c] of Object.entries({ composite: "#e0b21c", s_video: "#17181a", left: "#dcd8cc", right: "#b8281e" })) colors[k] = new THREE.MeshStandardMaterial({ color: c, roughness: 0.5 });
+  const add = (g: THREE.BufferGeometry, m: THREE.Material, at: THREE.Vector3, to: THREE.Object3D = group) => {
+    const o = new THREE.Mesh(g, m);
+    o.position.copy(at);
+    o.castShadow = o.receiveShadow = true;
+    to.add(o);
+    return o;
+  };
+  const along = (r: number, l: number, r2 = r) => new THREE.CylinderGeometry(r, r2, l, 24).rotateX(Math.PI / 2);
+
+  // 前面に横 1 列に並べた端子と、その印刷
+  const panel = ({ at: center, pitch, upright }: Panel, title: string, row: Jack[]) => {
+    const [w, h] = upright ? [0.42, pitch * row.length + 0.3] : [pitch * row.length, 0.42];
+    const middle = (row.length - 1) / 2;
+    /** 中央から見た、`i` 番目の端子の位置 */
+    const spot = (i: number) => (upright ? V(0, (middle - i) * pitch, 0) : V((i - middle) * pitch, 0, 0));
+    const face = canvas(Math.round(w * 700), Math.round(h * 700), (g, cw, ch) => {
+      g.clearRect(0, 0, cw, ch);
+      g.fillStyle = "#c9cbce";
+      g.textBaseline = "middle";
+      g.textAlign = "center";
+      const text = (t: string, x: number, y: number, size: number) => {
+        g.font = `600 ${size}px ${PRINT}`;
+        g.fillText(t, (x / w + 0.5) * cw, (0.5 - y / h) * ch);
+      };
+      text(title, 0, spot(0).y + 0.178, 28);
+      row.forEach((k, i) => text(NAMES[k], spot(i).x, spot(i).y + 0.118, 28));
+    });
+    add(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: face, transparent: true, roughness: 0.6 }), center.clone().add(V(0, 0, 0.003))).castShadow = false;
+    const at = (k: Jack) => center.clone().add(spot(row.indexOf(k)));
+    for (const k of row) {
+      add(along(0.082, 0.03), k === "s_video" ? dark : colors[k], at(k).add(V(0, 0, 0.012)));
+      add(along(k === "s_video" ? 0.074 : 0.046, 0.05), chrome, at(k).add(V(0, 0, 0.012)));
+      add(along(k === "s_video" ? 0.062 : 0.022, 0.052), dark, at(k).add(V(0, 0, 0.013)));
+      if (k === "s_video") for (const [x, y] of [[-0.028, 0.02], [0.028, 0.02], [-0.02, -0.02], [0.02, -0.02]]) add(along(0.008, 0.004), chrome, at(k).add(V(x, y, 0.040)));
+    }
+    return at;
+  };
+  // プラグ: 原点が根元まで差したときの端子の面、後ろ (+Z) から線が出る
+  const plug = (kind: string): THREE.Group => {
+    const g = new THREE.Group();
+    const m = colors[kind];
+    if (kind === "s_video") {
+      add(along(0.058, 0.10), chrome, V(0, 0, 0.0), g);
+      add(along(0.080, 0.20), m, V(0, 0, 0.15), g);
+      add(new THREE.BoxGeometry(0.05, 0.012, 0.10), shell, V(0, 0.082, 0.15), g);
+      add(along(0.028, 0.14, 0.05), m, V(0, 0, 0.31), g);
+    } else {
+      add(along(0.018, 0.12), chrome, V(0, 0, -0.02), g);
+      add(along(0.062, 0.07), chrome, V(0, 0, 0.055), g);
+      add(along(0.072, 0.20), m, V(0, 0, 0.185), g);
+      for (const z of [0.13, 0.16, 0.19]) add(along(0.076, 0.012), m, V(0, 0, z), g);
+      add(along(0.026, 0.12, 0.045), m, V(0, 0, 0.33), g);
+    }
+    group.add(g);
+    return g;
+  };
+  const rubber = new THREE.MeshStandardMaterial({ color: "#1b1c1f", roughness: 0.55 });
+  return { panel, plug, rubber };
+}
 
 export class Cables {
   readonly group = new THREE.Group();
@@ -62,67 +131,9 @@ export class Cables {
     private sfx: (at: THREE.Vector3, into: boolean, metal: boolean) => void,
     onClick: () => void,
   ) {
-    const shell = new THREE.MeshStandardMaterial({ color: "#26272a", roughness: 0.58, bumpMap: grain, bumpScale: 0.5 });
-    const chrome = new THREE.MeshStandardMaterial({ color: "#c4c7ca", roughness: 0.25, metalness: 0.9 });
-    const dark = new THREE.MeshStandardMaterial({ color: "#060607", roughness: 0.8 });
-    const colors: Record<string, THREE.MeshStandardMaterial> = {};
-    for (const [k, c] of Object.entries({ composite: "#e0b21c", s_video: "#17181a", left: "#dcd8cc", right: "#b8281e" })) colors[k] = new THREE.MeshStandardMaterial({ color: c, roughness: 0.5 });
-    const add = (g: THREE.BufferGeometry, m: THREE.Material, at: THREE.Vector3, to: THREE.Object3D = this.group) => {
-      const o = new THREE.Mesh(g, m);
-      o.position.copy(at);
-      o.castShadow = o.receiveShadow = true;
-      to.add(o);
-      return o;
-    };
-    const along = (r: number, l: number, r2 = r) => new THREE.CylinderGeometry(r, r2, l, 24).rotateX(Math.PI / 2);
+    const { panel, plug, rubber } = fittings(this.group, grain);
+    const jacks = [panel(tv, "INPUT 1", ROW), panel(deck, "OUTPUT", ROW)];
 
-    // 前面に横 1 列に並べた端子と、その印刷
-    const panel = ({ at: center, pitch }: Panel, title: string) => {
-      const [w, h] = [pitch * 4, 0.42];
-      const face = canvas(Math.round(w * 700), Math.round(h * 700), (g, cw, ch) => {
-        g.clearRect(0, 0, cw, ch);
-        g.fillStyle = "#c9cbce";
-        g.textBaseline = "middle";
-        g.textAlign = "center";
-        const text = (t: string, x: number, y: number, size: number) => {
-          g.font = `600 ${size}px ${PRINT}`;
-          g.fillText(t, (x / w + 0.5) * cw, (0.5 - y / h) * ch);
-        };
-        text(title, 0, 0.178, 28);
-        ROW.forEach((k, i) => text(NAMES[k], (i - 1.5) * pitch, 0.118, 28));
-      });
-      add(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: face, transparent: true, roughness: 0.6 }), center.clone().add(V(0, 0, 0.003))).castShadow = false;
-      const at = (k: Jack) => center.clone().add(V((ROW.indexOf(k) - 1.5) * pitch, 0, 0));
-      for (const k of ROW) {
-        add(along(0.082, 0.03), k === "s_video" ? dark : colors[k], at(k).add(V(0, 0, 0.012)));
-        add(along(k === "s_video" ? 0.074 : 0.046, 0.05), chrome, at(k).add(V(0, 0, 0.012)));
-        add(along(k === "s_video" ? 0.062 : 0.022, 0.052), dark, at(k).add(V(0, 0, 0.013)));
-        if (k === "s_video") for (const [x, y] of [[-0.028, 0.02], [0.028, 0.02], [-0.02, -0.02], [0.02, -0.02]]) add(along(0.008, 0.004), chrome, at(k).add(V(x, y, 0.040)));
-      }
-      return at;
-    };
-    const jacks = [panel(tv, "INPUT"), panel(deck, "OUTPUT")];
-
-    // プラグ: 原点が根元まで差したときの端子の面、後ろ (+Z) から線が出る
-    const plug = (kind: string): THREE.Group => {
-      const g = new THREE.Group();
-      const m = colors[kind];
-      if (kind === "s_video") {
-        add(along(0.058, 0.10), chrome, V(0, 0, 0.0), g);
-        add(along(0.080, 0.20), m, V(0, 0, 0.15), g);
-        add(new THREE.BoxGeometry(0.05, 0.012, 0.10), shell, V(0, 0.082, 0.15), g);
-        add(along(0.028, 0.14, 0.05), m, V(0, 0, 0.31), g);
-      } else {
-        add(along(0.018, 0.12), chrome, V(0, 0, -0.02), g);
-        add(along(0.062, 0.07), chrome, V(0, 0, 0.055), g);
-        add(along(0.072, 0.20), m, V(0, 0, 0.185), g);
-        for (const z of [0.13, 0.16, 0.19]) add(along(0.076, 0.012), m, V(0, 0, z), g);
-        add(along(0.026, 0.12, 0.045), m, V(0, 0, 0.33), g);
-      }
-      this.group.add(g);
-      return g;
-    };
-    const rubber = new THREE.MeshStandardMaterial({ color: "#1b1c1f", roughness: 0.55 });
     const lead = (kind: Jack, radius: number, lane: number, spread = 0): Lead => {
       const ends = jacks.map((j, i): End => {
         const s = i ? -1 : 1;

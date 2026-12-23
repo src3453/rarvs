@@ -30,14 +30,43 @@ export type Cable = "composite" | "s_video";
 
 export interface TvState {
   power: boolean;
+  /** ビデオ 1 (デッキ) を映している */
   video: boolean;
+  /** ビデオ 2 (壁の箱) を映している */
+  external: boolean;
   channel: number;
   volume: number;
   mute: boolean;
   /** 管面の明るさ (0〜30、標準は 15) */
   brightness: number;
+  /** 縦横それぞれの、枠に隠れる割合 [%]。負なら、絵のまわりに空く割合 */
+  overscan: number;
+  /** テレビのメニューを開いている */
+  menu: boolean;
   /** ささっている映像の線。抜けていれば null */
   cable: Cable | null;
+  /** 壁の箱の線が、ビデオ 2 にささっている */
+  wire: boolean;
+}
+
+export type SourceKind = "camera" | "window" | "ndi" | "spout";
+export type WallButton = SourceKind | "up" | "down" | "enter" | "off" | "sound";
+
+/** 壁の箱の液晶とランプに出すもの */
+export interface WallState {
+  /** 液晶に出している種類 */
+  kind: SourceKind | null;
+  /** 選んでいる途中。違えば、映しているものを出している */
+  choosing: boolean;
+  name: string | null;
+  index: number;
+  count: number;
+  scanning: boolean;
+  trouble: "unsupported" | "runtime" | "ffmpeg" | "failed" | null;
+  /** 映しているものの種類と、その様子 */
+  source: SourceKind | null;
+  live: "waiting" | "on" | "lost" | "failed" | null;
+  sound: boolean;
 }
 
 /** 段ボール箱から物が出てこなかったわけ */
@@ -78,7 +107,7 @@ export interface Shelf {
 export type DeckButton =
   | "power" | "play" | "stop" | "pause" | "ff" | "rew" | "eject" | "track_up" | "track_down" | "reset" | "display"
   | "up" | "down" | "left" | "right" | "back" | "enter";
-export type TvButton = "power" | "input" | "ch_up" | "ch_down" | "vol_up" | "vol_down" | "mute" | "bright_up" | "bright_down";
+export type TvButton = "power" | "input" | "ch_up" | "ch_down" | "vol_up" | "vol_down" | "mute" | "bright_up" | "bright_down" | "menu";
 
 export interface Frame {
   width: number;
@@ -103,12 +132,14 @@ export interface Traffic {
 }
 
 export interface Listener {
-  state(deck: DeckState, tv: TvState, osd: string | null, parcel: ParcelState): void;
+  state(deck: DeckState, tv: TvState, osd: string | null, parcel: ParcelState, wall: WallState): void;
   shelf(s: Shelf): void;
   card(c: Card): void;
   message(text: string): void;
   /** 古くなって消えた、取り寄せた動画 */
   gone(ids: string[]): void;
+  /** 本体の設定と覚え書きが、はじめの状態に戻った */
+  reset(): void;
   sound(samples: Int16Array, levels: [number, number]): void;
   stats(s: HostStats): void;
   connected(on: boolean): void;
@@ -164,11 +195,12 @@ export class Link {
   }
 
   private text(m: any): void {
-    if (m.t === "state") this.on.state(m.deck, m.tv, m.tv_osd, m.parcel);
+    if (m.t === "state") this.on.state(m.deck, m.tv, m.tv_osd, m.parcel, m.wall);
     else if (m.t === "shelf") this.on.shelf(m.shelf);
     else if (m.t === "card" && m.card) this.on.card(m.card);
     else if (m.t === "stats") this.on.stats(m);
     else if (m.t === "gone") this.on.gone(m.ids);
+    else if (m.t === "reset") this.on.reset();
     else if (m.t === "message") this.on.message(m.text);
   }
 
@@ -217,6 +249,15 @@ export class Link {
 
   cable(to: Cable | null): void {
     this.send({ t: "cable", to });
+  }
+
+  wall(button: WallButton): void {
+    this.send({ t: "wall", button });
+  }
+
+  /** 壁の箱の線を、テレビにさした・抜いた */
+  wire(on: boolean): void {
+    this.send({ t: "wire", on });
   }
 
   browse(path: string): void {

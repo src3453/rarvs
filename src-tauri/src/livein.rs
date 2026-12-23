@@ -3,6 +3,9 @@
 //! 最新のフレームをフィールド周波数で ffmpeg に流し、切り抜き・縮小・RGB24 変換をさせる。
 
 use crate::ffmpeg::{FrameStream, ScalingMethod, StreamFrame, VideoFormat, command, ffmpeg_path};
+pub use rarvs_livein::LiveSource;
+#[cfg(target_os = "macos")]
+pub use rarvs_livein::RawFrame;
 use rarvs_ntsc::RgbFrame;
 use rarvs_ntsc::params::SourceFit;
 use std::io::{Read, Write};
@@ -11,27 +14,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
 use std::time::Instant;
-
-/// 取り込んだフレーム (4 バイト/画素、行の詰め物なし)
-pub struct RawFrame {
-    pub width: u32,
-    pub height: u32,
-    /// ffmpeg の画素形式 ("bgra" / "rgba")
-    pub pix_fmt: &'static str,
-    /// 表示の縦横比 (横 / 縦)。None なら正方画素
-    pub dar: Option<f32>,
-    pub data: Vec<u8>,
-}
-
-/// ライブ入力。フィールドごとに 1 回 [`Self::latest`] を呼ぶ
-pub trait LiveSource: Send {
-    /// 今の最新のフレーム。新しいものがなければ前と同じものを返す (まだ 1 枚もなければ None)
-    fn latest(&mut self) -> Option<Arc<RawFrame>>;
-    /// もうフレームが来ない (入力を終える)
-    fn closed(&self) -> bool {
-        false
-    }
-}
 
 /// ffmpeg を作り直す条件になる入力の形式
 #[derive(Clone, Copy, PartialEq)]

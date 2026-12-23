@@ -8,6 +8,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod deck;
+mod feed;
 mod fetch;
 mod library;
 mod media;
@@ -16,6 +17,7 @@ mod programs;
 mod server;
 mod sound;
 mod tv;
+mod wall;
 mod window;
 mod words;
 
@@ -32,6 +34,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 use tungstenite::Message;
 use tv::{Cable, Tv, TvButton};
+use wall::{Wall, WallButton};
 use words::say;
 
 const PORT: u16 = 7390;
@@ -44,6 +47,10 @@ pub enum Cmd {
     Insert { id: String },
     Take,
     Cable { to: Option<Cable> },
+    /// 壁の箱のボタン
+    Wall { button: WallButton },
+    /// 壁の箱の線を、テレビにさす・抜く
+    Wire { on: bool },
     Label { id: String, text: String },
     /// 段ボール箱のラベルに書かれた URL の動画を取り寄せる
     Fetch { url: String },
@@ -51,6 +58,8 @@ pub enum Cmd {
     Unbox,
     /// 手に持っているテープ
     Hold { id: Option<String> },
+    /// 設定と、テープごとに覚えたことを、すべてはじめの状態に戻す
+    Reset,
     /// ウィンドウに落とされた動画ファイル
     #[serde(skip)]
     Drop(PathBuf),
@@ -124,6 +133,7 @@ struct Engine {
     deck: Deck,
     tv: Tv,
     parcel: Parcel,
+    wall: Wall,
     held: Option<String>,
     clients: Vec<Client>,
     samples: SampleClock,
@@ -140,7 +150,17 @@ struct Engine {
 impl Engine {
     fn command(&mut self, c: Cmd) {
         match c {
-            Cmd::Deck { button } => self.deck.press(button),
+            // 矢印と OK と BACK は、テレビのメニューが出ていれば、そちらに効く
+            Cmd::Deck { button } => match button.key().filter(|_| self.tv.status.menu) {
+                Some(key) => {
+                    let before = self.tv.settings();
+                    self.tv.navigate(key);
+                    if self.tv.settings() != before {
+                        self.library.lock().unwrap().set_tv_settings(self.tv.settings());
+                    }
+                }
+                None => self.deck.press(button),
+            },
             Cmd::Tv { button } => self.tv.press(button),
             Cmd::Insert { id } => self.deck.insert(&id),
             Cmd::Take => {
@@ -157,6 +177,8 @@ impl Engine {
                     self.deck.connect(c.connection());
                 }
             }
+            Cmd::Wall { button } => self.wall.press(button),
+            Cmd::Wire { on } => self.tv.wire(on),
             Cmd::Label { id, text } => {
                 let text: String = text.chars().filter(|c| !c.is_control()).take(60).collect();
                 let card = {
@@ -172,6 +194,15 @@ impl Engine {
             Cmd::Fetch { url } => self.parcel.order(&url, &self.library),
             Cmd::Unbox => self.parcel.clear(),
             Cmd::Hold { id } => self.held = id,
+            Cmd::Reset => {
+                // 入っているテープは、巻き位置を書き留めずに棚へ戻す
+                self.library.lock().unwrap().reset();
+                self.deck = Deck::new(self.library.clone());
+                self.tv = Tv::new(self.library.lock().unwrap().tv_settings());
+                self.wall = Wall::new();
+                // 画面は、これを受け取ると自分の設定も消して開き直す
+                self.broadcast(server::json(&serde_json::json!({ "t": "reset" })));
+            }
             Cmd::Drop(path) => {
                 let card = self.library.lock().unwrap().adopt(&path);
                 match card {
@@ -211,6 +242,7 @@ impl Engine {
         }
         self.deck.step();
         self.tv.step();
+        self.wall.step();
         if let Some(id) = self.parcel.step() {
             let mut keep = self.deck.tapes();
             keep.extend(self.held.clone());
@@ -245,9 +277,15 @@ impl Engine {
         let heard = Instant::now();
         let picture = if watching {
             let field = self.deck.pipeline.field_index();
+            // 壁の箱の音は、引き取って捨てる
+            self.wall.drain(&mut vec![0.0; n * 2]);
             Some(server::video(self.deck.picture(self.tv.signal()), field))
+        } else if self.tv.status.power && self.tv.status.external {
+            let field = self.wall.field_index();
+            Some(server::video(self.wall.send(self.tv.wired(), self.tv.status.wire, &mut tape), field))
         } else {
-            // テレビを消しているか、放送を見ている: テープの音はテレビから出ない
+            // テレビを消しているか、放送を見ている: テープや壁の箱の音はテレビから出ない
+            self.wall.drain(&mut tape);
             tape.fill(0.0);
             self.tv.receive(&mut tape).map(|f| server::video(f, self.fields))
         };
@@ -266,7 +304,7 @@ impl Engine {
             self.broadcast(server::json(&serde_json::json!({ "t": "message", "text": text })));
         }
         if self.fields.is_multiple_of(2) {
-            let state = serde_json::json!({ "t": "state", "deck": self.deck.status(), "tv": self.tv.status, "tv_osd": self.tv.osd(), "parcel": self.parcel.status() });
+            let state = serde_json::json!({ "t": "state", "deck": self.deck.status(), "tv": self.tv.status, "tv_osd": self.tv.osd(), "parcel": self.parcel.status(), "wall": self.wall.status() });
             let text = state.to_string();
             if text != self.sent {
                 self.broadcast(Message::Text(text.clone().into()));
@@ -294,6 +332,8 @@ impl Engine {
             // 誰も見ていないあいだは、テープも止めておく
             if self.clients.is_empty() {
                 self.save();
+                // カメラも放す
+                self.wall.off();
                 match rx.recv() {
                     Ok(Cmd::Quit) | Err(_) => return,
                     Ok(c) => self.command(c),
@@ -405,11 +445,13 @@ fn main() {
     std::thread::spawn(move || server::serve(listener, web_root(), shelf, commands));
     // ウィンドウは主スレッドでしか動かせないので、デッキを別のスレッドで回す
     let engine = std::thread::spawn(move || {
+        let tv = Tv::new(library.lock().unwrap().tv_settings());
         let engine = Engine {
             deck: Deck::new(library.clone()),
             library,
-            tv: Tv::new(),
+            tv,
             parcel: Parcel::default(),
+            wall: Wall::new(),
             held: None,
             clients: Vec::new(),
             samples: SampleClock::default(),
@@ -423,6 +465,8 @@ fn main() {
         engine.run(rx);
     });
     if serve {
+        #[cfg(windows)]
+        rarvs_livein::use_real_pixels();
         let url = format!("http://127.0.0.1:{port}/");
         println!("{}", say(format!("ブラウザで {url} を開いてください (終わるには Ctrl+C)"), format!("Open {url} in a browser (Ctrl+C to quit)")));
         let _ = engine.join();

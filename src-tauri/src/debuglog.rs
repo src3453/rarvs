@@ -29,6 +29,7 @@ static APP: OnceLock<AppHandle> = OnceLock::new();
 
 pub fn init(app: AppHandle) {
     let _ = APP.set(app);
+    rarvs_livein::set_log(push);
 }
 
 /// 1 行を記録する (標準エラーにも出す)

@@ -21,11 +21,13 @@ pub struct Settings {
     /// ノイズ低減 (0 = 切、3 = 強)
     pub noise: i32,
     pub auto_tracking: bool,
+    /// カセットを入れたら、そのまま再生を始める (つめの折れたテープだけ)
+    pub auto_play: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { brightness: 0, contrast: 0, color: 0, tint: 0, sharpness: 0, noise: 0, auto_tracking: true }
+        Self { brightness: 0, contrast: 0, color: 0, tint: 0, sharpness: 0, noise: 0, auto_tracking: true, auto_play: true }
     }
 }
 
@@ -56,7 +58,7 @@ impl Settings {
             Item::Tint => (&mut self.tint, -RANGE, RANGE),
             Item::Sharpness => (&mut self.sharpness, -RANGE, RANGE),
             Item::Noise => (&mut self.noise, 0, NOISE.len() as i32 - 1),
-            Item::Standard => return *self = Self { auto_tracking: self.auto_tracking, ..Self::default() },
+            Item::Standard => return *self = Self { auto_tracking: self.auto_tracking, auto_play: self.auto_play, ..Self::default() },
             _ => return,
         };
         *value = (*value + dir).clamp(low, high);
@@ -76,6 +78,7 @@ pub enum Item {
     Standard,
     AutoTracking,
     Tracking,
+    AutoPlay,
     Wear,
     Year,
 }
@@ -85,6 +88,7 @@ pub enum Page {
     Main,
     Picture,
     Tracking,
+    Deck,
     Tape,
 }
 
@@ -94,17 +98,19 @@ impl Page {
             Page::Main => "MENU",
             Page::Picture => "PICTURE",
             Page::Tracking => "TRACKING",
+            Page::Deck => "DECK",
             Page::Tape => "TAPE",
         }
     }
 
     fn items(self) -> &'static [Item] {
         match self {
-            Page::Main => &[Item::Open(Page::Picture), Item::Open(Page::Tracking), Item::Open(Page::Tape)],
+            Page::Main => &[Item::Open(Page::Picture), Item::Open(Page::Tracking), Item::Open(Page::Deck), Item::Open(Page::Tape)],
             Page::Picture => {
                 &[Item::Brightness, Item::Contrast, Item::Color, Item::Tint, Item::Sharpness, Item::Noise, Item::Standard]
             }
             Page::Tracking => &[Item::AutoTracking, Item::Tracking],
+            Page::Deck => &[Item::AutoPlay],
             Page::Tape => &[Item::Wear, Item::Year],
         }
     }
@@ -217,6 +223,7 @@ fn row(item: Item, v: &Values) -> (&'static str, String) {
         Item::Standard => ("STANDARD", "(OK)".to_owned()),
         Item::AutoTracking => ("MODE", if s.auto_tracking { "AUTO" } else { "MANUAL" }.to_owned()),
         Item::Tracking => ("ADJUST", level((v.tracking * 20.0).round() as i32)),
+        Item::AutoPlay => ("AUTO PLAY", if s.auto_play { "ON" } else { "OFF" }.to_owned()),
         Item::Wear => ("DAMAGE", v.tape.map_or("--".to_owned(), |t| format!("{:.0}%", t.0))),
         Item::Year => ("YEAR", v.tape.map_or("----".to_owned(), |t| t.1.to_string())),
     }
@@ -234,7 +241,7 @@ mod tests {
         assert_eq!(m.press(Key::Down), Action::Stay);
         assert_eq!(m.press(Key::Left), Action::Change(Item::Year, -1), "上で最後の項目に回り、TAPE が開く");
         assert_eq!(m.press(Key::Back), Action::Stay);
-        assert_eq!((m.page, m.row), (Page::Main, 2));
+        assert_eq!((m.page, m.row), (Page::Main, 3));
         assert_eq!(m.press(Key::Back), Action::Close);
     }
 
@@ -261,7 +268,7 @@ mod tests {
     #[test]
     fn rows_fit_the_screen() {
         let v = Values { settings: Settings { contrast: -10, ..Settings::default() }, tracking: -1.0, tape: Some((100.0, 1999)) };
-        for page in [Page::Main, Page::Picture, Page::Tracking, Page::Tape] {
+        for page in [Page::Main, Page::Picture, Page::Tracking, Page::Deck, Page::Tape] {
             let text = Menu { page, row: 0, left: 1 }.draw(&v);
             for line in text.lines() {
                 let mut inside = false;

@@ -55,6 +55,21 @@ pub enum Button {
     Enter,
 }
 
+impl Button {
+    /// メニューを動かすボタンなら、その向き
+    pub fn key(self) -> Option<Key> {
+        Some(match self {
+            Button::Up => Key::Up,
+            Button::Down => Key::Down,
+            Button::Left => Key::Left,
+            Button::Right => Key::Right,
+            Button::Back => Key::Back,
+            Button::Enter => Key::Enter,
+            _ => return None,
+        })
+    }
+}
+
 /// カセットと機構の状態
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Phase {
@@ -418,13 +433,11 @@ impl Deck {
                 }
             }
             Button::Display => self.display = (self.display + 1) % 3,
-            Button::Up => self.navigate(Key::Up),
-            Button::Down => self.navigate(Key::Down),
-            Button::Left => self.navigate(Key::Left),
-            Button::Right => self.navigate(Key::Right),
-            Button::Back => self.navigate(Key::Back),
-            Button::Enter => self.navigate(Key::Enter),
-            Button::Power | Button::Eject => {}
+            _ => {
+                if let Some(key) = b.key() {
+                    self.navigate(key);
+                }
+            }
         }
     }
 
@@ -449,6 +462,10 @@ impl Deck {
         match item {
             Item::Tracking => self.manual = if dir == 0 { 0.0 } else { (self.manual + dir as f32 * 0.05).clamp(-1.0, 1.0) },
             Item::Wear | Item::Year => self.rewrite(item, dir),
+            Item::AutoPlay => {
+                self.settings.auto_play = !self.settings.auto_play;
+                self.library.lock().unwrap().set_settings(self.settings);
+            }
             _ => {
                 let before = self.settings;
                 if item == Item::AutoTracking {
@@ -583,8 +600,8 @@ impl Deck {
         let end = self.tape.as_ref().map_or(0.0, |t| t.reel.end());
         self.phase = match self.phase {
             Phase::Inserting(0) => {
-                if self.tape.as_ref().is_some_and(|t| t.protected) {
-                    // つめの折れたテープは、入れるとそのまま再生が始まる
+                if self.tape.as_ref().is_some_and(|t| t.protected) && self.settings.auto_play {
+                    // つめの折れたテープは、入れるとそのまま再生が始まる (メニューで切れる)
                     self.phase = Phase::Stop;
                     self.go(TapeMode::Play);
                     self.phase
@@ -934,6 +951,22 @@ mod tests {
         until(&mut d, "out", 200);
         d.take();
         assert_eq!((d.status().mode, d.status().tape), ("empty", None));
+    }
+
+    #[test]
+    fn auto_play_can_be_turned_off() {
+        let mut d = deck();
+        d.power = true;
+        use Button::*;
+        // DECK: AUTO PLAY
+        [Enter, Down, Down, Enter, Enter].into_iter().for_each(|b| d.press(b));
+        assert!(!d.library.lock().unwrap().settings().auto_play);
+        d.insert("demo-bars");
+        until(&mut d, "stop", 4000);
+        (0..60).for_each(|_| d.step());
+        assert_eq!(d.status().mode, "stop");
+        d.press(Play);
+        until(&mut d, "play", 4000);
     }
 
     #[test]

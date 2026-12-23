@@ -15,13 +15,14 @@ type Key = [x: number, y: number, w: number, h: number, label: string, name: str
 
 const KEYS: Key[] = [
   [-0.16, 1.02, 0.13, 0.085, "TV", say("テレビの電源", "TV power"), ["tv", "power"], "#b23a26"],
-  [0.0, 1.02, 0.13, 0.085, "INPUT", say("ビデオ / テレビ", "Video / TV"), ["tv", "input"]],
+  [0.0, 1.02, 0.13, 0.085, "INPUT", say("ビデオ 1 / ビデオ 2 / テレビ", "Video 1 / Video 2 / TV"), ["tv", "input"]],
   [0.16, 1.02, 0.13, 0.085, "VCR", say("デッキの電源", "Deck power"), ["deck", "power"], "#b23a26"],
   [-0.14, 0.82, 0.17, 0.11, "CH ∧", say("チャンネルを進める", "Channel up"), ["tv", "ch_up"]],
   [-0.14, 0.64, 0.17, 0.11, "CH ∨", say("チャンネルを戻す", "Channel down"), ["tv", "ch_down"]],
   [0.14, 0.82, 0.17, 0.11, "VOL +", say("音量を上げる", "Volume up"), ["tv", "vol_up"]],
   [0.14, 0.64, 0.17, 0.11, "VOL −", say("音量を下げる", "Volume down"), ["tv", "vol_down"]],
   [0.0, 0.48, 0.13, 0.07, "MUTE", say("消音", "Mute"), ["tv", "mute"]],
+  [-0.17, 0.48, 0.13, 0.07, "TV MENU", say("テレビのメニュー", "TV menu"), ["tv", "menu"]],
   [0.0, 0.33, 0.13, 0.075, "∧", say("メニューの上へ", "Menu up"), ["deck", "up"]],
   [-0.17, 0.18, 0.13, 0.075, "<", say("メニューの左へ・値を下げる", "Menu left, decrease"), ["deck", "left"]],
   [0.0, 0.18, 0.13, 0.075, "OK", say("メニューを開く・決定", "Open the menu, select"), ["deck", "enter"], "#5f7f8f"],

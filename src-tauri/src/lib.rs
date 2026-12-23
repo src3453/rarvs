@@ -9,13 +9,10 @@ mod livein;
 #[cfg(target_os = "macos")]
 mod maccap;
 mod muse;
-mod ndi;
 mod outputs;
 #[cfg(windows)]
 mod procaudio;
 mod scope;
-#[cfg(windows)]
-mod spout;
 mod still;
 mod syncview;
 #[cfg(windows)]
@@ -26,6 +23,9 @@ mod wvhs;
 use engine::{Engine, PlaybackInfo, SourceSpec, Stats};
 use ffmpeg::{ScalingMethod, StreamSpec};
 use outputs::{OutputInfo, OutputKind};
+use rarvs_livein::ndi;
+#[cfg(windows)]
+use rarvs_livein::spout;
 use serde::Deserialize;
 use std::path::PathBuf;
 use std::sync::Mutex;

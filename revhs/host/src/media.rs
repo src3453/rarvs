@@ -300,16 +300,19 @@ impl FileReel {
     }
 }
 
+/// 4:3 の画面 (画素は正方でない) に、縦横比を保って収める ffmpeg のフィルタ
+pub fn fit_filter() -> String {
+    format!(
+        "scale=w='if(gte(dar,4/3),{WIDTH},trunc({WIDTH}*dar*3/8)*2)':h='if(gte(dar,4/3),trunc({HEIGHT}*4/3/dar/2)*2,{HEIGHT})':flags=area+accurate_rnd:out_range=pc,\
+         pad={WIDTH}:{HEIGHT}:(ow-iw)/2:(oh-ih)/2"
+    )
+}
+
 fn load_video(path: &Path, index: i64, chunk: &Chunk) {
     let start = (index * CHUNK) as f64 / FIELD_RATE;
     // 開始時刻に映っているフレームはその前から始まっているので、少し手前から復号する
     let pre = start.min(0.2);
-    // 4:3 の画面 (画素は正方でない) に、縦横比を保って収める
-    let vf = format!(
-        "fps=fps=60000/1001:start_time={pre:.6},\
-         scale=w='if(gte(dar,4/3),{WIDTH},trunc({WIDTH}*dar*3/8)*2)':h='if(gte(dar,4/3),trunc({HEIGHT}*4/3/dar/2)*2,{HEIGHT})':flags=area+accurate_rnd:out_range=pc,\
-         pad={WIDTH}:{HEIGHT}:(ow-iw)/2:(oh-ih)/2,setsar=1,setpts=PTS-STARTPTS"
-    );
+    let vf = format!("fps=fps=60000/1001:start_time={pre:.6},{},setsar=1,setpts=PTS-STARTPTS", fit_filter());
     // 最後の setpts がないと、捨てた先頭ぶんのすき間を ffmpeg が同じ絵で埋めて、映像が遅れる
     let mut cmd = background(tool("ffmpeg"));
     cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-threads", "2"])

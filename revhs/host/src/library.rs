@@ -4,6 +4,7 @@
 
 use crate::media::{Reel, probe_seconds};
 use crate::osd::Settings;
+use crate::tv::TvSettings;
 use crate::words::say;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -118,8 +119,17 @@ pub struct Library {
     memory: HashMap<String, Memory>,
     tapes: HashMap<String, Tape>,
     dirty: bool,
+    settings: Saved,
+}
+
+/// `settings.json` の中身
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+struct Saved {
     /// デッキのメニューの設定
-    settings: Settings,
+    #[serde(flatten)]
+    deck: Settings,
+    #[serde(default)]
+    tv: TvSettings,
 }
 
 /// テープに録画された速さ
@@ -259,9 +269,9 @@ impl Library {
         let file = dir.join("tapes.json");
         let (memory, settings) = (read_json(&file), read_json(&file.with_file_name("settings.json")));
         let mut s = Self { file, memory, tapes: HashMap::new(), dirty: false, settings };
-        for (name, ja, en, wear, year) in DEMOS {
+        s.remember_demos();
+        for (name, ja, en, _, year) in DEMOS {
             let id = format!("demo-{name}");
-            s.memory.entry(id.clone()).or_insert(Memory { wear, ..Default::default() });
             let t = Tape { id: id.clone(), origin: Origin::Demo(name), title: [ja.0.into(), en.0.into()], note: [ja.1.into(), en.1.into()], stamp: 0, size: 0, year };
             s.tapes.insert(id, t);
         }
@@ -280,11 +290,39 @@ impl Library {
     }
 
     pub fn settings(&self) -> Settings {
-        self.settings
+        self.settings.deck
     }
 
     pub fn set_settings(&mut self, s: Settings) {
-        (self.settings, self.dirty) = (s, true);
+        (self.settings.deck, self.dirty) = (s, true);
+    }
+
+    pub fn tv_settings(&self) -> TvSettings {
+        self.settings.tv
+    }
+
+    pub fn set_tv_settings(&mut self, s: TvSettings) {
+        (self.settings.tv, self.dirty) = (s, true);
+    }
+
+    /// 設定と、テープごとに覚えたことを、はじめの状態に戻して書き出す。
+    /// 動画は消さない。取り寄せた動画の印と時刻は、古いものから消すのに要るので残す
+    pub fn reset(&mut self) {
+        self.settings = Saved::default();
+        self.memory.retain(|_, m| m.fetched);
+        for m in self.memory.values_mut() {
+            *m = Memory { fetched: true, used: m.used, seconds: m.seconds, stamp: m.stamp, ..Memory::default() };
+        }
+        self.remember_demos();
+        self.dirty = true;
+        self.save();
+    }
+
+    /// 最初からあるテープに、はじめの傷みを付ける
+    fn remember_demos(&mut self) {
+        for (name, _, _, wear, _) in DEMOS {
+            self.memory.entry(format!("demo-{name}")).or_insert(Memory { wear, ..Default::default() });
+        }
     }
 
     pub fn update(&mut self, id: &str, f: impl FnOnce(&mut Memory)) {
@@ -579,9 +617,27 @@ mod tests {
         assert!((card.wound - 0.1).abs() < 0.01);
         assert_eq!(card.year, 1988);
         let again = Library::open_at(&dir);
-        assert_eq!((again.memory[&id].year, again.settings.color), (Some(1988), 3));
+        assert_eq!((again.memory[&id].year, again.settings().color), (Some(1988), 3));
         assert_eq!(std::fs::read(dir.join("第2話.mkv")).unwrap(), b"x");
         assert!(dir.join("tapes.json").is_file());
+        // すべて戻しても、ファイルは残る
+        l.set_tv_settings(TvSettings { overscan: -4 });
+        l.update("demo-cg", |m| (m.plays, m.wear) = (3, 80.0));
+        l.update(&s.tapes[1].id, |m| (m.fetched, m.used, m.plays) = (true, 7, 2));
+        l.save();
+        assert_eq!(Library::open_at(&dir).tv_settings().overscan, -4);
+        l.reset();
+        let clean = Library::open_at(&dir);
+        assert_eq!((clean.settings(), clean.tv_settings()), (Settings::default(), TvSettings::default()));
+        assert!(!clean.memory.contains_key(&id));
+        assert_eq!((clean.memory["demo-cg"].plays, clean.memory["demo-cg"].wear), (0, 34.0));
+        let kept = &clean.memory[&s.tapes[1].id];
+        assert_eq!((kept.fetched, kept.used, kept.plays), (true, 7, 0));
+        assert!(dir.join("第2話.mkv").exists());
+        // 前の版の settings.json も読める
+        std::fs::write(dir.join("settings.json"), r#"{"color":2,"auto_tracking":false}"#).unwrap();
+        let old = Library::open_at(&dir);
+        assert_eq!((old.settings().color, old.settings().auto_play, old.tv_settings().overscan), (2, true, 5));
         assert!(l.browse(&dir.join("ない").to_string_lossy()).error.is_some());
         std::fs::remove_dir_all(dir).unwrap();
     }

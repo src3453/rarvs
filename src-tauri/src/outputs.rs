@@ -3,6 +3,7 @@
 //! 送信は出力ごとのスレッドで行い、エンジンは最新のフレームを置くだけにする。
 //! 送信が遅れたら古いフレームは捨てる。
 
+pub use rarvs_livein::{Sink, VideoInfo};
 use rayon::prelude::*;
 use std::collections::VecDeque;
 use std::sync::mpsc::channel;
@@ -14,27 +15,6 @@ use std::time::{Duration, Instant};
 const REPEAT: Duration = Duration::from_millis(500);
 /// 溜めておく音声の上限 [ブロック]
 const MAX_AUDIO: usize = 200;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct VideoInfo {
-    pub width: u32,
-    pub height: u32,
-    /// 表示の縦横比
-    pub aspect: (u32, u32),
-    /// 周波数 (分子, 分母)
-    pub rate: (u32, u32),
-}
-
-/// 送信先
-pub trait Sink {
-    fn video(&mut self, info: &VideoInfo, rgba: &[u8]) -> Result<(), String>;
-    /// 48 kHz ステレオ (インターリーブ)
-    fn audio(&mut self, _stereo: &[f32]) {}
-    /// 絵が来ないとき、最後の絵を送り直すか
-    fn repeats(&self) -> bool {
-        false
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]

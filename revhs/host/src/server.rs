@@ -315,7 +315,10 @@ mod tests {
         assert!(matches!(r(r#"{"t":"cable","to":"s_video"}"#), Request::Machine(Cmd::Cable { to: Some(_) })));
         assert!(matches!(r(r#"{"t":"cable","to":null}"#), Request::Machine(Cmd::Cable { to: None })));
         assert!(matches!(r(r#"{"t":"fetch","url":"x"}"#), Request::Machine(Cmd::Fetch { .. })));
+        assert!(matches!(r(r#"{"t":"wall","button":"spout"}"#), Request::Machine(Cmd::Wall { .. })));
+        assert!(matches!(r(r#"{"t":"wire","on":true}"#), Request::Machine(Cmd::Wire { on: true })));
         assert!(matches!(r(r#"{"t":"unbox"}"#), Request::Machine(Cmd::Unbox)));
+        assert!(matches!(r(r#"{"t":"reset"}"#), Request::Machine(Cmd::Reset)));
         assert!(matches!(r(r#"{"t":"hold","id":null}"#), Request::Machine(Cmd::Hold { id: None })));
         assert!(serde_json::from_str::<Request>(r#"{"t":"drop"}"#).is_err());
         assert!(serde_json::from_str::<Request>(r#"{"t":"connect"}"#).is_err());

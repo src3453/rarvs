@@ -251,6 +251,24 @@ body {
   background: #46423a;
 }
 
+#guide button.plain {
+  background: none;
+  box-shadow: inset 0 0 0 1px #23211c;
+  color: inherit;
+}
+
+#guide button.plain:hover {
+  background: #23211c1a;
+}
+
+#guide-reset p {
+  margin-bottom: 0.6rem;
+}
+
+#guide-reset div button {
+  margin-right: 0.6rem;
+}
+
 #guide :focus-visible {
   outline: 2px solid #235f86;
   outline-offset: 2px;

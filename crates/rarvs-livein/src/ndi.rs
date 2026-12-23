@@ -3,9 +3,7 @@
 //! NDI のランタイムは再配布に条件があるので同梱せず、利用者が入れたものを実行時に読み込む。
 //! 構造体は NDI SDK のヘッダ (Processing.NDI.structs.h など、MIT ライセンス) に合わせている。
 
-use crate::ffmpeg::AUDIO_RATE;
-use crate::livein::{LiveSource, RawFrame};
-use crate::outputs::{Sink, VideoInfo};
+use crate::{AUDIO_RATE, LiveSource, RawFrame, Sink, VideoInfo};
 use libloading::Library;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::path::PathBuf;
@@ -173,7 +171,7 @@ fn api() -> Result<&'static Api, String> {
         let r = unsafe { Library::new(&path).and_then(|l| Api::bind(l)) };
         match r {
             Ok(a) if unsafe { (a.initialize)() } => {
-                crate::debuglog::push("ndi", &format!("ランタイム: {}", path.display()));
+                crate::log("ndi", &format!("ランタイム: {}", path.display()));
                 let a: &'static Api = Box::leak(Box::new(a));
                 *slot = Some(a);
                 return Ok(a);
@@ -393,14 +391,12 @@ impl Resampler {
 }
 
 /// NDI の音声だけの受信 (映像は [`VideoReceiver`] が別につなぐ)
-#[cfg_attr(not(windows), allow(dead_code))]
 pub struct AudioReceiver {
     recv: Receiver,
     resampler: Resampler,
     frames: Vec<[f32; 2]>,
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
 impl AudioReceiver {
     pub fn open(name: &str) -> Result<Self, String> {
         Ok(Self {
@@ -567,7 +563,7 @@ mod tests {
         assert!(jump.fold(0.0, f32::max) < step * 1.05);
     }
 
-    /// ランタイムが必要: `cargo test -p rarvs-gui ndi -- --ignored --nocapture`
+    /// ランタイムが必要: `cargo test -p rarvs-livein ndi -- --ignored --nocapture`
     /// (既定の場所になければ `RARVS_NDI_LIB` で指定)
     #[test]
     #[ignore]

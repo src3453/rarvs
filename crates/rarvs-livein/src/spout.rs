@@ -10,8 +10,7 @@
 //! - `<共有メモリ名>_mutex`: 共有メモリの排他、`<名前>_SpoutAccessMutex`: テクスチャの排他
 //! - `<名前>_Count_Semaphore`: フレーム番号 (値を増やして数える)
 
-use crate::livein::{LiveSource, RawFrame};
-use crate::outputs::{Sink, VideoInfo};
+use crate::{LiveSource, RawFrame, Sink, VideoInfo};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use windows::Win32::Foundation::{
@@ -467,7 +466,7 @@ impl LiveSource for Receiver {
             Err(e) => {
                 // 毎フィールド試すので、同じ失敗は 1 回だけ残す
                 if !self.logged {
-                    crate::debuglog::push("spout", &e);
+                    crate::log("spout", &e);
                 }
                 self.logged = true;
             }
@@ -706,7 +705,6 @@ impl Drop for Sender {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::outputs::Sink;
 
     #[test]
     fn info_layout_matches_sdk() {
@@ -730,7 +728,7 @@ mod tests {
         }
     }
 
-    /// GPU が必要: `cargo test -p rarvs-gui spout -- --ignored --nocapture`
+    /// GPU が必要: `cargo test -p rarvs-livein spout -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn sends_and_receives() {

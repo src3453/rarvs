@@ -12,6 +12,7 @@ rarvs-fx = { path = "../../crates/rarvs-fx" }
 rarvs-tape = { path = "../../crates/rarvs-tape" }
 rarvs-ffi = { path = "../../crates/rarvs-ffi" }
 rarvs-decksound = { path = "../../crates/rarvs-decksound" }
+rarvs-livein = { path = "../../crates/rarvs-livein" }
 rayon.workspace = true
 serde.workspace = true
 serde_json.workspace = true
