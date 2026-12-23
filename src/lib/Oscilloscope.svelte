@@ -6,7 +6,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { onDestroy, untrack } from "svelte";
   import { CrtBeam } from "#lib/crtBeam.ts";
-  import { locale, t } from "#lib/i18n.svelte.ts";
+  import { engineMessage, locale, t } from "#lib/i18n.svelte.ts";
   import { scopeView } from "#lib/scopeView.svelte.ts";
   import Icon from "#lib/Icon.svelte";
 
@@ -745,7 +745,7 @@
         <canvas class="dso" bind:this={dsoCanvas}></canvas>
       {/if}
       {#if glError}
-        <div class="wait">{t("osc.beamError", "ビームを描けません: {error}", { error: glError })}</div>
+        <div class="wait">{t("osc.beamError", "ビームを描けません: {error}", { error: engineMessage(glError) })}</div>
       {:else if !hasSignal}
         <div class="wait">{t("osc.waiting", "信号を待っています… (コンポジット信号を通しているときだけ表示)")}</div>
       {/if}

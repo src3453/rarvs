@@ -3,6 +3,7 @@
 // - 選んだ設定は localStorage に残す ("auto" なら毎回 OS に合わせる)
 // - 日本語の原文は呼び出し側に置き、英語の対訳だけを en.ts に持つ (gettext 風)
 import { en } from "./i18n/en.ts";
+import { engine } from "./i18n/en-engine.ts";
 
 export type Locale = "ja" | "en";
 /** "auto" = OS の言語に合わせる */
@@ -96,16 +97,43 @@ export function pGroupTitle(ja: string): string {
   return localeState === "en" ? (en.params.groups[ja] ?? ja) : ja;
 }
 
-export function pGroupNote(ja: string): string {
-  return localeState === "en" ? (en.params.notes[ja] ?? ja) : ja;
+/** グループの説明。キーはグループの見出し */
+export function pGroupNote(title: string, ja: string): string {
+  return localeState === "en" ? (en.params.notes[title] ?? ja) : ja;
 }
 
 export function pPreset(ja: string): string {
   return localeState === "en" ? (en.params.presets[ja] ?? ja) : ja;
 }
 
+export function pPresetNote(ja: string): string {
+  return localeState === "en" ? (en.params.presetNotes[ja] ?? ja) : ja;
+}
+
+export function pPresetCategory(ja: string): string {
+  return localeState === "en" ? (en.params.presetCategories[ja] ?? ja) : ja;
+}
+
 export function pUnit(ja: string): string {
   return localeState === "en" ? (en.params.units[ja] ?? ja) : ja;
+}
+
+// 原文 → 正規表現。{x} の部分を取り出す
+const engineRules = engine.map(([ja, text]) => {
+  const names = [...ja.matchAll(/\{(\w+)\}/g)].map((m) => m[1]);
+  const parts = ja.split(/\{\w+\}/).map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  return { re: new RegExp(`^${parts.join("([\\s\\S]*)")}$`), names, text };
+});
+
+/** エンジンが返すエラー (日本語) を表示言語に合わせる。対訳がなければそのまま */
+export function engineMessage(raw: string): string {
+  if (localeState !== "en") return raw;
+  const body = raw.replace(/^Error: /, "");
+  for (const { re, names, text } of engineRules) {
+    const m = re.exec(body);
+    if (m) return fill(text, Object.fromEntries(names.map((n, i) => [n, engineMessage(m[i + 1])])));
+  }
+  return raw;
 }
 
 /** エンジンが返す入力名 (日本語) を表示言語に合わせる */

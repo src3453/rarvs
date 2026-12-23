@@ -1,9 +1,10 @@
 <script lang="ts">
   import {
-    groups, help, getPath, setPath, isActive, presets, applyDiff, retarget,
+    groups, help, getPath, setPath, isActive, applyDiff, retarget,
     type Control, type Params,
   } from "../../src/lib/params.ts";
-  import { i18n, t, pLabel, pHelp, pOption, pGroupTitle, pGroupNote, pPreset, pUnit } from "../../src/lib/i18n.svelte.ts";
+  import { tapePathCategories } from "../../src/lib/presets.ts";
+  import { t, pLabel, pHelp, pOption, pGroupTitle, pGroupNote, pPreset, pPresetCategory, pUnit } from "../../src/lib/i18n.svelte.ts";
 
   /** Implemented by MainActivity. */
   type Bridge = { defaults(): string; load(): string; save(json: string): void };
@@ -46,12 +47,13 @@
   }
 
   function applyPreset(select: HTMLSelectElement) {
-    const preset = presets[Number(select.value)];
+    const [category, index] = select.value.split(":").map(Number);
+    const preset = tapePathCategories[category]?.presets[index];
     select.value = "";
     if (!preset) return;
     const standard = preset.diff.standard ?? defaults.standard;
     const format = preset.diff.tape?.format ?? defaults.tape.format;
-    const base = retarget(defaults, standard, format, preset.diff.tape?.format !== undefined || params.tape.luma_model === "fm");
+    const base = retarget(defaults, standard, format, preset.diff.tape?.format !== undefined);
     commit(applyDiff(base, preset.diff));
   }
 
@@ -61,13 +63,13 @@
 <header>
   <select onchange={(e) => applyPreset(e.currentTarget)}>
     <option value="" selected disabled>{t("preset.placeholder", "プリセット…")}</option>
-    {#each presets as p, i}
-      {#if !p.diff.muse && !p.diff.wvhs && !p.diff.dvd && !p.diff.ld && !p.diff.vcd}
-        <option value={i}>{pPreset(p.name)}</option>
-      {/if}
+    {#each tapePathCategories as c, i}
+      <optgroup label={pPresetCategory(c.name)}>
+        {#each c.presets as p, j}<option value={`${i}:${j}`}>{pPreset(p.name)}</option>{/each}
+      </optgroup>
     {/each}
   </select>
-  <button onclick={() => commit(structuredClone(defaults))}>{i18n.locale === "ja" ? "初期値" : "Reset"}</button>
+  <button onclick={() => commit(structuredClone(defaults))}>{t("preset.reset", "初期値")}</button>
 </header>
 
 {#each shown as g}
@@ -76,7 +78,7 @@
       {open[g.title] ? "▼" : "▶"} {pGroupTitle(g.title)}
     </button>
     {#if open[g.title]}
-      {#if g.note}<p class="note">{pGroupNote(g.note)}</p>{/if}
+      {#if g.note}<p class="note">{pGroupNote(g.title, g.note)}</p>{/if}
       {#each g.controls as c (c.path)}
         <div class="row" class:inactive={!isActive(params, c.path)}>
           <button class="name" onclick={() => (helpPath = helpPath === c.path ? "" : c.path)}>{pLabel(c.path, c.label)}</button>

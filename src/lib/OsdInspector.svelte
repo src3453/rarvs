@@ -2,7 +2,7 @@
   // 選んだ OSD の要素の属性
   import { invoke } from "@tauri-apps/api/core";
   import { open } from "@tauri-apps/plugin-dialog";
-  import { t } from "#lib/i18n.svelte.ts";
+  import { engineMessage, t } from "#lib/i18n.svelte.ts";
   import { numeric } from "#lib/numeric.ts";
   import ColorField from "#lib/ColorField.svelte";
   import {
@@ -33,8 +33,8 @@
     if (!path || path === "5x7") return;
     let stale = false;
     invoke<string>("check_font", { path, index })
-      .then((name) => !stale && (fontStatus = { text: name, error: false }))
-      .catch((x) => !stale && (fontStatus = { text: t("font.fallback", "{error} (内蔵フォントで表示中)", { error: String(x) }), error: true }));
+      .then((name) => !stale && (fontStatus = { text: engineMessage(name), error: false }))
+      .catch((x) => !stale && (fontStatus = { text: t("font.fallback", "{error} (内蔵フォントで表示中)", { error: engineMessage(String(x)) }), error: true }));
     return () => {
       stale = true;
     };

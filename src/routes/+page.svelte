@@ -6,8 +6,8 @@
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { onMount, untrack } from "svelte";
   import { parseQuery, search, segments, type SearchResult } from "#lib/search.ts";
-  import { groups, help, getPath, setPath, isActive, presets, applyDiff, retarget, setDvdCodec, pathSwitches, type Params, type Standard, type TapeFormat } from "#lib/params.ts";
-  import { i18n, pGroupNote, pGroupTitle, pHelp, pLabel, pOption, pPreset, pUnit, sourceName, t } from "#lib/i18n.svelte.ts";
+  import { groups, help, getPath, setPath, isActive, applyDiff, retarget, setDvdCodec, pathSwitches, type Params, type Standard, type TapeFormat } from "#lib/params.ts";
+  import { engineMessage, i18n, pGroupNote, pGroupTitle, pHelp, pLabel, pOption, pUnit, sourceName, t } from "#lib/i18n.svelte.ts";
   import Scopes from "#lib/Scopes.svelte";
   import Icon from "#lib/Icon.svelte";
   import Oscilloscope from "#lib/Oscilloscope.svelte";
@@ -21,9 +21,12 @@
   import OsdEditor from "#lib/OsdEditor.svelte";
   import Menu from "#lib/Menu.svelte";
   import Tooltip from "#lib/Tooltip.svelte";
+  import PresetMenu from "#lib/PresetMenu.svelte";
+  import { presetCategories, type Preset } from "#lib/presets.ts";
   import Simple from "#lib/Simple.svelte";
   import type { PlaybackInfo, TapeMode } from "#lib/playback.ts";
   import { macroBase, macroValues, setStandard, setTapeFormat } from "#lib/simple.ts";
+  import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { getCurrentWindow } from "@tauri-apps/api/window";
 
   type Stats = {
@@ -564,8 +567,15 @@
         { name: t("dialog.all", "すべて"), extensions: ["*"] },
       ],
     });
-    if (typeof path === "string") run(() => invoke("open_source", { req: { kind: "file", path } }));
+    if (typeof path === "string") openPath(path);
   }
+
+  function openPath(path: string) {
+    run(() => invoke("open_source", { req: { kind: "file", path } }));
+  }
+
+  /** ファイルをウィンドウの上にドラッグしている */
+  let dropping = $state(false);
 
   // ---- 動画ファイルの再生操作 ----
   const fmtTime = (secs: number) => {
@@ -701,17 +711,15 @@
     );
   });
 
-  function applyPreset(i: number) {
+  function applyPreset(preset: Preset) {
     // テレビ方式とテープのフォーマットはプリセットの一部なので引き継がない (指定がなければ既定の値)。
     // 引き継ぐと、DV や PAL のプリセットの後に別のプリセットを選んでも DV / PAL のまま残ってしまう
-    const preset = presets[i];
-    if (!defaults || !preset) return;
-    // FM モデルで使っていたときだけフォーマットの値をすべて合わせる (簡易モデルの既定の見た目は変えない)
-    const fm = params?.tape.luma_model === "fm";
+    if (!defaults) return;
     const standard = preset.diff.standard ?? defaults.standard;
     const format = preset.diff.tape?.format ?? defaults.tape.format;
-    // 形式を切り替えるプリセットでは、その形式に対応する搬送波・帯域などを先に適用する。
-    const base = retarget(defaults, standard, format, preset.diff.tape?.format !== undefined || fm);
+    // 形式を切り替えるプリセットだけ、その形式に対応する搬送波・帯域などを先に適用する (FM モデルになる)。
+    // 今の輝度モデルは引き継がない。引き継ぐと、直前に選んだプリセットによって見た目が変わってしまう
+    const base = retarget(defaults, standard, format, preset.diff.tape?.format !== undefined);
     const crt = params ? $state.snapshot(params.crt) : null;
     const image = params ? $state.snapshot(params.image) : null;
     const sourceParams = params ? $state.snapshot(params.source) : null;
@@ -745,8 +753,8 @@
     }
     let stale = false;
     invoke<string>("check_font", { path: font, index })
-      .then((name) => !stale && (fontStatus = { text: t("font.ok", "読み込み OK: {name}", { name }), error: false }))
-      .catch((e) => !stale && (fontStatus = { text: t("font.fallback", "{error} (内蔵フォントで表示中)", { error: String(e) }), error: true }));
+      .then((name) => !stale && (fontStatus = { text: t("font.ok", "読み込み OK: {name}", { name: engineMessage(name) }), error: false }))
+      .catch((e) => !stale && (fontStatus = { text: t("font.fallback", "{error} (内蔵フォントで表示中)", { error: engineMessage(String(e)) }), error: true }));
     return () => {
       stale = true;
     };
@@ -779,12 +787,6 @@
     params = setStandard($state.snapshot(params) as Params, standard);
   }
 
-  /** かんたんモードのプリセット (詳細モードと同じ定義を名前で引く) */
-  function applySimplePreset(name: string) {
-    const i = presets.findIndex((p) => p.name === name);
-    if (i >= 0) applyPreset(i);
-  }
-
   // ---- OSD エディタ ----
   let osdOpen = $state(false);
   let osdEditor: OsdEditor | undefined = $state();
@@ -809,6 +811,22 @@
 
   // イマーシブモード: UI を隠して全画面にし、デッキのメニュー表示 (映像信号に重畳) で操作する
   let immersive = $state(false);
+  /** イマーシブモードでなくても、デッキの状態表示 (動作・カウンタ・REC) を映像に重ねる */
+  const DECK_OSD_KEY = "vhs-deck-osd";
+  let deckOsd = $state<boolean>(
+    (() => {
+      try {
+        return localStorage.getItem(DECK_OSD_KEY) === "1";
+      } catch {
+        return false;
+      }
+    })(),
+  );
+  $effect(() => {
+    try {
+      localStorage.setItem(DECK_OSD_KEY, deckOsd ? "1" : "0");
+    } catch {}
+  });
   async function setImmersive(on: boolean) {
     immersive = on;
     try {
@@ -826,7 +844,7 @@
 
   function onGlobalKey(e: KeyboardEvent) {
     // イマーシブ中のキーは Immersive が、OSD エディタを開いているときはエディタが受ける
-    if (immersive || osdOpen) return;
+    if (immersive || osdOpen || e.defaultPrevented) return;
     if (e.key === "F11") {
       e.preventDefault();
       setImmersive(true);
@@ -926,8 +944,18 @@
     const unlisten = listen<ExportProgress>("export-progress", (e) => {
       exporting = e.payload;
       if (e.payload.finished) {
-        message = e.payload.error ? t("error.exportFailed", "書き出し失敗: {error}", { error: e.payload.error }) : t("error.exportDone", "書き出しが完了しました");
+        message = e.payload.error ? t("error.exportFailed", "書き出し失敗: {error}", { error: engineMessage(e.payload.error) }) : t("error.exportDone", "書き出しが完了しました");
         exporting = null;
+      }
+    });
+
+    // ファイルのドラッグアンドドロップ (複数なら先頭だけを開く)
+    const unlistenDrop = getCurrentWebview().onDragDropEvent(({ payload }) => {
+      if (payload.type === "enter") dropping = payload.paths.length > 0;
+      else if (payload.type === "leave") dropping = false;
+      else if (payload.type === "drop") {
+        dropping = false;
+        if (payload.paths.length > 0) openPath(payload.paths[0]);
       }
     });
 
@@ -946,6 +974,7 @@
       clearInterval(playTimer);
       ro.disconnect();
       unlisten.then((f) => f());
+      unlistenDrop.then((f) => f());
     };
   });
 
@@ -987,14 +1016,20 @@
 {/snippet}
 
 {#snippet ndiHelp(error: string)}
-  <div class="empty wrap">{error}</div>
+  <div class="empty wrap">{engineMessage(error)}</div>
   <button class="item" onclick={() => run(() => openUrl("https://ndi.video/tools/"))}>{t("feeds.ndi.get", "NDI Tools の入手先を開く (ランタイムを含む)")}</button>
 {/snippet}
 
 <Tooltip />
 
-{#if immersive && params}
+{#if dropping}
+  <div class="drop-overlay">{t("drop.hint", "ドロップして動画・画像を開く")}</div>
+{/if}
+
+<!-- OSD の編集中は、編集する画面に重ならないように状態表示を出さない -->
+{#if (immersive || (deckOsd && !osdOpen)) && params}
   <Immersive
+    interactive={immersive}
     {params}
     {defaults}
     source={stats?.source ?? ""}
@@ -1161,8 +1196,13 @@
           </label>
         {/snippet}
       </Menu>
-      <Menu label={t("toolbar.settings", "設定")} title={t("toolbar.settings.title", "グラフの表示・更新間隔と ffmpeg の場所")} onopen={refreshFfmpeg}>
+      <Menu label={t("toolbar.settings", "設定")} title={t("toolbar.settings.title", "デッキの状態表示、グラフの表示・更新間隔、ffmpeg の場所")} onopen={refreshFfmpeg}>
         {#snippet children(close)}
+          <div class="head">{t("settings.display", "画面表示")}</div>
+          <label class="field" data-tip={t("settings.deckOsd.title", "イマーシブモードで出る、デッキの動作 (再生・停止など)・カウンタ・REC の表示を、通常の画面でも映像に重ねる。録画にも映る。メニューの操作はイマーシブモードだけ")}>
+            <input type="checkbox" bind:checked={deckOsd} /> {t("settings.deckOsd", "通常の画面でもデッキの OSD を表示")}
+          </label>
+          <div class="sep"></div>
           <div class="head">{t("graph.heading", "パフォーマンス")}</div>
           <button
             class="item"
@@ -1393,7 +1433,7 @@
           </span>
         {/if}
         {#if stats.recording}<span class="rec-label">{t("status.recording", "録画中: {path}", { path: stats.recording })}</span>{/if}
-        {#if stats.error}<span class="err">{stats.error}</span>{/if}
+        {#if stats.error}<span class="err">{engineMessage(stats.error)}</span>{/if}
       {/if}
       {#if exporting}
         <span>
@@ -1402,7 +1442,7 @@
         </span>
         <button class="small" onclick={() => invoke("cancel_export")}>{t("status.cancel", "中止")}</button>
       {/if}
-      {#if message}<span class="err">{message}</span>{/if}
+      {#if message}<span class="err">{engineMessage(message)}</span>{/if}
     </div>
   </section>
 
@@ -1417,24 +1457,14 @@
           onOpenCamera={openCamera}
           onSetFormat={setSimpleFormat}
           onSetStandard={setSimpleStandard}
-          onApplyPreset={applySimplePreset}
+          onApplyPreset={applyPreset}
         />
       {:else}
         <p class="note">{t("simple.loading", "読み込み中…")}</p>
       {/if}
     {:else}
     <div class="presets">
-      <select
-        onchange={(e) => {
-          const sel = e.target as HTMLSelectElement;
-          applyPreset(Number(sel.value));
-          // 見出しに戻し、同じプリセットをもう一度選んでも適用されるようにする
-          sel.selectedIndex = 0;
-        }}
-      >
-        <option value="" disabled selected>{t("preset.placeholder", "プリセット…")}</option>
-        {#each presets as p, i}<option value={i}>{pPreset(p.name)}</option>{/each}
-      </select>
+      <PresetMenu categories={presetCategories} onapply={applyPreset} />
       <button onclick={loadPreset}>{t("preset.load", "読込")}</button>
       <button onclick={savePreset}>{t("preset.save", "保存")}</button>
     </div>
@@ -1487,7 +1517,7 @@
           class:nomatch={searching && hits.size === 0}
         >
           <summary>{pGroupTitle(g.title)}{#if searching && hits.size > 0}<span class="hits">{hits.size}</span>{/if}</summary>
-          {#if g.note && !(searching && hits.size > 0)}<p class="note">{pGroupNote(g.title)}</p>{/if}
+          {#if g.note && !(searching && hits.size > 0)}<p class="note">{pGroupNote(g.title, g.note)}</p>{/if}
           {#each g.controls as c}
             {@const off = !isActive(params, c.path)}
             {@const hit = hits.get(c.path)}
@@ -1682,7 +1712,7 @@
           {#if crtInfo.loading}
             <p class="note">{t("crt.loading", "シェーダーを読み込み中…")}</p>
           {:else if crtInfo.error}
-            <p class="note err">{crtInfo.error}</p>
+            <p class="note err">{engineMessage(crtInfo.error)}</p>
           {:else}
             <p class="note">{t("crt.gpu", "GPU: {gpu} · パラメータ {n} 個", { gpu: crtInfo.gpu ?? "?", n: crtInfo.params.filter((p) => p.min !== p.max).length })}</p>
           {/if}
@@ -1933,12 +1963,10 @@
     margin-bottom: 8px;
     align-items: center;
   }
-  .presets select {
-    flex: 1 1 0;
-    /* 英語の長いプリセット名でも、セレクトがボタンを押し出さないようにする */
-    min-width: 0;
+  .presets {
+    position: relative;
   }
-  .presets button {
+  .presets > button {
     flex: none;
   }
   .seed input {
@@ -2212,6 +2240,19 @@
   }
   main.immersive .screen {
     padding: 0;
+  }
+  .drop-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0, 0, 0, 0.6);
+    border: 3px dashed var(--accent);
+    color: #fff;
+    font-size: 1.4em;
+    pointer-events: none;
   }
   .export-overlay {
     position: absolute;

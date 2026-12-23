@@ -1,0 +1,135 @@
+// エンジン (src-tauri と crates) が返す日本語のメッセージの英訳。[原文, 英訳]。
+// {x} は原因やデバイス名などの差し込みで、その中身も同じ表で訳す。
+// Rust 側の文言を変えたらここも合わせる。
+export const engine: [ja: string, en: string][] = [
+  // 共通
+  ["キャンセルしました", "Canceled"],
+  ["応答がありません", "No response"],
+  ["エンジンが停止しています", "The engine has stopped"],
+  ["ffmpeg を起動できません: {e}", "Can't start ffmpeg: {e}"],
+  ["ffmpeg が異常終了しました ({status})", "ffmpeg exited unexpectedly ({status})"],
+  ["一時ファイルを作れません: {e}", "Can't create a temporary file: {e}"],
+  ["WebGL2 が使えません", "WebGL2 isn't available"],
+  ["OSD の設定が入っていません", "The file contains no OSD settings"],
+  ["フォントを読めません: {e}", "Can't read the font: {e}"],
+  ["フォントを解釈できません: {e}", "Can't parse the font: {e}"],
+  ["内蔵 VCR フォント", "Built-in VCR font"],
+  ["(名前なし)", "(unnamed)"],
+
+  // GPU・CRT シェーダー
+  ["GPU が見つかりません: {e}", "No GPU found: {e}"],
+  ["GPU を初期化できません: {e}", "Can't initialize the GPU: {e}"],
+  ["GPU の待機に失敗しました: {e}", "Waiting for the GPU failed: {e}"],
+  ["読み戻しに失敗しました: {e}", "Reading back from the GPU failed: {e}"],
+  ["プリセットを読めません: {e}", "Can't read the preset: {e}"],
+  ["シェーダーを読めません: {e}", "Can't read the shader: {e}"],
+  ["シェーダーをコンパイルできません: {e}", "Can't compile the shader: {e}"],
+  ["シェーダーの読み込みスレッドが異常終了しました", "The shader loading thread stopped unexpectedly"],
+  ["シェーダーの描画に失敗しました: {e}", "Shader rendering failed: {e}"],
+  ["CRT シェーダーが使えません", "The CRT shader isn't available"],
+  ["CRT シェーダー: {e}", "CRT shader: {e}"],
+  ["読み込めません", "Can't load it"],
+
+  // 入力・再生
+  ["動画ファイルを開いていません", "No video file is open"],
+  ["シーク先のフレームを読めません", "Can't read the frame at that position"],
+  ["フレームを読めません", "Can't read a frame"],
+  ["画像を開けません: {e}", "Can't open the image: {e}"],
+  ["入力が終了しました (詳細なログはありません)", "The input ended (no detailed log)"],
+  ["入力が終了しました: {tail}", "The input ended: {tail}"],
+  [
+    "早送り・巻き戻しは、VHS テープ (アナログ記録) を通しているときに使えます",
+    "Fast forward and rewind work only while the video goes through an analog tape such as VHS",
+  ],
+  ["クロップ幅と高さは 1 以上にしてください", "Crop width and height must be at least 1"],
+  ["カメラの使用が許可されていません", "Camera access isn't allowed"],
+  [
+    "カメラの使用が許可されていません。「システム設定 > プライバシーとセキュリティ > カメラ」で許可してください",
+    "Camera access isn't allowed. Turn it on in System Settings > Privacy & Security > Camera",
+  ],
+  ["カメラ「{name}」が見つかりません", "Camera \"{name}\" not found"],
+  ["カメラ「{name}」を開けません: {e}", "Can't open camera \"{name}\": {e}"],
+  ["入力を追加できません", "Can't add the input"],
+  ["出力を追加できません", "Can't add the output"],
+  ["取り込みを始められません", "Can't start capturing"],
+  [
+    "画面収録が許可されていません。「システム設定 > プライバシーとセキュリティ > 画面収録」で許可してから、アプリを起動し直してください",
+    "Screen recording isn't allowed. Turn it on in System Settings > Privacy & Security > Screen Recording, then restart the app",
+  ],
+  ["ウィンドウの一覧を取得できません: {e}", "Can't list the windows: {e}"],
+  ["ウィンドウ「{name}」が見つかりません", "Window \"{name}\" not found"],
+  ["ウィンドウをキャプチャできません: {e}", "Can't capture the window: {e}"],
+  ["ウィンドウキャプチャは Windows と macOS でのみ利用できます", "Window capture is available only on Windows and macOS"],
+
+  // 録画・書き出し
+  ["書き出し中です", "An export is already running"],
+  ["書き込みに失敗しました: {e}", "Writing failed: {e}"],
+  ["エンコーダへの書き込みに失敗しました", "Writing to the encoder failed"],
+  ["音声の多重化に失敗しました: {e}", "Adding the audio track failed: {e}"],
+  [
+    "MUSE / W-VHS ではコンポジット信号の raw 書き出しはできません (MUSE なら .u16 で MUSE 信号を書き出せます)",
+    "Raw composite export isn't available with MUSE / W-VHS (with MUSE, use .u16 to export the MUSE signal)",
+  ],
+  [
+    "DVD-Video / Video CD / LaserDisc では raw コンポジット出力に対応していません",
+    "Raw composite export isn't available with DVD-Video / Video CD / LaserDisc",
+  ],
+  ["エンコーダが無効なのでコンポジット信号がありません", "There is no composite signal because the encoder is off"],
+  [
+    "動画の長さが分からないので、デッキの動作音を入れて書き出せません",
+    "Can't export with deck sounds because the video length is unknown",
+  ],
+  ["入力が変わったため録画を停止しました", "Recording stopped because the input changed"],
+  ["テレビ方式が変わったため録画を停止しました", "Recording stopped because the TV system changed"],
+  [
+    "CRT シェーダーの切り替えで画像の大きさが変わったため録画を停止しました",
+    "Recording stopped because switching the CRT shader changed the image size",
+  ],
+  ["録画が中断されました", "Recording was interrupted"],
+
+  // 音声
+  ["デッキの動作音を出力できません: {e}", "Can't play the deck sounds: {e}"],
+  ["出力デバイスがありません", "No output device"],
+  ["未対応のサンプル形式 {f}", "Unsupported sample format {f}"],
+  ["動作音を混ぜられません: {e}", "Can't mix in the deck sounds: {e}"],
+  ["音声スレッドが止まりました", "The audio thread stopped"],
+  [
+    "音声の取り込みを開始できません (Windows 10 2004 以降が必要です): {e}",
+    "Can't start capturing audio (requires Windows 10 version 2004 or later): {e}",
+  ],
+  ["音声の取り込みの開始が完了しません", "Audio capture didn't finish starting"],
+  ["音声の取り込みを開始できません: {e}", "Can't start capturing audio: {e}"],
+  ["音声の取り込みを開始できません", "Can't start capturing audio"],
+  ["音声の取り込みが止まりました: {e}", "Audio capture stopped: {e}"],
+  ["モニターの出力デバイスを開けません: {e}", "Can't open the monitor output device: {e}"],
+  ["音声を開き直せません: {e}", "Can't reopen the audio: {e}"],
+  ["音声のデコードが終了しました: {tail}", "Audio decoding ended: {tail}"],
+
+  // NDI・Spout
+  ["この CPU では NDI を使えません", "NDI doesn't support this CPU"],
+  ["NDI ランタイムを読み込めません ({path}): {e}", "Can't load the NDI runtime ({path}): {e}"],
+  ["NDI ランタイムが見つかりません", "NDI runtime not found"],
+  ["NDI のソースを探せません", "Can't search for NDI sources"],
+  ["NDI ソースの名前が正しくありません", "Invalid NDI source name"],
+  ["NDI ソース「{name}」に接続できません", "Can't connect to NDI source \"{name}\""],
+  ["NDI の名前が正しくありません", "Invalid NDI name"],
+  [
+    "NDI「{name}」を作れません (同じ名前が使われていないか確かめてください)",
+    "Can't create NDI \"{name}\" (check that the name isn't already in use)",
+  ],
+  ["送信のスレッドが止まりました", "The sending thread stopped"],
+  ["Spout は Windows でのみ利用できます", "Spout is available only on Windows"],
+  ["Spout の送信元「{name}」が見つかりません", "Spout sender \"{name}\" not found"],
+  ["Spout を受信できません: {e}", "Can't receive from Spout: {e}"],
+  ["Spout の送信元が終了しました", "The Spout sender closed"],
+  [
+    "Spout のテクスチャを開けません (送信側と同じ GPU で動いている必要があります): {e}",
+    "Can't open the Spout texture (it must run on the same GPU as the sender): {e}",
+  ],
+  ["Spout のテクスチャを開けません", "Can't open the Spout texture"],
+  ["対応していない Spout の画素形式です (DXGI {f})", "Unsupported Spout pixel format (DXGI {f})"],
+  ["Spout の送信を始められません: {e}", "Can't start sending to Spout: {e}"],
+  ["Spout の送信元が多すぎます", "Too many Spout senders"],
+  ["Spout の送信元の一覧を使えません", "Can't use the Spout sender list"],
+  ["Spout の送信が止まりました: {e}", "Sending to Spout stopped: {e}"],
+];

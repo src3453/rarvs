@@ -226,24 +226,3 @@ export function setTapeFormat(snap: Params, defaults: Params, format: TapeFormat
 export function setStandard(snap: Params, standard: Standard): Params {
   return retarget(snap, standard, snap.tape.format, false);
 }
-
-// ---- かんたんモード用のプリセット ----
-// 詳細モードのプリセットのうち、カメラ・デッキ・テレビ・放送 (+ 音声・取り込み) で完結するもの。
-// 名前は params.ts の presets の名前そのもの (対訳も pPreset() で引き継ぐ)。
-export const simplePresets: string[] = [
-  // テープ系
-  "VHS 標準 (SP)",
-  "VHS 3倍 (EP)",
-  "劣化したテープ",
-  "TBC 付き S-VHS デッキ",
-  // テープ系以外
-  "放送受信 (テープなし)",
-  "RF 接続のブラウン管",
-  "撮像管カメラだけ (信号処理なし)",
-  "家庭用ビジコンカメラ",
-  "劣化した撮像管カメラ",
-  "電波の弱い放送を録画",
-  "DVD レコーダーでダビング",
-  "2000年代の取り込み動画 (低ビットレート)",
-  "転載を重ねたネット動画",
-];

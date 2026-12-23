@@ -11,14 +11,15 @@
     rfStages,
     setRfStage,
     setTape,
-    simplePresets,
     useSimplePath,
     type MacroId,
     type RfStage,
     type Signal,
   } from "#lib/simple.ts";
   import { isDigitalFormat, type Connection, type Params, type Standard, type TapeFormat } from "#lib/params.ts";
-  import { pOption, pPreset, sourceName, t } from "#lib/i18n.svelte.ts";
+  import PresetMenu from "#lib/PresetMenu.svelte";
+  import { tapePathCategories, type Preset } from "#lib/presets.ts";
+  import { pOption, sourceName, t } from "#lib/i18n.svelte.ts";
 
   let {
     params,
@@ -37,7 +38,7 @@
     onOpenCamera: () => void;
     onSetFormat: (f: TapeFormat) => void;
     onSetStandard: (s: Standard) => void;
-    onApplyPreset: (name: string) => void;
+    onApplyPreset: (preset: Preset) => void;
   } = $props();
 
   /** 代替経路 (MUSE / W-VHS / DVD / LD / VCD) が有効な間は経路をいじらせない */
@@ -177,10 +178,7 @@
 </header>
 
 <div class="presets">
-  <span>{t("simple.presets", "プリセット")}</span>
-  {#each simplePresets as name (name)}
-    <button onclick={() => onApplyPreset(name)} data-tip={pPreset(name)}>{pPreset(name)}</button>
-  {/each}
+  <PresetMenu categories={tapePathCategories} onapply={onApplyPreset} />
 </div>
 
 {#if altPaths}
@@ -471,20 +469,9 @@
     line-height: 1.5;
   }
   .presets {
+    position: relative;
     display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
-    align-items: center;
     margin-bottom: 8px;
-  }
-  .presets > span {
-    color: var(--muted);
-    font-size: 11.5px;
-    margin-right: 2px;
-  }
-  .presets button {
-    padding: 2px 8px;
-    font-size: 11.5px;
   }
   .banner {
     border: 1px solid #6b5320;

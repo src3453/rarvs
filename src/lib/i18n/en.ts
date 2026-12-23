@@ -10,7 +10,9 @@ export type EnMessages = {
     notes: Record<string, string>;
     labels: Record<string, string>;
     options: Record<string, Record<string, string>>;
+    presetCategories: Record<string, string>;
     presets: Record<string, string>;
+    presetNotes: Record<string, string>;
     units: Record<string, string>;
     help: Record<string, string>;
   };
@@ -38,6 +40,7 @@ const groups: Record<string, string> = {
   "テープ: ドロップアウト": "Tape: Dropouts",
   "テープ: 傷み": "Tape: Wear & Damage",
   "走行系・ヘッド": "Transport & Heads",
+  "ダビング (多重コピー)": "Dubbing (Multi-Generation Copy)",
   "早送り・巻き戻し・スチル": "Search & Still",
   "TBC (タイムベースコレクタ)": "TBC (Time Base Corrector)",
   "RF 接続 (アンテナ端子)": "RF Connection (Antenna)",
@@ -105,6 +108,8 @@ const notes: Record<string, string> = {
     "The controls switch per method. Weave and Bob adjust field blending; motion-adaptive methods adjust motion detection and interpolation; QTGMC adjusts the motion search of an unfinished lightweight implementation.",
   "キャプチャ (デジタル化)":
     "The look of capturing the received picture with a capture device and compressing it with MPEG. Bitrate is normalized to 29.97 fps.",
+  "ダビング (多重コピー)":
+    "Records the played-back composite signal straight onto the next deck and plays it again, without decoding it. Sync and burst wear and timing errors build up with each generation (the signal goes through the tape and TBC once per copy, so processing time grows with the count).",
   "早送り・巻き戻し・スチル":
     "Switch with the buttons in the playback bar of a video file. The number and position of noise bars and the still picture are computed from tape speed, head path and servo behavior. Applies to the preview and recording, not to video export.",
   "音声 (再生・書き出し時)": "Applied to the audio track when playing video files and when exporting.",
@@ -756,51 +761,198 @@ const options: Record<string, Record<string, string>> = {
   },
 };
 
+const presetCategories: Record<string, string> = {
+  "ファウンドフッテージ・ホラー": "Found Footage & Horror",
+  "家庭用ビデオカメラ": "Home Camcorders",
+  "放送用・スタジオカメラ": "Broadcast & Studio Cameras",
+  "VHS・ベータのビデオデッキ": "VHS & Beta Decks",
+  "テレビ放送": "TV Broadcasts",
+  "ゲーム機・パソコン": "Game Consoles & Computers",
+  "取り込み・ネット動画": "Captures & Web Video",
+  "DV テープ": "DV Tape",
+  "DVD・Video CD・LaserDisc": "DVD, Video CD & LaserDisc",
+  "アナログハイビジョン": "Analog HDTV",
+};
+
 const presets: Record<string, string> = {
+  "行方不明の学生が残した Hi8": "Missing Students' Hi8",
+  "投稿された心霊ビデオ": "Ghost Video Sent In by a Viewer",
+  "呪いのビデオ": "Cursed Videotape",
+  "廃屋で見つかったテープ": "Tape Found in an Abandoned House",
+  "防犯カメラの録画": "Security Camera Recording",
+  "暗視カメラの記録": "Night Vision Recording",
+  "ネットに流出した謎の動画": "Mystery Clip Leaked Online",
+  "80 年代初めのビジコンカメラ + VHS": "Early 1980s Vidicon Camera + VHS",
+  "80 年代のベータ一体型カメラ": "1980s Beta Camcorder",
+  "80 年代後半の 8 ミリビデオ": "Late 1980s Video8",
+  "90 年代の VHS-C ホームビデオ": "1990s VHS-C Home Video",
+  "90 年代の Hi8": "1990s Hi8",
+  "2000 年代の MiniDV": "2000s MiniDV",
+  "2000 年代の Digital8": "2000s Digital8",
+  "60 年代の白黒テレビ中継": "1960s Black-and-White Live TV",
+  "70 年代のスタジオ (プランビコン 3 管)": "1970s Studio (3-Tube Plumbicon)",
+  "80 年代のニュース取材 (サチコン)": "1980s News Gathering (Saticon)",
+  "使い古した撮像管カメラ": "Worn-Out Tube Camera",
+  "撮像管の効果だけ": "Camera Tube Effect Only",
   "VHS 標準 (SP)": "VHS Standard (SP)",
-  "90 年代の家庭用ビデオカメラ": "1990s Consumer Camcorder",
-  "放送用プランビコン 3 管カメラ": "Broadcast Plumbicon 3-Tube Camera",
-  "家庭用ビジコンカメラ": "Consumer Vidicon Camera",
-  "サチコンカメラ": "Saticon Camera",
-  "劣化した撮像管カメラ": "Worn Camera Tube",
-  "VHS 3倍 (EP)": "VHS 3× (EP)",
-  "劣化したテープ": "Worn Tape",
-  "TBC 付き S-VHS デッキ": "S-VHS Deck with TBC",
-  "TBC が暴れる劣化テープ": "Worn Tape with Erratic TBC",
-  "輪郭強調の強いデッキ": "Deck with Heavy Edge Enhancement",
-  "Hi-Fi デッキ": "Hi-Fi Deck",
-  "RF 接続のブラウン管": "CRT over RF",
-  "電波の弱い放送を録画": "Recording a Weak Broadcast",
-  "飛行機フラッターの放送": "Broadcast with Aircraft Flutter",
-  "DVD レコーダーでダビング": "Dubbing with a DVD Recorder",
-  "2000年代の取り込み動画 (低ビットレート)": "2000s Captured Video (Low Bitrate)",
-  "転載を重ねたネット動画": "Re-uploaded Web Video",
-  "放送受信 (テープなし)": "Broadcast Reception (No Tape)",
-  "MiniDV カムコーダ (FireWire 取り込み)": "MiniDV Camcorder (FireWire Capture)",
-  "MiniDV をアナログ出力 (S 映像)": "MiniDV Analog Output (S-Video)",
-  "MiniDV の音飛び・復号ノイズ": "MiniDV Audio Dropouts and Decode Noise",
-  "劣化した MiniDV テープ": "Worn MiniDV Tape",
-  "壊れた DV ファイル (誤り訂正なし)": "Corrupted DV File (No ECC)",
-  "撮像管カメラだけ (信号処理なし)": "Camera Tube Only (No Signal Processing)",
-  "PAL VHS (シンプル PAL 受像機)": "PAL VHS (Simple PAL Receiver)",
-  "MUSE ハイビジョン放送": "MUSE Hi-Vision Broadcast",
-  "MUSE 受信の劣化": "Degraded MUSE Reception",
-  "W-VHS ハイビジョン録画": "W-VHS Hi-Vision Recording",
-  "劣化した W-VHS テープ": "Worn W-VHS Tape",
-  "W-VHS の帰線 DATA ライン": "W-VHS Blanking DATA Line",
-  "DVD-Video (MPEG-2)": "DVD-Video (MPEG-2)",
-  "DVD-Video 16:9 (アナモルフィック)": "DVD-Video 16:9 (Anamorphic)",
-  "傷ついた DVD (ECC なし)": "Scratched DVD (No ECC)",
-  "傷ついた DVD の音飛び": "Scratched DVD Audio Skips",
-  "Video CD 2.0": "Video CD 2.0",
-  "劣化した Video CD": "Worn Video CD",
-  "LaserDisc CAV": "LaserDisc CAV",
-  "傷んだ LaserDisc (Disc Rot)": "Damaged LaserDisc (Disc Rot)",
-  "字幕付き放送 (EIA-608)": "Broadcast with Closed Captions",
+  "VHS 3 倍 (EP)": "VHS Extended Play (EP)",
+  "何度も再生したレンタルビデオ": "Well-Worn Rental Tape",
+  "ダビングを重ねた VHS": "Multi-Generation VHS Dub",
+  "劣化した VHS テープ": "Degraded VHS Tape",
+  "劣化テープで暴れる TBC": "Degraded Tape with an Erratic TBC",
+  "輪郭強調の強い VHS デッキ": "VHS Deck with Heavy Edge Enhancement",
+  "S-VHS 高画質デッキ (TBC 付き)": "High-End S-VHS Deck (with TBC)",
+  "ベータ": "Beta",
+  "ヨーロッパの PAL VHS": "European PAL VHS",
+  "きれいに映るアナログ放送": "Clean Analog Broadcast",
+  "室内アンテナで見るテレビ": "TV on an Indoor Antenna",
+  "電波の弱い放送を録画した VHS": "Weak Broadcast Recorded on VHS",
+  "飛行機で揺れる放送の録画": "Broadcast Recorded as a Plane Passes",
+  "字幕付き放送 (EIA-608)": "Closed-Captioned Broadcast (EIA-608)",
   "文字放送 (JTES)": "Teletext Broadcast (JTES)",
+  "80 年代のゲーム機 (RF 接続)": "1980s Console (RF)",
+  "90 年代のゲーム機 (ビデオ端子)": "1990s Console (Composite)",
+  "CGA・Apple II のコンポジット出力": "CGA / Apple II Composite Output",
+  "VHS を DVD レコーダーで保存": "VHS Saved with a DVD Recorder",
+  "2000 年代のパソコン取り込み": "2000s PC Capture",
+  "転載を重ねたネット動画": "Web Video Reuploaded Many Times",
+  "DV をデジタルのまま取り込み": "DV Digital Transfer",
+  "DV を S 映像でテレビに出力": "DV to TV over S-Video",
+  "傷んだ DV テープ": "Damaged DV Tape",
+  "壊れた DV ファイル": "Corrupted DV File",
+  "DVD (4:3)": "DVD (4:3)",
+  "DVD (16:9 ワイド)": "DVD (16:9 Widescreen)",
+  "傷だらけの DVD": "Badly Scratched DVD",
+  "Video CD": "Video CD",
+  "傷だらけの Video CD": "Badly Scratched Video CD",
+  "LaserDisc": "LaserDisc",
+  "腐食した LaserDisc": "LaserDisc with Disc Rot",
+  "ハイビジョン放送 (MUSE)": "Hi-Vision Broadcast (MUSE)",
+  "受信状態の悪い MUSE": "Poor MUSE Reception",
+  "ハイビジョン録画 (W-VHS)": "Hi-Vision Recording (W-VHS)",
+  "劣化した W-VHS テープ": "Degraded W-VHS Tape",
+};
+
+const presetNotes: Record<string, string> = {
+  "90 年代の手持ち Hi8。色は浅く、ときどきドロップアウトが走る":
+    "Handheld Hi8 from the 1990s. Muted color with occasional dropouts",
+  "家庭用カメラの VHS をダビングして送られてきたテープ。にじみと色ノイズが多い":
+    "A dubbed copy of a home VHS recording. Smeared, with heavy color noise",
+  "何人もの手でダビングされ、色が抜けて同期も崩れかけたテープ":
+    "Copied from hand to hand until the color faded and the sync began to slip",
+  "湿気と汚れで傷み、ノイズバー・しわ・目詰まりで映像が途切れる":
+    "Damaged by damp and dirt. Noise bars, creases and head clogs break up the picture",
+  "白黒カメラを使い回しの VHS に録画。日時の代わりにタイムコードが焼き込まれる":
+    "Black-and-white camera on a reused VHS tape, with a burned-in timecode",
+  "暗がりを増感した白黒映像を MiniDV に記録。ざらつきと残像、わずかなブロックノイズ":
+    "Boosted black-and-white low-light footage on MiniDV. Grain, lag and a few block errors",
+  "古い VHS を安いキャプチャ機器で取り込み、低ビットレートで公開したもの":
+    "An old VHS tape digitized with a cheap capture device and posted at a low bitrate",
+  "単管式の初期のカラーカメラ。残像と色ずれが大きく、暗いところがざらつく":
+    "An early color camera. Strong lag and color fringing, grainy shadows",
+  "撮像管を使ったカメラ一体型ベータ。やわらかい画に薄い残像が付く":
+    "A tube-based Beta camcorder. Soft picture with faint lag",
+  "Video8 の小型カメラ。解像度は低く、色が濃く、ドロップアウトが出やすい":
+    "A compact 8 mm camcorder. Low resolution, rich color, prone to dropouts",
+  "運動会や旅行の定番。強い輪郭強調と暖かい色":
+    "School events and family trips. Heavy edge enhancement and warm color",
+  "高画質タイプの 8 ミリ。VHS より細部が残り、色のにじみも少ない":
+    "High-quality 8 mm. Keeps more detail than VHS, with less color bleed",
+  "デジタル時代の家庭用カメラ。くっきりした輪郭と DV 特有の色のにじみ":
+    "A digital-era camcorder. Crisp edges and DV color bleed",
+  "8 ミリテープに DV 方式で記録。画は MiniDV と同じだがテープの傷でブロックが欠ける":
+    "DV recording on 8 mm tape. Looks like MiniDV, but tape flaws drop blocks",
+  "白黒の撮像管カメラの生中継。強い残像と明るい部分の尾引き、ゴーストのある受信":
+    "A live monochrome tube camera. Strong lag, trailing highlights and a ghosted signal",
+  "歌番組やドラマの放送用カメラ。残像は少なく、照明の反射に尾を引きにくい":
+    "The broadcast camera of variety shows and dramas. Little lag, controlled highlight trails",
+  "肩乗せの取材用カメラ。素直な階調で、わずかに残像が付く":
+    "A shoulder-mounted news camera. Natural tones with slight lag",
+  "色ずれ、焼き付き、しみが出た寿命間近のカメラ":
+    "A camera near the end of its life, with misregistration, burn-in and blemishes",
+  "テープも放送信号も通さず、カメラの残像・色ずれ・焼き付きだけを掛ける":
+    "Only the camera's lag, color fringing and burn-in, with no tape or broadcast signal",
+  "状態の良いテープの標準録画。すべての設定の初期値":
+    "Standard speed on a tape in good condition. All settings at their defaults",
+  "長時間録画。輪郭がぼけ、色ノイズが増え、音もこもる":
+    "Long-play recording. Softer edges, more color noise and muffled sound",
+  "すり切れた市販テープ。画面下の乱れとドロップアウトが目立つ":
+    "A prerecorded tape played too many times. Dropouts and noise at the bottom of the picture",
+  "3 回ダビングした孫コピー。輪郭が太り、色がにじむ":
+    "Dubbed three times over. Thick edges and bleeding color",
+  "長く放置したテープ。色が褪せ、ノイズバーと画面の揺れが出る":
+    "A tape left in storage for years. Faded color, noise bars and an unsteady picture",
+  "時間軸補正が同期を見失い、ラインの束が横に飛ぶ":
+    "The time base corrector loses sync and groups of lines jump sideways",
+  "再生時に輪郭を持ち上げるデッキ。縁に白い線が付く":
+    "A deck that boosts edges on playback, leaving white outlines",
+  "マニア向けの上位機。細部が残り、画面の揺れもない。音声は Hi-Fi":
+    "An enthusiast's deck. Fine detail, a steady picture and Hi-Fi sound",
+  "80 年代のベータマックス。VHS よりわずかに細かい":
+    "1980s Betamax. Slightly finer than VHS",
+  "625 ライン 50 Hz の VHS。簡易型の PAL 受像機で見るので色の縞が出る":
+    "VHS at 625 lines and 50 Hz, seen on a simple PAL set that shows color banding",
+  "テープを通さない受信映像。ドットクロールとクロスカラーだけが出る":
+    "Reception without tape. Only dot crawl and cross-color appear",
+  "砂嵐まじりの画面に、ゴーストと電波の干渉縞が重なる":
+    "A snowy picture with ghosting and interference patterns",
+  "スノーとゴーストごとテープに記録した遠距離受信の録画":
+    "Distant reception, with its snow and ghosts recorded on the tape",
+  "上空を飛行機が通り、明るさがゆっくり波打つ":
+    "Brightness slowly pulses as an aircraft flies over",
+  "アメリカのクローズドキャプション。文面は「VBI」の設定で変える":
+    "US closed captions. Edit the text in the VBI settings",
+  "日本の文字多重放送の番組画面を受信機で表示する":
+    "Japanese teletext pages shown by a receiver",
+  "アンテナ端子につないだ画面。色がにじみ、薄い縞とざらつきが乗る":
+    "Connected through the antenna input. Color bleed with faint stripes and grain",
+  "黄色い端子の接続。ドットの境目に虹色のにじみが出る":
+    "The yellow plug. Rainbow fringes where pixels meet",
+  "白黒の細かい縞が色に化ける。画像入力を「ドットクロック同期」にすると正確に出る":
+    "Fine black-and-white stripes turn into color. Set the image input to dot clock sync for accurate results",
+  "テープの映像に、動きの速い場面のブロックノイズが加わる":
+    "Tape picture plus block noise in fast motion",
+  "USB キャプチャで取り込んだ VHS。黒が浮き、ときどきコマ落ちする":
+    "VHS through a USB capture device. Raised blacks and occasional dropped frames",
+  "初期の動画サイト風。ブロックノイズだらけで音もこもる":
+    "Early video-site quality. Full of block noise, with muffled sound",
+  "FireWire 接続。DV 圧縮の劣化だけが付く":
+    "Over FireWire. Only DV compression artifacts",
+  "DV カメラやデッキをテレビにつないで見た画":
+    "A DV camera or deck viewed on a TV",
+  "モザイク状のブロックノイズが走り、音も途切れる":
+    "Mosaic-like block noise, with sound dropping out",
+  "誤り訂正も補間もなし。化けたブロックがそのまま見える":
+    "No error correction or concealment, so broken blocks show as they are",
+  "テレビ番組などの標準的な DVD をコンポーネント接続で再生":
+    "A standard DVD, such as a TV show, over a component connection",
+  "映画などのワイド収録 (アナモルフィック) の DVD":
+    "A widescreen (anamorphic) DVD, such as a movie",
+  "読み取れずに画面がブロック状に崩れ、音も飛ぶ":
+    "Read errors break the picture into blocks and the sound skips",
+  "CD に収めた低解像度の MPEG-1。全体がぼやけ、動くと崩れる":
+    "Low-resolution MPEG-1 on a CD. Soft overall, breaking up in motion",
+  "誤り訂正が追いつかず、横長のブロックが崩れる":
+    "Error correction can't keep up and wide blocks fall apart",
+  "アナログ記録の光ディスク。VHS より細かく、わずかに粒状のノイズがある":
+    "Analog video on an optical disc. Finer than VHS, with slight grain",
+  "反射膜の腐食 (Disc Rot) で、白黒の点と筋が画面を覆う":
+    "Corrosion of the reflective layer covers the picture in specks and streaks",
+  "90 年代の衛星ハイビジョン放送。動く部分だけ解像度が落ちる":
+    "1990s satellite HDTV. Only moving areas lose resolution",
+  "雨の日の衛星受信と簡易デコーダ。全体がぼけてざらつく":
+    "Satellite reception on a rainy day with a basic decoder. Soft and grainy",
+  "家庭用ハイビジョンデッキの録画":
+    "Recorded on a home HDTV deck",
+  "上下のライン間で明るさがずれ、細い筋状の抜けが出る":
+    "Brightness differs between lines, and thin streaks drop out",
 };
 
 const units: Record<string, string> = {
+  "回": "×",
+  "倍": "×",
+  "秒": "s",
+  "トラック": "tracks",
   "回/s": "/s",
   "回/分": "/min",
   "符号値": "code",
@@ -824,4 +976,4 @@ const units: Record<string, string> = {
   "箇所/面": "/side",
 };
 
-export const en: EnMessages = { chrome, params: { groups, notes, labels, options, presets, units, help } };
+export const en: EnMessages = { chrome, params: { groups, notes, labels, options, presetCategories, presets, presetNotes, units, help } };

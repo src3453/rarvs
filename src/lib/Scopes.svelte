@@ -3,7 +3,7 @@
   // 格納中は計算しない。
 
   import { untrack } from "svelte";
-  import { locale, t } from "#lib/i18n.svelte.ts";
+  import { engineMessage, locale, t } from "#lib/i18n.svelte.ts";
   import { CrtBeam, DEFAULT_BEAM_COLOR } from "#lib/crtBeam.ts";
   type Standard = "ntsc" | "pal";
   let { standard = "ntsc" as Standard, open = false } = $props();
@@ -619,7 +619,7 @@
         <canvas class="grid" bind:this={vecGrid}></canvas>
       </div>
       {#if glError}
-        <p class="gl-error">{t("scopes.glError", "CRT シェーダーを初期化できません: {error}", { error: glError })}</p>
+        <p class="gl-error">{t("scopes.glError", "CRT シェーダーを初期化できません: {error}", { error: engineMessage(glError) })}</p>
       {/if}
     </div>
   {/if}

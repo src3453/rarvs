@@ -4,7 +4,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { open, save } from "@tauri-apps/plugin-dialog";
   import { onMount, untrack } from "svelte";
-  import { t } from "#lib/i18n.svelte.ts";
+  import { engineMessage, t } from "#lib/i18n.svelte.ts";
   import { numeric } from "#lib/numeric.ts";
   import Icon from "#lib/Icon.svelte";
   import Menu from "#lib/Menu.svelte";
@@ -366,7 +366,7 @@
     <button onclick={() => travel(-1)} disabled={at === 0 && json === history[at]} data-tip="Ctrl+Z">{t("osdEd.undo", "元に戻す")}</button>
     <button onclick={() => travel(1)} disabled={at >= history.length - 1} data-tip="Ctrl+Y">{t("osdEd.redo", "やり直す")}</button>
     <span class="grow"></span>
-    {#if message}<span class="err">{message}</span>{/if}
+    {#if message}<span class="err">{engineMessage(message)}</span>{/if}
     <label class="check"><input type="checkbox" bind:checked={osd.enabled} />{t("osdEd.enabled", "OSD を表示")}</label>
     <button onclick={loadFile}>{t("osdEd.load", "読み込む…")}</button>
     <button onclick={saveFile}>{t("osdEd.save", "保存…")}</button>

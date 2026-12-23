@@ -203,6 +203,28 @@ Send the processed picture to other apps ("Output"), or use other apps' video as
 - If a sender disappears, the last picture stays until a sender with the same name returns
 - NDI® is a registered trademark of Vizrt NDI AB
 
+### Presets
+
+"Preset…" in the right panel opens a list grouped by purpose and video format (defined in `src/lib/presets.ts`).
+
+| Category | Contents |
+| --- | --- |
+| Found Footage & Horror | Missing students' Hi8, ghost video, cursed videotape, security camera, night vision and more |
+| Home Camcorders | From 1980s vidicon and Beta to VHS-C, Hi8, MiniDV and Digital8 |
+| Broadcast & Studio Cameras | Black-and-white live TV, 1970s studio, Saticon news camera, worn-out tubes |
+| VHS & Beta Decks | SP and EP, rental tape, multi-generation dubs, degraded tape, S-VHS, PAL |
+| TV Broadcasts | Indoor antenna, weak-signal recording, closed captions, teletext |
+| Game Consoles & Computers | RF, composite, CGA / Apple II |
+| Captures & Web Video | DVD recorder, PC capture, reuploaded video |
+| DV Tape / DVD, Video CD & LaserDisc / Analog HDTV | Standard and degraded versions of each format |
+
+Choosing one resets the settings to their defaults first. The CRT shader, OSD, and image and video input placement stay as they are.
+Simple mode and the mobile app list only the presets that use the tape and broadcast path.
+
+### Opening files
+
+Besides "Open file…", you can drag and drop a video or image file onto the window (with several files, the first one opens).
+
 ### Immersive mode
 
 The toolbar's "Immersive" button or F11 hides the UI, shows only the video fullscreen, and lets you operate via the deck's on-screen menu.
@@ -228,6 +250,9 @@ For video files, the deck's state (play, pause, fast forward, rewind, stop) and 
 They stay up during search and stop, and disappear after a few seconds for play and pause. Auto tracking is shown while it runs.
 The blue stop screen and the tracking shift are set in the fast forward / rewind / still section.
 
+Turn on Settings → "Show the deck OSD outside immersive mode" to overlay the deck state, counter, auto tracking and REC
+outside immersive mode too (it is also recorded). The menu itself works only in immersive mode.
+
 ### Development
 
 ```powershell
@@ -248,6 +273,8 @@ ffmpeg -i in.mp4 -vn -ac 2 -ar 48000 -f f32le - | cargo run -p rarvs-ntsc --rele
 `vhs-decode` takes a headerless PCM sample stream and saves a PNG decoded by the receiver. The default sample format is `s8`; the input rate is NTSC/PAL 4fsc × 2 (about 28.64 MS/s for NTSC, 35.47 MS/s for PAL). For other input rates, specify Hz with `--sample-rate`, and map minimum/maximum codes to IRE with `--ire-range LO:HI`. Align the start of the input to a field boundary and include at least two fields.
 
 This CLI's input is **demodulated baseband composite**; it does not directly demodulate VHS FM-RF captures. FM-RF needs a separate RF front end. Resampling with `--sample-rate` uses linear interpolation, so for high-quality conversion between different rates, band-limit externally first.
+
+`npm run check:i18n` finds missing English translations, immersive-mode OSD labels and engine error translations, as well as invalid preset values. If anything is missing, it lists the problems and exits with code 1.
 
 ### GPU paths and render-host integration
 

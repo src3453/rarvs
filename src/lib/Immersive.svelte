@@ -8,13 +8,17 @@
   //                 動画ファイル: Space = 再生 / 一時停止, ←→ = 巻き戻し / 早送り, S = 停止
   //   メニュー中:   ↑↓ = 選択, ←→ = 値の変更 (Shift で 10 倍), Enter = 決定, Esc / Backspace = 戻る
   //   マウス:       クリック = メニューの開閉, ホイール = 選択
+  //
+  // interactive が false のときは通常の画面に状態 (動作・カウンタ・トラッキング・REC) を出すだけで、
+  // キーとマウスは受けず、メニューも開かない。
   import { invoke } from "@tauri-apps/api/core";
   import { onDestroy, onMount } from "svelte";
-  import { groups, getPath, isActive, presets, type Control, type Params } from "#lib/params.ts";
+  import { groups, getPath, isActive, type Control, type Params } from "#lib/params.ts";
+  import { presetCategories, type Preset } from "#lib/presets.ts";
   import type { PlaybackInfo, TapeMode } from "#lib/playback.ts";
-  import { locale, pGroupTitle, pLabel, pOption, pPreset, pUnit, t } from "#lib/i18n.svelte.ts";
+  import { locale, pGroupTitle, pLabel, pOption, pUnit, t } from "#lib/i18n.svelte.ts";
   import {
-    ARROW, controlLabels, escapeMarkup, groupLabels, optionLabels, osdLen, osdSafe, osdUnit, padEnd, padStart, presetLabels, toOsd,
+    ARROW, controlLabels, escapeMarkup, groupLabels, optionLabel, optionLabelEn, osdLen, osdSafe, osdUnit, padEnd, padStart, toOsd,
   } from "#lib/osdText.ts";
 
   type Actions = {
@@ -28,13 +32,14 @@
     setTapeMode: (mode: TapeMode) => void;
     /** 先頭へ戻す */
     restart: () => void;
-    applyPreset: (i: number) => void;
+    applyPreset: (preset: Preset) => void;
     /** 値を変える (方式・フォーマットの切り替えは関連する値も合わせる) */
     setControl: (path: string, v: unknown) => void;
     exit: () => void;
   };
 
   let {
+    interactive,
     params,
     defaults,
     source,
@@ -46,6 +51,8 @@
     camera = $bindable(),
     actions,
   }: {
+    /** イマーシブモードの操作を受けるか。false なら状態を表示するだけ */
+    interactive: boolean;
     params: Params;
     defaults: Params | null;
     source: string;
@@ -83,7 +90,8 @@
   let toast = $state<{ label: string; value: string; bar: number | null; until: number } | null>(null);
   let statusUntil = $state(0);
   let now = $state(performance.now());
-  let presetIndex = $state(0);
+  /** カテゴリごとに選んでいるプリセット */
+  let presetIndex = $state(presetCategories.map(() => 0));
 
   const yes = (v: boolean) => (v ? "ON" : "OFF");
   const english = () => locale() === "en";
@@ -103,56 +111,9 @@
     return toOsd(pGroupTitle(g.title));
   }
 
-  // 英語の OSD 用の短い選択肢名 (値そのものだと長すぎるもの)
-  const OSD_EN_OPTIONS: Record<string, string> = {
-    "muse.decoder_mode:full": "FULL",
-    "muse.decoder_mode:intra_field": "INTRA-F",
-    "muse.decoder_mode:inter_frame": "INTER-F",
-    "dvd.output:composite": "COMPOSITE",
-    "dvd.output:s_video": "S-VIDEO",
-    "dvd.output:component": "COMPONENT",
-    "dvd.output:direct": "DIRECT",
-    "image.fit:stretch": "STRETCH",
-    "image.fit:original": "ORIGINAL",
-    "image.fit:cover": "COVER",
-    "image.fit:contain": "CONTAIN",
-    "image.fit:pixel": "DOT-CLK",
-    "tape.magnetic_model:jiles_atherton": "J-A",
-    "tape.magnetic_media:high_cobalt": "HIGH-CO",
-    "tape.magnetic_media:metal_particle": "METAL",
-    "tape.magnetic_media:ferric_audio": "FERRIC",
-    "tape.ja_oversample:x16": "16X",
-    "rf.placement:after_tape": "AFTER",
-    "rf.placement:before_tape": "BEFORE",
-    "rf.placement:both": "BOTH",
-    "rf.agc_mode:manual": "FIXED",
-    "output.deinterlace:single_field": "1 FIELD",
-    "output.deinterlace:motion_adaptive_blend": "M-A BLEND",
-    "output.deinterlace:qtgmc": "QTGMC",
-    "capture.levels:washed_out": "WASHED",
-    "capture.levels:crushed": "CRUSHED",
-    "capture.chroma_subsampling:420": "4:2:0",
-    "capture.chroma_subsampling:411": "4:1:1",
-    "capture.chroma_subsampling:422": "4:2:2",
-    "capture.chroma_subsampling:444": "4:4:4",
-    "audio.mode:linear": "LINEAR",
-    "audio.mode:hifi": "HI-FI",
-    "audio.mode:digital": "DIGITAL",
-  };
-
   function osdOptionName(c: Control & { kind: "select" }, v: string): string {
-    if (!english()) {
-      const o = c.options.find((o) => o.value === v);
-      const own = optionLabels[c.path]?.[v];
-      if (own) return own;
-      if (o && osdSafe(o.label)) return toOsd(o.label);
-      return toOsd(v.toUpperCase());
-    }
-    const own = OSD_EN_OPTIONS[`${c.path}:${v}`];
-    if (own) return own;
-    const o = c.options.find((o) => o.value === v);
-    const label = pOption(c.path, v, o?.label ?? v).replace(/\s*\([^)]*\)/g, "").toUpperCase();
-    return toOsd(osdLen(label) <= VALUE_COLS ? label : v.replace(/_/g, "-").toUpperCase());
+    const ja = c.options.find((o) => o.value === v)?.label ?? v;
+    return english() ? optionLabelEn(c.path, v, pOption(c.path, v, ja), VALUE_COLS) : optionLabel(c.path, v, ja);
   }
 
   function fmt(v: number, step: number) {
@@ -199,54 +160,7 @@
     }
   }
 
-  // 英語の OSD 用の短いプリセット名
-  const OSD_EN_PRESETS: Record<string, string> = {
-    "VHS 標準 (SP)": "VHS STANDARD",
-    "90 年代の家庭用ビデオカメラ": "90S CAMCORDER",
-    "放送用プランビコン 3 管カメラ": "PLUMBICON 3",
-    "家庭用ビジコンカメラ": "VIDICON CAM",
-    "サチコンカメラ": "SATICON CAM",
-    "劣化した撮像管カメラ": "WORN CAMERA",
-    "VHS 3倍 (EP)": "VHS 3X EP",
-    "劣化したテープ": "WORN TAPE",
-    "TBC 付き S-VHS デッキ": "S-VHS + TBC",
-    "TBC が暴れる劣化テープ": "TBC ERROR",
-    "輪郭強調の強いデッキ": "EDGE ENHANCE",
-    "Hi-Fi デッキ": "HI-FI DECK",
-    "RF 接続のブラウン管": "RF CRT",
-    "電波の弱い放送を録画": "WEAK SIGNAL",
-    "飛行機フラッターの放送": "AIR FLUTTER",
-    "DVD レコーダーでダビング": "DVD DUB",
-    "2000年代の取り込み動画 (低ビットレート)": "2000S CAPTURE",
-    "転載を重ねたネット動画": "WEB REUPLOAD",
-    "放送受信 (テープなし)": "BROADCAST",
-    "MiniDV カムコーダ (FireWire 取り込み)": "MINIDV FW",
-    "MiniDV をアナログ出力 (S 映像)": "MINIDV S",
-    "劣化した MiniDV テープ": "WORN MINIDV",
-    "壊れた DV ファイル (誤り訂正なし)": "BROKEN DV",
-    "撮像管カメラだけ (信号処理なし)": "CAMERA ONLY",
-    "PAL VHS (シンプル PAL 受像機)": "PAL VHS",
-    "MUSE ハイビジョン放送": "MUSE HD",
-    "MUSE 受信の劣化": "MUSE WEAK",
-    "W-VHS ハイビジョン録画": "W-VHS HD",
-    "劣化した W-VHS テープ": "W-VHS WORN",
-    "W-VHS の帰線 DATA ライン": "W-VHS VBLANK",
-    "DVD-Video (MPEG-2)": "DVD MPEG-2",
-    "DVD-Video 16:9 (アナモルフィック)": "DVD 16:9",
-    "傷ついた DVD (ECC なし)": "DVD SCRATCH",
-    "Video CD 2.0": "VCD 2.0",
-    "劣化した Video CD": "VCD WORN",
-    "LaserDisc CAV": "LD CAV",
-    "傷んだ LaserDisc (Disc Rot)": "LD ROT",
-    "字幕付き放送 (EIA-608)": "CC AIR",
-    "文字放送 (JTES)": "JTES TEXT",
-  };
-
-  function presetName(i: number) {
-    const n = presets[i]?.name ?? "";
-    if (english()) return OSD_EN_PRESETS[n] ?? toOsd(short(pPreset(n), VALUE_COLS));
-    return presetLabels[n] ?? (osdSafe(n) ? toOsd(n) : `PRESET ${i + 1}`);
-  }
+  const presetLabel = (o: { osd: { ja: string; en: string } }) => toOsd(english() ? o.osd.en : o.osd.ja);
 
   function page(id: string): Page {
     if (id === "root") {
@@ -255,15 +169,7 @@
         items: [
           { label: t("osd.source", "ﾆｭｳﾘｮｸ"), sub: "source" },
           ...(isFile ? [{ label: t("osd.playback", "ｻｲｾｲ ｿｳｻ"), sub: "playback" }] : []),
-          {
-            label: t("osd.preset", "ﾌﾟﾘｾｯﾄ"),
-            value: () => presetName(presetIndex),
-            adjust: (d) => (presetIndex = (presetIndex + d + presets.length) % presets.length),
-            enter: () => {
-              actions.applyPreset(presetIndex);
-              flash(t("osd.preset", "ﾌﾟﾘｾｯﾄ"), presetName(presetIndex));
-            },
-          },
+          { label: t("osd.preset", "ﾌﾟﾘｾｯﾄ"), sub: "preset" },
           { label: t("osd.settings", "ｾｯﾃｲ"), sub: "settings" },
           { label: t("osd.record", "ﾛｸｶﾞ"), value: () => (recording ? "REC" : "STOP"), enter: actions.toggleRecording },
           {
@@ -304,6 +210,24 @@
           { label: t("osd.refreshCameras", "ｶﾒﾗ ｲﾁﾗﾝ ｺｳｼﾝ"), enter: () => void actions.refreshCameras() },
           { label: t("osd.file", "ﾌｧｲﾙ..."), enter: actions.openFile },
         ],
+      };
+    }
+    // 1 行 = 1 カテゴリ。←→ で選び、Enter で適用する
+    if (id === "preset") {
+      return {
+        title: t("osd.preset", "ﾌﾟﾘｾｯﾄ"),
+        items: presetCategories.map((c, i) => {
+          const chosen = () => c.presets[presetIndex[i]];
+          return {
+            label: presetLabel(c),
+            value: () => presetLabel(chosen()),
+            adjust: (d) => (presetIndex[i] = (presetIndex[i] + d + c.presets.length) % c.presets.length),
+            enter: () => {
+              actions.applyPreset(chosen());
+              flash(t("osd.preset", "ﾌﾟﾘｾｯﾄ"), presetLabel(chosen()));
+            },
+          };
+        }),
       };
     }
     if (id === "playback") {
@@ -412,6 +336,8 @@
   }
 
   function onKey(e: KeyboardEvent) {
+    // 処理済みのキーは受けない (イマーシブに入った F11 をここでも受けると、すぐ抜けてしまう)
+    if (!interactive || e.defaultPrevented) return;
     const k = e.key;
     if (k === "F11") {
       e.preventDefault();
@@ -556,14 +482,20 @@
     }
   });
 
-  // エラーは短く知らせる (日本語の文はフォントで出せない)
+  // イマーシブモードに出入りしたら、メニューを閉じて状態を表示する
   $effect(() => {
-    if (message) flash(t("osd.error", "ERROR"), "");
+    void interactive;
+    menuOpen = false;
+    showStatus();
+  });
+
+  // エラーは短く知らせる (日本語の文はフォントで出せない)。通常の画面ではステータスバーに出る
+  $effect(() => {
+    if (message && interactive) flash(t("osd.error", "ERROR"), "");
   });
 
   let timer: ReturnType<typeof setInterval>;
   onMount(() => {
-    statusUntil = performance.now() + 4000;
     timer = setInterval(() => (now = performance.now()), 200);
   });
   onDestroy(() => {
@@ -575,7 +507,9 @@
 <svelte:window onkeydown={onKey} />
 
 <!-- 画面全体でクリック・ホイールを受ける (カーソルは隠す) -->
-<div class="catcher" role="presentation" onmousedown={onClick} onwheel={onWheel} oncontextmenu={(e) => e.preventDefault()}></div>
+{#if interactive}
+  <div class="catcher" role="presentation" onmousedown={onClick} onwheel={onWheel} oncontextmenu={(e) => e.preventDefault()}></div>
+{/if}
 
 <style>
   .catcher {
