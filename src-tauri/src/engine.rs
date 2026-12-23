@@ -3724,9 +3724,9 @@ mod tests {
                 "-i",
                 "sine=frequency=440:duration=5",
                 "-c:v",
-                "libx264",
-                "-preset",
-                "ultrafast",
+                "mpeg4",
+                "-q:v",
+                "2",
                 "-pix_fmt",
                 "yuv420p",
                 "-c:a",
@@ -3956,7 +3956,11 @@ mod tests {
         wait(1000);
         let gap = (info().position - a) - t.elapsed().as_secs_f64();
         shot("6_play");
-        assert!(engine.shared.stats.lock().unwrap().recording.is_some(), "録画が止まった");
+        let (still_recording, error) = {
+            let st = engine.shared.stats.lock().unwrap();
+            (st.recording.is_some(), st.error.clone())
+        };
+        assert!(still_recording, "録画が止まった: {error:?}");
         let recorded = recording.elapsed().as_secs_f64();
         engine.stop_recording().unwrap();
         let length = probe_duration(&rec).unwrap();
