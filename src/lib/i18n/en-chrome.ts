@@ -72,6 +72,7 @@ export const chrome: Record<string, string> = {
   // 動画ファイルの再生
   "playback.play": "Play",
   "playback.pause": "Pause",
+  "playback.stop": "Stop",
   "playback.cue": "Fast forward with picture (Shift+→)",
   "playback.review": "Rewind with picture (Shift+←)",
   "playback.trickOff": "Available while the picture goes through an analog VHS tape",
@@ -403,6 +404,14 @@ export const chrome: Record<string, string> = {
   "osd.statusPlay": "PLAY ",
   "osd.error": "ERROR",
   "osd.tracking": "TRACKING",
+  "osd.autoTracking": "AUTO TRACKING",
+  "osd.playback": "PLAYBACK",
+  "osd.play": "PLAY",
+  "osd.pause": "PAUSE",
+  "osd.stop": "STOP",
+  "osd.cue": "FF",
+  "osd.review": "REW",
+  "osd.restart": "FROM START",
 
   // 表示モードと かんたん接続 (パッチベイ)
   "mode.simple": "Simple",

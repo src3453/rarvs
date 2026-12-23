@@ -4,12 +4,14 @@
   // 重畳するので、テープ・RF・受像機・CRT シェーダーの見た目を一緒に受ける。
   //
   // 操作 (リモコン風):
-  //   メニューなし: Enter / M = メニュー, ↑↓ = トラッキング, Space = 状態表示, Esc / F11 = 終了
+  //   メニューなし: Enter / M = メニュー, ↑↓ = トラッキング, I = 状態表示, Esc / F11 = 終了
+  //                 動画ファイル: Space = 再生 / 一時停止, ←→ = 巻き戻し / 早送り, S = 停止
   //   メニュー中:   ↑↓ = 選択, ←→ = 値の変更 (Shift で 10 倍), Enter = 決定, Esc / Backspace = 戻る
   //   マウス:       クリック = メニューの開閉, ホイール = 選択
   import { invoke } from "@tauri-apps/api/core";
   import { onDestroy, onMount } from "svelte";
   import { groups, getPath, isActive, presets, type Control, type Params } from "#lib/params.ts";
+  import type { PlaybackInfo, TapeMode } from "#lib/playback.ts";
   import { locale, pGroupTitle, pLabel, pOption, pPreset, pUnit, t } from "#lib/i18n.svelte.ts";
   import {
     ARROW, controlLabels, escapeMarkup, groupLabels, optionLabels, osdLen, osdSafe, osdUnit, padEnd, padStart, presetLabels, toOsd,
@@ -23,6 +25,9 @@
     openFile: () => void;
     refreshCameras: () => Promise<void>;
     toggleRecording: () => void;
+    setTapeMode: (mode: TapeMode) => void;
+    /** 先頭へ戻す */
+    restart: () => void;
     applyPreset: (i: number) => void;
     /** 値を変える (方式・フォーマットの切り替えは関連する値も合わせる) */
     setControl: (path: string, v: unknown) => void;
@@ -33,6 +38,8 @@
     params,
     defaults,
     source,
+    playback,
+    canSearch,
     recording,
     message,
     cameras,
@@ -42,6 +49,9 @@
     params: Params;
     defaults: Params | null;
     source: string;
+    playback: PlaybackInfo | null;
+    /** 早送り・巻き戻しが使えるか */
+    canSearch: boolean;
     recording: boolean;
     message: string;
     cameras: string[];
@@ -244,6 +254,7 @@
         title: "MENU",
         items: [
           { label: t("osd.source", "ﾆｭｳﾘｮｸ"), sub: "source" },
+          ...(isFile ? [{ label: t("osd.playback", "ｻｲｾｲ ｿｳｻ"), sub: "playback" }] : []),
           {
             label: t("osd.preset", "ﾌﾟﾘｾｯﾄ"),
             value: () => presetName(presetIndex),
@@ -295,6 +306,21 @@
         ],
       };
     }
+    if (id === "playback") {
+      const item = (mode: TapeMode): Item => ({
+        label: modeLabel(mode),
+        value: () => (playback?.mode === mode ? ARROW.circle : ""),
+        dim: () => !isFile || (isSearch(mode) && !canSearch),
+        enter: () => operate(mode),
+      });
+      return {
+        title: t("osd.playback", "ｻｲｾｲ ｿｳｻ"),
+        items: [
+          ...(["play", "still", "stop", "cue", "review"] as const).map(item),
+          { label: t("osd.restart", "ｾﾝﾄｳ ﾍ ﾓﾄﾞﾙ"), dim: () => !isFile, enter: () => isFile && actions.restart() },
+        ],
+      };
+    }
     if (id === "settings") {
       return {
         title: t("osd.settings", "ｾｯﾃｲ"),
@@ -333,8 +359,53 @@
     else it.enter?.();
   }
 
+  // ---- 再生の操作と状態 ----
+  const isFile = $derived(playback?.duration != null);
+  const isSearch = (mode: TapeMode) => mode === "cue" || mode === "review";
+  /** 動画がアナログのテープを通っていて、デッキのトラッキングが効く */
+  const deckTracking = $derived(isFile && canSearch);
+
+  function modeLabel(mode: TapeMode): string {
+    switch (mode) {
+      case "play":
+        return `${t("osd.play", "ｻｲｾｲ")} ${ARROW.right}`;
+      case "still":
+        return `${t("osd.pause", "ｲﾁｼﾞﾃｲｼ")} ▌▌`;
+      case "stop":
+        return `${t("osd.stop", "ﾃｲｼ")} ${ARROW.square}`;
+      case "cue":
+        return `${t("osd.cue", "ﾊﾔｵｸﾘ")} ${ARROW.right}${ARROW.right}`;
+      case "review":
+        return `${t("osd.review", "ﾏｷﾓﾄﾞｼ")} ${ARROW.left}${ARROW.left}`;
+    }
+  }
+
+  function operate(mode: TapeMode) {
+    if (!isFile) return;
+    if (isSearch(mode) && !canSearch) flash(modeLabel(mode), "---");
+    else actions.setTapeMode(mode);
+    showStatus();
+  }
+
+  function showStatus() {
+    statusUntil = performance.now() + 4000;
+  }
+
+  /** テープカウンタ (動画の再生位置) */
+  function counter(secs: number) {
+    const s = Math.max(0, Math.floor(secs));
+    const two = (v: number) => String(v).padStart(2, "0");
+    return `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}`;
+  }
+
   // トラッキング (メニューを閉じているときの ↑↓。デッキのトラッキングボタン風)
   function tracking(dir: number) {
+    if (deckTracking) {
+      const v = Math.min(1, Math.max(-1, params.deck.tracking + dir * 0.05));
+      actions.setControl("deck.tracking", Number(v.toFixed(3)));
+      flash(t("osd.tracking", "TRACKING"), (v > 0.001 ? "+" : "") + fmt(v, 0.01), (v + 1) / 2);
+      return;
+    }
     const v = Math.min(1, Math.max(0, params.transport.tracking_error + dir * 0.02));
     actions.setControl("transport.tracking_error", Number(v.toFixed(3)));
     flash(t("osd.tracking", "TRACKING"), fmt(v, 0.01), v);
@@ -354,8 +425,17 @@
       } else if (k === "Escape") actions.exit();
       else if (k === "ArrowUp") tracking(1);
       else if (k === "ArrowDown") tracking(-1);
-      else if (k === " ") statusUntil = performance.now() + 4000;
-      else return;
+      else if (k === "i" || k === "I") showStatus();
+      else if (k === " ") {
+        if (!isFile) showStatus();
+        else if (!e.repeat) operate(playback?.mode === "play" ? "still" : "play");
+      } else if (isFile && (k === "ArrowLeft" || k === "ArrowRight")) {
+        // もう一度押すと再生に戻る
+        const mode = k === "ArrowRight" ? "cue" : "review";
+        if (!e.repeat) operate(playback?.mode === mode ? "play" : mode);
+      } else if (isFile && (k === "s" || k === "S")) {
+        if (!e.repeat) operate("stop");
+      } else return;
       e.preventDefault();
       return;
     }
@@ -426,11 +506,21 @@
       if (toast && toast.until > now) {
         line(rows - 2, " " + padEnd(toast.label, COLS - VALUE_COLS - 2) + padStart(toast.value, VALUE_COLS) + " ");
         if (toast.bar != null) line(rows - 1, " -" + bar(toast.bar, 20) + "+");
+      } else if (playback?.auto_tracking) {
+        line(rows - 2, " " + t("osd.autoTracking", "ｵｰﾄ ﾄﾗｯｷﾝｸﾞ"));
+        line(rows - 1, " -" + bar((playback.tracking + 1) / 2, 20) + "+");
       }
-      if (statusUntil > now) {
+      // カウンタは右下。下の 2 行に表示が出ているあいだはその上に置く
+      const lower = (toast && toast.until > now) || playback?.auto_tracking;
+      const counterY = y0 + (lower ? rows - 2 : rows) * PITCH - 40;
+      // サーチ中と停止中は出し続け、再生と一時停止はしばらくしたら消す
+      if (playback && isFile && (statusUntil > now || isSearch(playback.mode) || playback.mode === "stop")) {
+        out.push(`<pos=${x0},${y0}><size=3><edge=black>${escapeMarkup(modeLabel(playback.mode))}</edge></size>`);
+        out.push(`<pos=${W - x0},${counterY}><align=right><size=3><edge=black>${counter(playback.position)}</edge></size>`);
+      } else if (statusUntil > now) {
         const src = source.startsWith("テストパターン") ? t("osd.statusTestPattern", "ﾃｽﾄﾊﾟﾀｰﾝ") : source.startsWith("カメラ") ? t("osd.statusCamera", "CAMERA") : source.startsWith("画像") ? t("osd.statusStill", "STILL") : t("osd.statusPlay", "PLAY ") + ARROW.right;
         out.push(`<pos=${x0},${y0}><size=3><edge=black>${escapeMarkup(src)}</edge></size>`);
-        out.push(`<pos=${W - x0},${y0 + rows * PITCH - 40}><align=right><size=3><edge=black>{counter}</edge></size>`);
+        out.push(`<pos=${W - x0},${counterY}><align=right><size=3><edge=black>{counter}</edge></size>`);
       }
       if (recording) out.push(`<pos=${W - x0},${y0}><align=right><size=3><edge=black><color=red><blink>REC</blink></color></edge></size>`);
     }
@@ -453,6 +543,16 @@
     if (source !== lastSource) {
       lastSource = source;
       statusUntil = performance.now() + 4000;
+    }
+  });
+
+  // 動作が変わったら (メニューや終端での自動停止でも) 状態を表示する
+  let lastMode: TapeMode | undefined;
+  $effect(() => {
+    const mode = playback?.mode;
+    if (mode !== lastMode) {
+      lastMode = mode;
+      showStatus();
     }
   });
 

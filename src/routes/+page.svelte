@@ -22,6 +22,7 @@
   import Menu from "#lib/Menu.svelte";
   import Tooltip from "#lib/Tooltip.svelte";
   import Simple from "#lib/Simple.svelte";
+  import type { PlaybackInfo, TapeMode } from "#lib/playback.ts";
   import { macroBase, macroValues, setStandard, setTapeFormat } from "#lib/simple.ts";
   import { getCurrentWindow } from "@tauri-apps/api/window";
 
@@ -63,9 +64,6 @@
   type ShaderParam = { id: string; description: string; initial: number; min: number; max: number; step: number };
   type CrtInfo = { preset: string; loading: boolean; error: string | null; gpu: string | null; params: ShaderParam[] };
   type ExportProgress = { done: number; total: number | null; finished: boolean; error: string | null };
-  /** 動画ファイルの再生状態 (ファイル以外は duration が null) */
-  type TapeMode = "play" | "cue" | "review" | "still";
-  type PlaybackInfo = { position: number; duration: number | null; paused: boolean; mode: TapeMode };
   type PerformanceSegment = { key: PerfKey; label: string; ms: number };
   type SpoutSender = { name: string; width: number; height: number };
   type OutputKind = "ndi" | "spout";
@@ -971,6 +969,8 @@
     {params}
     {defaults}
     source={stats?.source ?? ""}
+    {playback}
+    {canSearch}
     recording={!!stats?.recording}
     {message}
     {cameras}
@@ -983,6 +983,8 @@
       openFile,
       refreshCameras: () => run(refreshCameras),
       toggleRecording,
+      setTapeMode,
+      restart: () => seekTo(0),
       applyPreset,
       setControl,
       exit: () => setImmersive(false),
@@ -1259,6 +1261,14 @@
           data-tip={`${playback.mode === "play" ? t("playback.pause", "一時停止") : t("playback.play", "再生")} (Space)`}
           aria-label={playback.mode === "play" ? t("playback.pause", "一時停止") : t("playback.play", "再生")}
         ><Icon name={playback.mode === "play" ? "pause" : "play_arrow"} /></button>
+        <button
+          class="small"
+          class:on={playback.mode === "stop"}
+          onclick={() => setTapeMode("stop")}
+          data-tip={t("playback.stop", "停止")}
+          aria-label={t("playback.stop", "停止")}
+          aria-pressed={playback.mode === "stop"}
+        ><Icon name="stop" /></button>
         {@render search("cue", "fast_forward", t("playback.cue", "映像を見ながら早送り (Shift+→)"))}
         <input
           class="seek"

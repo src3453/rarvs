@@ -56,6 +56,7 @@ pub use rarvs_tape::tape::DROPOUT_EDGE;
 /// ドロップアウト: [開始, 終了) [サンプル] と、その間のスペーシング [m]
 pub use rarvs_tape::Dropout;
 pub use rarvs_tape::deck::{self, TapeScan};
+pub use rarvs_tape::tracking;
 pub use rarvs_tape::defects::{DefectConfig, DefectReader, DefectTimeline};
 
 /// 映像のテープ設定から、音声と共有する欠陥タイムラインの設定を作る
@@ -151,6 +152,8 @@ pub struct TapeSim {
     prev_parity: Option<u8>,
     /// 特殊再生の走査 (None = 通常再生)
     scan: Option<TapeScan>,
+    /// トラッキングのずれによるラインごとの RF レベル (空 = ずれなし)
+    tracking: Vec<f32>,
 }
 
 /// 色の低域変換記録 → 再生 (複素包絡線で等価的に扱う)
@@ -541,6 +544,7 @@ impl TapeSim {
             prev_c: vec![0.0; n],
             prev_parity: None,
             scan: None,
+            tracking: Vec::new(),
         }
     }
 }
@@ -548,20 +552,35 @@ impl TapeSim {
 impl TapeSim {
     /// 次に処理するフィールドの走査の状態 (特殊再生)。None で通常再生に戻す
     pub fn set_scan(&mut self, scan: Option<TapeScan>) {
-        self.defects.scan_rf.clear();
-        if let Some(s) = &scan {
-            self.defects.scan_rf.extend_from_slice(&s.rf);
-        }
         self.scan = scan;
+    }
+
+    /// トラッキングのずれによるラインごとの RF レベル ([`tracking::rf_profile`])。空ならずれなし
+    pub fn set_tracking(&mut self, rf: &[f32]) {
+        self.tracking.clear();
+        self.tracking.extend_from_slice(rf);
+    }
+
+    /// 走査とトラッキングによる RF レベルを、欠陥のタイムラインに渡す
+    fn plan_rf(&mut self) {
+        let out = &mut self.defects.scan_rf;
+        out.clear();
+        match &self.scan {
+            Some(s) => {
+                out.extend_from_slice(&s.rf);
+                out.iter_mut().zip(&self.tracking).for_each(|(o, t)| *o *= t);
+            }
+            None => out.extend_from_slice(&self.tracking),
+        }
     }
 
     /// 1 フィールドを記録・再生する。`field.separate` が立っていれば Y/C を分けたまま (S 映像) 出力する
     pub fn process(&mut self, field: &mut Field, tp: &TapeParams, tr: &TransportParams, seed: u64) {
         if self.y_buf.len() != field.data.len() {
-            let scan = self.scan.take();
-            *self = Self::new(field.std);
-            self.set_scan(scan);
+            let (scan, tracking) = (self.scan.take(), std::mem::take(&mut self.tracking));
+            *self = Self { scan, tracking, ..Self::new(field.std) };
         }
+        self.plan_rf();
         let sm = SpacingModel::new(tp, field.std);
         // 欠陥のタイムラインを進める (音声も同じ設定・シードで同じ欠陥を再生する)。
         // ドロップアウトはスペーシングの急な広がり。Fm モデルでは RF の損失として FM 復調に通す
@@ -770,8 +789,8 @@ impl TapeSim {
                 off += tr.head_switch_offset * f * f;
             }
             let rf = self.defects.rf_level[l];
-            // 特殊再生でヘッドがトラックを少し外しただけなら、リミッタが効いて同期は乱れない
-            let loss = if self.scan.is_some() { (1.0 - rf) * (1.0 - rf) } else { 1.0 - rf };
+            // 特殊再生やトラッキングのずれでヘッドがトラックを少し外しただけなら、リミッタが効いて同期は乱れない
+            let loss = if self.scan.is_some() || !self.tracking.is_empty() { (1.0 - rf) * (1.0 - rf) } else { 1.0 - rf };
             off += loss * 6.0 * rng.normal();
             if let Some(skew) = self.scan.as_ref().and_then(|s| s.skew.get(l)) {
                 off += skew;

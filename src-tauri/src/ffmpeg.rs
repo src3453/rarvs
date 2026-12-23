@@ -503,6 +503,15 @@ pub(crate) fn read_frame(stdout: &mut impl Read, buf: &mut [u8]) -> std::io::Res
     Ok(true)
 }
 
+/// 再生時計で出す動画ファイルを先読みする量の上限 [枚] (約 2 秒) と [バイト]
+const READ_AHEAD_FRAMES: usize = 120;
+const READ_AHEAD_BYTES: usize = 128 << 20;
+
+/// 1 枚 `frame_bytes` のフレームを何枚まで先読みするか
+fn read_ahead(frame_bytes: usize) -> usize {
+    (READ_AHEAD_BYTES / frame_bytes.max(1)).clamp(2, READ_AHEAD_FRAMES)
+}
+
 /// ffmpeg からフレームを読み出すストリーム
 pub struct FrameStream {
     child: Option<Child>,
@@ -539,6 +548,11 @@ impl FrameStream {
 
     pub fn recv_timeout(&mut self, t: std::time::Duration) -> Result<StreamFrame, RecvTimeoutError> {
         self.first.take().map_or_else(|| self.rx.recv_timeout(t), Ok)
+    }
+
+    /// 先読みして、まだ出していないフレームを全部取り出す (待たない)
+    pub fn take_buffered(&mut self) -> Vec<StreamFrame> {
+        self.first.take().into_iter().chain(self.rx.try_iter()).collect()
     }
 
     /// ffmpeg が最後に出力したログ (末尾)。プロセスの終了を少しだけ待ってから読む
@@ -729,7 +743,14 @@ impl FrameStream {
 
         // 再生時計で出す入力は、読み手が受け取るまで ffmpeg を待たせる (フレームを捨てない)
         let lossy = lossy && clock_start.is_none();
-        let (tx, rx) = sync_channel::<StreamFrame>(2);
+        // 復号の遅れを吸収し、早送りの出だしにも使えるように先読みしておく。書き出しは溜める意味がない
+        let depth = if clock_start.is_some() {
+            let sample = if hdr.is_some() { size_of::<f32>() } else { 1 };
+            read_ahead(iw * ih * 3 * sample)
+        } else {
+            2
+        };
+        let (tx, rx) = sync_channel::<StreamFrame>(depth);
         let eof = Arc::new(AtomicBool::new(false));
         let eof_reader = eof.clone();
         let converter = hdr.map(|f| HdrConverter::new(f, HdrConfig::default()));
@@ -1116,6 +1137,15 @@ impl Drop for Recorder {
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicBool;
+
+    /// 先読みは約 2 秒ぶん。大きいフレームではメモリの上限で減らす
+    #[test]
+    fn read_ahead_is_bounded() {
+        assert_eq!(read_ahead(754 * 480 * 3), 120);
+        let hd = 1920 * 1080 * 3;
+        assert!(read_ahead(hd) * hd <= READ_AHEAD_BYTES && read_ahead(hd) > 2);
+        assert_eq!(read_ahead(usize::MAX), 2);
+    }
 
     /// ffmpeg のログから長さを読む (ffprobe が無いときの代わり)
     #[test]

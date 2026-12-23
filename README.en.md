@@ -213,12 +213,19 @@ so it receives RF, receiver and CRT shader degradation along with the video (and
 | --- | --- | --- |
 | Enter / M | Open menu | Confirm (M closes) |
 | ↑ ↓ | Tracking | Select item |
-| ← → | | Change value (Shift for 10×) |
+| ← → | Rewind / fast forward (again to play) | Change value (Shift for 10×) |
 | Esc / Backspace | Exit (Esc) | Back |
-| Space | Show input/counter | |
+| Space | Play / pause | |
+| S | Stop | |
+| I | Show status/counter | |
 | F11 | Exit | Exit |
 
 Mouse: click toggles the menu, wheel selects. For ranged values, Enter restores the default.
+Playback controls work while a video file is open, and are also in the menu under PLAYBACK.
+
+For video files, the deck's state (play, pause, fast forward, rewind, stop) and a counter appear on screen.
+They stay up during search and stop, and disappear after a few seconds for play and pause. Auto tracking is shown while it runs.
+The blue stop screen and the tracking shift are set in the fast forward / rewind / still section.
 
 ### Development
 

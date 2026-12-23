@@ -8,7 +8,7 @@ use crate::ffmpeg::{FrameStream, StreamFrame, StreamSpec, VideoFormat, backgroun
 use rarvs_hdr::{HdrConfig, HdrConverter, HdrFormat};
 use rarvs_ntsc::params::SourceFit;
 use rarvs_ntsc::tape::TapeScan;
-use rarvs_ntsc::tape::deck::{Deck, LineSource, TapeMode};
+use rarvs_ntsc::tape::deck::{Deck, DeckParams, LineSource, TapeMode};
 use rarvs_ntsc::{Params, RgbFrame, Standard};
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -212,6 +212,19 @@ impl DeckRun {
         })
     }
 
+    /// 通常再生で読んであったフレーム (トラック番号付き) を渡す。最初の読み込みが届くまでの出だしに使う
+    pub fn warm(&self, frames: Vec<(i64, StreamFrame)>) {
+        let cache = self.cache.clone();
+        // HDR の変換に時間がかかるので、再生を待たせない
+        std::thread::spawn(move || {
+            for (track, f) in frames {
+                let f = Arc::new(f.into_rgb());
+                cache.frames.lock().unwrap().entry(track).or_insert(f);
+                cache.arrived.notify_all();
+            }
+        });
+    }
+
     pub fn mode(&self) -> TapeMode {
         self.deck.mode()
     }
@@ -264,10 +277,13 @@ impl DeckRun {
         (self.duration * self.media.rate() - 2.0).max(0.0)
     }
 
-    /// 1 フィールドぶん走らせ、読めた行を並べた画像、走査の状態、走査の始めに読んだフレームの番号を返す
-    pub fn field(&mut self, p: &Params, s: &Standard, parity: u8) -> (&RgbFrame, TapeScan, u64) {
+    /// 1 フィールドぶん走らせ、読めた行を並べた画像、走査の状態、走査の始めに読んだフレームの番号を返す。
+    /// `tracking` は手動の調整を含めたトラッキングのずれ [トラック]
+    pub fn field(&mut self, p: &Params, s: &Standard, parity: u8, tracking: f32) -> (&RgbFrame, TapeScan, u64) {
         self.request(p);
-        let scan = self.deck.step(&p.deck, s, parity, p.transport.head_switch_lines, p.seed);
+        // 通常再生のずれは、引き継いだ後も続くようにテープの処理の側で掛ける (`rarvs_tape::tracking`)
+        let tracking = if self.mode() == TapeMode::Play { 0.0 } else { tracking };
+        let scan = self.deck.step(&DeckParams { tracking, ..p.deck.clone() }, s, parity, p.transport.head_switch_lines, p.seed);
         // テープの端では止まる
         let (pos, end) = (self.deck.position(), self.end());
         match self.mode() {
@@ -432,5 +448,58 @@ mod tests {
         p.vcd.enabled = false;
         p.deck.enabled = false;
         assert!(!available(&p));
+    }
+
+    /// 実時間のペースで特殊再生を回し、待ち時間と代用したフレームのずれを測る。動画と ffmpeg が必要:
+    /// `VHS_BENCH_VIDEO=長い動画 cargo test -p rarvs-gui search_keeps_up -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn search_keeps_up() {
+        use rarvs_core::timing::NTSC;
+        let path = PathBuf::from(std::env::var_os("VHS_BENCH_VIDEO").expect("VHS_BENCH_VIDEO に動画を指定する"));
+        let duration = crate::ffmpeg::probe_duration(&path).unwrap();
+        let mut p = Params::default();
+        p.tape.enabled = true;
+        p.encoder.enabled = true;
+        for speed in [9.0, 19.0] {
+            p.deck.search_speed = speed;
+            let spec = StreamSpec::File { path: path.clone(), looped: false, realtime: true, start: 0.0, fit: Default::default() };
+            let mut d = DeckRun::new(&spec, VideoFormat::of(&NTSC), duration, 4.0, true, None).unwrap();
+            let field = Duration::from_secs_f64(1.0 / d.media.rate());
+            // 4 秒の位置まで普通に再生していた状態にする
+            if std::env::var_os("VHS_BENCH_COLD").is_none() {
+                let spec = StreamSpec::File { path: path.clone(), looped: false, realtime: true, start: 3.0, fit: Default::default() };
+                let mut s = FrameStream::open(&spec, true, d.media.fmt).unwrap();
+                let first = (3.0 * d.media.rate()).round() as i64;
+                let mut frames: Vec<_> = (0..60).map(|_| s.recv_timeout(Duration::from_secs(5)).unwrap()).collect();
+                std::thread::sleep(Duration::from_millis(1500));
+                frames.extend(s.take_buffered());
+                eprintln!("引き渡し {} 枚", frames.len());
+                d.warm((first..).zip(frames).collect());
+            }
+            let mut n = 0u8;
+            for (mode, secs) in [(TapeMode::Cue, 2.5), (TapeMode::Review, 2.0), (TapeMode::Still, 0.5), (TapeMode::Play, 1.5)] {
+                d.set_mode(mode);
+                let (mut late, mut worst, mut off, mut lag) = (0, Duration::ZERO, Vec::new(), Duration::ZERO);
+                for _ in 0..(secs * d.media.rate()) as usize {
+                    let t = Instant::now();
+                    let (_, scan, _) = d.field(&p, &NTSC, n & 1, 0.0);
+                    n ^= 1;
+                    let took = t.elapsed();
+                    late += (took > field) as usize;
+                    lag += took.saturating_sub(field);
+                    worst = worst.max(took);
+                    let frames = d.cache.frames.lock().unwrap();
+                    off.push(scan.lines.iter().flatten().map(|l| Cache::nearest(&frames, l.track.max(0)).map_or(999, |n| n.0)).max().unwrap_or(0));
+                    drop(frames);
+                    std::thread::sleep(field.saturating_sub(t.elapsed()));
+                }
+                off.sort();
+                eprintln!(
+                    "{speed:>4}x {mode:?}: 遅れた {late}/{} フィールド, 計 {lag:.0?}, 最大 {worst:.0?}, ずれ 中央 {} / 90% {} / 最大 {}",
+                    off.len(), off[off.len() / 2], off[off.len() * 9 / 10], off[off.len() - 1]
+                );
+            }
+        }
     }
 }

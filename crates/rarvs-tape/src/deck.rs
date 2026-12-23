@@ -39,6 +39,8 @@ pub enum TapeMode {
     Review,
     /// 一時停止 (スチル)
     Still,
+    /// 停止 (テープをヘッドから離し、映像を出さない)
+    Stop,
 }
 
 /// ビデオヘッドの構成
@@ -75,7 +77,7 @@ impl TapeSpeed {
     }
 
     /// 主ヘッドの幅 [トラックピッチ]。EP はトラック (19 µm) より広いヘッドで読む
-    fn head_width(self) -> f32 {
+    pub(crate) fn head_width(self) -> f32 {
         if self == Self::Ep { 1.35 } else { 1.0 }
     }
 }
@@ -102,12 +104,20 @@ pub struct DeckParams {
     /// サーチの速さ (通常再生の倍数)
     pub search_speed: f32,
     pub servo: SearchServo,
-    /// トラッキング (キャプスタンの位相) のずれ [トラック]。ノイズバーの位置が動く
+    /// トラッキング (キャプスタンの位相) の手動の調整 [トラック]。ノイズバーの位置が動く
     pub tracking: f32,
+    /// 読み込み・シーク・サーチ・停止の後の再生で、トラッキングがずれる量の上限 [トラック]。0 ならずれない
+    pub tracking_shift: f32,
+    /// ずれたトラッキングを、RF エンベロープを見て自動で合わせ直す
+    pub auto_tracking: bool,
+    /// 自動補正にかかる時間の目安 [秒]
+    pub auto_tracking_s: f32,
     /// ヘッド切替から作った垂直同期を差し込む。切るとノイズバーが垂直同期に掛かったとき画面が流れる
     pub pseudo_vsync: bool,
     /// 通常の 9 倍まで加速するのにかかる時間 [ms]
     pub accel_ms: f32,
+    /// 停止中に青一色の画面を出す (切ると黒)
+    pub blue_back: bool,
 }
 
 impl Default for DeckParams {
@@ -119,8 +129,12 @@ impl Default for DeckParams {
             search_speed: 9.0,
             servo: SearchServo::Capstan,
             tracking: 0.0,
+            tracking_shift: 0.0,
+            auto_tracking: true,
+            auto_tracking_s: 4.0,
             pseudo_vsync: true,
             accel_ms: 350.0,
+            blue_back: true,
         }
     }
 }
@@ -178,7 +192,7 @@ pub struct DeckScan {
 
 /// ヘッドが覆う範囲 [中心からのトラックピッチ]
 #[derive(Clone, Copy)]
-struct Head {
+pub(crate) struct Head {
     lo: f32,
     hi: f32,
     /// 読めるアジマス (トラック番号の偶奇)
@@ -186,7 +200,7 @@ struct Head {
 }
 
 impl Head {
-    fn centered(width: f32, azimuth: i64) -> Self {
+    pub(crate) fn centered(width: f32, azimuth: i64) -> Self {
         Self { lo: -0.5 * width, hi: 0.5 * width, azimuth }
     }
 
@@ -198,14 +212,14 @@ impl Head {
         (k, self.overlap(u, k))
     }
 
-    fn overlap(&self, u: f64, track: i64) -> f32 {
+    pub(crate) fn overlap(&self, u: f64, track: i64) -> f32 {
         let c = (u - track as f64) as f32;
         ((c + self.hi).min(0.5) - (c + self.lo).max(-0.5)).clamp(0.0, 1.0)
     }
 }
 
 /// リミッタに入る RF の割合から、復調後の S/N に効く実効のレベルを求める
-fn limiter(rf: f32) -> f32 {
+pub(crate) fn limiter(rf: f32) -> f32 {
     let r = LIMITER_LEVEL / rf.max(1e-3);
     (rf / (1.0 + r.powi(4))).max(0.02)
 }
@@ -297,7 +311,7 @@ impl Deck {
             TapeMode::Play => 1.0,
             TapeMode::Cue => n,
             TapeMode::Review => -n,
-            TapeMode::Still => return self.brake(p, accel),
+            TapeMode::Still | TapeMode::Stop => return self.brake(p, accel),
         };
         self.vel += (target - self.vel).clamp(-accel, accel);
         if (self.vel - target).abs() > 1e-6 && !self.engaged {

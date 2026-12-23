@@ -3,6 +3,7 @@
 pub mod deck;
 pub mod defects;
 pub mod tape;
+pub mod tracking;
 
 pub use rarvs_core::{filter, rng, simd, timing};
 pub use rarvs_magnetic_core as magnetic;

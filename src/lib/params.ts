@@ -348,6 +348,10 @@ export type Params = {
     tracking: number;
     pseudo_vsync: boolean;
     accel_ms: number;
+    tracking_shift: number;
+    auto_tracking: boolean;
+    auto_tracking_s: number;
+    blue_back: boolean;
   };
   /** ブラウン管 (RetroArch slang シェーダー)。GUI 側の専用パネルで操作する */
   crt: {
@@ -1122,8 +1126,12 @@ export const groups: Group[] = [
         ],
       },
       r("deck.tracking", "トラッキング調整", -1, 1, 0.01, "トラック"),
+      r("deck.tracking_shift", "読み込み・早送り後のトラッキングずれ", 0, 1, 0.01, "トラック"),
+      b("deck.auto_tracking", "オートトラッキング"),
+      r("deck.auto_tracking_s", "自動補正にかかる時間", 1, 15, 0.5, "秒"),
       b("deck.pseudo_vsync", "擬似垂直同期を差し込む"),
       r("deck.accel_ms", "加速にかかる時間", 50, 1500, 10, "ms"),
+      b("deck.blue_back", "停止中は青一色にする"),
     ],
   },
   {
@@ -1786,7 +1794,11 @@ export const help: Record<string, string> = {
   "deck.tape_speed": "隣り合うトラックの水平同期のずれ (SP 1.5H、LP 0.75H、EP 0.5H) が変わり、サーチ中の画面の継ぎ目の段差とドラムの補正量が変わる。",
   "deck.search_speed": "通常再生の何倍で送るか。N 倍の早送りでは 1 フィールドに N−1 本、巻き戻しでは N+1 本のトラックを横切り、その半分の本数のノイズバーが出る。偶数倍ではフィールドごとにノイズバーが入れ替わる。",
   "deck.servo": "キャプスタンは CTL パルスに位相を合わせるのでノイズバーが止まる。リールは速さだけを合わせるのでノイズバーが流れる。",
-  "deck.tracking": "再生ヘッドとトラックの位置関係をずらす。サーチとスチルのノイズの位置が動く。",
+  "deck.tracking": "再生ヘッドとトラックの位置関係をずらす。サーチとスチルのノイズの位置が動き、通常再生では外すほど画面の端からノイズが広がる。",
+  "deck.tracking_shift": "動画の読み込み・シーク・早送り・巻き戻し・停止の後に再生すると、トラッキングがこの量を上限にランダムにずれる。0 ならずれない。一時停止からの再開ではずれない。",
+  "deck.auto_tracking": "ずれたトラッキングを自動で合わせ直す。少し動かしては RF の強さを測って良いほうへ進むので、最初に逆へ動いて画が悪くなることもある。オフなら「トラッキング調整」で合わせるまでずれたまま。",
+  "deck.auto_tracking_s": "大きくずれたところから合い終わるまでのおよその時間。",
+  "deck.blue_back": "停止ボタンを押したとき、青一色の画面を出す。オフなら黒。",
   "deck.pseudo_vsync": "ヘッド切替から作った垂直同期を差し込む。切ると、ノイズバーが垂直同期に掛かったとき画面が流れる。",
   "deck.accel_ms": "停止から通常の 9 倍まで加速するのにかかる時間。",
   "osd.enabled": "デッキやカメラの画面表示 (PLAY、カウンタ、日付など) を重ねる。",
@@ -2332,6 +2344,8 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
   "timecode.margin_x": (p) => p.timecode.position !== "top" && p.timecode.position !== "bottom",
   "deck.enabled": analogTape,
   "deck.": (p) => analogTape(p) && p.deck.enabled,
+  "deck.auto_tracking": (p) => p.deck.tracking_shift > 0,
+  "deck.auto_tracking_s": (p) => p.deck.tracking_shift > 0 && p.deck.auto_tracking,
 
   // OSD
   // フォントなどはタイムコードと共通
@@ -2533,6 +2547,7 @@ const ignoreGroup = new Set([
   "osd.enabled",
   "timecode.enabled",
   "deck.enabled",
+  "deck.blue_back",
   "tape.enabled",
   "tape.format",
   "transport.tracking_error",
@@ -2549,6 +2564,7 @@ const museRelevant = (path: string) =>
   path.startsWith("source.") ||
   path.startsWith("audio.") ||
   path.startsWith("crt.") ||
+  path === "deck.blue_back" ||
   path === "output.screen_aspect" ||
   path === "output.aspect_mode";
 

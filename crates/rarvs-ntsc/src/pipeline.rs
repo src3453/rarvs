@@ -7,7 +7,7 @@ use rarvs_composite::component::ComponentOut;
 use rarvs_composite::decoder::Decoder;
 use rarvs_fx::deinterlace::Deinterlacer;
 use rarvs_dv::{DvFormat, DvSim, DvStats};
-use rarvs_composite::encoder::{encode_field_full, encode_field_full_yiq, encode_field_yc_with_signal};
+use rarvs_composite::encoder::{encode_field_full, encode_field_full_yiq, encode_field_yc, encode_field_yc_with_signal};
 use rarvs_composite::frame::{Field, LinearFrame, RgbFrame, RgbaFrame, VideoFrame, YiqFrame};
 use rarvs_composite::osd::{Osd, OsdScene, SceneInput};
 use crate::params::{Connection, DecoderParams, OsdMode, OsdParams, Params};
@@ -82,6 +82,10 @@ pub struct Pipeline {
     field_index: u64,
     /// 特殊再生の走査 (最後の世代のデッキに掛ける)
     scan: Option<TapeScan>,
+    /// トラッキングのずれによるラインごとの RF レベル (最後の世代のデッキに掛ける。空 = ずれなし)
+    tracking: Vec<f32>,
+    /// デッキが停止しているとき、再生信号の代わりに出す色
+    standby: Option<[u8; 3]>,
     /// 入力のフレーム番号 (動画の再生位置)。None なら処理の通し番号
     timecode: Option<u64>,
     /// タイムコードの文字
@@ -126,6 +130,8 @@ impl Pipeline {
             output: RgbaFrame::new(w, h),
             field_index: 0,
             scan: None,
+            tracking: Vec::new(),
+            standby: None,
             timecode: None,
             tcr: Osd::new(std),
             timings: StageTimings::default(),
@@ -161,6 +167,11 @@ impl Pipeline {
     /// 入力には、その走査で読める行を並べた画像を渡すこと ([`crate::tape::deck`])
     pub fn set_tape_scan(&mut self, scan: Option<TapeScan>) {
         self.scan = scan;
+    }
+
+    /// トラッキングのずれによるラインごとの RF レベル ([`crate::tape::tracking::rf_profile`])。空ならずれなし
+    pub fn set_tracking(&mut self, rf: Vec<f32>) {
+        self.tracking = rf;
     }
 
     /// 次のフィールドの入力のフレーム番号 (タイムコードの元)。None なら処理の通し番号を使う
@@ -269,6 +280,15 @@ impl Pipeline {
         self.output()
     }
 
+    /// デッキの停止中の 1 フィールド: カメラ・放送・テープを通さず、デッキが作る一色の画面を出す。
+    /// メニュー表示はその上に重なり、接続の RF と受像機の劣化も受ける
+    pub fn process_standby(&mut self, color: [u8; 3]) -> &RgbaFrame {
+        self.standby = Some(color);
+        self.run(CameraInput::Rgb(&RgbFrame::new(1, 1)), None);
+        self.standby = None;
+        self.output()
+    }
+
     fn run(&mut self, src: CameraInput, yiq: Option<&YiqFrame>) -> &RgbaFrame {
         self.field.set_index(self.field_index);
         let p = &self.params;
@@ -299,11 +319,16 @@ impl Pipeline {
 
         let tc = Instant::now();
         // 撮像管カメラ (OSD の日付などはカメラの後段で焼き込まれる)
-        let burn_osd = layers(OsdMode::Tape).next().is_some();
+        let standby = self.standby;
+        let burn_osd = standby.is_none() && layers(OsdMode::Tape).next().is_some();
         // YIQ のテスト信号は画像を通らないので、焼き込みの指定でもデッキの出力に重ねる
-        let burn_tcr = p.timecode.enabled && p.timecode.burn && yiq.is_none();
+        // 停止中は読むテープがないので、タイムコードは出さない
+        let show_tcr = p.timecode.enabled && standby.is_none();
+        let burn_tcr = show_tcr && p.timecode.burn && yiq.is_none();
         let burn = burn_osd || burn_tcr;
-        if p.camera.enabled && yiq.is_none() {
+        if let Some(c) = standby {
+            self.video.data.chunks_exact_mut(3).for_each(|px| px.copy_from_slice(&c.map(|v| v as f32 / 255.0)));
+        } else if p.camera.enabled && yiq.is_none() {
             let cam = self.camera.process(src, &p.camera, p.seed, self.field_index);
             if burn {
                 self.video.data.copy_from_slice(&cam.data);
@@ -327,13 +352,13 @@ impl Pipeline {
             burn_timecode(&mut self.tcr, p, self.timecode, self.scan.as_ref(), &self.field, &mut self.video);
         }
         let input = match self.camera.output() {
-            Some(cam) if p.camera.enabled && !burn => cam,
+            Some(cam) if p.camera.enabled && !burn && standby.is_none() => cam,
             _ => &self.video,
         };
         // DV: カメラの映像をデジタルのまま記録・再生する (アナログのテープ処理の代わり)
         let digital = p.tape.enabled && p.tape.format.is_digital();
         let t0 = Instant::now();
-        let input = if digital {
+        let input = if digital && standby.is_none() {
             self.dv.process(input, self.field.parity, self.field.frame, &p.dv, p.seed)
         } else {
             input
@@ -353,7 +378,11 @@ impl Pipeline {
         let encoded = p.encoder.enabled && !(digital && connection == Connection::Direct);
         if encoded {
             let svideo = connection.separates_yc();
-            if digital {
+            if standby.is_some() {
+                // 停止中の画面はデッキの中で作る
+                self.field.set_separate(svideo);
+                encode_field_yc(input, &mut self.field, &p.encoder);
+            } else if digital {
                 // DV デッキはデジタルの映像から直接 Y/C (またはコンポジット) を作る
                 self.field.set_separate(svideo);
                 encode_field_yc_with_signal(input, &mut self.field, &p.encoder, &p.signal, p.seed);
@@ -369,13 +398,13 @@ impl Pipeline {
             t1 = Instant::now();
             // 放送受信: 受信時の劣化ごとテープに記録される (デッキ→テレビの RF とは独立した雑音)。
             // DV はカメラの映像を直接記録するので対象外
-            if p.rf.enabled && p.rf.placement.before_tape() && !digital {
+            if p.rf.enabled && p.rf.placement.before_tape() && !digital && standby.is_none() {
                 self.rf_broadcast.process(&mut self.field, &p.rf, p.seed ^ RF_BROADCAST_SEED);
             }
             t1r = Instant::now();
             // アナログのテープは再生時に Y/C を分けて出す
             self.field.set_separate(svideo);
-            if p.tape.enabled && !digital {
+            if p.tape.enabled && !digital && standby.is_none() {
                 // 多重コピー: 再生したコンポジット信号をデコードせず、そのまま次のデッキで録画・再生する。
                 // 同期信号・バースト・時間軸の乱れが世代ごとに積み重なる。途中の世代はコンポジットで受け渡し、
                 // 最後の世代だけ接続 (S 端子など) に従う
@@ -394,6 +423,7 @@ impl Pipeline {
                         (&mut self.dub_tapes[g - 1], &mut self.dub_tbcs[g - 1])
                     };
                     tape.set_scan(if last { self.scan.clone() } else { None });
+                    tape.set_tracking(if last { &self.tracking } else { &[] });
                     tape.process(&mut self.field, &p.tape, &p.transport, seed);
                     // 再生機の TBC (デッキの OSD はその後で重ねる)
                     if p.tbc.enabled {
@@ -402,7 +432,7 @@ impl Pipeline {
                 }
             }
             // タイムコードリーダー: 再生信号の VITC を読む。なければ (読めなければ) 再生位置から作る
-            if p.timecode.enabled && !burn_tcr {
+            if show_tcr && !burn_tcr {
                 let read = rarvs_composite::vbi::read_vitc(&self.field);
                 if update_tcr(&mut self.tcr, p, read, self.timecode, &self.field) {
                     self.tcr.insert_composite(&mut self.field, opacity);
@@ -434,7 +464,7 @@ impl Pipeline {
             shown_parity = self.decoder.decode_field(
                 &self.field,
                 decoder_params,
-                p.tape.enabled && !digital,
+                p.tape.enabled && !digital && standby.is_none(),
                 &mut self.output,
             );
             if connection == Connection::Direct {
@@ -469,7 +499,7 @@ impl Pipeline {
         }
         // コンポジット経路がない場合だけ、OSD をデジタル映像へ直接重ねる。
         if !encoded {
-            if p.timecode.enabled && !burn_tcr && update_tcr(&mut self.tcr, p, None, self.timecode, &self.field) {
+            if show_tcr && !burn_tcr && update_tcr(&mut self.tcr, p, None, self.timecode, &self.field) {
                 self.tcr.burn_into_rgba(&mut self.output, opacity);
             }
             for o in layers(OsdMode::Composite) {
@@ -658,6 +688,72 @@ mod osd_stage_tests {
         assert!(white(&draw(OsdMode::Tape, true, |_| {})) > 2000);
         let pure = |stage| draw(stage, false, |_| {}).chunks_exact(4).filter(|p| p[..3] == [255; 3]).count();
         assert!(pure(OsdMode::Direct) > 2000 && pure(OsdMode::Direct) > 2 * pure(OsdMode::Tape));
+    }
+}
+
+#[cfg(test)]
+mod standby_tests {
+    use super::*;
+
+    /// 停止中はどの経路でも一色になり、メニュー表示は残る
+    #[test]
+    fn standby_is_a_flat_color() {
+        let routes: [fn(&mut Params); 4] = [
+            |_| {},
+            |p| p.tape.dropout_rate = 0.5,
+            |p| p.camera.enabled = true,
+            |p| p.encoder.enabled = false,
+        ];
+        for (i, edit) in routes.into_iter().enumerate() {
+            let mut p = Params::default();
+            (p.timecode.enabled, p.timecode.burn) = (true, i == 0);
+            edit(&mut p);
+            let mut pipe = Pipeline::new(p);
+            let (w, h) = pipe.input_size();
+            let mut img = RgbFrame::new(w, h);
+            img.data.fill(200);
+            for _ in 0..4 {
+                pipe.process_field(&img);
+            }
+            for _ in 0..6 {
+                pipe.process_standby([16, 24, 192]);
+            }
+            let flat = pipe.output().data.clone();
+            let blue = |v: &[u8]| v.chunks_exact(4).filter(|p| p[2] > 120 && p[0] < 90 && p[1] < 90).count();
+            assert!(blue(&flat) > w * h * 9 / 10, "{i}: {}", blue(&flat));
+            pipe.set_menu(Some("<pos=100,100><size=3>STOP".into()));
+            for _ in 0..4 {
+                pipe.process_standby([16, 24, 192]);
+            }
+            assert!(blue(&pipe.output().data) + 500 < blue(&flat), "{i}");
+        }
+    }
+
+    /// トラッキングのずれは、外れた側の端に雑音を出す。ずれがなければ元と同じ
+    #[test]
+    fn tracking_shift_adds_noise_at_one_edge() {
+        let run = |offset: f32| {
+            let mut p = Params::default();
+            (p.encoder.enabled, p.tape.enabled) = (true, true);
+            let mut pipe = Pipeline::new(p.clone());
+            let (w, h) = pipe.input_size();
+            let mut img = RgbFrame::new(w, h);
+            img.data.fill(128);
+            pipe.set_tracking(crate::tape::tracking::rf_profile(&p.deck, offset, pipe.standard().raster_lines));
+            for _ in 0..4 {
+                pipe.process_field(&img);
+            }
+            let out = pipe.output().data.clone();
+            let spread = |rows: std::ops::Range<usize>| {
+                let v: Vec<f32> = out[rows.start * w * 4..rows.end * w * 4].chunks_exact(4).map(|p| p[1] as f32).collect();
+                let m = v.iter().sum::<f32>() / v.len() as f32;
+                (v.iter().map(|x| (x - m).powi(2)).sum::<f32>() / v.len() as f32).sqrt()
+            };
+            (spread(h / 10..h / 4), spread(h * 7 / 10..h * 9 / 10))
+        };
+        let (none, down, up) = (run(0.0), run(0.6), run(-0.6));
+        assert!(down.1 > 3.0 * none.1 && down.1 > 2.0 * down.0, "{none:?} {down:?}");
+        assert!(up.0 > 3.0 * none.0 && up.0 > 2.0 * up.1, "{none:?} {up:?}");
     }
 }
 

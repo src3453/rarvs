@@ -3,8 +3,8 @@
 use crate::crt::{Crt, CrtInfo};
 use crate::deck::{self, DeckRun, Handoff};
 use crate::ffmpeg::{
-    AUDIO_RATE, AudioTrack, FrameStream, Recorder, StreamSpec, VideoFormat, probe_duration,
-    process_audio,
+    AUDIO_RATE, AudioTrack, FrameStream, Recorder, StreamFrame, StreamSpec, VideoFormat,
+    probe_duration, process_audio,
 };
 use crate::outputs::Outputs;
 use crate::muse::{HdChain, MuseChain, MuseIn, MuseOwnedIn, MuseWorker};
@@ -18,9 +18,11 @@ use rarvs_ld::{LdFormat, LdSim};
 use rarvs_ntsc::adjust::InputAdjust;
 use rarvs_ntsc::params::{InputParams, SourceFit};
 use rarvs_ntsc::tape::deck::TapeMode;
+use rarvs_ntsc::tape::tracking::{self, Tracking};
 use rarvs_ntsc::{Params, Pipeline, RgbFrame, RgbaFrame, Standard};
 use rarvs_vcd::{VcdFormat, VcdSim};
 use serde::Serialize;
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
@@ -337,6 +339,8 @@ pub struct Playback {
     since: Option<Instant>,
     /// 特殊再生中ならデッキの動作 (位置は走行系のモデルが `base` に書く)
     trick: Option<TapeMode>,
+    /// トラッキングのずれ [トラック] と、自動補正の最中か
+    tracking: (f32, bool),
 }
 
 impl Playback {
@@ -356,6 +360,17 @@ impl Playback {
     /// 動画ファイルを一時停止している
     pub fn paused(&self) -> bool {
         self.duration.is_some() && self.since.is_none() && self.trick.is_none()
+    }
+
+    /// デッキの動作 (一時停止はスチル)
+    fn mode(&self) -> TapeMode {
+        self.trick.unwrap_or(if self.paused() { TapeMode::Still } else { TapeMode::Play })
+    }
+
+    /// ここから再生すると、トラッキングを合わせ直すことになる (スチルからの再開では位相が保たれる)
+    fn relocks(&self) -> bool {
+        matches!(self.mode(), TapeMode::Cue | TapeMode::Review | TapeMode::Stop)
+            || !self.playing() && self.duration.is_some_and(|d| self.position() >= d - 0.05)
     }
 
     fn pause(&mut self) {
@@ -395,6 +410,10 @@ pub struct PlaybackInfo {
     pub paused: bool,
     /// デッキの動作 (一時停止はスチル)
     pub mode: TapeMode,
+    /// トラッキングのずれ [トラック] (手動の調整を含む。アナログのテープを通さないときは 0)
+    pub tracking: f32,
+    /// トラッキングの自動補正中
+    pub auto_tracking: bool,
 }
 
 pub struct Shared {
@@ -439,8 +458,10 @@ impl Shared {
         PlaybackInfo {
             position: p.position(),
             duration: p.duration,
-            paused: p.paused() || p.trick == Some(TapeMode::Still),
-            mode: p.trick.unwrap_or(if p.paused() { TapeMode::Still } else { TapeMode::Play }),
+            paused: matches!(p.mode(), TapeMode::Still | TapeMode::Stop),
+            mode: p.mode(),
+            tracking: p.tracking.0,
+            auto_tracking: p.tracking.1,
         }
     }
 
@@ -498,6 +519,8 @@ enum Source {
     Frozen(RgbFrame),
     /// 動画ファイルの特殊再生 (早送り・巻き戻し・スチル)
     Deck(Box<DeckRun>),
+    /// 動画ファイルを停止している (デッキが作る一色の画面を出す)
+    Stopped,
 }
 
 enum EngineInput<'a> {
@@ -1484,6 +1507,11 @@ fn pause_audio(
     let _ = (audio, recorder, shared);
 }
 
+/// 停止中の画面の色 (ブルーバックか黒)
+fn standby_color(p: &Params) -> [u8; 3] {
+    if p.deck.blue_back { [16, 24, 192] } else { [0; 3] }
+}
+
 /// 動画ファイルの音声を切る (無音のまま流し続ける)
 fn mute_audio(audio: Option<&SourceAudio>) {
     #[cfg(windows)]
@@ -1492,6 +1520,9 @@ fn mute_audio(audio: Option<&SourceAudio>) {
     }
     let _ = audio;
 }
+
+/// 巻き戻しの出だしのために残しておく、出し終えたフレームの数 (約 1 秒)
+const HISTORY_FRAMES: usize = 64;
 
 /// 動画ファイルを `t` 秒から普通に再生する (一時停止・特殊再生からの再開)
 fn start_playback(
@@ -1609,12 +1640,17 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
     let mut paused_dirty = false;
     // 最後に読んだ入力フレーム (一時停止したら、この絵を止めて出す)
     let mut last_input: Option<RgbFrame> = None;
+    // 動画ファイルの、出し終えたフレーム (トラック番号付き)。巻き戻しの出だしに使う
+    let mut history: VecDeque<(i64, RgbFrame)> = VecDeque::new();
     // HDR 動画の現在のフレーム (float のリニア光。`last_input` には一時停止用に 8 bit 版を残す)
     let mut live_linear: Option<rarvs_ntsc::LinearFrame>;
     // 一時停止中に MUSE へ流す残りフレーム数 (復号が 1 フレーム遅れるため)
     let mut muse_render = 0u32;
     // 映像が長さより先に終わった (音声だけが残っている)。最後のフレームを出したまま、再生時計が長さに着くまで待つ
     let mut holding_tail = false;
+    let mut tracking = Tracking::default();
+    // 停止中の画面
+    let mut blank = RgbFrame::new(0, 0);
     let (mut window_start, mut window_count) = (Instant::now(), 0u32);
 
     loop {
@@ -1655,6 +1691,8 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                     });
                     if r.is_err() {
                         shared.playback.lock().unwrap().open(None, false);
+                    } else {
+                        tracking.disturb(&pipeline.params().deck, pipeline.params().seed);
                     }
                     let _ = reply.send(r);
                 }
@@ -1688,6 +1726,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                 }
                 Cmd::SetPaused(paused, reply) => {
                     holding_tail = false;
+                    let relock = !paused && shared.playback.lock().unwrap().relocks();
                     let r = (|| -> Result<(), String> {
                         let (duration, playing, at) = {
                             let p = shared.playback.lock().unwrap();
@@ -1701,6 +1740,9 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                             // 特殊再生から: 走行が落ち着いてから普通の再生に引き継ぐ
                             d.set_mode(TapeMode::Play);
                             shared.playback.lock().unwrap().trick = Some(TapeMode::Play);
+                            return Ok(());
+                        }
+                        if paused && matches!(source, Source::Stopped) {
                             return Ok(());
                         }
                         if paused {
@@ -1732,6 +1774,9 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                             Ok(())
                         }
                     })();
+                    if relock && r.is_ok() {
+                        tracking.disturb(&pipeline.params().deck, pipeline.params().seed);
+                    }
                     let _ = reply.send(r);
                 }
                 Cmd::Seek(seconds, reply) => {
@@ -1745,6 +1790,12 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                             return Err("動画ファイルを開いていません".into());
                         };
                         let t = seconds.clamp(0.0, duration);
+                        if matches!(source, Source::Stopped) {
+                            // 停止したまま、再生を始める位置だけを変える
+                            shared.playback.lock().unwrap().base = t;
+                            return Ok(());
+                        }
+                        tracking.disturb(&pipeline.params().deck, pipeline.params().seed);
                         if let Source::Deck(d) = &mut source {
                             // 特殊再生のまま、テープの位置だけを変える
                             d.seek(t);
@@ -1793,12 +1844,24 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                     let _ = reply.send(r);
                 }
                 Cmd::TapeMode(mode, reply) => {
+                    let relock = mode == TapeMode::Play && shared.playback.lock().unwrap().relocks();
                     let r = (|| -> Result<(), String> {
                         let (duration, playing, at) = {
                             let p = shared.playback.lock().unwrap();
                             (p.duration, p.playing(), p.position())
                         };
                         let duration = duration.ok_or("動画ファイルを開いていません")?;
+                        if mode == TapeMode::Stop {
+                            // 位置はそのままで映像を消す。音声は特殊再生と同じく、無音のまま流す (録画を続けられるように)
+                            holding_tail = false;
+                            mute_audio(audio.as_ref());
+                            source = Source::Stopped;
+                            (frozen_fields, muse_render, last_input) = (0, 0, None);
+                            next_deadline = Instant::now();
+                            let mut p = shared.playback.lock().unwrap();
+                            (p.base, p.since, p.trick) = (at, None, Some(mode));
+                            return Ok(());
+                        }
                         // 普通に再生中・終わりで止まっている状態から「再生」
                         let plain = !matches!(source, Source::Deck(_));
                         if mode == TapeMode::Play && playing && plain {
@@ -1824,15 +1887,30 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                                 _ => None,
                             };
                             match deck {
-                                Some(d) => source = Source::Deck(Box::new(d)),
+                                Some(d) => {
+                                    // 通常再生で読んであったフレームを、読み込みが始まるまでの出だしに使う
+                                    let mut near: Vec<_> =
+                                        history.drain(..).map(|(k, f)| (k, StreamFrame::Rgb(f))).collect();
+                                    if let Source::Stream(s) = &mut source && let Some(t0) = s.clock_start {
+                                        let rate = 1.0 / video_format(tv, muse_on).period().as_secs_f64();
+                                        let next = (t0 * rate).round() as i64 + s.frames as i64;
+                                        near.extend((next..).zip(s.take_buffered()));
+                                    }
+                                    d.warm(near);
+                                    source = Source::Deck(Box::new(d));
+                                }
                                 None if mode == TapeMode::Still => {
                                     // テープを通していないときは、普通の一時停止
                                     holding_tail = false;
+                                    if matches!(source, Source::Stopped) {
+                                        last_input = Some(peek_frame(&spec, at.min((duration - 0.2).max(0.0)), tv, muse_on)?);
+                                    }
                                     shared.playback.lock().unwrap().pause();
                                     (frozen_fields, muse_render, paused_dirty) = (0, 0, false);
                                     pause_audio(&mut audio, &mut recorder, &shared);
                                     if let Some(f) = last_input.take() {
                                         source = Source::Frozen(f);
+                                        paused_dirty = true;
                                     }
                                     return Ok(());
                                 }
@@ -1857,6 +1935,9 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                         }
                         Ok(())
                     })();
+                    if relock && r.is_ok() {
+                        tracking.disturb(&pipeline.params().deck, pipeline.params().seed);
+                    }
                     let _ = reply.send(r);
                 }
             }
@@ -1937,7 +2018,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                 }
                 drop(st);
                 // 画像は方式に合わせて毎フィールド配置し直すので開き直さなくてよい
-                if !matches!(source, Source::Image(_) | Source::Deck(_)) {
+                if !matches!(source, Source::Image(_) | Source::Deck(_) | Source::Stopped) {
                     // 音声はそのまま流し続ける (方式が変わっても音声の処理だけを作り直す)
                     let (duration, playing, position) = {
                         let p = shared.playback.lock().unwrap();
@@ -1976,7 +2057,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                         }
                     }
                 }
-            } else if fit_changed && !matches!(source, Source::Image(_) | Source::Deck(_)) {
+            } else if fit_changed && !matches!(source, Source::Image(_) | Source::Deck(_) | Source::Stopped) {
                 // 入力だけを開き直す。音声はそのまま流し続ける (位置は実時間で合わせている)
                 let (duration, playing, position) = {
                     let p = shared.playback.lock().unwrap();
@@ -2085,6 +2166,9 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                 }
             }
         }
+        if !matches!(source, Source::Stream(_)) {
+            history.clear();
+        }
         if !matches!(source, Source::Deck(_)) {
             pipeline.set_tape_scan(None);
         }
@@ -2100,6 +2184,20 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
         // 止めているフレームは、パラメータ・メニュー・CRT シェーダーが変わったときと
         // シークしたときだけ描き直す
         let paused = shared.playback.lock().unwrap().paused();
+        // トラッキング: 動画ファイルをアナログのテープに通しているときだけ
+        let offset = {
+            let p = pipeline.params();
+            let mut play = shared.playback.lock().unwrap();
+            let on = play.duration.is_some() && deck::available(p);
+            tracking.step(&p.deck, p.seed, tv.field_rate, on && play.mode() == TapeMode::Play);
+            let offset = if on { tracking.offset() } else { 0.0 };
+            play.tracking = (offset, on && tracking.searching());
+            offset
+        };
+        // サーチ・スチルでは、ずれをヘッドの軌跡の計算に入れる
+        let searching = matches!(&source, Source::Deck(d) if d.mode() != TapeMode::Play);
+        let profile = if searching { Vec::new() } else { tracking::rf_profile(&pipeline.params().deck, offset, tv.raster_lines) };
+        pipeline.set_tracking(profile);
         if paused {
             let dirty = std::mem::take(&mut paused_dirty);
             // MUSE では CRT シェーダーを掛けない (読み直しの印を消費しない) ので条件に入れない
@@ -2181,6 +2279,12 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                         pipeline.set_timecode(Some(((pts / period).round() / 2.0) as u64));
                         if n == 0 {
                             shared.playback.lock().unwrap().reanchor(t0);
+                            history.clear();
+                        } else if let (Some(prev), true) = (last_input.take(), deck::available(pipeline.params())) {
+                            if history.len() >= HISTORY_FRAMES {
+                                history.pop_front();
+                            }
+                            history.push_back(((t0 / period).round() as i64 + n as i64 - 1, prev));
                         }
                         let pos = shared.playback.lock().unwrap().position();
                         if pos < pts {
@@ -2256,10 +2360,20 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             Source::Deck(d) => {
                 pace();
                 let parity = (pipeline.field_index() & 1) as u8;
-                let (frame, scan, number) = d.field(pipeline.params(), tv, parity);
+                let (frame, scan, number) = d.field(pipeline.params(), tv, parity, offset);
                 pipeline.set_tape_scan(Some(scan));
                 pipeline.set_timecode(Some(number));
                 EngineInput::Rgb(frame)
+            }
+            Source::Stopped => {
+                pace();
+                let (w, h) = tv.image_size();
+                if (blank.width, blank.height) != (w, h) {
+                    blank = RgbFrame::new(w, h);
+                }
+                let color = standby_color(pipeline.params());
+                blank.data.chunks_exact_mut(3).for_each(|px| px.copy_from_slice(&color));
+                EngineInput::Rgb(&blank)
             }
             Source::Frozen(f) => {
                 if holding_tail {
@@ -2387,9 +2501,12 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
         // ---- 処理 ----
         // DVD-Video は MPEG-2 の符号化 → ディスク → 復号 → プレイヤー接続を経た映像を出す。
         // MUSE / W-VHS が有効なときはそちらを優先する。
-        let ld = ld_on && !muse_on;
-        let dvd = dvd_on && !muse_on && !ld;
-        let vcd = vcd_on && !muse_on && !ld && !dvd;
+        // 停止中の画面はプレイヤーが作るので、ディスクを通さない。
+        let standby = shared.playback.lock().unwrap().mode() == TapeMode::Stop;
+        let dvd_shape = dvd_on && !ld_on;
+        let ld = ld_on && !standby;
+        let dvd = dvd_shape && !standby;
+        let vcd = vcd_on && !ld && !dvd && !standby;
         // 経路の縦横比と最終画面の設定は、`process_field` の可変借用より前に控える
         let output_params = pipeline.params().output.clone();
         let dvd_aspect = pipeline.params().dvd.aspect;
@@ -2502,6 +2619,9 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             video_to_rgba(frame, &mut vcd_rgba);
             vcd_stats = sim.stats();
             &vcd_rgba
+        } else if standby {
+            let color = standby_color(pipeline.params());
+            pipeline.process_standby(color)
         } else {
             match input {
                 EngineInput::Rgb(f) => pipeline.process_field(f),
@@ -2513,7 +2633,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
         // ---- 最終画面の縦横比 ----
         // すべての経路 (VHS / NTSC・MUSE・W-VHS・LD・DVD・VCD) の出力を、
         // 4:3 / 16:9 へ引き伸ばすか、縦横比を保ってレターボックスにする。
-        let src_aspect = if dvd {
+        let src_aspect = if dvd_shape {
             dvd_aspect.ratio()
         } else {
             aspect::FOUR_THREE
@@ -3748,5 +3868,122 @@ mod tests {
         );
         assert!(i.paused, "再生が終わらない");
         assert_eq!(error, None);
+    }
+
+    /// 停止 (ブルーバック) と、トラッキングのずれ・自動補正。`VHS_TRICK_OUT` を指定すると画面を保存する。
+    /// `cargo test -p rarvs-gui tape_stop_and_tracking -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn tape_stop_and_tracking() {
+        let path = std::env::temp_dir().join(format!("vhs_test_stop_{}.mp4", std::process::id()));
+        let status = std::process::Command::new(crate::ffmpeg::ffmpeg_path())
+            .args("-hide_banner -loglevel error -y -f lavfi -i testsrc=size=640x480:rate=30:duration=60 -f lavfi -i sine=frequency=440:duration=60 -c:v mpeg4 -q:v 2 -pix_fmt yuv420p -c:a aac -shortest".split(' '))
+            .arg(&path)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let out = std::env::var_os("VHS_TRICK_OUT").map(PathBuf::from);
+        let engine = Engine::start();
+        let mut p = Params::default();
+        (p.tape.enabled, p.encoder.enabled) = (true, true);
+        (p.deck.tracking_shift, p.deck.auto_tracking_s) = (1.0, 2.0);
+        engine.set_params(p.clone());
+        engine
+            .open(SourceSpec::Stream(StreamSpec::File { path: path.clone(), looped: false, realtime: true, start: 0.0, fit: Default::default() }))
+            .unwrap();
+        let info = || engine.shared.playback_info();
+        let wait = |ms| std::thread::sleep(Duration::from_millis(ms));
+        // 青い画素の割合
+        let shot = |name: &str| {
+            let i = info();
+            let bytes = engine.shared.frame.lock().unwrap().bytes.clone();
+            let n = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+            let (w, h) = (n(8), n(12));
+            let px = &bytes[24..24 + (w * h * 4) as usize];
+            let blue = px.chunks_exact(4).filter(|p| p[2] > 120 && p[0] < 90 && p[1] < 90).count() as f32 / (w * h) as f32;
+            println!("{name}: {i:?} blue {blue:.2}");
+            if let Some(d) = &out {
+                image::RgbaImage::from_raw(w, h, px.to_vec()).unwrap().save(d.join(format!("{name}.png"))).unwrap();
+            }
+            blue
+        };
+        let settle = |name: &str| {
+            let t = Instant::now();
+            while !info().auto_tracking {
+                assert!(t.elapsed() < Duration::from_secs(10), "{name}: 自動補正が始まらない");
+                wait(10);
+            }
+            assert!(info().tracking.abs() > 0.3, "{name}: {:?}", info());
+            wait(300);
+            shot(&format!("{name}_shifted"));
+            while info().auto_tracking {
+                assert!(t.elapsed() < Duration::from_secs(30), "{name}: 自動補正が終わらない");
+                wait(10);
+            }
+            assert!(info().tracking.abs() < 1e-3, "{name}: {:?}", info());
+            wait(300);
+            shot(&format!("{name}_locked"));
+        };
+        settle("0_load");
+
+        // 停止: 位置を保ち、青一色になる。オプションを切ると黒
+        engine.set_tape_mode(TapeMode::Stop).unwrap();
+        engine.set_menu(Some("<pos=53,34><size=3><edge=black>STOP ￭</edge></size>".into()));
+        wait(700);
+        let at = info();
+        assert!(at.mode == TapeMode::Stop && at.paused);
+        assert!(shot("1_stop") > 0.9);
+        wait(300);
+        assert_eq!(info().position, at.position);
+        p.deck.blue_back = false;
+        engine.set_params(p.clone());
+        wait(500);
+        assert!(shot("2_stop_black") < 0.01);
+        p.deck.blue_back = true;
+        // 停止したままのシーク・テレビ方式や経路の切り替えでも、停止と青い画面は続く
+        engine.seek(20.0).unwrap();
+        p.dvd.enabled = true;
+        engine.set_params(p.clone());
+        wait(700);
+        assert!(shot("3_stop_dvd") > 0.9);
+        p.dvd.enabled = false;
+        p.standard = rarvs_ntsc::params::TvStandard::Pal;
+        engine.set_params(p.clone());
+        wait(700);
+        assert!(shot("4_stop_pal") > 0.9);
+        assert!(info().mode == TapeMode::Stop && (info().position - 20.0).abs() < 1e-6);
+        p.standard = Default::default();
+        engine.set_params(p.clone());
+
+        // 停止から早送り、そこから再生に戻すとまたずれる
+        engine.set_tape_mode(TapeMode::Cue).unwrap();
+        wait(1200);
+        assert!(info().position > 23.0, "{:?}", info());
+        shot("5_cue");
+        engine.set_tape_mode(TapeMode::Play).unwrap();
+        settle("6_resume");
+
+        // 一時停止からの再開ではずれない
+        engine.set_tape_mode(TapeMode::Still).unwrap();
+        wait(400);
+        engine.set_tape_mode(TapeMode::Play).unwrap();
+        wait(300);
+        assert!(!info().auto_tracking && info().tracking == 0.0);
+
+        // テープを通さないときも、停止から一時停止・再生に移れる
+        engine.set_tape_mode(TapeMode::Stop).unwrap();
+        p.tape.enabled = false;
+        engine.set_params(p.clone());
+        wait(300);
+        engine.set_tape_mode(TapeMode::Still).unwrap();
+        wait(500);
+        assert!(info().mode == TapeMode::Still && shot("7_plain_still") < 0.9);
+        engine.set_tape_mode(TapeMode::Stop).unwrap();
+        engine.set_tape_mode(TapeMode::Play).unwrap();
+        let a = info().position;
+        wait(1500);
+        assert!(info().mode == TapeMode::Play && info().position > a);
+        drop(engine);
+        let _ = std::fs::remove_file(&path);
     }
 }
