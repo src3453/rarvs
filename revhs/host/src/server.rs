@@ -16,8 +16,9 @@ use tungstenite::{Bytes, Message};
 
 /// 送り待ちの上限。音は 1 秒に 60 個
 const QUEUE: usize = 240;
-/// 画面側が受け取り済みにするまでに送ってよい映像の枚数
-pub const FRAME_CREDIT: i32 = 2;
+/// 画面側が受け取り済みにするまでに送ってよい映像の枚数。
+/// 往復は普段 1 フィールド弱で、混み合うと 2 フィールドを超える。画面が止まったときに溜まるのも、この枚数まで
+pub const FRAME_CREDIT: i32 = 3;
 
 pub struct Client {
     pub tx: mpsc::SyncSender<Message>,

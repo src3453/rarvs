@@ -15,6 +15,7 @@ import { Cables } from "./cable.ts";
 import { Cassette } from "./cassette.ts";
 import { VideoDeck } from "./deck.ts";
 import { type Card, type DeckState, Link, type Shelf, type TvState } from "./link.ts";
+import { Guide } from "./guide.ts";
 import { Remote } from "./remote.ts";
 import { BOARD, Room } from "./room.ts";
 import { WallShelf } from "./shelf.ts";
@@ -91,8 +92,9 @@ scene.add(remote.group);
 
 const cables = new Cables(
   link,
-  new THREE.Vector3(0.24, BOARD + 0.04, 3.45),
-  new THREE.Vector3(1.61, BOARD + 0.04, 3.45),
+  { at: TV_AT.clone().add(new THREE.Vector3(2.1, 0.17, 2.25)), pitch: 0.34 },
+  { at: DECK_AT.clone().add(new THREE.Vector3(-1.61, 0.25, 1.772)), pitch: 0.24 },
+  BOARD,
   rough,
   (at, into, metal) => audio.plug(at, into, metal),
   () => swapCable(),
@@ -110,7 +112,7 @@ const VIEWS: Record<ViewName, { at: [number, number, number]; look: [number, num
   deck: { at: [4.05, 6.7, 10.6], look: [4.05, 4.95, 3.6], width: 1.2 },
   inside: { at: [3.65, 9.5, 6.6], look: [3.65, 4.7, 2.75], width: 1.3 },
   // 端子と画面の両方が見えるところ
-  cable: { at: [0.5, 6.9, 11.6], look: [-0.5, 5.9, 3.6], width: 1.5 },
+  cable: { at: [0.7, 7.3, 12.8], look: [-0.1, 5.7, 3.6], width: 1.5 },
   shelf: { at: [4.65, 8.9, 10.6], look: [4.65, 8.75, 0.9], width: 1.5 },
 };
 let where: ViewName = "room";
@@ -569,6 +571,7 @@ view.addEventListener(
 
 // 自前のウィンドウで動いているときだけある (`revhs/host/src/window.rs`)
 const shell = (window as { ipc?: { postMessage(m: string): void } }).ipc;
+const guide = new Guide(!!shell);
 
 addEventListener("keydown", (e) => {
   if (e.key === "F11" && shell) {
@@ -576,7 +579,10 @@ addEventListener("keydown", (e) => {
     if (!e.repeat) shell.postMessage("fullscreen");
     return;
   }
+  // ガイドを読んでいるあいだは、部屋には触らない
+  if (guide.shown) return;
   if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+  if (e.key.toLowerCase() === "h") return guide.show();
   if (!started) return pullCord();
   const keys: Record<string, () => void> = {
     " ": () => link.deck(deckState?.mode === "play" ? "pause" : "play"),

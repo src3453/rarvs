@@ -1,6 +1,6 @@
 # Third-party notices
 
-RARVS に取り込んだ (書き直して移植した) コードの著作権表示とライセンスです。
+RARVS に取り込んだ (書き直して移植した) コードの著作権表示とライセンスです。reVHS に入っている音楽 (CC BY 4.0) の表示は [revhs/host/assets/music/SOURCES.md](revhs/host/assets/music/SOURCES.md) にあります。
 
 ## OmniScale (SameBoy)
 

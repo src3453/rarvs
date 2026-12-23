@@ -1,6 +1,7 @@
 // 部屋の音。テープの音はテレビのスピーカーから、機構の音はデッキから、操作音は触った場所から鳴らす。
 import type { Camera, Vector3 } from "three";
 import { Vector3 as V3 } from "three";
+import crtOn from "./assets/crt-on.wav?url";
 
 // 受け取った音を少しためてから流す。左右 (テレビ) と機構の 3 チャンネル
 const WORKLET = `
@@ -80,6 +81,7 @@ export class RoomAudio {
   private whine: GainNode | null = null;
   private room: ConvolverNode | null = null;
   private noise: AudioBuffer | null = null;
+  private crtOn: AudioBuffer | null = null;
   private volume = 0;
   /** 音を出し始めるまでは null */
   stats: SoundStats | null = null;
@@ -98,6 +100,11 @@ export class RoomAudio {
     this.noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
     const d = this.noise.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+
+    void fetch(crtOn)
+      .then((r) => r.arrayBuffer())
+      .then((b) => ctx.decodeAudioData(b))
+      .then((b) => (this.crtOn = b), (e) => console.warn("起動音を読めません", e));
 
     const out = ctx.createDynamicsCompressor();
     out.threshold.value = -8;
@@ -260,23 +267,23 @@ export class RoomAudio {
     this.tones(at, [{ from: down ? 170 : 210, gain: down ? 0.09 : 0.04, decay: 0.012 }], [{ hz: down ? 900 : 1500, q: 0.8, gain: down ? 0.12 : 0.05, decay: 0.008 }]);
   }
 
-  /** テレビの主電源。重いラッチと、消磁コイルのうなり */
+  /** テレビの主電源。入れるときはスイッチと消磁の録音、切るときは重いラッチ */
   mains(at: Vector3, on: boolean): void {
-    const latch: Burst[] = [{ hz: 1500, gain: 0.55, decay: 0.012 }, { hz: 480, gain: 0.5, decay: 0.022, at: 0.012 }];
-    if (on) {
-      this.tones(
-        at,
-        [
-          { from: 120, gain: 0.30, decay: 0.24, type: "triangle", at: 0.12 },
-          { from: 240, gain: 0.10, decay: 0.18, type: "sawtooth", at: 0.12 },
-          { from: 58, gain: 0.35, decay: 0.05, at: 0.12 },
-        ],
-        // 管面に電荷がたまる音
-        [...latch, { hz: 6500, q: 0.5, gain: 0.05, attack: 0.25, decay: 0.35, at: 0.3 }],
-      );
-    } else {
-      this.tones(at, [{ from: 90, to: 45, gain: 0.25, decay: 0.05 }], [...latch, { hz: 7000, q: 0.4, gain: 0.08, decay: 0.12, at: 0.05 }]);
-    }
+    if (on) return this.play(this.crtOn, at, 0.8);
+    this.tones(at, [{ from: 90, to: 45, gain: 0.25, decay: 0.05 }], [{ hz: 1500, gain: 0.55, decay: 0.012 }, { hz: 480, gain: 0.5, decay: 0.022, at: 0.012 }, { hz: 7000, q: 0.4, gain: 0.08, decay: 0.12, at: 0.05 }]);
+  }
+
+  private play(sound: AudioBuffer | null, at: Vector3, gain: number): void {
+    const ctx = this.ctx;
+    if (!ctx || !sound || ctx.state !== "running") return;
+    const source = ctx.createBufferSource();
+    source.buffer = sound;
+    const g = ctx.createGain();
+    g.gain.value = gain;
+    const out = this.place(at);
+    source.connect(g).connect(out);
+    source.onended = () => setTimeout(() => out.disconnect(), 600);
+    source.start();
   }
 
   /** デッキの電源リレー */

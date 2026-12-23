@@ -57,6 +57,10 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.revhs]
 opt-level = 3
+[profile.dev.package.nanomp3]
+opt-level = 3
+[profile.dev.package.nanomp3-core]
+opt-level = 3
 
 # CRT シェーダーのコンパイル (glslang → naga) と GPU ドライバ層も最適化しないと読み込みが遅い
 [profile.dev.package.glslang]

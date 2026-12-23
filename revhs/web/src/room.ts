@@ -59,16 +59,16 @@ export class Room {
     const dark = new THREE.MeshStandardMaterial({ color: "#0c0a09", roughness: 0.9 });
     const [L, R] = [-7.5, 8.4];
     const mid = (L + R) / 2, W = R - L;
-    add(new THREE.BoxGeometry(W, 0.22, 4.8), board, mid, BOARD - 0.11, 2.6);
-    add(new THREE.BoxGeometry(W - 0.3, 3.2, 4.3), board, mid, BOARD - 1.82, 2.5);
-    for (const x of [L + 0.7, R - 0.7]) for (const z of [0.8, 4.3]) add(new THREE.CylinderGeometry(0.16, 0.10, 0.8, 16), dark, x, 0.4, z);
+    add(new THREE.BoxGeometry(W, 0.22, 5.9), board, mid, BOARD - 0.11, 3.15);
+    add(new THREE.BoxGeometry(W - 0.3, 3.2, 5.4), board, mid, BOARD - 1.82, 3.05);
+    for (const x of [L + 0.7, R - 0.7]) for (const z of [0.8, 5.4]) add(new THREE.CylinderGeometry(0.16, 0.10, 0.8, 16), dark, x, 0.4, z);
     // 引き戸
     const brass = new THREE.MeshStandardMaterial({ color: "#a88a52", metalness: 0.9, roughness: 0.35 });
     for (let i = 0; i < 4; i++) {
       const w = (W - 0.7) / 4;
       const x = L + 0.35 + w * (i + 0.5);
-      add(new THREE.BoxGeometry(w - 0.06, 2.8, 0.08), board, x, BOARD - 1.8, 4.68);
-      add(new THREE.CylinderGeometry(0.13, 0.13, 0.03, 28).rotateX(Math.PI / 2), brass, x + (i % 2 ? -1 : 1) * (w / 2 - 0.4), BOARD - 1.7, 4.73);
+      add(new THREE.BoxGeometry(w - 0.06, 2.8, 0.08), board, x, BOARD - 1.8, 5.78);
+      add(new THREE.CylinderGeometry(0.13, 0.13, 0.03, 28).rotateX(Math.PI / 2), brass, x + (i % 2 ? -1 : 1) * (w / 2 - 0.4), BOARD - 1.7, 5.83);
     }
 
     // 額

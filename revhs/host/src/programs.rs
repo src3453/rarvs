@@ -3,8 +3,11 @@
 //! 映像も音もトラック番号 (時刻) だけの関数にしてある。早送りやスチルでは 1 走査の中で何本ものトラックを
 //! 読むので、好きなトラックの好きな行だけを描けるようにするため。
 
+mod music;
+
+use music::Music;
 use rarvs_core::font::{GLYPH_H, GLYPH_W, glyph};
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::TAU;
 
 const W: usize = crate::media::WIDTH;
 const H: usize = crate::media::HEIGHT;
@@ -24,11 +27,11 @@ pub fn by_name(name: &str) -> Option<Box<dyn Program>> {
     Some(match name {
         "bars" => Box::new(Bars),
         "fireworks" => Box::new(Fireworks),
-        "highway" => Box::new(Highway),
-        "sunset" => Box::new(Sunset),
-        "cg" => Box::new(ComputerGraphics),
-        "weather" => Box::new(Weather),
-        "aquarium" => Box::new(Aquarium),
+        "highway" => Box::new(Highway { music: Music::new(&[music::HAIRCOMB_DISCO, music::UNTITLED_05]) }),
+        "sunset" => Box::new(Sunset { music: Music::new(&[music::AIRWAYS]) }),
+        "cg" => Box::new(ComputerGraphics { music: Music::new(&[music::ISO_9660]) }),
+        "weather" => Box::new(Weather { music: Music::new(&[music::TOMORROW]) }),
+        "aquarium" => Box::new(Aquarium { music: Music::new(&[music::PONDERING]) }),
         _ => return None,
     })
 }
@@ -149,10 +152,6 @@ fn sine(hz: f64, t: f64) -> f32 {
     ((hz * t).fract() as f32 * TAU).sin()
 }
 
-fn midi(n: f32) -> f64 {
-    440.0 * 2f64.powf((n as f64 - 69.0) / 12.0)
-}
-
 /// 時刻で決まる雑音。サンプルごとに独立
 fn hiss(t: f64, salt: u32) -> f32 {
     2.0 * hash((t * 48_000.0).round() as i64, salt) - 1.0
@@ -163,43 +162,6 @@ fn rumble(t: f64, hz: f64, salt: u32) -> f32 {
     let x = t * hz;
     let (i, f) = (x.floor() as i64, smooth(0.0, 1.0, x.fract() as f32));
     2.0 * (hash(i, salt) * (1.0 - f) + hash(i + 1, salt) * f) - 1.0
-}
-
-/// 和音を `bar` 秒ごとに切り替える、柔らかい持続音
-fn pad(t: f64, bar: f64, chords: &[&[f32]]) -> [f32; 2] {
-    let n = (t / bar).floor();
-    let into = (t - n * bar) as f32;
-    let mut out = [0.0; 2];
-    // 前の和音の余韻を重ねる
-    for (k, gain) in [(n, smooth(0.0, 0.5, into)), (n - 1.0, 1.0 - smooth(0.0, 0.9, into))] {
-        if k < 0.0 || gain <= 0.0 {
-            continue;
-        }
-        let chord = chords[k as usize % chords.len()];
-        for (i, note) in chord.iter().enumerate() {
-            let f = midi(*note);
-            let l = sine(f * 0.9985, t) + 0.35 * sine(f * 2.001, t) + 0.12 * sine(f * 3.0, t);
-            let r = sine(f * 1.0015, t) + 0.35 * sine(f * 1.999, t) + 0.12 * sine(f * 3.004, t);
-            let trem = 1.0 + 0.15 * sine(0.23 + 0.07 * i as f64, t);
-            out[0] += gain * trem * l / chord.len() as f32;
-            out[1] += gain * trem * r / chord.len() as f32;
-        }
-    }
-    out
-}
-
-/// 一定間隔の音符の列。`note(番号)` の音を、直前の数個まで余韻ごと鳴らす
-fn pluck(t: f64, step: f64, decay: f32, fm: f32, note: impl Fn(i64) -> Option<f32>) -> f32 {
-    let n = (t / step).floor() as i64;
-    let mut out = 0.0;
-    for k in (n - 3).max(0)..=n {
-        let Some(m) = note(k) else { continue };
-        let dt = t - k as f64 * step;
-        let env = (-dt as f32 / decay).exp() * smooth(0.0, 0.004, dt as f32);
-        let f = midi(m);
-        out += env * ((f * dt).fract() as f32 * TAU + fm * env * sine(f * 3.5, dt)).sin();
-    }
-    out
 }
 
 /// 光る点をぼかして足す
@@ -417,7 +379,9 @@ impl Program for Fireworks {
 
 // ---- 夜の首都高 ----
 
-struct Highway;
+struct Highway {
+    music: Music,
+}
 
 impl Program for Highway {
     fn seconds(&self) -> f64 {
@@ -516,33 +480,16 @@ impl Program for Highway {
     }
 
     fn sample(&self, t: f64) -> [f32; 2] {
-        const CHORDS: [&[f32]; 4] = [&[57.0, 60.0, 64.0, 67.0], &[53.0, 57.0, 60.0, 64.0], &[55.0, 59.0, 62.0, 64.0], &[52.0, 55.0, 59.0, 62.0]];
-        const ROOTS: [f32; 4] = [33.0, 29.0, 31.0, 28.0];
-        let beat = 60.0 / 92.0;
-        let bar = beat * 4.0;
-        let p = pad(t, bar, &CHORDS);
-        let duck = 0.55 + 0.45 * smooth(0.0, 0.32, (t % beat) as f32);
-        let bass = pluck(t, beat / 2.0, 0.22, 1.2, |k| Some(ROOTS[(k / 8 % 4) as usize] + if k % 8 == 6 { 12.0 } else { 0.0 }));
-        let arp = pluck(t, beat / 4.0, 0.16, 0.7, |k| {
-            let c = CHORDS[(k / 16 % 4) as usize];
-            (t > 20.0).then(|| c[[0, 2, 1, 3, 2, 1, 3, 0][(k % 8) as usize]] + 12.0)
-        });
-        let kick = {
-            let d = (t % beat) as f32;
-            (TAU * (48.0 * d + 6.0 * (1.0 - (-30.0 * d).exp()))).sin() * (-9.0 * d).exp()
-        };
-        let hat = hiss(t, 40) * (-55.0 * ((t + beat / 2.0) % beat) as f32).exp() * 0.10;
-        let snare = hiss(t, 41) * (-14.0 * ((t + beat) % (2.0 * beat)) as f32).exp() * 0.16;
-        let drums = if t > 10.0 { 0.42 * kick + hat + snare } else { 0.0 };
         let road = 0.03 * rumble(t, 260.0, 42);
-        let mono = 0.26 * bass * duck + drums + road;
-        [mono + 0.26 * p[0] * duck + 0.10 * arp, mono + 0.26 * p[1] * duck + 0.07 * arp].map(|v| (0.9 * v).tanh())
+        self.music.sample(t).map(|v| v + road)
     }
 }
 
 // ---- 環境ビデオ「海」 ----
 
-struct Sunset;
+struct Sunset {
+    music: Music,
+}
 
 impl Program for Sunset {
     fn seconds(&self) -> f64 {
@@ -592,18 +539,18 @@ impl Program for Sunset {
     }
 
     fn sample(&self, t: f64) -> [f32; 2] {
-        const CHORDS: [&[f32]; 4] = [&[50.0, 57.0, 62.0, 66.0], &[47.0, 54.0, 59.0, 62.0], &[43.0, 50.0, 59.0, 62.0], &[45.0, 52.0, 57.0, 61.0]];
-        let p = pad(t, 9.0, &CHORDS);
         let swell = 0.5 + 0.5 * sine(0.42 / TAU as f64, t);
         let surf = |salt| (0.25 * hiss(t, salt) + 0.75 * rumble(t, 5200.0, salt + 1)) * (0.05 + 0.16 * swell * swell);
-        let bell = pluck(t, 4.5, 1.6, 0.5, |k| (hash(k, 63) > 0.35).then(|| [74.0, 78.0, 81.0, 69.0, 76.0][(hash(k, 64) * 5.0) as usize % 5]));
-        [surf(60) + 0.2 * p[0] + 0.07 * bell, surf(65) + 0.2 * p[1] + 0.05 * bell]
+        let [l, r] = self.music.sample(t);
+        [surf(60) + l, surf(65) + r]
     }
 }
 
 // ---- コンピュータグラフィックス ----
 
-struct ComputerGraphics;
+struct ComputerGraphics {
+    music: Music,
+}
 
 type V3 = [f32; 3];
 fn dot(a: V3, b: V3) -> f32 {
@@ -719,19 +666,15 @@ impl Program for ComputerGraphics {
     }
 
     fn sample(&self, t: f64) -> [f32; 2] {
-        const SCALE: [f32; 8] = [60.0, 64.0, 67.0, 71.0, 72.0, 74.0, 76.0, 79.0];
-        let step = 0.166;
-        let shift = |k: i64| [0.0, 0.0, 5.0, -2.0][(k / 32 % 4) as usize];
-        let a = pluck(t, step, 0.30, 2.6, |k| (hash(k % 32, 70) > 0.25).then(|| SCALE[(hash(k % 32, 71) * 8.0) as usize % 8] + shift(k)));
-        let b = pluck(t, step * 2.0, 0.55, 1.6, |k| Some(SCALE[(hash(k % 16, 72) * 8.0) as usize % 8] + 12.0 + shift(k * 2)));
-        let bass = pluck(t, step * 4.0, 0.5, 1.8, |k| Some(36.0 + shift(k * 4)));
-        [0.17 * a + 0.08 * b + 0.22 * bass, 0.10 * a + 0.14 * b + 0.22 * bass]
+        self.music.sample(t)
     }
 }
 
 // ---- 天気予報 ----
 
-struct Weather;
+struct Weather {
+    music: Music,
+}
 
 impl Weather {
     const PAGE: f32 = 15.0;
@@ -854,22 +797,15 @@ impl Program for Weather {
     }
 
     fn sample(&self, t: f64) -> [f32; 2] {
-        const CHORDS: [&[f32]; 4] = [&[53.0, 57.0, 60.0, 64.0], &[52.0, 55.0, 59.0, 62.0], &[50.0, 53.0, 57.0, 60.0], &[48.0, 53.0, 55.0, 58.0]];
-        const ROOTS: [f32; 4] = [41.0, 40.0, 38.0, 36.0];
-        let beat = 60.0 / 112.0;
-        let p = pad(t, beat * 4.0, &CHORDS);
-        let lead = pluck(t, beat / 2.0, 0.34, 1.1, |k| {
-            (hash(k % 64, 90) > 0.45).then(|| CHORDS[(k / 8 % 4) as usize][(hash(k % 64, 91) * 4.0) as usize % 4] + 12.0)
-        });
-        let bass = pluck(t, beat, 0.3, 0.8, |k| Some(ROOTS[(k / 4 % 4) as usize] + [0.0, 7.0, 12.0, 7.0][(k % 4) as usize]));
-        let brush = hiss(t, 92) * (-26.0 * ((t + beat) % (2.0 * beat)) as f32).exp() * 0.09 + hiss(t, 93) * (-60.0 * (t % (beat / 2.0)) as f32).exp() * 0.035;
-        [0.13 * p[0] + 0.12 * lead + 0.2 * bass + brush, 0.13 * p[1] + 0.09 * lead + 0.2 * bass + brush]
+        self.music.sample(t)
     }
 }
 
 // ---- 熱帯魚 ----
 
-struct Aquarium;
+struct Aquarium {
+    music: Music,
+}
 
 impl Program for Aquarium {
     fn seconds(&self) -> f64 {
@@ -981,8 +917,6 @@ impl Program for Aquarium {
     }
 
     fn sample(&self, t: f64) -> [f32; 2] {
-        const CHORDS: [&[f32]; 3] = [&[48.0, 55.0, 64.0, 71.0], &[45.0, 52.0, 60.0, 67.0], &[41.0, 48.0, 57.0, 64.0]];
-        let p = pad(t, 11.0, &CHORDS);
         // 泡: 短く音程が上がる
         let mut bubble = 0.0;
         let step = 0.085;
@@ -995,8 +929,8 @@ impl Program for Aquarium {
             }
         }
         let pump = 0.018 * sine(60.0, t) + 0.02 * rumble(t, 420.0, 122);
-        let _ = PI;
-        [0.2 * p[0] + 0.07 * bubble + pump, 0.2 * p[1] + 0.05 * bubble + pump]
+        let [l, r] = self.music.sample(t);
+        [l + 0.07 * bubble + pump, r + 0.05 * bubble + pump]
     }
 }
 

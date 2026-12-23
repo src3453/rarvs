@@ -1,0 +1,112 @@
+// 起動したときに出す操作ガイド。閉じたあとは H で開き直せる。
+import { say } from "./words.ts";
+
+/** CC BY 4.0 の表示。`revhs/host/assets/music/SOURCES.md` と合わせる */
+const MUSIC: [string, string][] = [
+  ["Haircomb Disco", "Colorcast"],
+  ["ISO 9660", "Colorcast"],
+  ["Tomorrow", "Colorcast"],
+  ["Airways", "Joseph Sacco"],
+  ["Pondering", "Joseph Sacco"],
+  ["05", "amholt"],
+];
+
+const HIDE = "revhs-guide-hidden";
+
+type Row = [string, string];
+
+export class Guide {
+  private box = document.getElementById("guide") as HTMLDialogElement;
+
+  /** `windowed` は、自前のウィンドウで動いているか (F11 を受けられるか) */
+  constructor(windowed: boolean) {
+    const el = <K extends keyof HTMLElementTagNameMap>(tag: K, text = "", ...inside: (Node | string)[]) => {
+      const e = document.createElement(tag);
+      if (text) e.textContent = text;
+      e.append(...inside);
+      return e;
+    };
+    const table = (rows: Row[], key: "kbd" | "span") => el("dl", "", ...rows.flatMap(([k, v]) => [el("dt", "", el(key, k)), el("dd", v)]));
+
+    const title = el("h1", "reVHS");
+    title.id = "guide-title";
+    this.box.setAttribute("aria-labelledby", title.id);
+    const steps = el(
+      "ol",
+      "",
+      ...[
+        say("左の灯りのひもを引く", "Pull the lamp cord on the left"),
+        say("棚のテープをクリックして抜き取る。箱はフォルダで、クリックすると中が見える", "Click a tape on the shelf to take it. The boxes are folders; click one to look inside"),
+        say("テープを持ったまま、デッキをクリックして入れる", "With the tape in hand, click the deck to insert it"),
+        say("テレビの POWER とデッキの PLAY を押す", "Press POWER on the TV and PLAY on the deck"),
+      ].map((t) => el("li", t)),
+    );
+    const mouse: Row[] = [
+      [say("クリック", "Click"), say("触る・近づく", "Touch, move closer")],
+      [say("右クリック", "Right-click"), say("一歩下がる", "Step back")],
+      [say("ドラッグ", "Drag"), say("見回す・テープを裏返す", "Look around, turn a tape")],
+      [say("ホイール", "Wheel"), say("寄り引き・棚をめくる", "Zoom, page the shelf")],
+    ];
+    const keys: Row[] = [
+      ["Space", say("再生 / 一時停止", "Play / pause")],
+      ["S", say("停止", "Stop")],
+      ["← →", say("巻き戻し / 早送り", "Rewind / fast forward")],
+      ["E", say("取り出し", "Eject")],
+      ["↑ ↓", say("音量", "Volume")],
+      ["P", say("テレビの電源", "TV power")],
+      ["V", say("入力切替", "TV input")],
+      ["C", say("映像の線の差し替え", "Swap the video cable")],
+      ["R", say("リモコン", "Remote control")],
+      ["L", say("灯り", "Lamp")],
+      ["1 - 6", say("見る場所を変える", "Change the view")],
+      ["D", say("デバッグ表示", "Debug overlay")],
+      ...(windowed ? [["F11", say("全画面", "Full screen")] as Row] : []),
+      ["H", say("このガイド", "This guide")],
+    ];
+
+    const again = el("input");
+    again.type = "checkbox";
+    again.checked = this.wanted;
+    again.addEventListener("change", () => (again.checked ? localStorage.removeItem(HIDE) : localStorage.setItem(HIDE, "1")));
+    const close = el("button", say("閉じる", "Close"));
+    close.type = "button";
+    close.autofocus = true;
+    close.addEventListener("click", () => this.box.close());
+
+    this.box.append(
+      el(
+        "div",
+        "",
+        title,
+        el("p", say("夜ふかしの部屋に、ブラウン管がひとつ。\n棚からテープを抜いて、この前の続きを見よう。", "A dark room, a glowing tube, a shelf of tapes.\nPick one and carry on from where you stopped.")),
+        el("h2", say("操作ガイド", "How to play a tape")),
+        steps,
+        el("section", "", el("h2", say("マウス", "Mouse")), table(mouse, "span")),
+        el("section", "", el("h2", say("キー", "Keys")), table(keys, "kbd")),
+        el(
+          "section",
+          "",
+          el("h2", say("音楽", "Music")),
+          el("p", MUSIC.map(([title, artist]) => `“${title}” ${artist}`).join(say("、", ", "))),
+          el("p", say("出典: Free Music Archive。ライセンス: CC BY 4.0 (creativecommons.org/licenses/by/4.0)。音量と形式を変更。", "Source: Free Music Archive. License: CC BY 4.0 (creativecommons.org/licenses/by/4.0). Volume and format changed.")),
+        ),
+        el("footer", "", el("label", "", again, say("起動時に表示する", "Show at startup")), close),
+      ),
+    );
+    // 紙の外を押しても閉じる
+    this.box.addEventListener("click", (e) => e.target === this.box && this.box.close());
+    if (this.wanted) this.show();
+  }
+
+  private get wanted(): boolean {
+    return localStorage.getItem(HIDE) === null;
+  }
+
+  get shown(): boolean {
+    return this.box.open;
+  }
+
+  show(): void {
+    if (!this.box.open) this.box.showModal();
+  }
+}

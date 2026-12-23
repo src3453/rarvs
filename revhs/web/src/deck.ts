@@ -122,7 +122,7 @@ export class VideoDeck {
     const pane = new THREE.MeshPhysicalMaterial({ color: "#000", roughness: 0.06, transparent: true, opacity: 0.12, blending: THREE.AdditiveBlending, depthWrite: false });
     add(new THREE.PlaneGeometry(1.68, 0.40), pane, 1.17, SLOT.y, D / 2 + 0.079).castShadow = false;
 
-    // ボタン
+    // ボタン。左の端は、映像と音声の端子 (`cable.ts`) のために空けてある
     const key = new THREE.MeshStandardMaterial({ color: "#4a4d51", roughness: 0.42, metalness: 0.3 });
     const silver = new THREE.MeshStandardMaterial({ color: "#a9acae", roughness: 0.3, metalness: 0.85 });
     const button = (id: DeckButton, x: number, y: number, w: number, h: number, name: string, m = key, lamp?: string) => {
@@ -150,17 +150,17 @@ export class VideoDeck {
         add(new THREE.BoxGeometry(w * 0.36, 0.012, 0.004), l, 0, h / 2 - 0.035, 0.051, b).castShadow = false;
       }
     };
-    button("power", -1.90, 0.235, 0.24, 0.17, say("デッキの電源", "Deck power"), silver, "#ff3018");
-    button("eject", -1.44, 0.235, 0.36, 0.17, say("取り出し", "Eject"));
-    button("rew", -0.78, 0.235, 0.34, 0.17, say("巻き戻し", "Rewind"));
-    button("play", -0.33, 0.245, 0.46, 0.19, say("再生", "Play"), silver, "#40ff70");
-    button("ff", 0.12, 0.235, 0.34, 0.17, say("早送り", "Fast forward"));
-    button("stop", 0.53, 0.235, 0.34, 0.17, say("停止", "Stop"));
-    button("pause", 0.94, 0.235, 0.34, 0.17, say("一時停止", "Pause"), key, "#ffb020");
-    button("track_down", 1.30, 0.235, 0.15, 0.13, say("トラッキング −", "Tracking −"));
-    button("track_up", 1.48, 0.235, 0.15, 0.13, say("トラッキング +", "Tracking +"));
-    button("reset", 1.74, 0.235, 0.15, 0.13, say("カウンタを 0 に", "Counter reset"));
-    button("display", 1.97, 0.235, 0.15, 0.13, say("表示の切り替え", "Display"));
+    button("power", -0.95, 0.235, 0.22, 0.17, say("デッキの電源", "Deck power"), silver, "#ff3018");
+    button("eject", -0.65, 0.235, 0.28, 0.17, say("取り出し", "Eject"));
+    button("rew", -0.31, 0.235, 0.28, 0.17, say("巻き戻し", "Rewind"));
+    button("play", 0.06, 0.245, 0.38, 0.19, say("再生", "Play"), silver, "#40ff70");
+    button("ff", 0.43, 0.235, 0.28, 0.17, say("早送り", "Fast forward"));
+    button("stop", 0.76, 0.235, 0.28, 0.17, say("停止", "Stop"));
+    button("pause", 1.09, 0.235, 0.28, 0.17, say("一時停止", "Pause"), key, "#ffb020");
+    button("track_down", 1.40, 0.235, 0.15, 0.13, say("トラッキング −", "Tracking −"));
+    button("track_up", 1.57, 0.235, 0.15, 0.13, say("トラッキング +", "Tracking +"));
+    button("reset", 1.79, 0.235, 0.15, 0.13, say("カウンタを 0 に", "Counter reset"));
+    button("display", 1.99, 0.235, 0.15, 0.13, say("表示の切り替え", "Display"));
 
     this.mechanism.group.position.set(SLOT.x, SEAT.y, SEAT.z);
     this.group.add(this.mechanism.group);
@@ -191,16 +191,16 @@ export class VideoDeck {
         g.font = `500 ${size}px ${PRINT}`;
         g.fillText(t, X(x), Y(y));
       };
-      label("POWER", -1.90, 0.105);
-      label("EJECT ▲", -1.44, 0.105);
-      label("◀◀ REW", -0.78, 0.105);
-      label("PLAY ▶", -0.33, 0.105);
-      label("FF ▶▶", 0.12, 0.105);
-      label("STOP ■", 0.53, 0.105);
-      label("PAUSE ❙❙", 0.94, 0.105);
-      label("− TRACKING +", 1.39, 0.125, 17);
-      label("RESET", 1.74, 0.125, 17);
-      label("DISP", 1.97, 0.125, 17);
+      label("POWER", -0.95, 0.105);
+      label("EJECT ▲", -0.65, 0.105);
+      label("◀◀ REW", -0.31, 0.105);
+      label("PLAY ▶", 0.06, 0.105);
+      label("FF ▶▶", 0.43, 0.105);
+      label("STOP ■", 0.76, 0.105);
+      label("PAUSE ❙❙", 1.09, 0.105);
+      label("− TRACKING +", 1.485, 0.125, 17);
+      label("RESET", 1.79, 0.125, 17);
+      label("DISP", 1.99, 0.125, 17);
       g.textAlign = "left";
       label("RARVS", -2.06, 0.885, 34, "#d5d7d9");
       label("VIDEO CASSETTE RECORDER  RV-S7", 0.32, 0.885, 20);

@@ -16,7 +16,7 @@ npm --prefix revhs/web run build
 cargo run --release -p revhs
 ```
 
-ウィンドウが開いたら、灯りのひもを引きます。閉じると、巻き位置を書き留めて終わります。
+ウィンドウが開くと、操作ガイドが出ます。読んだら閉じて、灯りのひもを引きます。ガイドは「起動時に表示する」を外すと次から出なくなり、H でいつでも開けます。閉じると、巻き位置を書き留めて終わります。
 
 画面のファイルは実行ファイルに埋め込まれるので、`target/release/revhs.exe` だけを別の場所に置いても動きます (`ffmpeg` と `ffprobe` は隣に置いても構いません)。画面側を `npm run build` し直したときは、`cargo` のビルドもやり直してください。
 
@@ -35,7 +35,7 @@ cargo run --release -p revhs
 | デッキ | テープを持ってクリックすると入る。前面のボタンは全部押せる |
 | デッキの蓋 | クリックで開き、中の動きが見える。もう一度押すか、デッキから離れると閉まる |
 | 口から出たテープ | クリックで抜き取る。EJECT か PLAY でもう一度引き込む |
-| テレビとデッキの間の線 | クリックで、映像の線を黄色の端子と S 端子とで差し替える。音声の赤と白はそのまま |
+| テレビとデッキの前面をつなぐ線 | クリックで、映像の線を黄色の端子と S 端子とで差し替える。音声の赤と白はそのまま |
 | 壁の付箋 | クリックで、デバッグ表示を出し入れする |
 | リモコン | クリックで手に取る。本体を押すと置く |
 | テレビ | 電源、入力切替、チャンネル、音量。1・4・8・10 チャンネルで放送をしている |
@@ -50,6 +50,7 @@ cargo run --release -p revhs
 | R | リモコン | L | 灯り |
 | 1〜6 | 部屋・テレビ・デッキ・デッキの中・棚・端子 | C | 映像の線の差し替え |
 | D | デバッグ表示 | F11 | 全画面 (ウィンドウで動かしているとき) |
+| H | 操作ガイド | | |
 
 ## デバッグ表示
 
@@ -88,6 +89,21 @@ revhs/web   TypeScript + Three.js。部屋、カメラ、手、管面のシェ�
 | `REVHS_STATS` | 設定すると、1 フィールドの処理時間を 10 秒ごとに表示する |
 
 ウィンドウで動かすときも、同じポートで画面とやり取りします。ポートは `--port` で変えられます。
+
+## 音源
+
+最初から棚にあるテープと放送の音楽は、次の 6 曲です。どれも [Free Music Archive](https://freemusicarchive.org/) で公開されている [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) の曲で、音量と形式を変えて使っています。配布するときも、この表示を残してください (操作ガイドの下にも出ます)。
+
+| 曲名 | 作者 | 流れるところ |
+| --- | --- | --- |
+| Haircomb Disco | Colorcast | 深夜の環状線、4 チャンネル |
+| 05 | amholt | 深夜の環状線、4 チャンネル |
+| Airways | Joseph Sacco | 海 夕日 |
+| ISO 9660 | Colorcast | CG デモリール |
+| Tomorrow | Colorcast | 天気予報、1 チャンネル |
+| Pondering | Joseph Sacco | 熱帯魚、8 チャンネル |
+
+テレビの電源を入れる音は、corkob の [CRT Computer Monitor Startup](https://freesound.org/people/corkob/sounds/415594/) (CC0 1.0) です。曲ごとの出典と変更点は [host/assets/music/SOURCES.md](host/assets/music/SOURCES.md)、効果音は [web/src/assets/SOURCES.md](web/src/assets/SOURCES.md) にあります。
 
 ## 字体
 

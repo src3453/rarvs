@@ -94,28 +94,53 @@ export interface Listener {
   connected(on: boolean): void;
 }
 
+/**
+ * WebSocket を持つ Worker の中身。
+ *
+ * 映像 1 枚 (約 1.4 MB) は細切れに届き、続きを読むたびに受け取るスレッドの手が空くのを待つ。
+ * 描画と同じスレッドで受けると 1 枚に 20 ミリ秒を超え、本体が送るのを見合わせてしまう。
+ * 文字列にして Worker に渡すので、外の変数や関数は使えない。
+ *
+ * 受け取るもの: `{ open: 接続先 }` か、送る文字列。返すもの: つながった (true)、切れた (false)、届いた中身
+ */
+function receiver(): void {
+  let ws: WebSocket | null = null;
+  self.onmessage = ({ data }: MessageEvent<string | { open: string }>) => {
+    if (typeof data === "string") {
+      if (ws?.readyState === WebSocket.OPEN) ws.send(data);
+      return;
+    }
+    ws = new WebSocket(data.open);
+    ws.binaryType = "arraybuffer";
+    ws.onopen = () => self.postMessage(true);
+    ws.onclose = () => self.postMessage(false);
+    ws.onmessage = (e) => self.postMessage(e.data, { transfer: typeof e.data === "string" ? [] : [e.data] });
+  };
+}
+
 export class Link {
-  private ws: WebSocket | null = null;
+  private worker: Worker;
   private latest: Frame | null = null;
   readonly traffic: Traffic = { frames: 0, dropped: 0, bytes: 0 };
 
   constructor(private on: Listener) {
+    const code = URL.createObjectURL(new Blob([`(${receiver})()`], { type: "text/javascript" }));
+    this.worker = new Worker(code);
+    this.worker.onmessage = ({ data }: MessageEvent<boolean | string | ArrayBuffer>) => {
+      if (typeof data === "string") this.text(JSON.parse(data));
+      else if (typeof data === "boolean") this.turn(data);
+      else this.binary(data);
+    };
     this.open();
   }
 
   private open(): void {
-    const ws = new WebSocket(`ws://${location.host}/ws`);
-    ws.binaryType = "arraybuffer";
-    ws.onopen = () => {
-      this.ws = ws;
-      this.on.connected(true);
-    };
-    ws.onclose = () => {
-      this.ws = null;
-      this.on.connected(false);
-      setTimeout(() => this.open(), 1500);
-    };
-    ws.onmessage = (e) => (typeof e.data === "string" ? this.text(JSON.parse(e.data)) : this.binary(e.data));
+    this.worker.postMessage({ open: `ws://${location.host}/ws` });
+  }
+
+  private turn(on: boolean): void {
+    this.on.connected(on);
+    if (!on) setTimeout(() => this.open(), 1500);
   }
 
   private text(m: any): void {
@@ -158,7 +183,7 @@ export class Link {
   }
 
   send(m: object): void {
-    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(m));
+    this.worker.postMessage(JSON.stringify(m));
   }
 
   deck(button: DeckButton): void {

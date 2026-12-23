@@ -16,6 +16,8 @@ rayon.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
+# 番組の音楽 (MP3) の復号
+nanomp3 = "0.2"
 # 部屋を映すウィンドウ
 tao = "0.38"
 wry = "0.58"

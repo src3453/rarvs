@@ -127,3 +127,106 @@ body {
   font-size: 11px;
   overflow-wrap: anywhere;
 }
+
+/* 起動時の操作ガイド */
+#guide {
+  width: min(42rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  box-sizing: border-box;
+  padding: 0;
+  border: 0;
+  background: #ece7da;
+  color: #23211c;
+  font: 14px/1.6 "Yu Gothic UI", "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif;
+}
+
+#guide::backdrop {
+  background: #0008;
+}
+
+#guide > div {
+  padding: 1.25rem 1.75rem;
+}
+
+#guide h1 {
+  margin: 0 0 0.4rem;
+  font: 900 44px/1 "Helvetica Neue", Arial, sans-serif;
+  letter-spacing: -0.035em;
+}
+
+#guide h1 + p {
+  font-size: 15px;
+  white-space: pre-line;
+}
+
+#guide h2 {
+  margin: 0.85rem 0 0.2rem;
+  font-size: 15px;
+}
+
+#guide ol {
+  margin: 0;
+  padding-left: 1.5em;
+}
+
+#guide p {
+  margin: 0;
+  font-size: 13px;
+}
+
+#guide dl {
+  display: grid;
+  grid-template-columns: repeat(2, max-content 1fr);
+  gap: 0.2rem 0.9rem;
+  margin: 0;
+}
+
+#guide dd {
+  margin: 0;
+}
+
+#guide kbd {
+  font: inherit;
+  font-weight: 600;
+}
+
+#guide footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 0.8rem;
+}
+
+#guide label {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+}
+
+#guide input {
+  accent-color: #23211c;
+}
+
+#guide button {
+  padding: 0.45em 1.6em;
+  border: 0;
+  background: #23211c;
+  color: #ece7da;
+  font: inherit;
+  cursor: pointer;
+}
+
+#guide button:hover {
+  background: #46423a;
+}
+
+#guide :focus-visible {
+  outline: 2px solid #235f86;
+  outline-offset: 2px;
+}
+
+@media (max-width: 560px) {
+  #guide dl {
+    grid-template-columns: max-content 1fr;
+  }
+}
