@@ -8,6 +8,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod deck;
+mod fetch;
 mod library;
 mod media;
 mod programs;
@@ -17,6 +18,7 @@ mod tv;
 mod window;
 
 use deck::{Button, Deck};
+use fetch::Parcel;
 use library::Library;
 use media::{FIELD_RATE, SAMPLE_RATE};
 use serde::Deserialize;
@@ -40,6 +42,13 @@ pub enum Cmd {
     Take,
     Cable { to: Option<Cable> },
     Label { id: String, text: String },
+    /// 段ボール箱のラベルに書かれた URL の動画を取り寄せる
+    Fetch { url: String },
+    /// 取り寄せをやめる、箱から出たテープや紙を受け取る
+    Unbox,
+    /// ウィンドウに落とされた動画ファイル
+    #[serde(skip)]
+    Drop(PathBuf),
     #[serde(skip)]
     Connect(Connection),
     /// 巻き位置を書き留めて終わる
@@ -109,6 +118,7 @@ struct Engine {
     library: Arc<Mutex<Library>>,
     deck: Deck,
     tv: Tv,
+    parcel: Parcel,
     clients: Vec<Client>,
     samples: SampleClock,
     levels: [f32; 2],
@@ -153,9 +163,22 @@ impl Engine {
                 };
                 self.broadcast(server::json(&serde_json::json!({ "t": "card", "card": card })));
             }
+            Cmd::Fetch { url } => self.parcel.order(&url, &self.library),
+            Cmd::Unbox => self.parcel.clear(),
+            Cmd::Drop(path) => {
+                let card = self.library.lock().unwrap().adopt(&path);
+                match card {
+                    Some(card) => {
+                        self.broadcast(server::json(&serde_json::json!({ "t": "card", "card": card })));
+                        self.deck.swap(&card.id);
+                    }
+                    None => self.deck.message = Some("動画ファイルではありません".to_owned()),
+                }
+            }
             Cmd::Connect(Connection(c)) => {
-                // 途中からつないだ画面にも、入っているテープのラベルが描けるように
-                if let Some(card) = self.deck.status().tape.and_then(|id| self.library.lock().unwrap().card(&id)) {
+                // 途中からつないだ画面にも、入っているテープと箱から出たテープのラベルが描けるように
+                for id in [self.deck.status().tape, self.parcel.tape()].into_iter().flatten() {
+                    let Some(card) = self.library.lock().unwrap().card(&id) else { continue };
                     let _ = c.tx.try_send(server::json(&serde_json::json!({ "t": "card", "card": card })));
                 }
                 self.clients.push(c);
@@ -181,6 +204,9 @@ impl Engine {
         }
         self.deck.step();
         self.tv.step();
+        if let Some(card) = self.parcel.step().and_then(|id| self.library.lock().unwrap().card(&id)) {
+            self.broadcast(server::json(&serde_json::json!({ "t": "card", "card": card })));
+        }
         let stepped = Instant::now();
 
         let n = self.samples.next();
@@ -217,7 +243,7 @@ impl Engine {
             self.broadcast(server::json(&serde_json::json!({ "t": "message", "text": text })));
         }
         if self.fields.is_multiple_of(2) {
-            let state = serde_json::json!({ "t": "state", "deck": self.deck.status(), "tv": self.tv.status, "tv_osd": self.tv.osd() });
+            let state = serde_json::json!({ "t": "state", "deck": self.deck.status(), "tv": self.tv.status, "tv_osd": self.tv.osd(), "parcel": self.parcel.status() });
             let text = state.to_string();
             if text != self.sent {
                 self.broadcast(Message::Text(text.clone().into()));
@@ -354,6 +380,7 @@ fn main() {
             deck: Deck::new(library.clone()),
             library,
             tv: Tv::new(),
+            parcel: Parcel::default(),
             clients: Vec::new(),
             samples: SampleClock::default(),
             levels: [0.0; 2],
@@ -370,11 +397,17 @@ fn main() {
         let _ = engine.join();
         return;
     }
+    let drops = tx.clone();
+    let drop = move |paths: Vec<PathBuf>| {
+        if let Some(p) = library::pick_video(&paths) {
+            let _ = drops.send(Cmd::Drop(p.clone()));
+        }
+    };
     let quit = move || {
         let _ = tx.send(Cmd::Quit);
         let _ = engine.join();
     };
-    if let Err(e) = window::run(port, library::data_dir().join("webview"), quit) {
+    if let Err(e) = window::run(port, library::data_dir().join("webview"), drop, quit) {
         fail(&format!("ウィンドウを開けません。revhs --serve で起動すると、ブラウザで使えます。\n{e}"), true);
     }
 }

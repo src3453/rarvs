@@ -363,7 +363,7 @@ fn spawn(mut cmd: Command, chunk: &Chunk) -> Option<std::process::ChildStdout> {
 }
 
 /// 画面を出さずに動かすコマンド
-fn background(program: PathBuf) -> Command {
+pub fn background(program: PathBuf) -> Command {
     #[allow(unused_mut)]
     let mut c = Command::new(program);
     #[cfg(windows)]
@@ -377,7 +377,7 @@ fn background(program: PathBuf) -> Command {
 }
 
 /// `ffmpeg` / `ffprobe` の場所。環境変数 `REVHS_FFMPEG` のフォルダ → 実行ファイルの隣 → PATH
-fn tool(name: &str) -> PathBuf {
+pub fn tool(name: &str) -> PathBuf {
     let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
     let dirs = [
         std::env::var_os("REVHS_FFMPEG").map(PathBuf::from),

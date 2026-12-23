@@ -38,6 +38,8 @@ export class Guide {
         say("左の灯りのひもを引く", "Pull the lamp cord on the left"),
         say("棚のテープをクリックして抜き取る。箱はフォルダで、クリックすると中が見える", "Click a tape on the shelf to take it. The boxes are folders; click one to look inside"),
         say("テープを持ったまま、デッキをクリックして入れる", "With the tape in hand, click the deck to insert it"),
+        ...(windowed ? [say("動画ファイルをウィンドウに落とすと、すぐにデッキに入る", "Or drop a video file on the window; it goes straight into the deck")] : []),
+        say("右の段ボール箱のラベルに YouTube の URL を書くと、テープが届く", "Write a YouTube URL on the cardboard box at the right to order a tape"),
         say("テレビの POWER とデッキの PLAY を押す", "Press POWER on the TV and PLAY on the deck"),
       ].map((t) => el("li", t)),
     );
@@ -58,7 +60,7 @@ export class Guide {
       ["C", say("映像の線の差し替え", "Swap the video cable")],
       ["R", say("リモコン", "Remote control")],
       ["L", say("灯り", "Lamp")],
-      ["1 - 6", say("見る場所を変える", "Change the view")],
+      ["1 - 7", say("見る場所を変える", "Change the view")],
       ["D", say("デバッグ表示", "Debug overlay")],
       ...(windowed ? [["F11", say("全画面", "Full screen")] as Row] : []),
       ["H", say("このガイド", "This guide")],

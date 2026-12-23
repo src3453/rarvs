@@ -5,13 +5,14 @@ use tao::dpi::LogicalSize;
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
 use tao::window::{Fullscreen, Theme, WindowBuilder};
-use wry::{WebContext, WebViewBuilder};
+use wry::{DragDropEvent, WebContext, WebViewBuilder};
 
 /// 画面が出るまでの下地。ページの背景と同じ色にして、白く光らせない
 const BACKGROUND: (u8, u8, u8, u8) = (7, 8, 10, 255);
 
-/// ウィンドウを開き、閉じられるまで戻らない。閉じたら `quit` を呼んでからプロセスを終える
-pub fn run(port: u16, data: PathBuf, quit: impl FnOnce() + 'static) -> Result<(), Box<dyn std::error::Error>> {
+/// ウィンドウを開き、閉じられるまで戻らない。ファイルを落とされたら `drop` に渡し、
+/// 閉じたら `quit` を呼んでからプロセスを終える
+pub fn run(port: u16, data: PathBuf, drop: impl Fn(Vec<PathBuf>) + 'static, quit: impl FnOnce() + 'static) -> Result<(), Box<dyn std::error::Error>> {
     let events = EventLoopBuilder::<()>::with_user_event().build();
     let window = WindowBuilder::new()
         .with_title("reVHS")
@@ -26,7 +27,14 @@ pub fn run(port: u16, data: PathBuf, quit: impl FnOnce() + 'static) -> Result<()
     let mut context = WebContext::new(Some(data));
     let builder = WebViewBuilder::new_with_web_context(&mut context)
         .with_background_color(BACKGROUND)
-        // ファイルを落とされても、ほかのページへは移らない
+        // ページからはファイルの場所が分からないので、こちらで受ける
+        .with_drag_drop_handler(move |e| {
+            if let DragDropEvent::Drop { paths, .. } = e {
+                drop(paths);
+            }
+            true
+        })
+        // ほかのページへは移らない
         .with_navigation_handler(move |url| url.starts_with(&home))
         // ページから届くのは、F11 が押された知らせだけ
         .with_ipc_handler(move |m| {

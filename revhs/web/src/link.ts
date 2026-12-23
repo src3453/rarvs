@@ -35,6 +35,16 @@ export interface TvState {
   cable: Cable | null;
 }
 
+/** 段ボール箱から物が出てこなかったわけ */
+export type Trouble = "missing" | "url" | "live" | "failed" | "unreadable";
+
+/** 段ボール箱の様子 */
+export type ParcelState =
+  | { state: "empty" }
+  | { state: "busy"; title: string | null; percent: number }
+  | { state: "tape"; id: string }
+  | { state: "error"; kind: Trouble; detail: string };
+
 export interface Card {
   id: string;
   title: string;
@@ -85,7 +95,7 @@ export interface Traffic {
 }
 
 export interface Listener {
-  state(deck: DeckState, tv: TvState, osd: string | null): void;
+  state(deck: DeckState, tv: TvState, osd: string | null, parcel: ParcelState): void;
   shelf(s: Shelf): void;
   card(c: Card): void;
   message(text: string): void;
@@ -144,7 +154,7 @@ export class Link {
   }
 
   private text(m: any): void {
-    if (m.t === "state") this.on.state(m.deck, m.tv, m.tv_osd);
+    if (m.t === "state") this.on.state(m.deck, m.tv, m.tv_osd, m.parcel);
     else if (m.t === "shelf") this.on.shelf(m.shelf);
     else if (m.t === "card" && m.card) this.on.card(m.card);
     else if (m.t === "stats") this.on.stats(m);

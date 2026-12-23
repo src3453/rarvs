@@ -226,9 +226,13 @@ impl Deck {
 
     /// 棚のテープを口に差し込む
     pub fn insert(&mut self, id: &str) {
-        if self.phase != Phase::Empty || self.loader.is_some() {
-            return;
+        if self.phase == Phase::Empty && self.loader.is_none() {
+            self.swap(id);
         }
+    }
+
+    /// 何が入っていても、すぐにこのテープと入れ替える。読めるまでは、前のテープがそのまま動く
+    pub fn swap(&mut self, id: &str) {
         let (tx, rx) = mpsc::channel();
         let (library, key) = (self.library.clone(), id.to_owned());
         std::thread::spawn(move || {
@@ -267,7 +271,13 @@ impl Deck {
         self.loader = None;
         match loaded {
             Err(e) => self.message = Some(e),
-            Ok(l) => {
+            Ok(mut l) => {
+                self.remember();
+                // 同じテープの入れ直しなら、読んでいるあいだに進んだぶんも引き継ぐ
+                if let Some(t) = self.tape.as_ref().filter(|t| t.id == l.id) {
+                    (l.memory.pos, l.memory.wear) = (self.transport.position(), t.wear);
+                }
+                (self.wind, self.osd) = (0.0, None);
                 let pos = l.memory.pos.clamp(0.0, l.reel.end() - 2.0);
                 let connection = self.pipeline.params().output.connection;
                 self.pipeline.set_params(tape_params(l.memory.wear, l.fade, l.speed, l.seed));
@@ -790,6 +800,24 @@ mod tests {
         until(&mut d, "out", 200);
         d.take();
         assert_eq!((d.status().mode, d.status().tape), ("empty", None));
+    }
+
+    #[test]
+    fn a_dropped_tape_replaces_the_one_playing() {
+        let mut d = deck();
+        d.insert("demo-bars");
+        until(&mut d, "play", 4000);
+        d.insert("demo-cg");
+        assert!(d.loader.is_none(), "手で入れるときは、先に取り出す");
+        d.swap("ない");
+        while d.message.is_none() {
+            d.step();
+        }
+        assert_eq!((d.status().mode, d.status().tape.as_deref()), ("play", Some("demo-bars")), "読めなければ、前のテープのまま");
+        d.swap("demo-cg");
+        until(&mut d, "insert", 4000);
+        assert_eq!(d.status().tape.as_deref(), Some("demo-cg"));
+        until(&mut d, "play", 4000);
     }
 
     /// 絵の違いそのものは `rarvs-ntsc` のテストで確かめてある

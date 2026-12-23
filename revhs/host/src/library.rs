@@ -195,6 +195,17 @@ pub fn data_dir() -> PathBuf {
     }
 }
 
+/// 段ボール箱に届いた YouTube の動画を置く場所
+pub fn youtube_dir() -> PathBuf {
+    data_dir().join("youtube")
+}
+
+/// 落とされたファイルのうち、テープにするもの (動画らしい最初の 1 つ)
+pub fn pick_video(paths: &[PathBuf]) -> Option<&PathBuf> {
+    let video = |p: &&PathBuf| p.extension().is_some_and(|x| VIDEO.contains(&x.to_string_lossy().to_lowercase().as_str()));
+    paths.iter().find(video).or(paths.first())
+}
+
 impl Library {
     pub fn open() -> Self {
         let file = data_dir().join("tapes.json");
@@ -333,9 +344,20 @@ impl Library {
         id
     }
 
+    /// 棚を通さずに渡された動画ファイルを、テープにする
+    pub fn adopt(&mut self, path: &Path) -> Option<TapeCard> {
+        let meta = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
+        let id = self.register(path.to_owned(), &meta);
+        self.card(&id)
+    }
+
     /// 一番上の棚: 最初からあるテープと、よく使う場所の箱
     fn top(&self) -> Shelf {
         let mut folders = Vec::new();
+        let ordered = youtube_dir();
+        if ordered.is_dir() {
+            folders.push(Folder { path: ordered.to_string_lossy().into_owned(), name: "YouTube".into() });
+        }
         if let Some(h) = home() {
             for (dir, name) in [("Videos", "ビデオ"), ("Movies", "ムービー"), ("Desktop", "デスクトップ"), ("Downloads", "ダウンロード")] {
                 let p = h.join(dir);
@@ -409,6 +431,14 @@ mod tests {
         assert_eq!(natural("a10", "a9"), Greater);
         assert_eq!(natural("abc", "ABC"), Equal);
         assert_eq!(natural("a", "a1"), Less);
+    }
+
+    #[test]
+    fn the_first_video_is_picked() {
+        let paths = ["memo.txt", "a.MP4", "b.mkv"].map(PathBuf::from);
+        assert_eq!(pick_video(&paths), Some(&paths[1]));
+        assert_eq!(pick_video(&paths[..1]), Some(&paths[0]));
+        assert_eq!(pick_video(&[]), None);
     }
 
     #[test]

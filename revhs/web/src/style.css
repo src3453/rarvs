@@ -53,8 +53,9 @@ body {
   font-family: Consolas, monospace;
 }
 
-/* ラベルに書くための見えない入力欄 (日本語入力をそのまま使う) */
-#pen {
+/* テープと箱のラベルに書くための見えない入力欄 (日本語入力をそのまま使う) */
+#pen,
+#address {
   position: fixed;
   left: 50%;
   bottom: 12vh;

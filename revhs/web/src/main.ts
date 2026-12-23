@@ -14,8 +14,9 @@ import { RoomAudio } from "./audio.ts";
 import { Cables } from "./cable.ts";
 import { Cassette } from "./cassette.ts";
 import { VideoDeck } from "./deck.ts";
-import { type Card, type DeckState, Link, type Shelf, type TvState } from "./link.ts";
+import { type Card, type DeckState, Link, type ParcelState, type Shelf, type TvState } from "./link.ts";
 import { Guide } from "./guide.ts";
+import { Parcel, letter } from "./parcel.ts";
 import { Remote } from "./remote.ts";
 import { BOARD, Room } from "./room.ts";
 import { WallShelf } from "./shelf.ts";
@@ -30,6 +31,7 @@ const view = $<HTMLCanvasElement>("room");
 const hint = $<HTMLDivElement>("hint");
 const note = $<HTMLDivElement>("note");
 const pen = $<HTMLInputElement>("pen");
+const address = $<HTMLInputElement>("address");
 
 const renderer = new THREE.WebGLRenderer({ canvas: view, antialias: false, powerPreference: "high-performance" });
 renderer.shadowMap.enabled = true;
@@ -101,18 +103,24 @@ const cables = new Cables(
 );
 scene.add(cables.group);
 
+const parcel = new Parcel();
+parcel.group.position.set(9.95, 0, 2.3);
+parcel.group.rotation.y = -0.1;
+scene.add(parcel.group);
+
 const stats = new Stats(renderer, { traffic: () => link.traffic, sound: () => audio.stats, deck: () => deckState });
 
 // ---- 視点 ----
 
-type ViewName = "room" | "tv" | "deck" | "inside" | "shelf" | "cable";
+type ViewName = "room" | "tv" | "deck" | "inside" | "shelf" | "cable" | "parcel";
 const VIEWS: Record<ViewName, { at: [number, number, number]; look: [number, number, number]; width: number }> = {
-  room: { at: [0.6, 8.0, 19.4], look: [0.6, 7.1, 0], width: 1.62 },
+  room: { at: [1.5, 8.0, 19.4], look: [1.5, 7.1, 0], width: 1.76 },
   tv: { at: [-3.3, 7.7, 13.2], look: [-3.3, 7.5, 4.6], width: 1.3 },
   deck: { at: [4.05, 6.7, 10.6], look: [4.05, 4.95, 3.6], width: 1.2 },
   inside: { at: [3.65, 9.5, 6.6], look: [3.65, 4.7, 2.75], width: 1.3 },
   // 端子と画面の両方が見えるところ
   cable: { at: [0.7, 7.3, 12.8], look: [-0.1, 5.7, 3.6], width: 1.5 },
+  parcel: { at: [9.6, 7.3, 9.6], look: [9.9, 5.55, 2.6], width: 1.0 },
   shelf: { at: [4.65, 8.9, 10.6], look: [4.65, 8.75, 0.9], width: 1.5 },
 };
 let where: ViewName = "room";
@@ -330,6 +338,102 @@ pen.addEventListener("keydown", (e) => {
   if (e.key === "Escape") stopWriting(false);
 });
 
+// ---- 段ボール箱 ----
+
+let addressing = false;
+
+function writeAddress(): void {
+  addressing = true;
+  address.value = parcel.url;
+  address.focus();
+  // 書き直すときは、そのまま貼り付ければ入れ替わる
+  address.select();
+  parcel.write(address);
+}
+
+function stopAddress(): void {
+  if (!addressing) return;
+  addressing = false;
+  parcel.url = address.value.trim();
+  parcel.write(null);
+  address.blur();
+}
+
+for (const kind of ["input", "select", "keyup"])
+  address.addEventListener(kind, () => {
+    if (!addressing) return;
+    void fonts(address.value).then(() => addressing && parcel.write(address));
+    if (kind === "input") audio.pen(parcel.label.getWorldPosition(new THREE.Vector3()));
+  });
+address.addEventListener("blur", stopAddress);
+address.addEventListener("keydown", (e) => {
+  e.stopPropagation();
+  if (e.isComposing) return;
+  if (e.key === "Enter") {
+    stopAddress();
+    if (parcel.url) link.send({ t: "fetch", url: parcel.url });
+  }
+  if (e.key === "Escape") stopAddress();
+});
+
+let parcelNews = 0;
+let parcelKey = "";
+async function onParcel(p: ParcelState): Promise<void> {
+  // 様子は 1 秒に 30 回届くので、変わったときだけ
+  const key = JSON.stringify(p);
+  if (key === parcelKey) return;
+  parcelKey = key;
+  const n = ++parcelNews;
+  await fonts(letter(p));
+  if (n !== parcelNews) return;
+  if (!parcel.set(p)) return;
+  const c = p.state === "tape" ? cards.get(p.id) : null;
+  if (c) parcel.tape.show(c);
+  if (p.state === "error") audio.paper(parcel.mouth);
+  if (p.state !== "empty") audio.box(parcel.mouth);
+}
+
+/** 箱から出てきたテープを手に取る */
+function takeParcel(): void {
+  const c = parcel.tape.card;
+  if (!c || parcel.state.state !== "tape" || grip === "carry") return;
+  link.send({ t: "unbox" });
+  if (deckState?.tape === c.id) return tell(say("このテープは、もうデッキに入っています。", "This tape is already in the deck."));
+  pick(c, parcel.tape.group);
+}
+
+const near = (text: string) => (where === "parcel" ? text : say("段ボール箱に近づく", "Move closer to the cardboard box"));
+touchable(parcel.group, { hint: () => near(""), click: () => go("parcel") });
+touchable(parcel.label, {
+  hint: () => {
+    const s = parcel.state;
+    if (s.state === "busy") return `${say("取り寄せ中", "On its way")} ${s.percent}%${where === "parcel" ? `\n${say("押すとやめる", "Click to cancel")}` : ""}`;
+    return say("YouTube の URL を書く", "Write a YouTube URL");
+  },
+  click: () => {
+    const close = where === "parcel";
+    if (!close) go("parcel");
+    if (parcel.state.state !== "busy") return writeAddress();
+    if (close) link.send({ t: "unbox" });
+  },
+});
+touchable(parcel.paper, {
+  hint: () => near(say("紙を片付ける", "Put the note away")),
+  click: () => {
+    if (where !== "parcel") return go("parcel");
+    audio.paper(parcel.mouth);
+    link.send({ t: "unbox" });
+  },
+});
+touchable(parcel.tape.group, { hint: () => `${parcel.tape.card?.title ?? ""}\n${say("テープを取り出す", "Take the tape out")}`, click: takeParcel });
+
+// ウィンドウで動いているときは、本体が落とされたファイルを受け取る。ブラウザでは、ファイルの場所が分からない
+addEventListener("dragover", (e) => e.preventDefault());
+addEventListener("drop", (e) => {
+  e.preventDefault();
+  if (!shell && e.dataTransfer?.files.length) tell(say("ファイルを落として再生できるのは、reVHS のウィンドウだけです。", "Dropping files works only in the reVHS window."));
+});
+
 // ---- デッキ本体からの知らせ ----
 
 /** 描く前に、手書きの字体を読み込んでおく (日本語は字ごとに分かれている) */
@@ -356,6 +460,7 @@ async function onCard(c: Card): Promise<void> {
   cards.set(c.id, c);
   await fonts(PRINTED + c.title + c.note);
   shelf.refresh(c);
+  if (parcel.state.state === "tape" && parcel.state.id === c.id) parcel.tape.show(c);
   if (hand.card?.id === c.id) {
     hand.show(c);
     if (writing) hand.paint(pen.value);
@@ -363,27 +468,34 @@ async function onCard(c: Card): Promise<void> {
   if (deckState?.tape === c.id && taken !== c.id) deck.cassette.show(c);
 }
 
-function onState(d: DeckState, t: TvState, osd: string | null): void {
+function onState(d: DeckState, t: TvState, osd: string | null, p: ParcelState): void {
   if (tvState && tvState.power !== t.power) audio.mains(SCREEN_AT, t.power);
-  const changed = deckState?.tape !== d.tape || deckState?.mode !== d.mode;
+  const swapped = deckState?.tape !== d.tape;
+  const changed = swapped || deckState?.mode !== d.mode;
   deckState = d;
   tvState = t;
   deck.state = d;
   tv.setState(t, osd);
   cables.set(t.cable);
   audio.setTv(t.power, t.volume, t.mute);
+  void onParcel(p);
   if (!d.tape) taken = null;
   if (!changed) return;
   const inside = !!d.tape && d.mode !== "loading" && d.tape !== taken;
-  if (inside && !deck.holding) {
-    // 手から離れて、デッキに引き込まれる
+  if (inside && (!deck.holding || swapped)) {
+    // 手から離れて (ウィンドウに落とされたファイルなら、いきなり)、デッキに引き込まれる
     const c = cards.get(d.tape!);
     if (c) deck.cassette.show(c);
     deck.holding = true;
-    if (grip === "carry") {
+    if (grip !== "none" && hand.card?.id === d.tape) {
+      stopWriting(true);
       grip = "none";
       trip = null;
       hand.group.visible = false;
+    } else if (grip === "carry") {
+      // 運んでいるあいだに、ほかのテープが入った
+      grip = "hold";
+      trip = null;
     }
   } else if (!inside && deck.holding) deck.holding = false;
   deck.cassette.group.visible = deck.holding;
@@ -504,6 +616,7 @@ function inHand(o: THREE.Object3D | null): boolean {
 view.addEventListener("pointerdown", (e) => {
   if (e.button !== 0 || drag) return;
   if (writing) stopWriting(true);
+  stopAddress();
   view.setPointerCapture(e.pointerId);
   const { touch, object } = find(e);
   drag = { x: e.clientX, y: e.clientY, moved: false, touch, hand: inHand(object) };
@@ -605,6 +718,7 @@ addEventListener("keydown", (e) => {
     "4": () => go("inside"),
     "5": () => go("shelf"),
     "6": () => go("cable"),
+    "7": () => go("parcel"),
   };
   const f = keys[e.key.length === 1 ? e.key.toLowerCase() : e.key];
   if (!f) return;
@@ -692,6 +806,7 @@ function draw(now: number): void {
   remote.update(dt, camera);
   cables.update(dt);
   shelf.update(dt);
+  parcel.update(dt);
   tv.update(dt);
   deck.update(dt);
   room.update(dt, tv.glow);
