@@ -14,7 +14,7 @@ import { RoomAudio } from "./audio.ts";
 import { Cables } from "./cable.ts";
 import { Cassette } from "./cassette.ts";
 import { VideoDeck } from "./deck.ts";
-import { type Card, type DeckState, Link, type ParcelState, type Shelf, type TvState } from "./link.ts";
+import { type Card, type DeckButton, type DeckState, Link, type ParcelState, type Shelf, type TvState } from "./link.ts";
 import { Guide } from "./guide.ts";
 import { Parcel, letter } from "./parcel.ts";
 import { Remote } from "./remote.ts";
@@ -700,6 +700,8 @@ view.addEventListener(
 const shell = (window as { ipc?: { postMessage(m: string): void } }).ipc;
 const guide = new Guide(!!shell);
 
+const MENU_KEYS: Record<string, DeckButton> = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", Backspace: "back" };
+
 addEventListener("keydown", (e) => {
   if (e.key === "F11" && shell) {
     e.preventDefault();
@@ -708,7 +710,14 @@ addEventListener("keydown", (e) => {
   }
   // ガイドを読んでいるあいだは、部屋には触らない
   if (guide.shown) return;
-  if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  // メニューが画面に出ているあいだは、矢印で項目を選ぶ (押し続けると繰り返す)
+  const menu = started && deckState?.menu && tvState?.power && tvState.video ? MENU_KEYS[e.key] : undefined;
+  if (menu) {
+    e.preventDefault();
+    return link.deck(menu);
+  }
+  if (e.repeat) return;
   if (e.key.toLowerCase() === "h") return guide.show();
   if (!started) return pullCord();
   const keys: Record<string, () => void> = {
@@ -719,6 +728,7 @@ addEventListener("keydown", (e) => {
     ArrowUp: () => link.tv("vol_up"),
     ArrowDown: () => link.tv("vol_down"),
     e: () => link.deck("eject"),
+    Enter: () => link.deck("enter"),
     p: () => link.tv("power"),
     v: () => link.tv("input"),
     r: toggleRemote,
@@ -827,6 +837,7 @@ function draw(now: number): void {
   audio.listen(camera);
   point();
   film.uniforms.uTime.value = (now / 1000) % 10;
+  tv.scan(renderer);
   composer.render(dt);
   stats.end();
 }

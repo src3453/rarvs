@@ -55,7 +55,21 @@ cargo run --release -p revhs
 | R | リモコン | L | 灯り |
 | 1〜7 | 部屋・テレビ・デッキ・デッキの中・棚・端子・段ボール箱 | C | 映像の線の差し替え |
 | D | デバッグ表示 | F11 | 全画面 (ウィンドウで動かしているとき) |
-| H | 操作ガイド | | |
+| H | 操作ガイド | Enter | 設定メニューを開く・決定 |
+
+メニューが画面に出ているあいだは、矢印キーで項目を選んで値を変え、Backspace で戻ります。
+
+## 設定メニュー
+
+リモコンの OK か Enter で、デッキの設定メニューがテレビのビデオ入力に出ます。リモコンの上下で項目を選び、左右で値を変え、BACK で戻ります。左右は押し続けると繰り返します。1 分触らないと閉じます。
+
+| ページ | 項目 |
+| --- | --- |
+| PICTURE | 明るさ、コントラスト、色の濃さ、色あい、シャープネス、ノイズ低減。STANDARD で標準に戻す |
+| TRACKING | 自動 / 手動の切り替えと、手動の調整。ADJUST で OK を押すと中央に戻る |
+| TAPE | 入っているテープの傷み (DAMAGE、0〜100%) と、録画した年 (YEAR、1976 年〜今年) |
+
+PICTURE と TRACKING の MODE は `settings.json` に残り、どのテープにも効きます。TAPE の値はテープごとに残り、年はラベルにも出ます。
 
 ## ファイルを落として再生する
 
@@ -83,9 +97,9 @@ GPU の時間は、WebGL の `EXT_disjoint_timer_query_webgl2` が使える環�
 
 ## テープの扱い
 
-- 動画ファイルには何も書き込みません。巻き位置、傷み、再生回数、書き直したラベルは `%APPDATA%\reVHS\tapes.json` に置きます。鍵はファイルの場所なので、ファイルを動かすと新しいテープとして扱います。
+- 動画ファイルには何も書き込みません。巻き位置、傷み、再生回数、書き直したラベルと録画の年は `%APPDATA%\reVHS\tapes.json` に置きます。鍵はファイルの場所なので、ファイルを動かすと新しいテープとして扱います。
 - テープは再生するほど傷みます。巻き戻さずに棚へ返すと、次もその位置から始まります。
-- ファイルの更新年が古いほど、色があせます。2 時間 5 分を超える動画は 3 倍モード (EP) の画質になります。
+- 録画した年が古いほど、色があせます。はじめはファイルの更新年で、設定メニューの TAPE で書き換えられます。傷みも同じところで変えられます。2 時間 5 分を超える動画は 3 倍モード (EP) の画質になります。
 - HDR の動画は色を変換せずに読むので、くすんで見えます。
 
 ## 仕組み
@@ -101,7 +115,7 @@ revhs/web   TypeScript + Three.js。部屋、カメラ、手、管面のシェ�
 
 | 環境変数 | 意味 |
 | --- | --- |
-| `REVHS_HOME` | `tapes.json`、取り寄せた動画 (`youtube`)、WebView の作業用ファイル (`webview`) を置くフォルダ |
+| `REVHS_HOME` | `tapes.json`、`settings.json`、取り寄せた動画 (`youtube`)、WebView の作業用ファイル (`webview`) を置くフォルダ |
 | `REVHS_FFMPEG` | `ffmpeg` と `ffprobe` のあるフォルダ |
 | `REVHS_YTDLP` | `yt-dlp` の実行ファイル (既定は実行ファイルの隣、なければ PATH) |
 | `REVHS_WEB` | 画面のファイルのフォルダ (既定は実行ファイルの隣の `web`、なければ実行ファイルに埋め込んだもの) |
@@ -123,6 +137,10 @@ revhs/web   TypeScript + Three.js。部屋、カメラ、手、管面のシェ�
 | Pondering | Joseph Sacco | 熱帯魚、8 チャンネル |
 
 テレビの電源を入れる音は、corkob の [CRT Computer Monitor Startup](https://freesound.org/people/corkob/sounds/415594/) (CC0 1.0) です。曲ごとの出典と変更点は [host/assets/music/SOURCES.md](host/assets/music/SOURCES.md)、効果音は [web/src/assets/SOURCES.md](web/src/assets/SOURCES.md) にあります。
+
+## 管面のシェーダー
+
+走査線、アパーチャグリル、ガラスのにじみは、Andrew Duffey 氏の [crt-beans](https://github.com/libretro/slang-shaders/tree/master/crt/shaders/crt-beans) (MIT) を WebGL 2 に移したものです。ビームは明るいところほど太くなり、いま走査したフィールドが前のフィールドより明るく見えます。走査線とグリルは画素の細かさに合わせて計算するので、テレビから離れるか、ウィンドウが小さいと、縞を出さずに消えます。著作権表示は [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) にあります。
 
 ## 字体
 

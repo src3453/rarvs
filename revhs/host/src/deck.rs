@@ -3,8 +3,9 @@
 //! 走行・ヘッドの軌跡・トラッキングは `rarvs-tape` のモデルがそのまま動く。ここにあるのは、その外側の
 //! カセットの出し入れ、テープの装填、早巻き、カウンタ、画面表示。
 
-use crate::library::{Library, Loaded, Speed, now};
+use crate::library::{Library, Loaded, Speed, fade, now, this_year};
 use crate::media::{FIELD_RATE, HEIGHT, Reel, WIDTH, sample_at};
+use crate::osd::{Action, Item, Key, Menu, Settings, Values, tracking_bar};
 use crate::sound::MechanismSound;
 use rarvs_decksound::assets::Shot;
 use rarvs_decksound::layers::Motion;
@@ -25,6 +26,9 @@ const MUTE_AFTER: u32 = 55;
 const STILL_LIMIT: u32 = 60 * 60 * 5;
 /// 画面表示を出しておく長さ [フィールド]
 const OSD_FIELDS: u32 = 240;
+/// メニューで書き換えられる録画の年の下限 (VHS が発売された年) と、傷みの刻み
+const FIRST_YEAR: i32 = 1976;
+const WEAR_STEP: f32 = 5.0;
 const BLUE: [u8; 3] = [16, 24, 192];
 /// 録画されていない部分の RF レベル
 const NO_RF: f32 = 0.02;
@@ -43,6 +47,12 @@ pub enum Button {
     TrackDown,
     Reset,
     Display,
+    Up,
+    Down,
+    Left,
+    Right,
+    Back,
+    Enter,
 }
 
 /// カセットと機構の状態
@@ -111,6 +121,8 @@ pub struct DeckStatus {
     pub searching: bool,
     pub ep: bool,
     pub hifi: bool,
+    /// 設定のメニューを開いている
+    pub menu: bool,
 }
 
 /// デバッグ表示に出す、機構の内側の値
@@ -132,8 +144,12 @@ struct Tape {
     id: String,
     reel: Reel,
     wear: f32,
+    /// 録画した年と、書き換える前の年
+    year: i32,
+    original_year: i32,
+    seed: i32,
     protected: bool,
-    ep: bool,
+    speed: Speed,
     counter_zero: f64,
 }
 
@@ -161,6 +177,10 @@ pub struct Deck {
     frame: RgbFrame,
     scan: TapeScan,
     pub message: Option<String>,
+    settings: Settings,
+    menu: Option<Menu>,
+    /// メニューで書き換えたテープ。棚とラベルの表示に反映する
+    pub edited: Option<String>,
 }
 
 fn fields(shot: Shot) -> u32 {
@@ -197,7 +217,8 @@ fn tape_params(wear: f32, fade: f32, speed: Speed, seed: i32) -> Params {
 
 impl Deck {
     pub fn new(library: Arc<Mutex<Library>>) -> Self {
-        Self {
+        let settings = library.lock().unwrap().settings();
+        let mut deck = Self {
             library,
             loader: None,
             power: false,
@@ -219,7 +240,23 @@ impl Deck {
             frame: RgbFrame::new(WIDTH, HEIGHT),
             scan: TapeScan::default(),
             message: None,
-        }
+            settings,
+            menu: None,
+            edited: None,
+        };
+        deck.retune();
+        deck
+    }
+
+    /// 入っているテープと画質の設定から、信号の経路を作り直す。つなぎ方は変えない
+    fn retune(&mut self) {
+        let mut p = match &self.tape {
+            Some(t) => tape_params(t.wear, fade(t.year), t.speed, t.seed),
+            None => tape_params(0.0, 0.0, Speed::Sp, 0),
+        };
+        self.settings.apply(&mut p);
+        p.output.connection = self.pipeline.params().output.connection;
+        self.pipeline.set_params(p);
     }
 
     // ---- カセットの出し入れ ----
@@ -275,16 +312,24 @@ impl Deck {
                 self.remember();
                 // 同じテープの入れ直しなら、読んでいるあいだに進んだぶんも引き継ぐ
                 if let Some(t) = self.tape.as_ref().filter(|t| t.id == l.id) {
-                    (l.memory.pos, l.memory.wear) = (self.transport.position(), t.wear);
+                    (l.memory.pos, l.memory.wear, l.year) = (self.transport.position(), t.wear, t.year);
                 }
                 (self.wind, self.osd) = (0.0, None);
                 let pos = l.memory.pos.clamp(0.0, l.reel.end() - 2.0);
-                let connection = self.pipeline.params().output.connection;
-                self.pipeline.set_params(tape_params(l.memory.wear, l.fade, l.speed, l.seed));
-                self.connect(connection);
                 self.transport = Transport::new(pos, false);
                 self.transport.set_mode(TapeMode::Stop);
-                self.tape = Some(Tape { id: l.id, reel: l.reel, wear: l.memory.wear, protected: l.protected, ep: l.speed == Speed::Ep, counter_zero: pos });
+                self.tape = Some(Tape {
+                    id: l.id,
+                    reel: l.reel,
+                    wear: l.memory.wear,
+                    year: l.year,
+                    original_year: l.original_year,
+                    seed: l.seed,
+                    protected: l.protected,
+                    speed: l.speed,
+                    counter_zero: pos,
+                });
+                self.retune();
                 self.audio = None;
                 self.pull_in();
             }
@@ -309,6 +354,7 @@ impl Deck {
     pub fn press(&mut self, b: Button) {
         if b == Button::Power {
             self.power = !self.power;
+            self.menu = None;
             if self.power {
                 self.sound.clunk();
                 self.show(None);
@@ -363,9 +409,7 @@ impl Deck {
             Button::TrackUp | Button::TrackDown => {
                 let step = if b == Button::TrackUp { 0.05 } else { -0.05 };
                 self.manual = (self.manual + step).clamp(-1.0, 1.0);
-                let at = ((self.manual + 1.0) * 10.0).round() as usize;
-                let bar: String = (0..21).map(|i| if i == at { '■' } else { '-' }).collect();
-                self.osd = Some((format!("TRACKING\n{bar}"), OSD_FIELDS));
+                self.osd = Some((format!("TRACKING\n{}", tracking_bar(self.manual)), OSD_FIELDS));
             }
             Button::Reset => {
                 let pos = self.transport.position();
@@ -374,7 +418,78 @@ impl Deck {
                 }
             }
             Button::Display => self.display = (self.display + 1) % 3,
+            Button::Up => self.navigate(Key::Up),
+            Button::Down => self.navigate(Key::Down),
+            Button::Left => self.navigate(Key::Left),
+            Button::Right => self.navigate(Key::Right),
+            Button::Back => self.navigate(Key::Back),
+            Button::Enter => self.navigate(Key::Enter),
             Button::Power | Button::Eject => {}
+        }
+    }
+
+    // ---- 設定のメニュー ----
+
+    fn navigate(&mut self, key: Key) {
+        let Some(menu) = &mut self.menu else {
+            if key == Key::Enter {
+                (self.menu, self.osd) = (Some(Menu::open()), None);
+            }
+            return;
+        };
+        match menu.press(key) {
+            Action::Stay => {}
+            Action::Close => self.menu = None,
+            Action::Change(item, dir) => self.change(item, dir),
+        }
+    }
+
+    /// 項目の値を動かす。`dir` の 0 は決定ボタン
+    fn change(&mut self, item: Item, dir: i32) {
+        match item {
+            Item::Tracking => self.manual = if dir == 0 { 0.0 } else { (self.manual + dir as f32 * 0.05).clamp(-1.0, 1.0) },
+            Item::Wear | Item::Year => self.rewrite(item, dir),
+            _ => {
+                let before = self.settings;
+                if item == Item::AutoTracking {
+                    self.settings.auto_tracking = !before.auto_tracking;
+                } else {
+                    self.settings.change(item, dir);
+                }
+                if self.settings == before {
+                    return;
+                }
+                self.library.lock().unwrap().set_settings(self.settings);
+                self.retune();
+                if item == Item::AutoTracking && self.settings.auto_tracking {
+                    // 手で合わせたぶんを捨てて、探し直す
+                    self.manual = 0.0;
+                    let p = self.pipeline.params();
+                    self.tracking.disturb(&p.deck, p.seed);
+                }
+            }
+        }
+    }
+
+    /// 入っているテープの傷みか、録画した年を書き換える
+    fn rewrite(&mut self, item: Item, dir: i32) {
+        let Some(t) = self.tape.as_mut().filter(|_| dir != 0) else { return };
+        if item == Item::Wear {
+            // 半端な値からは、まず隣の刻みに合わせる
+            let at = t.wear.round() / WEAR_STEP;
+            let next = if dir > 0 { at.floor() + 1.0 } else { at.ceil() - 1.0 };
+            t.wear = (next * WEAR_STEP).clamp(0.0, 100.0);
+        } else {
+            t.year = (t.year + dir).clamp(FIRST_YEAR, this_year());
+            let year = (t.year != t.original_year).then_some(t.year);
+            self.library.lock().unwrap().update(&t.id, |m| m.year = year);
+        }
+        self.edited = Some(t.id.clone());
+        self.remember();
+        self.retune();
+        // 音の途切れ方も傷みで決まる
+        if item == Item::Wear && self.audio.is_some() {
+            self.open_audio();
         }
     }
 
@@ -419,6 +534,11 @@ impl Deck {
         if let Some(t) = &self.tape {
             self.library.lock().unwrap().update(&t.id, |m| m.plays += 1);
         }
+        self.open_audio();
+    }
+
+    fn open_audio(&mut self) {
+        let p = self.pipeline.params();
         let mut env = p.audio_env();
         if let Some(v) = &mut env.video {
             v.start_field = self.pipeline.field_index();
@@ -514,6 +634,9 @@ impl Deck {
             if *left == 0 {
                 self.osd = None;
             }
+        }
+        if self.menu.as_mut().is_some_and(|m| !m.step()) {
+            self.menu = None;
         }
         if self.fields.is_multiple_of(600) {
             self.remember();
@@ -639,6 +762,10 @@ impl Deck {
         if !self.power {
             return None;
         }
+        if let Some(m) = &self.menu {
+            let tape = self.tape.as_ref().map(|t| (t.wear, t.year));
+            return Some(m.draw(&Values { settings: self.settings, tracking: self.manual, tape }));
+        }
         let shadow = |s: &str| format!("<edge=black>{s}</edge>");
         let mut out = String::new();
         let standby = self.phase != Phase::Run;
@@ -701,7 +828,7 @@ impl Deck {
     }
 
     fn ep(&self) -> bool {
-        self.tape.as_ref().is_some_and(|t| t.ep)
+        self.tape.as_ref().is_some_and(|t| t.speed == Speed::Ep)
     }
 
     fn counter(&self) -> i32 {
@@ -765,6 +892,7 @@ impl Deck {
             searching: self.phase == Phase::Run && self.tracking.searching(),
             ep: self.ep(),
             hifi: self.phase == Phase::Run && self.transport.locked() && self.unrecorded == 0,
+            menu: self.menu.is_some(),
         }
     }
 }
@@ -774,8 +902,8 @@ mod tests {
     use super::*;
 
     fn deck() -> Deck {
-        // 保存先を触らないように、覚え書きは書き出さない (save を呼ばない)
-        Deck::new(Arc::new(Mutex::new(Library::open())))
+        // 手元の覚え書きは読まない。保存先もないので、save は呼ばない
+        Deck::new(Arc::new(Mutex::new(Library::open_at(std::path::Path::new("覚え書きのない場所")))))
     }
 
     fn until(d: &mut Deck, mode: &str, limit: usize) -> usize {
@@ -860,6 +988,41 @@ mod tests {
     }
 
     #[test]
+    fn the_menu_rewrites_the_tape_and_the_picture() {
+        let mut d = deck();
+        d.connect(Connection::SVideo);
+        d.insert("demo-fireworks");
+        until(&mut d, "play", 4000);
+        let keys = |d: &mut Deck, b: &[Button]| b.iter().for_each(|b| d.press(*b));
+        use Button::*;
+        keys(&mut d, &[Left]);
+        assert!(!d.status().menu, "決定ボタンで開く");
+        let faded = d.pipeline.params().tape.color_under_level;
+        // TAPE: 傷みを 1 つ上げ、年を 2 つ戻す
+        keys(&mut d, &[Enter, Up, Enter, Right, Down, Left, Left]);
+        let card = d.library.lock().unwrap().card("demo-fireworks").unwrap();
+        assert_eq!((card.wear, card.year), (45.0, 1989), "42 からは 45 に合わせる");
+        assert_eq!(d.edited.as_deref(), Some("demo-fireworks"));
+        assert!(d.pipeline.params().tape.color_under_level < faded, "古くすると色があせる");
+        keys(&mut d, &[Right, Right]);
+        assert_eq!(d.library.lock().unwrap().card("demo-fireworks").unwrap().year, 1991);
+        // PICTURE: 明るさ
+        keys(&mut d, &[Back, Down, Enter, Right, Right]);
+        assert_eq!(d.settings.brightness, 2);
+        assert_eq!(d.library.lock().unwrap().settings(), d.settings);
+        assert_eq!(d.pipeline.params().output.connection, Connection::SVideo);
+        // TRACKING: 手動にして動かし、自動に戻すと合わせ直す
+        keys(&mut d, &[Back, Down, Enter, Enter, Down, Right]);
+        assert!(!d.pipeline.params().deck.auto_tracking && d.manual > 0.0);
+        d.step();
+        assert!(!d.status().searching);
+        keys(&mut d, &[Up, Enter]);
+        assert!(d.manual == 0.0 && d.status().searching);
+        keys(&mut d, &[Back, Back]);
+        assert!(!d.status().menu && d.status().mode == "play");
+    }
+
+    #[test]
     fn winding_stops_at_both_ends() {
         let mut d = deck();
         d.insert("demo-blank");
@@ -905,7 +1068,9 @@ mod tests {
             let mut d = deck();
             d.insert(&format!("demo-{tape}"));
             until(&mut d, "play", 4000);
-            for mode in [Button::Play, Button::Ff] {
+            for (mode, noise) in [(Button::Play, 0), (Button::Play, 3), (Button::Ff, 0)] {
+                d.settings.noise = noise;
+                d.retune();
                 d.press(mode);
                 let mut times: Vec<_> = (0..180)
                     .map(|_| {
@@ -920,7 +1085,7 @@ mod tests {
                     })
                     .collect();
                 times.sort_by(f64::total_cmp);
-                eprintln!("{tape:>10} {mode:?}: 中央 {:.1} ms, 95% {:.1} ms", times[90], times[171]);
+                eprintln!("{tape:>10} {mode:?} (ノイズ低減 {noise}): 中央 {:.1} ms, 95% {:.1} ms", times[90], times[171]);
             }
         }
     }

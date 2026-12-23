@@ -16,9 +16,16 @@ Copyright (c) 2015-2026 Lior Halphon
 
 Copyright 2020 Morgan McGuire & Mara Gagiu
 
+## crt-beans
+
+- 出典: https://github.com/libretro/slang-shaders (`crt/shaders/crt-beans`)
+- 使用箇所: `revhs/web/src/crt.ts` (reVHS のテレビの管面)
+
+Copyright (c) 2024 Andrew Duffey
+
 ## MIT (Expat) License
 
-上のどちらにも、次の条件が適用されます。
+上のどれにも、次の条件が適用されます。
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

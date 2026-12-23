@@ -21,6 +21,8 @@ export interface DeckState {
   searching: boolean;
   ep: boolean;
   hifi: boolean;
+  /** 設定のメニューを開いている */
+  menu: boolean;
 }
 
 export type Cable = "composite" | "s_video";
@@ -71,7 +73,8 @@ export interface Shelf {
 }
 
 export type DeckButton =
-  | "power" | "play" | "stop" | "pause" | "ff" | "rew" | "eject" | "track_up" | "track_down" | "reset" | "display";
+  | "power" | "play" | "stop" | "pause" | "ff" | "rew" | "eject" | "track_up" | "track_down" | "reset" | "display"
+  | "up" | "down" | "left" | "right" | "back" | "enter";
 export type TvButton = "power" | "input" | "ch_up" | "ch_down" | "vol_up" | "vol_down" | "mute";
 
 export interface Frame {

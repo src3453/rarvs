@@ -11,6 +11,7 @@ mod deck;
 mod fetch;
 mod library;
 mod media;
+mod osd;
 mod programs;
 mod server;
 mod sound;
@@ -222,6 +223,10 @@ impl Engine {
             if !gone.is_empty() {
                 self.broadcast(server::json(&serde_json::json!({ "t": "gone", "ids": gone })));
             }
+        }
+        if let Some(id) = self.deck.edited.take() {
+            let card = self.library.lock().unwrap().card(&id);
+            self.broadcast(server::json(&serde_json::json!({ "t": "card", "card": card })));
         }
         let stepped = Instant::now();
 

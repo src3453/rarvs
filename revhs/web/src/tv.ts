@@ -2,6 +2,7 @@
 // 電子ビームの走査線、アパーチャグリル、管面の丸み、電源を入れてから温まるまでと、切ったときに縮む光。
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
+import { Beam, TUBE } from "./crt.ts";
 import type { Frame, Link, TvButton, TvState } from "./link.ts";
 import { type Touch, touchable } from "./touch.ts";
 import { PRINT, canvas, mesh } from "./textures.ts";
@@ -22,25 +23,16 @@ void main() {
 }`;
 
 const FRAG = `
-uniform sampler2D tFrame;
 uniform sampler2D tOsd;
-uniform vec2 uSize;
-uniform float uParity, uWarm, uShrink, uSpot, uLoad, uTime, uOsd;
+uniform float uWarm, uShrink, uSpot, uLoad, uTime, uOsd;
 varying vec2 vUv;
 varying vec3 vView;
 varying vec3 vNormal2;
-
-vec3 light(vec3 c) { return pow(max(c, 0.0), vec3(2.35)); }
+${TUBE}
 
 float corner(vec2 p, vec2 b, float r) {
   vec2 q = abs(p) - b + r;
   return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
-}
-
-vec3 signal(vec2 uv) {
-  // 左右の端ほど、赤と青のビームがわずかにずれる
-  float off = (uv.x - 0.5) * (uv.x - 0.5) * sign(uv.x - 0.5) * 0.0022;
-  return vec3(texture2D(tFrame, uv + vec2(off, 0.0)).r, texture2D(tFrame, uv).g, texture2D(tFrame, uv - vec2(off, 0.0)).b);
 }
 
 void main() {
@@ -53,31 +45,11 @@ void main() {
   vec2 uv = q * 0.5 + 0.5;
   float inside = step(abs(q.x), 1.0) * step(abs(q.y), 1.0);
 
-  // 走査線: 離れて見て 1 本が画素より細くなるところでは、平均に戻す
-  float y = (1.0 - uv.y) * uSize.y - 0.5;
-  float lines = fwidth(y);
-  float row = floor(y);
-  vec3 beam = vec3(0.0);
-  for (float i = -1.0; i <= 2.0; i++) {
-    float r = row + i;
-    vec3 c = light(signal(vec2(uv.x, 1.0 - (r + 0.5) / uSize.y)));
-    float now = mod(r, 2.0) == uParity ? 1.0 : 0.80;
-    vec3 width = 0.46 + 0.26 * sqrt(c);
-    float d = y - r;
-    beam += c * now * exp(-d * d / (2.0 * width * width)) / (width * 2.2);
-  }
-  vec3 flat_ = light(signal(uv)) * 0.93;
-  vec3 c = mix(beam, flat_, smoothstep(0.30, 0.95, lines));
-
-  // アパーチャグリル
-  float stripe = vUv.x * 720.0 * 3.0;
-  float fine = fwidth(stripe);
-  float k = mod(floor(stripe), 3.0);
-  float edge = abs(fract(stripe) - 0.5);
-  vec3 grille = vec3(k == 0.0, k == 1.0, k == 2.0) * 2.7 * (1.0 - 0.55 * smoothstep(0.28, 0.5, edge)) + 0.10;
-  // 細い支えの線
+  vec3 c = grille(scanlines(uv), vUv.x);
+  // グリルを支える細い線
   float wire = 1.0 - 0.35 * (smoothstep(0.0011, 0.0, abs(vUv.y - 0.335)) + smoothstep(0.0011, 0.0, abs(vUv.y - 0.665)));
-  c *= mix(grille * wire, vec3(1.0), smoothstep(0.22, 0.75, fine));
+  // 管面のガラスの中で散る光
+  c = mix(c * wire, texture2D(tGlow, uv).rgb, 0.06) * 0.93;
 
   // チャンネルや音量の表示 (テレビが自分で重ねる)
   c = mix(c, vec3(0.05, 1.0, 0.18) * 1.1, texture2D(tOsd, uv).a * uOsd);
@@ -125,6 +97,8 @@ export class Television {
   /** 画面から部屋に出る光の色と強さ */
   readonly glow = new THREE.Color(0, 0, 0);
   private uniforms: Record<string, THREE.IUniform>;
+  private beam = new Beam();
+  private fresh = true;
   private frame: THREE.DataTexture;
   private osd: THREE.CanvasTexture;
   private osdText: string | null = null;
@@ -213,7 +187,9 @@ export class Television {
     this.osd = canvas(640, 480, () => {});
     this.osd.minFilter = THREE.LinearFilter;
     this.uniforms = {
-      tFrame: { value: this.frame },
+      tEnergy: { value: this.beam.energy },
+      tWidth: { value: this.beam.width },
+      tGlow: { value: this.beam.glow },
       tOsd: { value: this.osd },
       uSize: { value: new THREE.Vector2(754, 480) },
       uParity: { value: 0 },
@@ -277,7 +253,6 @@ export class Television {
     this.frame.minFilter = this.frame.magFilter = THREE.LinearFilter;
     this.frame.flipY = true;
     this.frame.needsUpdate = true;
-    this.uniforms.tFrame.value = this.frame;
     this.uniforms.uSize.value.set(w, h);
   }
 
@@ -285,6 +260,7 @@ export class Television {
     if (this.frame.image.width !== f.width || this.frame.image.height !== f.height) this.setup(f.width, f.height);
     this.frame.image.data = f.pixels;
     this.frame.needsUpdate = true;
+    this.fresh = true;
     this.uniforms.uParity.value = f.parity;
     // 部屋を照らす色: 画面全体をまばらに拾って平均する
     if (this.tick++ % 2 === 0) {
@@ -297,6 +273,13 @@ export class Television {
       }
       this.target.setRGB(r / n, g / n, b / n, THREE.LinearSRGBColorSpace);
     }
+  }
+
+  /** 部屋を描く前に、届いた映像をビームの走査に直す */
+  scan(renderer: THREE.WebGLRenderer): void {
+    if (!this.fresh) return;
+    this.fresh = false;
+    this.beam.render(renderer, this.frame);
   }
 
   setState(s: TvState, osd: string | null): void {

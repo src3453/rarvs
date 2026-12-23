@@ -3,6 +3,7 @@
 //! 巻き位置・傷み・ラベルの文字は、動画ファイルには触れずに別の場所へ書いておく。
 
 use crate::media::{Reel, probe_seconds};
+use crate::osd::Settings;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -39,6 +40,8 @@ pub struct Memory {
     pub plays: u32,
     /// 書き直したラベル
     pub label: Option<String>,
+    /// 書き換えた録画の年。None なら元の年 (ファイルの更新年)
+    pub year: Option<i32>,
     /// 段ボール箱で取り寄せた動画か。古くなったら消してよい
     pub fetched: bool,
     /// 最後にデッキに入っていた (取り寄せた) 時刻 [Unix 秒]
@@ -110,6 +113,8 @@ pub struct Library {
     memory: HashMap<String, Memory>,
     tapes: HashMap<String, Tape>,
     dirty: bool,
+    /// デッキのメニューの設定
+    settings: Settings,
 }
 
 /// テープに録画された速さ
@@ -123,8 +128,9 @@ pub struct Loaded {
     pub id: String,
     pub reel: Reel,
     pub memory: Memory,
-    /// 色あせ (0..100)。録画した年から決める
-    pub fade: f32,
+    /// 録画した年と、書き換える前の年
+    pub year: i32,
+    pub original_year: i32,
     pub speed: Speed,
     pub seed: i32,
     /// つめが折ってある (入れると自動で再生が始まる)
@@ -145,8 +151,26 @@ pub fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
-fn this_year() -> i32 {
+pub fn this_year() -> i32 {
     year_of(now())
+}
+
+/// 録画した年 → 色あせ (0..100)
+pub fn fade(year: i32) -> f32 {
+    ((this_year() - year) as f32 * 1.3).clamp(0.0, 60.0)
+}
+
+fn write_json(file: &Path, value: &impl Serialize) -> std::io::Result<()> {
+    if let Some(d) = file.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    let tmp = file.with_extension("tmp");
+    std::fs::write(&tmp, serde_json::to_vec_pretty(value)?)?;
+    std::fs::rename(tmp, file)
+}
+
+fn read_json<T: serde::de::DeserializeOwned + Default>(file: &Path) -> T {
+    std::fs::read(file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
 /// 数字の並びを値として比べる (第2話 < 第10話)
@@ -222,9 +246,14 @@ pub fn pick_video(paths: &[PathBuf]) -> Option<&PathBuf> {
 
 impl Library {
     pub fn open() -> Self {
-        let file = data_dir().join("tapes.json");
-        let memory = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        let mut s = Self { file, memory, tapes: HashMap::new(), dirty: false };
+        Self::open_at(&data_dir())
+    }
+
+    /// 覚え書きを `dir` から読む
+    pub fn open_at(dir: &Path) -> Self {
+        let file = dir.join("tapes.json");
+        let (memory, settings) = (read_json(&file), read_json(&file.with_file_name("settings.json")));
+        let mut s = Self { file, memory, tapes: HashMap::new(), dirty: false, settings };
         for (name, title, note, wear, year) in DEMOS {
             let id = format!("demo-{name}");
             s.memory.entry(id.clone()).or_insert(Memory { wear, ..Default::default() });
@@ -239,17 +268,18 @@ impl Library {
         if !std::mem::take(&mut self.dirty) {
             return;
         }
-        let write = || -> std::io::Result<()> {
-            if let Some(d) = self.file.parent() {
-                std::fs::create_dir_all(d)?;
-            }
-            let tmp = self.file.with_extension("tmp");
-            std::fs::write(&tmp, serde_json::to_vec_pretty(&self.memory)?)?;
-            std::fs::rename(tmp, &self.file)
-        };
-        if let Err(e) = write() {
-            eprintln!("巻き位置を保存できません ({}): {e}", self.file.display());
+        let settings = self.file.with_file_name("settings.json");
+        if let Err(e) = write_json(&self.file, &self.memory).and_then(|_| write_json(&settings, &self.settings)) {
+            eprintln!("巻き位置と設定を保存できません ({}): {e}", self.file.display());
         }
+    }
+
+    pub fn settings(&self) -> Settings {
+        self.settings
+    }
+
+    pub fn set_settings(&mut self, s: Settings) {
+        (self.settings, self.dirty) = (s, true);
     }
 
     pub fn update(&mut self, id: &str, f: impl FnOnce(&mut Memory)) {
@@ -269,7 +299,7 @@ impl Library {
             id: t.id.clone(),
             title: m.label.clone().unwrap_or_else(|| t.title.clone()),
             note: t.note.clone(),
-            year: t.year,
+            year: m.year.unwrap_or(t.year),
             seconds,
             wound: seconds.map_or(0.0, |s| (m.pos / (s * crate::media::FIELD_RATE)).clamp(0.0, 1.0) as f32),
             wear: m.wear,
@@ -468,8 +498,9 @@ impl Library {
         Ok(Loaded {
             id: id.to_owned(),
             reel: reel(seconds),
+            year: memory.year.unwrap_or(tape.year),
+            original_year: tape.year,
             memory,
-            fade: ((this_year() - tape.year) as f32 * 1.3).clamp(0.0, 60.0),
             // T-120 に標準で入りきらない長さは 3 倍で録ってある
             speed: if seconds > 7500.0 { Speed::Ep } else { Speed::Sp },
             seed: (fnv(id) & 0x7FFF_FFFF) as i32,
@@ -503,7 +534,7 @@ mod tests {
     fn the_least_recently_watched_goes_first() {
         let dir = std::env::temp_dir().join(format!("revhs-expire-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let mut l = Library { file: dir.join("tapes.json"), memory: HashMap::new(), tapes: HashMap::new(), dirty: false };
+        let mut l = Library::open_at(&dir);
         let mut add = |name: &str, fetched: bool, used: u64| {
             let p = dir.join(name);
             std::fs::write(&p, b"x").unwrap();
@@ -527,19 +558,23 @@ mod tests {
         for f in ["第10話.MP4", "第2話.mkv", "memo.txt", ".hidden.mp4"] {
             std::fs::write(dir.join(f), b"x").unwrap();
         }
-        let mut l = Library { file: dir.join("tapes.json"), memory: HashMap::new(), tapes: HashMap::new(), dirty: false };
+        let mut l = Library::open_at(&dir);
         let s = l.browse(&dir.to_string_lossy());
         assert_eq!(s.folders.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["中の箱"]);
         assert_eq!(s.tapes.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["第2話", "第10話"]);
         assert_eq!(s.parent.as_deref(), Some(&*dir.parent().unwrap().to_string_lossy()));
         // 書き直したラベルと巻き位置は、ファイルに触れずに残る
         let id = s.tapes[0].id.clone();
-        l.update(&id, |m| (m.label, m.pos) = (Some("最終回".into()), 600.0));
+        l.update(&id, |m| (m.label, m.pos, m.year) = (Some("最終回".into()), 600.0, Some(1988)));
+        l.set_settings(Settings { color: 3, ..Settings::default() });
         l.set_seconds(&id, 100.0);
         l.save();
         let card = l.browse(&dir.to_string_lossy()).tapes[0].clone();
         assert_eq!((card.title.as_str(), card.seconds), ("最終回", Some(100.0)));
         assert!((card.wound - 0.1).abs() < 0.01);
+        assert_eq!(card.year, 1988);
+        let again = Library::open_at(&dir);
+        assert_eq!((again.memory[&id].year, again.settings.color), (Some(1988), 3));
         assert_eq!(std::fs::read(dir.join("第2話.mkv")).unwrap(), b"x");
         assert!(dir.join("tapes.json").is_file());
         assert!(l.browse(&dir.join("ない").to_string_lossy()).error.is_some());
