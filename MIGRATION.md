@@ -58,6 +58,6 @@ ffprobe は、使う ffmpeg と同じフォルダーのものを使います。�
 - そのため録画・書き出しの既定の映像コーデックを **H.264 から AV1 (libsvtav1)** に変えました。出力は mp4 コンテナーのままです。AV1 は再生できるプレーヤーが限られます。
 - H.264 で書き出したいときは、設定メニューで libx264 入りの ffmpeg を選び、「映像コーデック」を H.264 にします。選んだ ffmpeg に libx264 があるときだけ、この選択肢が有効になります (設定メニューを開くたびに調べます)。H.264 を選んでいても libx264 が無い ffmpeg では、AV1 で録画します。GPL 版を自分で用意して使うぶんには、アプリのライセンスには影響しません。
 - 取得は `scripts/prepare-ffmpeg.mjs` が行い、同じリリースの `checksums.sha256` で検証します。対応は Windows と Linux (x64 / arm64) です。
-- **macOS には LGPL の配布元が無いので同梱しません。** PATH 上の ffmpeg か、設定で選んだ ffmpeg を使います。`externalBin` は `tauri.windows.conf.json` と `tauri.linux.conf.json` にだけ書いてあります。
+- **macOS には LGPL の配布元が無いので同梱しません。** PATH 上か Homebrew / MacPorts の標準の場所にある ffmpeg か、設定で選んだ ffmpeg を使います。`externalBin` は `tauri.windows.conf.json` と `tauri.linux.conf.json` にだけ書いてあります。
 - 配布するときは、LGPL の表記 (ffmpeg の入手元とライセンス) をアプリや配布物に載せてください。
 - 同梱ビルドに libsvtav1 が入っていることは、取得後に `ffmpeg -encoders` で確認してください。

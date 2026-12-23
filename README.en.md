@@ -180,7 +180,8 @@ npm install
 npm run tauri dev
 ```
 
-Inputs are test patterns, cameras (DirectShow; OBS virtual camera works too), windows, NDI, Spout, videos and still images.
+Inputs are test patterns, cameras (DirectShow on Windows, AVFoundation on macOS; OBS virtual camera works too), windows (Windows / macOS), NDI, Spout, videos and still images.
+macOS (12.3 or later) needs the Camera and Screen Recording permissions under System Settings > Privacy & Security (restart the app after allowing screen recording). Windows are captured with their title bar and without audio.
 Camera, video and window inputs can use the "Video Input (Camera / File)" scaling: stretch, keep aspect ratio (black borders) or original size (keep pixels). Changing it reopens the open input (a video resumes from its current position).
 Opening a video file runs its picture through the tape chain and its audio through the tape audio track (linear/Hi-Fi, hiss, wow/flutter, ...), played on the default output device; while recording, that audio is recorded with the picture.
 Video files have a seek bar below the screen and play / pause / restart buttons (playback stops at the end). When the picture goes through a VHS tape, pause becomes a tape still and fast forward / rewind with picture are available (Shift+→ / Shift+←; [details and sources](docs/vcr-trick-play.md), in Japanese). Space also toggles play/pause, and parameter changes apply to the picture while paused.

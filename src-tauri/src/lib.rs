@@ -5,6 +5,8 @@ mod engine;
 mod ffmpeg;
 mod levels;
 mod livein;
+#[cfg(target_os = "macos")]
+mod maccap;
 mod muse;
 mod ndi;
 mod outputs;
@@ -134,7 +136,7 @@ async fn list_cameras() -> Result<Vec<String>, String> {
 
 /// キャプチャできるウィンドウの一覧 (手前にあるものから)
 #[tauri::command]
-async fn list_windows() -> Vec<winlist::WindowInfo> {
+async fn list_windows() -> Result<Vec<winlist::WindowInfo>, String> {
     winlist::list_windows()
 }
 
@@ -182,6 +184,10 @@ async fn stop_output(engine: State<'_, Engine>, kind: OutputKind) -> Result<(), 
 
 #[tauri::command]
 async fn open_source(engine: State<'_, Engine>, req: OpenRequest) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    if let OpenRequest::Camera { .. } = &req {
+        maccap::request_camera_access()?;
+    }
     // 映像入力の配置 (引き伸ばし / アスペクト比維持 / オリジナルサイズ) は設定から取る
     let fit = engine.shared.params.lock().unwrap().source.fit;
     let spec = match req {

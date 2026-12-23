@@ -104,6 +104,8 @@
   let cameraScaling = $state("area");
   let windowTitle = $state("");
   let windowHwnd = $state<number | null>(null);
+  // ウィンドウの音声の取り込みは macOS では未対応
+  const IS_MAC = navigator.userAgent.includes("Macintosh");
   let windowAudio = $state(true);
   let windowMonitor = $state(true);
   let windows = $state<WindowInfo[]>([]);
@@ -1006,7 +1008,7 @@
           {/each}
         {/snippet}
       </Menu>
-      <Menu label={t("toolbar.camera", "カメラ")} title={t("toolbar.camera.title", "カメラ (DirectShow デバイス) を開く")}>
+      <Menu label={t("toolbar.camera", "カメラ")} title={t("toolbar.camera.title", "カメラを開く")}>
         {#snippet children(close)}
           <div class="head">
             {t("camera.heading", "カメラ")}
@@ -1043,6 +1045,7 @@
             {/each}
           </div>
           <div class="sep"></div>
+          {#if !IS_MAC}
           <label class="field" data-tip={t("window.audio.title", "ウィンドウのアプリ (と子プロセス) の音声を取り込み、テープの音声処理に通して録画にも入れる")}>
             <input type="checkbox" bind:checked={windowAudio} /> {t("window.audio", "音声も取り込む")}
           </label>
@@ -1056,6 +1059,7 @@
                 <input class="volume" type="range" min="0" max="1" step="0.01" bind:value={monitorVolume} aria-label={t("window.volume", "モニター音量")} />
               </label>
             {/if}
+          {/if}
           {/if}
           <label class="field"><input type="checkbox" bind:checked={windowCrop} /> {t("window.crop", "範囲を切り抜く")}</label>
           {#if windowCrop}

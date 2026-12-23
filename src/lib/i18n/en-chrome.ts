@@ -11,7 +11,7 @@ export const chrome: Record<string, string> = {
   "toolbar.pattern": "Test patterns",
   "toolbar.pattern.title": "Show a test pattern",
   "toolbar.camera": "Camera",
-  "toolbar.camera.title": "Open a camera (DirectShow device)",
+  "toolbar.camera.title": "Open a camera",
   "camera.heading": "Camera",
   "camera.refresh": "Refresh camera list",
   "camera.empty": "No cameras found",

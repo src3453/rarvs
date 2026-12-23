@@ -71,11 +71,28 @@ fn bundled(name: &str) -> Option<PathBuf> {
     p.is_file().then_some(p)
 }
 
-/// 使う ffmpeg: 設定 → 環境変数 VHS_FFMPEG → 同梱 → PATH 上の `ffmpeg`
+/// Finder から起動したアプリの PATH には Homebrew などが入らないので、よくある場所を直接探す
+fn well_known(name: &str) -> Option<PathBuf> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    let in_path = std::env::var_os("PATH")
+        .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(name).is_file()));
+    if in_path {
+        return None;
+    }
+    ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"]
+        .iter()
+        .map(|d| Path::new(d).join(name))
+        .find(|p| p.is_file())
+}
+
+/// 使う ffmpeg: 設定 → 環境変数 VHS_FFMPEG → 同梱 → PATH 上の `ffmpeg` (macOS では Homebrew などの場所も)
 pub fn ffmpeg_path() -> PathBuf {
     custom_ffmpeg()
         .or_else(|| std::env::var_os("VHS_FFMPEG").map(PathBuf::from))
         .or_else(|| bundled("ffmpeg"))
+        .or_else(|| well_known("ffmpeg"))
         .unwrap_or_else(|| "ffmpeg".into())
 }
 
@@ -202,7 +219,14 @@ pub(crate) fn background_command(program: &Path) -> Command {
     c
 }
 
+/// カメラの名前の一覧
+#[cfg(target_os = "macos")]
+pub fn list_cameras() -> Result<Vec<String>, String> {
+    Ok(crate::maccap::list_cameras())
+}
+
 /// DirectShow のビデオデバイス名一覧
+#[cfg(not(target_os = "macos"))]
 pub fn list_cameras() -> Result<Vec<String>, String> {
     let out = command(&ffmpeg_path())
         .args([
@@ -585,6 +609,20 @@ impl FrameStream {
             );
         }
         const WHOLE: (u32, u32, u32, u32) = (0, 0, 0, 0);
+        #[cfg(target_os = "macos")]
+        match spec {
+            StreamSpec::Window { title, hwnd, crop_x, crop_y, crop_width, crop_height, .. } => {
+                let input = crate::maccap::WindowCapture::open(title, *hwnd)?;
+                let crop = (*crop_x, *crop_y, *crop_width, *crop_height);
+                return crate::livein::open_stream(input, crop, scaling, fit, lossy, fmt);
+            }
+            // fps はカメラ任せ (フィールド周波数への変換は livein がする)
+            StreamSpec::Camera { device, width, height, .. } => {
+                let input = crate::maccap::Camera::open(device, width.zip(*height))?;
+                return crate::livein::open_stream(input, WHOLE, scaling, fit, lossy, fmt);
+            }
+            _ => {}
+        }
         if let StreamSpec::Ndi { name, .. } = spec {
             let input = crate::ndi::VideoReceiver::open(name)?;
             return crate::livein::open_stream(input, WHOLE, scaling, fit, lossy, fmt);
@@ -632,9 +670,9 @@ impl FrameStream {
                 }
                 cmd.arg("-i").arg(format!("video={device}"));
             }
-            // Windows では上で WGC に回している
+            // Windows と macOS では上で livein に回している
             StreamSpec::Window { .. } => {
-                return Err("ウィンドウキャプチャは Windows でのみ利用できます".into());
+                return Err("ウィンドウキャプチャは Windows と macOS でのみ利用できます".into());
             }
             StreamSpec::Spout { .. } => {
                 return Err("Spout は Windows でのみ利用できます".into());

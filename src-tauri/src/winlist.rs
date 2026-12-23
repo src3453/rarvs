@@ -1,22 +1,25 @@
-//! キャプチャできるトップレベルウィンドウの一覧 (Windows のみ)
+//! キャプチャできるトップレベルウィンドウの一覧 (Windows / macOS)
 
 #[derive(serde::Serialize)]
 pub struct WindowInfo {
     pub title: String,
-    /// ウィンドウハンドル (キャプチャを開くときに渡す)
+    /// ウィンドウハンドル、macOS ではウィンドウの ID (キャプチャを開くときに渡す)
     pub hwnd: u64,
-    /// クライアント領域の大きさ (キャプチャする範囲)
+    /// クライアント領域 (macOS ではタイトルバーを含む全体) の大きさ (キャプチャする範囲)
     pub width: i32,
     pub height: i32,
 }
 
-#[cfg(not(windows))]
-pub fn list_windows() -> Vec<WindowInfo> {
-    Vec::new()
+#[cfg(target_os = "macos")]
+pub use crate::maccap::list_windows;
+
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn list_windows() -> Result<Vec<WindowInfo>, String> {
+    Ok(Vec::new())
 }
 
 #[cfg(windows)]
-pub fn list_windows() -> Vec<WindowInfo> {
+pub fn list_windows() -> Result<Vec<WindowInfo>, String> {
     use std::ffi::c_void;
     type Hwnd = *mut c_void;
 
@@ -98,5 +101,5 @@ pub fn list_windows() -> Vec<WindowInfo> {
 
     let mut out = Vec::new();
     unsafe { EnumWindows(cb, &mut out as *mut Vec<WindowInfo> as isize) };
-    out
+    Ok(out)
 }
