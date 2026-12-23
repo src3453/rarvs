@@ -57,6 +57,8 @@ export interface Card {
   photo: boolean;
   folder: string;
   size: number;
+  /** 段ボール箱で取り寄せたもの */
+  ordered: boolean;
 }
 
 export interface Shelf {
@@ -99,6 +101,8 @@ export interface Listener {
   shelf(s: Shelf): void;
   card(c: Card): void;
   message(text: string): void;
+  /** 古くなって消えた、取り寄せた動画 */
+  gone(ids: string[]): void;
   sound(samples: Int16Array, levels: [number, number]): void;
   stats(s: HostStats): void;
   connected(on: boolean): void;
@@ -158,6 +162,7 @@ export class Link {
     else if (m.t === "shelf") this.on.shelf(m.shelf);
     else if (m.t === "card" && m.card) this.on.card(m.card);
     else if (m.t === "stats") this.on.stats(m);
+    else if (m.t === "gone") this.on.gone(m.ids);
     else if (m.t === "message") this.on.message(m.text);
   }
 

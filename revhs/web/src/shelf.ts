@@ -8,11 +8,14 @@ import { length, say } from "./words.ts";
 
 const W = 7.4, DEPTH = 1.45, TIER = 2.3, T = 0.12;
 const BOX = { w: 0.66, h: 1.86, d: 1.15 };
+// 1 段に入るテープは 28 本。変えたら、`revhs/host/src/library.rs` の YOUTUBE_LIMIT も合わせる
 const PITCH = { tape: TAPE.h + 0.012, box: BOX.w + 0.03 };
 
 interface Item {
   object: THREE.Object3D;
   tape: SpineTape | null;
+  /** 箱なら、そのフォルダ */
+  folder: string | null;
   home: THREE.Vector3;
   /** 手前に出ている量と、その行き先 */
   out: number;
@@ -232,7 +235,7 @@ export class WallShelf {
   private tape(card: Card): Item {
     const t = new SpineTape(card);
     t.mesh.rotation.z = -Math.PI / 2;
-    const item: Item = { object: t.mesh, tape: t, home: new THREE.Vector3(), out: 0, delay: 0, dispose: () => t.dispose() };
+    const item: Item = { object: t.mesh, tape: t, folder: null, home: new THREE.Vector3(), out: 0, delay: 0, dispose: () => t.dispose() };
     touchable(t.mesh, {
       off: () => this.away.has(card.id),
       hint: () => {
@@ -251,6 +254,7 @@ export class WallShelf {
     const item: Item = {
       object: m,
       tape: null,
+      folder: f.path,
       home: new THREE.Vector3(),
       out: 0,
       delay: 0,
@@ -280,11 +284,30 @@ export class WallShelf {
     this.items.find((t) => t.tape?.card.id === card.id)?.tape!.update(card);
   }
 
+  /** 今見えている列での、そのテープの場所。テープの並びになければ、フォルダの箱 */
+  home(card: Card): "tape" | "box" | null {
+    const i = this.place(card);
+    return i ? (i.tape ? "tape" : "box") : null;
+  }
+
+  private place(card: Card): Item | undefined {
+    return this.items.find((t) => t.tape?.card.id === card.id) ?? this.items.find((t) => t.folder !== null && t.folder === card.folder);
+  }
+
   /** そのテープの場所 (部屋の座標)。今の棚になければ、棚の前 */
-  slot(id: string): THREE.Vector3 {
-    const i = this.items.find((t) => t.tape?.card.id === id);
-    const p = i ? i.home.clone().add(new THREE.Vector3(0, 0, 0.9)) : new THREE.Vector3(W / 2, TIER, DEPTH + 0.8);
+  slot(card: Card): THREE.Vector3 {
+    const i = this.place(card);
+    // 箱には中まで入れる
+    const p = i ? i.home.clone().add(new THREE.Vector3(0, 0, i.tape ? 0.9 : 0)) : new THREE.Vector3(W / 2, TIER, DEPTH + 0.8);
     return this.group.localToWorld(p);
+  }
+
+  /** 箱に入れたら、箱を揺らして true */
+  stow(card: Card): boolean {
+    const i = this.place(card);
+    if (!i || i.tape) return false;
+    i.out = 0.3;
+    return true;
   }
 
   update(dt: number): void {

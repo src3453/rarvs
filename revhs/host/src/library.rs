@@ -39,6 +39,10 @@ pub struct Memory {
     pub plays: u32,
     /// 書き直したラベル
     pub label: Option<String>,
+    /// 段ボール箱で取り寄せた動画か。古くなったら消してよい
+    pub fetched: bool,
+    /// 最後にデッキに入っていた (取り寄せた) 時刻 [Unix 秒]
+    pub used: u64,
     /// 調べてある長さ [秒] と、そのときのファイルの更新時刻
     seconds: Option<f64>,
     stamp: u64,
@@ -80,6 +84,8 @@ pub struct TapeCard {
     pub photo: bool,
     pub folder: String,
     pub size: u64,
+    /// 段ボール箱で取り寄せたもの
+    pub ordered: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -134,8 +140,13 @@ fn year_of(stamp: u64) -> i32 {
     (1970.0 + stamp as f64 / 31_556_952.0) as i32
 }
 
+/// 今の時刻 [Unix 秒]
+pub fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
 fn this_year() -> i32 {
-    year_of(SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()))
+    year_of(now())
 }
 
 /// 数字の並びを値として比べる (第2話 < 第10話)
@@ -199,6 +210,9 @@ pub fn data_dir() -> PathBuf {
 pub fn youtube_dir() -> PathBuf {
     data_dir().join("youtube")
 }
+
+/// 取り寄せた動画を残しておく本数。めくらずに棚に並ぶ数 (`revhs/web/src/shelf.ts` の、1 段 28 本が 2 段)
+pub const YOUTUBE_LIMIT: usize = 56;
 
 /// 落とされたファイルのうち、テープにするもの (動画らしい最初の 1 つ)
 pub fn pick_video(paths: &[PathBuf]) -> Option<&PathBuf> {
@@ -266,6 +280,7 @@ impl Library {
                 Origin::Demo(_) => String::new(),
             },
             size: t.size,
+            ordered: matches!(&t.origin, Origin::File(p) if p.parent() == Some(youtube_dir().as_path())),
         })
     }
 
@@ -300,6 +315,10 @@ impl Library {
             tapes: vec![],
             error: None,
         };
+        if dir == youtube_dir() {
+            // 一番上の棚に置いた箱なので、そこへ戻る
+            (shelf.name, shelf.parent) = ("YouTube".into(), Some(String::new()));
+        }
         let entries = match std::fs::read_dir(&dir) {
             Ok(e) => e,
             Err(e) => {
@@ -333,7 +352,7 @@ impl Library {
     }
 
     fn register(&mut self, path: PathBuf, meta: &std::fs::Metadata) -> String {
-        let id = format!("file-{:016x}", fnv(&path.to_string_lossy()));
+        let id = Self::id_of(&path);
         let stamp = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
         let title = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
         let note = path.extension().unwrap_or_default().to_string_lossy().to_uppercase();
@@ -349,6 +368,45 @@ impl Library {
         let meta = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
         let id = self.register(path.to_owned(), &meta);
         self.card(&id)
+    }
+
+    /// 取り寄せた動画が `limit` 本に収まるまで、最後に見たのが古いものからファイルを消す。
+    /// 自分で取り寄せた覚えのあるものだけを数え、`keep` は残す。消したテープを返す
+    pub fn expire(&mut self, dir: &Path, limit: usize, keep: &[String]) -> Vec<String> {
+        let Ok(entries) = std::fs::read_dir(dir) else { return vec![] };
+        let mut tapes = Vec::new();
+        for e in entries.flatten() {
+            // リンクの先は消さない
+            let Ok(meta) = e.metadata() else { continue };
+            let id = Self::id_of(&e.path());
+            if let Some(m) = self.memory.get(&id).filter(|m| m.fetched && meta.is_file()) {
+                tapes.push((m.used, id, e.path()));
+            }
+        }
+        tapes.sort();
+        let mut left = tapes.len();
+        let mut gone = Vec::new();
+        for (_, id, path) in tapes {
+            if left <= limit {
+                break;
+            }
+            if keep.contains(&id) {
+                continue;
+            }
+            match std::fs::remove_file(&path) {
+                Ok(()) => {
+                    left -= 1;
+                    self.tapes.remove(&id);
+                    gone.push(id);
+                }
+                Err(e) => eprintln!("古い動画を消せません ({}): {e}", path.display()),
+            }
+        }
+        gone
+    }
+
+    fn id_of(path: &Path) -> String {
+        format!("file-{:016x}", fnv(&path.to_string_lossy()))
     }
 
     /// 一番上の棚: 最初からあるテープと、よく使う場所の箱
@@ -439,6 +497,27 @@ mod tests {
         assert_eq!(pick_video(&paths), Some(&paths[1]));
         assert_eq!(pick_video(&paths[..1]), Some(&paths[0]));
         assert_eq!(pick_video(&[]), None);
+    }
+
+    #[test]
+    fn the_least_recently_watched_goes_first() {
+        let dir = std::env::temp_dir().join(format!("revhs-expire-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut l = Library { file: dir.join("tapes.json"), memory: HashMap::new(), tapes: HashMap::new(), dirty: false };
+        let mut add = |name: &str, fetched: bool, used: u64| {
+            let p = dir.join(name);
+            std::fs::write(&p, b"x").unwrap();
+            let id = l.adopt(&p).unwrap().id;
+            l.update(&id, |m| (m.fetched, m.used) = (fetched, used));
+            id
+        };
+        let (new, old, held, _mine) = (add("a.mp4", true, 30), add("b.mp4", true, 20), add("c.mp4", true, 10), add("d.mp4", false, 0));
+        assert!(l.expire(&dir, 3, &[]).is_empty(), "収まっていれば消さない");
+        assert_eq!(l.expire(&dir, 2, &[held.clone()]), [old]);
+        assert!(!dir.join("b.mp4").exists() && dir.join("c.mp4").exists());
+        assert_eq!(l.expire(&dir, 0, &[held]), [new]);
+        assert!(dir.join("c.mp4").exists() && dir.join("d.mp4").exists(), "手元のものと、自分で置いたものは残す");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

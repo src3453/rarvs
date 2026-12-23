@@ -3,7 +3,7 @@
 //! 走行・ヘッドの軌跡・トラッキングは `rarvs-tape` のモデルがそのまま動く。ここにあるのは、その外側の
 //! カセットの出し入れ、テープの装填、早巻き、カウンタ、画面表示。
 
-use crate::library::{Library, Loaded, Speed};
+use crate::library::{Library, Loaded, Speed, now};
 use crate::media::{FIELD_RATE, HEIGHT, Reel, WIDTH, sample_at};
 use crate::sound::MechanismSound;
 use rarvs_decksound::assets::Shot;
@@ -291,11 +291,17 @@ impl Deck {
         }
     }
 
+    /// 入っているテープと、読んでいる途中のテープ
+    pub fn tapes(&self) -> Vec<String> {
+        let loading = self.loader.as_ref().map(|l| l.0.clone());
+        self.tape.as_ref().map(|t| t.id.clone()).into_iter().chain(loading).collect()
+    }
+
     /// 巻き位置と傷みを書き留める
     pub fn remember(&mut self) {
         let Some(t) = &self.tape else { return };
         let (pos, wear) = (self.transport.position(), t.wear);
-        self.library.lock().unwrap().update(&t.id, |m| (m.pos, m.wear) = (pos, wear));
+        self.library.lock().unwrap().update(&t.id, |m| (m.pos, m.wear, m.used) = (pos, wear, now()));
     }
 
     // ---- ボタン ----

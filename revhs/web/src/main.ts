@@ -61,6 +61,10 @@ const link = new Link({
   shelf: onShelf,
   card: onCard,
   message: (text) => tell(text),
+  gone: (ids) => {
+    // 見えている棚から消えたときだけ、並べ直す
+    if (shelf.shelf?.tapes.some((t) => ids.includes(t.id))) link.browse(shelf.shelf.path);
+  },
   sound: (samples, levels) => {
     audio.push(samples);
     deck.levels = levels;
@@ -233,6 +237,8 @@ function shelve(): void {
   stopWriting(true);
   grip = "shelve";
   trip = { t: 0, from: hand.group.position.clone(), turn: hand.group.quaternion.clone(), sent: false };
+  // 取り寄せたテープは「YouTube」の箱へ。見えていなければ、箱のある一番上の棚を出す
+  if (hand.card?.ordered && !shelf.home(hand.card)) link.browse("");
 }
 
 function takeOut(): void {
@@ -287,11 +293,12 @@ function moveHand(dt: number): void {
   }
   t.t += dt;
   const a = ease(Math.min(1, t.t / 0.5));
-  const to = shelf.slot(hand.card!.id);
+  const to = shelf.slot(hand.card!);
   g.position.lerpVectors(t.from, to, a);
   g.quaternion.slerpQuaternions(t.turn, new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, -Math.PI / 2)), a);
   if (t.t >= 0.55) {
-    audio.put(to);
+    if (shelf.stow(hand.card!)) audio.box(to);
+    else audio.put(to);
     grip = "none";
     trip = null;
     g.visible = false;
@@ -299,8 +306,13 @@ function moveHand(dt: number): void {
   }
 }
 
+let held: string | null = null;
+
 /** 手元かデッキにあるテープを、棚から抜いておく */
 function away(): void {
+  // 手に持っているあいだに、本体が古い動画として消さないように知らせる
+  const now = grip === "none" ? null : (hand.card?.id ?? null);
+  if (now !== held) link.send({ t: "hold", id: (held = now) });
   shelf.setAway([grip === "none" ? null : hand.card?.id, deckState?.tape === taken ? null : deckState?.tape]);
 }
 
@@ -519,6 +531,8 @@ let connected = false;
 function onConnected(on: boolean): void {
   if (on) {
     connected = true;
+    held = null;
+    away();
     note.hidden = true;
     link.browse(shelf?.shelf?.path ?? "");
   } else {

@@ -46,6 +46,8 @@ pub enum Cmd {
     Fetch { url: String },
     /// 取り寄せをやめる、箱から出たテープや紙を受け取る
     Unbox,
+    /// 手に持っているテープ
+    Hold { id: Option<String> },
     /// ウィンドウに落とされた動画ファイル
     #[serde(skip)]
     Drop(PathBuf),
@@ -119,6 +121,7 @@ struct Engine {
     deck: Deck,
     tv: Tv,
     parcel: Parcel,
+    held: Option<String>,
     clients: Vec<Client>,
     samples: SampleClock,
     levels: [f32; 2],
@@ -165,6 +168,7 @@ impl Engine {
             }
             Cmd::Fetch { url } => self.parcel.order(&url, &self.library),
             Cmd::Unbox => self.parcel.clear(),
+            Cmd::Hold { id } => self.held = id,
             Cmd::Drop(path) => {
                 let card = self.library.lock().unwrap().adopt(&path);
                 match card {
@@ -204,8 +208,20 @@ impl Engine {
         }
         self.deck.step();
         self.tv.step();
-        if let Some(card) = self.parcel.step().and_then(|id| self.library.lock().unwrap().card(&id)) {
-            self.broadcast(server::json(&serde_json::json!({ "t": "card", "card": card })));
+        if let Some(id) = self.parcel.step() {
+            let mut keep = self.deck.tapes();
+            keep.extend(self.held.clone());
+            keep.push(id.clone());
+            let (card, gone) = {
+                let mut l = self.library.lock().unwrap();
+                (l.card(&id), l.expire(&library::youtube_dir(), library::YOUTUBE_LIMIT, &keep))
+            };
+            if let Some(card) = card {
+                self.broadcast(server::json(&serde_json::json!({ "t": "card", "card": card })));
+            }
+            if !gone.is_empty() {
+                self.broadcast(server::json(&serde_json::json!({ "t": "gone", "ids": gone })));
+            }
         }
         let stepped = Instant::now();
 
@@ -381,6 +397,7 @@ fn main() {
             library,
             tv: Tv::new(),
             parcel: Parcel::default(),
+            held: None,
             clients: Vec::new(),
             samples: SampleClock::default(),
             levels: [0.0; 2],

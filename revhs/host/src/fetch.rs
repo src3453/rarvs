@@ -2,7 +2,7 @@
 //!
 //! 動画は [`youtube_dir`] に残るので、受け取ったあとは棚の「YouTube」の箱からも出せる。
 
-use crate::library::{Library, youtube_dir};
+use crate::library::{Library, now, youtube_dir};
 use crate::media::{background, probe_seconds, tool};
 use serde::Serialize;
 use std::io::{BufRead, BufReader, Read};
@@ -243,7 +243,8 @@ fn download(url: &str, dir: &Path, slot: &Mutex<Slot>, tx: &mpsc::Sender<News>) 
             title = Some(t.to_owned());
             let _ = tx.send(News::Title(t.to_owned()));
         } else if let Some(f) = line.strip_prefix(FILE) {
-            path = Some(dir.join(f));
+            // 棚から見たときと同じ場所の書き方にそろえる (テープの鍵になる)
+            path = Path::new(f).file_name().map(|n| dir.join(n));
         }
     }
     let errors = errors.join().unwrap_or_default();
@@ -269,6 +270,7 @@ fn shelve(got: Got, library: &Mutex<Library>) -> Result<String, Failure> {
     let mut l = library.lock().unwrap();
     let id = l.adopt(&got.path).ok_or((Trouble::Unreadable, String::new()))?.id;
     l.set_seconds(&id, seconds);
+    l.update(&id, |m| (m.fetched, m.used) = (true, now()));
     if let Some(t) = got.title {
         // 前に届いて書き直したラベルは、そのまま残す
         l.update(&id, |m| {
