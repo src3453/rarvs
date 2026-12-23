@@ -3,13 +3,11 @@
 // 座標は横が X、厚みが Y、奥行きが Z。背ラベルは +Z、テープの出る口は -Z の側にある。
 import * as THREE from "three";
 import type { Card } from "./link.ts";
+import { models } from "./model.ts";
 import { HAND, PRINT, canvas, column, fit, hash, random } from "./textures.ts";
 import { length, say, vertical } from "./words.ts";
 
 export const TAPE = { w: 1.87, h: 0.25, d: 1.03 };
-/** リールの中心 (左右) と、奥行き方向の位置 */
-export const HUB = { x: 0.46, z: 0.04 };
-
 interface Look {
   band: string;
   band2: string;
@@ -137,38 +135,17 @@ function drawFace(card: Card, photo: HTMLImageElement | null, writing: string | 
   });
 }
 
-const shellMaterial = new THREE.MeshStandardMaterial({ color: "#17181a", roughness: 0.62 });
-
 /** 棚に立てておく、軽い作りのカセット */
 export class SpineTape {
-  readonly mesh: THREE.Mesh;
+  readonly object: THREE.Group;
   private label: THREE.MeshStandardMaterial;
 
   constructor(public card: Card) {
     this.label = new THREE.MeshStandardMaterial({ roughness: 0.85, map: drawSpine(card) });
-    this.mesh = new THREE.Mesh(SpineTape.shape, [shellMaterial, this.label]);
-    this.mesh.castShadow = this.mesh.receiveShadow = true;
+    const model = models.tape.copy();
+    model.dress("spine", this.label);
+    this.object = model.group;
   }
-
-  /** 本体の箱と、背の面だけ一回り小さいラベル */
-  private static shape = (() => {
-    const box = new THREE.BoxGeometry(TAPE.w, TAPE.h - 0.012, TAPE.d);
-    const label = new THREE.PlaneGeometry(TAPE.w * 0.80, TAPE.h * 0.76).translate(0, 0, TAPE.d / 2 + 0.002);
-    const merged = new THREE.BufferGeometry();
-    const n = box.attributes.position.count;
-    for (const k of ["position", "normal", "uv"]) {
-      const a = box.attributes[k].array, b = label.attributes[k].array;
-      const all = new Float32Array(a.length + b.length);
-      all.set(a);
-      all.set(b, a.length);
-      merged.setAttribute(k, new THREE.BufferAttribute(all, box.attributes[k].itemSize));
-    }
-    const i = [...box.index!.array], j = [...label.index!.array].map((v) => v + n);
-    merged.setIndex([...i, ...j]);
-    merged.addGroup(0, i.length, 0);
-    merged.addGroup(i.length, j.length, 1);
-    return merged;
-  })();
 
   update(card: Card): void {
     this.card = card;
@@ -185,69 +162,24 @@ export class SpineTape {
 
 /** 手に取ったり、デッキの中で回ったりするカセット。窓から中のリールが見える */
 export class Cassette {
-  readonly group = new THREE.Group();
+  readonly group: THREE.Group;
   card: Card | null = null;
   private spine = new THREE.MeshStandardMaterial({ roughness: 0.85 });
   private face = new THREE.MeshStandardMaterial({ roughness: 0.85 });
   private photo: HTMLImageElement | null = null;
-  private reels: { hub: THREE.Group; pack: THREE.Mesh }[] = [];
-  private flap: THREE.Mesh;
+  private reels: { hub: THREE.Object3D; pack: THREE.Object3D }[] = [];
+  private flap: THREE.Object3D;
   /** 上面のラベル (書き直せる場所) */
-  readonly label: THREE.Mesh;
+  readonly label: THREE.Object3D;
 
   constructor() {
-    const { w, h, d } = TAPE;
-    const shell = shellMaterial;
-    const add = (m: THREE.Mesh) => {
-      m.castShadow = m.receiveShadow = true;
-      this.group.add(m);
-      return m;
-    };
-    // 上の殻: リールの見える窓を 2 つ開ける
-    const top = new THREE.Shape();
-    top.moveTo(-w / 2, -d / 2).lineTo(w / 2, -d / 2).lineTo(w / 2, d / 2).lineTo(-w / 2, d / 2).closePath();
-    for (const s of [-1, 1]) {
-      const hole = new THREE.Path();
-      const [a, b] = [s * 0.43, s * 0.84].sort((p, q) => p - q);
-      hole.moveTo(a, -0.27).lineTo(b, -0.27).lineTo(b, 0.19).lineTo(a, 0.19).closePath();
-      top.holes.push(hole);
-    }
-    const lid = new THREE.ExtrudeGeometry(top, { depth: 0.03, bevelEnabled: true, bevelSize: 0.008, bevelThickness: 0.008, bevelSegments: 1 });
-    lid.rotateX(-Math.PI / 2).translate(0, h / 2 - 0.038, 0);
-    add(new THREE.Mesh(lid, shell));
-    add(new THREE.Mesh(new THREE.BoxGeometry(w, 0.03, d).translate(0, -h / 2 + 0.015, 0), shell));
-    add(new THREE.Mesh(new THREE.BoxGeometry(w, h - 0.04, 0.04).translate(0, 0, d / 2 - 0.02), shell));
-    for (const s of [-1, 1]) add(new THREE.Mesh(new THREE.BoxGeometry(0.04, h - 0.04, d - 0.04).translate(s * (w / 2 - 0.02), 0, 0), shell));
-
-    const glass = new THREE.MeshStandardMaterial({ color: "#8a9498", transparent: true, opacity: 0.10, roughness: 0.2, depthWrite: false });
-    for (const s of [-1, 1]) this.group.add(new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.47).rotateX(-Math.PI / 2).translate(s * 0.635, h / 2 - 0.022, 0.04), glass));
-
+    const model = models.cassette.copy();
+    this.group = model.group;
     // 前のふた (デッキの中では跳ね上がる)
-    const flap = new THREE.BoxGeometry(w - 0.01, h - 0.02, 0.028).translate(0, -(h - 0.02) / 2, 0);
-    this.flap = add(new THREE.Mesh(flap, shell));
-    this.flap.position.set(0, h / 2 - 0.01, -d / 2 + 0.014);
-
-    const white = new THREE.MeshStandardMaterial({ color: "#d9d6cc", roughness: 0.5 });
-    const tape = new THREE.MeshStandardMaterial({ color: "#3a241a", roughness: 0.42, metalness: 0.1 });
-    for (const s of [-1, 1]) {
-      const hub = new THREE.Group();
-      hub.position.set(s * HUB.x, -0.005, HUB.z);
-      hub.add(new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.15, 28), white));
-      for (let i = 0; i < 6; i++) {
-        const tooth = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.152, 0.03), tape);
-        tooth.rotation.y = (i * Math.PI) / 3;
-        tooth.position.set(Math.cos((i * Math.PI) / 3) * 0.10, 0.004, -Math.sin((i * Math.PI) / 3) * 0.10);
-        hub.add(tooth);
-      }
-      const pack = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 0.127, 64), tape);
-      hub.add(pack);
-      this.group.add(hub);
-      this.reels.push({ hub, pack });
-    }
-
-    this.label = new THREE.Mesh(new THREE.PlaneGeometry(0.80, 0.59).rotateX(-Math.PI / 2).translate(0, h / 2 + 0.003, 0.10), this.face);
-    this.group.add(this.label);
-    this.group.add(new THREE.Mesh(new THREE.PlaneGeometry(w * 0.80, h * 0.76).translate(0, 0, d / 2 + 0.002), this.spine));
+    this.flap = model.part("flap");
+    for (const s of ["left", "right"]) this.reels.push({ hub: model.part(`hub_${s}`), pack: model.part(`pack_${s}`) });
+    this.label = model.dress("label", this.face);
+    model.dress("spine", this.spine);
     this.wind(0, 1);
   }
 

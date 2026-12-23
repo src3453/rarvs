@@ -59,31 +59,6 @@ function field(seed: number, cells: [number, number]): (u: number, v: number) =>
   };
 }
 
-/** 木目。横方向に流れる */
-export function wood(seed: number, dark: [number, number, number], light: [number, number, number]): THREE.CanvasTexture {
-  const a = field(seed, [3, 14]), b = field(seed + 1, [6, 90]), c = field(seed + 2, [24, 256]);
-  const t = pixels(1024, 512, (x, y) => {
-    const u = x / 1024, v = y / 512;
-    const ring = 0.5 + 0.5 * Math.sin((v * 9 + a(u, v) * 2.6) * Math.PI * 2);
-    const k = Math.min(1, Math.max(0, 0.28 + 0.34 * ring * a(u, v) * 1.4 + 0.30 * b(u, v) + 0.20 * (c(u, v) - 0.5)));
-    return [0, 1, 2].map((i) => dark[i] + (light[i] - dark[i]) * k) as [number, number, number];
-  });
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  return t;
-}
-
-/** 織物調の壁紙 */
-export function wallpaper(): THREE.CanvasTexture {
-  const a = field(11, [5, 5]), b = field(12, [128, 40]), c = field(13, [40, 128]);
-  const t = pixels(512, 512, (x, y) => {
-    const u = x / 512, v = y / 512;
-    const k = 0.84 + 0.10 * (a(u, v) - 0.5) + 0.12 * (b(u, v) - 0.5) + 0.12 * (c(u, v) - 0.5);
-    return [148 * k, 143 * k, 122 * k];
-  });
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  return t;
-}
-
 /** 樹脂の細かいしぼ (凹凸) */
 export function grain(): THREE.CanvasTexture {
   const a = field(21, [128, 128]), b = field(22, [256, 256]);
@@ -92,22 +67,8 @@ export function grain(): THREE.CanvasTexture {
     return [v, v, v];
   });
   t.colorSpace = THREE.NoColorSpace;
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  return t;
-}
-
-/** スピーカーの布・パンチングの穴 */
-export function mesh(): THREE.CanvasTexture {
-  const t = canvas(64, 64, (g) => {
-    g.fillStyle = "#1b1c1e";
-    g.fillRect(0, 0, 64, 64);
-    g.fillStyle = "#050506";
-    for (const [x, y] of [[16, 16], [48, 48]]) {
-      g.beginPath();
-      g.arc(x, y, 10, 0, 7);
-      g.fill();
-    }
-  });
+  // glTF の UV に合わせる
+  t.flipY = false;
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   return t;
 }

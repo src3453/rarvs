@@ -1,6 +1,6 @@
 # Third-party notices
 
-RARVS に取り込んだ (書き直して移植した) コードの著作権表示とライセンスです。reVHS に入っている音楽 (CC BY 4.0) の表示は [revhs/host/assets/music/SOURCES.md](revhs/host/assets/music/SOURCES.md) にあります。
+RARVS に取り込んだ (書き直して移植した) コードの著作権表示とライセンスです。reVHS に入っている音楽 (CC BY 4.0) の表示は [revhs/host/assets/music/SOURCES.md](revhs/host/assets/music/SOURCES.md) に、テレビのスピーカーの応答 (CC BY 4.0) の表示は [revhs/web/src/assets/SOURCES.md](revhs/web/src/assets/SOURCES.md) にあります。
 
 ## OmniScale (SameBoy)
 
@@ -22,6 +22,13 @@ Copyright 2020 Morgan McGuire & Mara Gagiu
 - 使用箇所: `revhs/web/src/crt.ts` (reVHS のテレビの管面)
 
 Copyright (c) 2024 Andrew Duffey
+
+## Conner's Impulse Response Library
+
+- 出典: https://github.com/itsmusician/IR-Library (`Old Home Living Room.wav`)
+- 使用箇所: `revhs/web/src/assets/room-ir.wav` (reVHS の部屋の響き)
+
+Copyright (c) 2022 Conner
 
 ## MIT (Expat) License
 

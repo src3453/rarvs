@@ -30,6 +30,8 @@ cargo run --release -p revhs
 
 画面側を直しながら動かすときは、`cargo run --release -p revhs -- --serve` に加えて `npm --prefix revhs/web run dev` を動かし、`http://127.0.0.1:1430/` を開きます。
 
+テレビ、デッキ、棚など、部屋にある物の形は `web/src/assets/models` の `.glb` にあり、Blender などで直せます。直し方と決まりごとは、[そのフォルダの README](web/src/assets/models/README.md) にあります。
+
 ## 表示の言語
 
 日本語と英語があります。はじめは OS の表示言語に合わせ、日本語でなければ英語になります。操作ガイドの右上で切り替えられ、選んだ言語は次からも使います。OS と同じ言語を選ぶと、また OS に合わせるようになります。`--serve` のときは、OS の代わりにブラウザの言語に合わせます。
@@ -187,7 +189,7 @@ revhs/web   TypeScript + Three.js。部屋、カメラ、手、管面のシェ�
 | Tomorrow | Colorcast | 天気予報、1 チャンネル |
 | Pondering | Joseph Sacco | 熱帯魚、8 チャンネル |
 
-テレビの電源を入れる音は、corkob の [CRT Computer Monitor Startup](https://freesound.org/people/corkob/sounds/415594/) (CC0 1.0) です。曲ごとの出典と変更点は [host/assets/music/SOURCES.md](host/assets/music/SOURCES.md)、効果音は [web/src/assets/SOURCES.md](web/src/assets/SOURCES.md) にあります。
+テレビの電源を入れる音は、corkob の [CRT Computer Monitor Startup](https://freesound.org/people/corkob/sounds/415594/) (CC0 1.0) です。テレビのスピーカーの鳴り方には、AdventureKid の [AK-SPKRS](https://github.com/idiap/acoustic-simulator/tree/master/impulse-responses-original/devices/adventure-kid/ak-spkrs) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)、形式と長さと音量を変更) を、部屋の響きには、Conner の [Impulse Response Library](https://github.com/itsmusician/IR-Library) (MIT) を使っています。曲ごとの出典と変更点は [host/assets/music/SOURCES.md](host/assets/music/SOURCES.md)、効果音は [web/src/assets/SOURCES.md](web/src/assets/SOURCES.md) にあります。
 
 ## 管面のシェーダー
 

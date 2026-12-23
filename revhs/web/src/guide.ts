@@ -156,6 +156,7 @@ export class Guide {
           el("h2", say("音楽", "Music")),
           el("p", MUSIC.map(([title, artist]) => `“${title}” ${artist}`).join(say("、", ", "))),
           el("p", say("出典: Free Music Archive。ライセンス: CC BY 4.0 (creativecommons.org/licenses/by/4.0)。音量と形式を変更。", "Source: Free Music Archive. License: CC BY 4.0 (creativecommons.org/licenses/by/4.0). Volume and format changed.")),
+          el("p", say("テレビのスピーカーの響き: AdventureKid “AK-SPKRS” (CC BY 4.0、形式・長さ・音量を変更)。部屋の響き: Conner’s Impulse Response Library (MIT)。", "Television speaker response: “AK-SPKRS” by AdventureKid (CC BY 4.0; format, length and level changed). Room response: Conner’s Impulse Response Library (MIT).")),
         ),
         wipe,
         el("footer", "", el("label", "", again, say("起動時に表示する", "Show at startup")), close),

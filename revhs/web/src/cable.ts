@@ -2,30 +2,20 @@
 // 使っていないほうの線は、台の上に置いてある。
 import * as THREE from "three";
 import type { Cable, Link } from "./link.ts";
-import { PRINT, canvas } from "./textures.ts";
-import { touchable } from "./touch.ts";
+import { type Model, models } from "./model.ts";
+import { type Touch, touchable } from "./touch.ts";
 import { say } from "./words.ts";
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 const UP = V(0, 1, 0);
 export type Jack = Cable | "left" | "right";
-/** 左からの並び */
-const ROW: Jack[] = ["s_video", "composite", "left", "right"];
-const NAMES: Record<Jack, string> = { s_video: "S-VIDEO", composite: "VIDEO", left: "AUDIO L", right: "AUDIO R" };
-
-/** 端子の列の中央 (前面の上) と、端子の間隔 */
-export interface Panel {
-  at: THREE.Vector3;
-  pitch: number;
-  /** 縦に並べる */
-  upright?: boolean;
-}
-
 /** 抜く・さすのにかかる時間 [秒] */
 export const MOVE = 0.55;
+/** 線の状態をデッキ本体に伝えてから、行き違いで届く古い状態を聞き流す時間 [秒] */
+export const SETTLE = 2;
 
 interface End {
-  plug: THREE.Group;
+  plug: THREE.Object3D;
   /** 端子の位置と、台に置いたときの位置・向き */
   jack: THREE.Vector3;
   rest: THREE.Vector3;
@@ -47,71 +37,17 @@ interface Lead {
 export const ease = (t: number) => t * t * (3 - 2 * t);
 export const part = (t: number, a: number, b: number) => ease(Math.min(1, Math.max(0, (t - a) / (b - a))));
 
-/** 端子の列とプラグを作る。できたものは `group` に入れる */
-export function fittings(group: THREE.Group, grain: THREE.Texture) {
-  const shell = new THREE.MeshStandardMaterial({ color: "#26272a", roughness: 0.58, bumpMap: grain, bumpScale: 0.5 });
-  const chrome = new THREE.MeshStandardMaterial({ color: "#c4c7ca", roughness: 0.25, metalness: 0.9 });
-  const dark = new THREE.MeshStandardMaterial({ color: "#060607", roughness: 0.8 });
-  const colors: Record<string, THREE.MeshStandardMaterial> = {};
-  for (const [k, c] of Object.entries({ composite: "#e0b21c", s_video: "#17181a", left: "#dcd8cc", right: "#b8281e" })) colors[k] = new THREE.MeshStandardMaterial({ color: c, roughness: 0.5 });
-  const add = (g: THREE.BufferGeometry, m: THREE.Material, at: THREE.Vector3, to: THREE.Object3D = group) => {
-    const o = new THREE.Mesh(g, m);
-    o.position.copy(at);
-    o.castShadow = o.receiveShadow = true;
-    to.add(o);
-    return o;
-  };
-  const along = (r: number, l: number, r2 = r) => new THREE.CylinderGeometry(r, r2, l, 24).rotateX(Math.PI / 2);
+/** 線の材質 */
+export const rubber = new THREE.MeshStandardMaterial({ color: "#1b1c1f", roughness: 0.55 });
 
-  // 前面に横 1 列に並べた端子と、その印刷
-  const panel = ({ at: center, pitch, upright }: Panel, title: string, row: Jack[]) => {
-    const [w, h] = upright ? [0.42, pitch * row.length + 0.3] : [pitch * row.length, 0.42];
-    const middle = (row.length - 1) / 2;
-    /** 中央から見た、`i` 番目の端子の位置 */
-    const spot = (i: number) => (upright ? V(0, (middle - i) * pitch, 0) : V((i - middle) * pitch, 0, 0));
-    const face = canvas(Math.round(w * 700), Math.round(h * 700), (g, cw, ch) => {
-      g.clearRect(0, 0, cw, ch);
-      g.fillStyle = "#c9cbce";
-      g.textBaseline = "middle";
-      g.textAlign = "center";
-      const text = (t: string, x: number, y: number, size: number) => {
-        g.font = `600 ${size}px ${PRINT}`;
-        g.fillText(t, (x / w + 0.5) * cw, (0.5 - y / h) * ch);
-      };
-      text(title, 0, spot(0).y + 0.178, 28);
-      row.forEach((k, i) => text(NAMES[k], spot(i).x, spot(i).y + 0.118, 28));
-    });
-    add(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: face, transparent: true, roughness: 0.6 }), center.clone().add(V(0, 0, 0.003))).castShadow = false;
-    const at = (k: Jack) => center.clone().add(spot(row.indexOf(k)));
-    for (const k of row) {
-      add(along(0.082, 0.03), k === "s_video" ? dark : colors[k], at(k).add(V(0, 0, 0.012)));
-      add(along(k === "s_video" ? 0.074 : 0.046, 0.05), chrome, at(k).add(V(0, 0, 0.012)));
-      add(along(k === "s_video" ? 0.062 : 0.022, 0.052), dark, at(k).add(V(0, 0, 0.013)));
-      if (k === "s_video") for (const [x, y] of [[-0.028, 0.02], [0.028, 0.02], [-0.02, -0.02], [0.02, -0.02]]) add(along(0.008, 0.004), chrome, at(k).add(V(x, y, 0.040)));
-    }
-    return at;
-  };
-  // プラグ: 原点が根元まで差したときの端子の面、後ろ (+Z) から線が出る
-  const plug = (kind: string): THREE.Group => {
-    const g = new THREE.Group();
-    const m = colors[kind];
-    if (kind === "s_video") {
-      add(along(0.058, 0.10), chrome, V(0, 0, 0.0), g);
-      add(along(0.080, 0.20), m, V(0, 0, 0.15), g);
-      add(new THREE.BoxGeometry(0.05, 0.012, 0.10), shell, V(0, 0.082, 0.15), g);
-      add(along(0.028, 0.14, 0.05), m, V(0, 0, 0.31), g);
-    } else {
-      add(along(0.018, 0.12), chrome, V(0, 0, -0.02), g);
-      add(along(0.062, 0.07), chrome, V(0, 0, 0.055), g);
-      add(along(0.072, 0.20), m, V(0, 0, 0.185), g);
-      for (const z of [0.13, 0.16, 0.19]) add(along(0.076, 0.012), m, V(0, 0, z), g);
-      add(along(0.026, 0.12, 0.045), m, V(0, 0, 0.33), g);
-    }
-    group.add(g);
-    return g;
-  };
-  const rubber = new THREE.MeshStandardMaterial({ color: "#1b1c1f", roughness: 0.55 });
-  return { panel, plug, rubber };
+/** 端子の差し口の中心 (部屋の座標)。`panel` は、テレビの `input1`・`input2` か、デッキの `output` */
+export function jack(model: Model, panel: string, kind: Jack): THREE.Vector3 {
+  return model.part(`${panel}_${kind}`).getWorldPosition(new THREE.Vector3());
+}
+
+/** プラグ: 原点が根元まで差したときの端子の面、後ろ (+Z) から線が出る */
+export function plug(kind: Jack): THREE.Object3D {
+  return models.plugs.part(`plug_${kind}`).clone();
 }
 
 export class Cables {
@@ -119,33 +55,36 @@ export class Cables {
   private video: Record<Cable, Lead>;
   /** デッキ本体から最後に聞いた状態 */
   private known: Cable | null | undefined;
+  /** 伝えた状態が返ってくるのを待つ、残りの時間 */
+  private unsure = 0;
   private swap: { to: Cable; t: number; cut: boolean } | null = null;
 
+  /** テレビとデッキを部屋に置いてから作る */
   constructor(
     private link: Link,
-    tv: Panel,
-    deck: Panel,
     /** 台の上面の高さ */
     board: number,
     grain: THREE.Texture,
     private sfx: (at: THREE.Vector3, into: boolean, metal: boolean) => void,
     onClick: () => void,
   ) {
-    const { panel, plug, rubber } = fittings(this.group, grain);
-    const jacks = [panel(tv, "INPUT 1", ROW), panel(deck, "OUTPUT", ROW)];
+    models.plugs.grain("shell", grain, 0.5);
+    const jacks = [(k: Jack) => jack(models.tv, "input1", k), (k: Jack) => jack(models.deck, "output", k)];
 
     const lead = (kind: Jack, radius: number, lane: number, spread = 0): Lead => {
       const ends = jacks.map((j, i): End => {
         const s = i ? -1 : 1;
-        const jack = j(kind).add(V(0, 0, 0.03));
-        return { plug: plug(kind), jack, rest: V(jack.x + spread, board + 0.078, jack.z + 0.34), yaw: s * 0.3, out: 0, want: 0, wait: 0 };
+        const at = j(kind).add(V(0, 0, 0.03));
+        const p = plug(kind);
+        this.group.add(p);
+        return { plug: p, jack: at, rest: V(at.x + spread, board + 0.078, at.z + 0.34), yaw: s * 0.3, out: 0, want: 0, wait: 0 };
       }) as [End, End];
       const tube = new THREE.Mesh(new THREE.BufferGeometry(), rubber);
       tube.castShadow = tube.receiveShadow = true;
       this.group.add(tube);
       return { ends, tube, radius, lane };
     };
-    const floor = deck.at.z;
+    const floor = jacks[1]("composite").z;
     this.video = {
       composite: lead("composite", 0.026, floor + 1.02),
       s_video: lead("s_video", 0.034, floor + 1.16, -0.25),
@@ -154,14 +93,15 @@ export class Cables {
 
     // 細い線は狙いにくいので、まわりごと触れるようにする
     const [a, b] = [jacks[0]("s_video"), jacks[1]("right")];
-    const reach = new THREE.Mesh(new THREE.BoxGeometry(b.x - a.x + 0.16, tv.at.y + 0.10 - board, 0.9), new THREE.MeshBasicMaterial({ visible: false }));
-    reach.position.set((a.x + b.x) / 2, (board + tv.at.y + 0.10) / 2, floor + 0.52);
+    const reach = new THREE.Mesh(new THREE.BoxGeometry(b.x - a.x + 0.16, a.y + 0.10 - board, 0.9), new THREE.MeshBasicMaterial({ visible: false }));
+    reach.position.set((a.x + b.x) / 2, (board + a.y + 0.10) / 2, floor + 0.52);
     this.group.add(reach);
-    touchable(this.group, {
+    const touch: Touch = {
       hint: () => (this.next() === "s_video" ? say("S 端子に差し替える", "Switch to S-Video") : say("黄色の映像端子に差し替える", "Switch to composite video")),
       off: () => !!this.swap,
       click: onClick,
-    });
+    };
+    for (const o of [this.group, models.tv.part("input1"), models.deck.part("output")]) touchable(o, touch);
   }
 
   private next(): Cable {
@@ -181,7 +121,11 @@ export class Cables {
 
   /** デッキ本体の状態に合わせる */
   set(cable: Cable | null): void {
-    if (cable === this.known) return;
+    if (cable === this.known) {
+      this.unsure = 0;
+      return;
+    }
+    if (this.unsure > 0) return;
     const first = this.known === undefined;
     this.known = cable;
     // 自分で動かしている途中の知らせは、手の動きのほうが先に進んでいる
@@ -197,6 +141,7 @@ export class Cables {
   }
 
   update(dt: number): void {
+    this.unsure -= dt;
     const s = this.swap;
     for (const [k, l] of Object.entries(this.video) as [Cable, Lead][]) {
       let moved = false;
@@ -225,6 +170,7 @@ export class Cables {
       this.link.cable(s.to);
       // 返事が届くまでのあいだも、次に押したときの行き先が分かるようにする
       this.known = s.to;
+      this.unsure = SETTLE;
       this.swap = null;
     }
   }

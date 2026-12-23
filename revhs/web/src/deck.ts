@@ -1,14 +1,15 @@
 // ビデオデッキ。蓋を開けると、テープがドラムに巻かれていくところが見える。
 import * as THREE from "three";
-import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { Cassette, TAPE } from "./cassette.ts";
 import type { DeckButton, DeckState, Link } from "./link.ts";
 import { Mechanism } from "./mechanism.ts";
+import { models } from "./model.ts";
 import { PRINT, canvas } from "./textures.ts";
 import { touchable } from "./touch.ts";
 import { say } from "./words.ts";
 
-const W = 4.3, H = 0.95, D = 3.4;
+/** 箱の奥行き。ここから下の寸法は `assets/models/deck.glb` の形に合わせてある */
+const D = 3.4;
 /** カセットの口の中心 */
 const SLOT = { x: -0.85, y: 0.62 };
 /** 収まったときの中心と、口から出ているときの奥行き */
@@ -21,10 +22,10 @@ const GLOW = "#7dffe0";
 const VFD = { w: 1024, h: 232 };
 
 export class VideoDeck {
-  readonly group = new THREE.Group();
+  readonly group: THREE.Group;
   readonly cassette = new Cassette();
   readonly mechanism = new Mechanism();
-  readonly lid = new THREE.Group();
+  readonly lid: THREE.Object3D;
   /** 蓋を開けてあるか。普段は閉じている */
   opened = false;
   private lift = 0;
@@ -32,9 +33,9 @@ export class VideoDeck {
   levels: [number, number] = [0, 0];
   private vfd: THREE.CanvasTexture;
   private vfdKey = "";
-  private door: THREE.Group;
+  private door: THREE.Object3D;
   private inside: THREE.PointLight;
-  private keys: { mesh: THREE.Mesh; z: number; press: number; want: number }[] = [];
+  private keys: { part: THREE.Object3D; z: number; press: number; want: number }[] = [];
   private lamps: Record<string, THREE.MeshStandardMaterial> = {};
   private carriage = 0;
   private threadShown = 0;
@@ -42,28 +43,11 @@ export class VideoDeck {
   holding = false;
 
   constructor(link: Link, sfx: (kind: "key" | "relay", at: THREE.Vector3, down: boolean) => void, grain: THREE.Texture) {
-    const black = new THREE.MeshStandardMaterial({ color: "#1a1b1d", roughness: 0.5, metalness: 0.25, bumpMap: grain, bumpScale: 0.4 });
-    const add = (g: THREE.BufferGeometry, m: THREE.Material | THREE.Material[], x: number, y: number, z: number, to: THREE.Object3D = this.group) => {
-      const o = new THREE.Mesh(g, m);
-      o.position.set(x, y, z);
-      o.castShadow = o.receiveShadow = true;
-      to.add(o);
-      return o;
-    };
-
-    // 箱
-    add(new THREE.BoxGeometry(W, 0.08, D), black, 0, 0.09, 0);
-    for (const s of [-1, 1]) {
-      add(new THREE.BoxGeometry(0.05, H - 0.1, D), black, s * (W / 2 - 0.025), H / 2 + 0.03, 0);
-      for (const z of [-1, 1]) add(new THREE.CylinderGeometry(0.16, 0.18, 0.06, 24), black, s * 1.75, 0.03, z * 1.35);
-    }
-    add(new THREE.BoxGeometry(W, H - 0.1, 0.05), black, 0, H / 2 + 0.03, -D / 2 + 0.025);
+    const model = models.deck;
+    this.group = model.group;
+    model.grain("shell", grain, 0.4);
     // 天板。奥の辺を軸に開く
-    this.lid.position.set(0, H, -D / 2);
-    this.group.add(this.lid);
-    add(new THREE.BoxGeometry(W, 0.04, D - 0.03), black, 0, 0, (D - 0.03) / 2, this.lid);
-    const slot = new THREE.MeshStandardMaterial({ color: "#050506", roughness: 1 });
-    for (const x of [-1.2, 1.2]) for (let i = 0; i < 9; i++) add(new THREE.BoxGeometry(1.1, 0.002, 0.035), slot, x, 0.021, 0.3 + i * 0.085, this.lid).castShadow = false;
+    this.lid = model.part("lid");
     // 裏に貼った注意書き
     const caution = canvas(512, 256, (g, w, h) => {
       g.fillStyle = "#e3d9b4";
@@ -79,37 +63,11 @@ export class VideoDeck {
       g.font = `500 28px ${PRINT}`;
       say("回転ドラムに\n手を触れないでください。", "Do not touch\nthe rotating drum.").split("\n").forEach((t, i) => g.fillText(t, w / 2, 122 + i * 54));
     });
-    add(new THREE.PlaneGeometry(1.0, 0.5).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({ map: caution, roughness: 0.8 }), -1.15, -0.022, 0.72, this.lid).castShadow = false;
-
-    // 前パネル (カセットの口を開けた形)
-    const panel = new THREE.Shape();
-    panel.moveTo(-W / 2, 0.06).lineTo(W / 2, 0.06).lineTo(W / 2, H).lineTo(-W / 2, H).closePath();
-    const mouth = new THREE.Path();
-    const [mx, my] = [1.0, 0.165];
-    mouth.moveTo(SLOT.x - mx, SLOT.y - my).lineTo(SLOT.x + mx, SLOT.y - my).lineTo(SLOT.x + mx, SLOT.y + my).lineTo(SLOT.x - mx, SLOT.y + my).closePath();
-    panel.holes.push(mouth);
-    const front = new THREE.ExtrudeGeometry(panel, { depth: 0.07, bevelEnabled: true, bevelSize: 0.012, bevelThickness: 0.012, bevelSegments: 2 });
-    const print = this.printPanel();
-    // 印刷を正面いっぱいに貼る
-    const uv = front.attributes.uv, pos = front.attributes.position;
-    for (let i = 0; i < uv.count; i++) uv.setXY(i, pos.getX(i) / W + 0.5, (pos.getY(i) - 0.06) / (H - 0.06));
-    add(front, new THREE.MeshStandardMaterial({ map: print, roughness: 0.42, metalness: 0.35 }), 0, 0, D / 2 - 0.01);
+    // 表示の言語で変わるので、ここで描く
+    model.dress("caution", new THREE.MeshStandardMaterial({ map: caution, roughness: 0.8 }));
 
     // 口のふた。カセットに押されて内側へ跳ね上がる
-    this.door = new THREE.Group();
-    this.door.position.set(SLOT.x, SLOT.y + my, D / 2 + 0.045);
-    const flap = new THREE.MeshPhysicalMaterial({ color: "#0d0e10", roughness: 0.18, clearcoat: 0.7 });
-    add(new THREE.BoxGeometry(mx * 2 - 0.02, my * 2 - 0.015, 0.025), flap, 0, -my, 0, this.door);
-    const mark = canvas(512, 64, (g, w, h) => {
-      g.clearRect(0, 0, w, h);
-      g.fillStyle = "#9a9da0";
-      g.font = `500 32px ${PRINT}`;
-      g.textBaseline = "middle";
-      g.letterSpacing = "4px";
-      g.fillText("reVHS   HQ   4 HEAD Hi-Fi", 6, h / 2);
-    });
-    add(new THREE.PlaneGeometry(1.0, 0.125), new THREE.MeshStandardMaterial({ map: mark, transparent: true, roughness: 0.5 }), -0.42, -my, 0.014, this.door).castShadow = false;
-    this.group.add(this.door);
+    this.door = model.part("door");
 
     // 蛍光表示管
     this.vfd = canvas(VFD.w, VFD.h, (g, w, h) => {
@@ -118,17 +76,14 @@ export class VideoDeck {
     });
     const tube = new THREE.MeshBasicMaterial({ map: this.vfd, toneMapped: false });
     tube.color.setScalar(1.1);
-    add(new THREE.PlaneGeometry(1.62, 0.367), tube, 1.17, SLOT.y, D / 2 + 0.075).castShadow = false;
+    model.dress("vfd", tube);
     const pane = new THREE.MeshPhysicalMaterial({ color: "#000", roughness: 0.06, transparent: true, opacity: 0.12, blending: THREE.AdditiveBlending, depthWrite: false });
-    add(new THREE.PlaneGeometry(1.68, 0.40), pane, 1.17, SLOT.y, D / 2 + 0.079).castShadow = false;
+    model.dress("vfd_glass", pane);
 
-    // ボタン。左の端は、映像と音声の端子 (`cable.ts`) のために空けてある
-    const key = new THREE.MeshStandardMaterial({ color: "#4a4d51", roughness: 0.42, metalness: 0.3 });
-    const silver = new THREE.MeshStandardMaterial({ color: "#a9acae", roughness: 0.3, metalness: 0.85 });
-    const button = (id: DeckButton, x: number, y: number, w: number, h: number, name: string, m = key, lamp?: string) => {
-      const z = D / 2 + 0.085;
-      const b = add(new RoundedBoxGeometry(w, h, 0.10, 3, 0.022), m, x, y, z);
-      const e = { mesh: b, z, press: 0, want: 0 };
+    // ボタン
+    const button = (id: DeckButton, name: string, lamp?: string) => {
+      const b = model.part(`button_${id}`);
+      const e = { part: b, z: b.position.z, press: 0, want: 0 };
       this.keys.push(e);
       const at = () => b.getWorldPosition(new THREE.Vector3());
       touchable(b, {
@@ -147,20 +102,20 @@ export class VideoDeck {
       if (lamp) {
         const l = new THREE.MeshStandardMaterial({ color: "#111", emissive: lamp, emissiveIntensity: 0 });
         this.lamps[id] = l;
-        add(new THREE.BoxGeometry(w * 0.36, 0.012, 0.004), l, 0, h / 2 - 0.035, 0.051, b).castShadow = false;
+        model.dress(`lamp_${id}`, l);
       }
     };
-    button("power", -0.95, 0.235, 0.22, 0.17, say("デッキの電源", "Deck power"), silver, "#ff3018");
-    button("eject", -0.65, 0.235, 0.28, 0.17, say("取り出し", "Eject"));
-    button("rew", -0.31, 0.235, 0.28, 0.17, say("巻き戻し", "Rewind"));
-    button("play", 0.06, 0.245, 0.38, 0.19, say("再生", "Play"), silver, "#40ff70");
-    button("ff", 0.43, 0.235, 0.28, 0.17, say("早送り", "Fast forward"));
-    button("stop", 0.76, 0.235, 0.28, 0.17, say("停止", "Stop"));
-    button("pause", 1.09, 0.235, 0.28, 0.17, say("一時停止", "Pause"), key, "#ffb020");
-    button("track_down", 1.40, 0.235, 0.15, 0.13, say("トラッキング −", "Tracking −"));
-    button("track_up", 1.57, 0.235, 0.15, 0.13, say("トラッキング +", "Tracking +"));
-    button("reset", 1.79, 0.235, 0.15, 0.13, say("カウンタを 0 に", "Counter reset"));
-    button("display", 1.99, 0.235, 0.15, 0.13, say("表示の切り替え", "Display"));
+    button("power", say("デッキの電源", "Deck power"), "#ff3018");
+    button("eject", say("取り出し", "Eject"));
+    button("rew", say("巻き戻し", "Rewind"));
+    button("play", say("再生", "Play"), "#40ff70");
+    button("ff", say("早送り", "Fast forward"));
+    button("stop", say("停止", "Stop"));
+    button("pause", say("一時停止", "Pause"), "#ffb020");
+    button("track_down", say("トラッキング −", "Tracking −"));
+    button("track_up", say("トラッキング +", "Tracking +"));
+    button("reset", say("カウンタを 0 に", "Counter reset"));
+    button("display", say("表示の切り替え", "Display"));
 
     this.mechanism.group.position.set(SLOT.x, SEAT.y, SEAT.z);
     this.group.add(this.mechanism.group);
@@ -169,42 +124,6 @@ export class VideoDeck {
     this.inside.position.set(0.28, 0.88, -0.55);
     this.group.add(this.inside);
     this.cassette.group.visible = false;
-  }
-
-  private printPanel(): THREE.CanvasTexture {
-    return canvas(2048, 424, (g, w, h) => {
-      const X = (x: number) => ((x + W / 2) / W) * w;
-      const Y = (y: number) => h - ((y - 0.06) / (H - 0.06)) * h;
-      g.fillStyle = "#1b1c1f";
-      g.fillRect(0, 0, w, h);
-      // 横方向のヘアライン
-      for (let i = 0; i < 900; i++) {
-        g.fillStyle = `rgba(255,255,255,${0.012 * ((i * 7919) % 5)})`;
-        g.fillRect(((i * 6101) % w) - 300, (i * 3571) % h, 700, 1);
-      }
-      g.fillStyle = "#08090a";
-      g.fillRect(X(0.32), Y(0.83), X(2.02) - X(0.32), Y(0.41) - Y(0.83));
-      g.textAlign = "center";
-      g.textBaseline = "middle";
-      const label = (t: string, x: number, y: number, size = 20, color = "#b4b7ba") => {
-        g.fillStyle = color;
-        g.font = `500 ${size}px ${PRINT}`;
-        g.fillText(t, X(x), Y(y));
-      };
-      label("POWER", -0.95, 0.105);
-      label("EJECT ▲", -0.65, 0.105);
-      label("◀◀ REW", -0.31, 0.105);
-      label("PLAY ▶", 0.06, 0.105);
-      label("FF ▶▶", 0.43, 0.105);
-      label("STOP ■", 0.76, 0.105);
-      label("PAUSE ❙❙", 1.09, 0.105);
-      label("− TRACKING +", 1.485, 0.125, 17);
-      label("RESET", 1.79, 0.125, 17);
-      label("DISP", 1.99, 0.125, 17);
-      g.textAlign = "left";
-      label("RARVS", -2.06, 0.885, 34, "#d5d7d9");
-      label("VIDEO CASSETTE RECORDER  RV-S7", 0.32, 0.885, 20);
-    });
   }
 
   /** デッキ全体の座標での、カセットの位置 (0 = 口から出ている、1 = 収まった) */
@@ -227,7 +146,7 @@ export class VideoDeck {
     const ease = (tau: number) => 1 - Math.exp(-dt / tau);
     for (const k of this.keys) {
       k.press += (k.want - k.press) * ease(0.025);
-      k.mesh.position.z = k.z - 0.035 * k.press;
+      k.part.position.z = k.z - 0.035 * k.press;
     }
     // 開くときはゆっくり、閉まるときは重みで速く。上の棚に当たらない角度で止める
     this.lift += ((this.opened ? 1 : 0) - this.lift) * ease(this.opened ? 0.16 : 0.09);

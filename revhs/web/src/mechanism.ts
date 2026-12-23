@@ -4,6 +4,7 @@
 // 形はポストの位置から毎回求めるので、途中で止めても、戻しても、テープはつながったままになる。
 import * as THREE from "three";
 import { TAPE } from "./cassette.ts";
+import { models } from "./model.ts";
 
 const DRUM = { x: 0, z: -1.27, r: 0.31 };
 const TAPE_HEIGHT = 0.127;
@@ -67,85 +68,24 @@ function resample(p: P[], n: number): P[] {
 }
 
 export class Mechanism {
-  readonly group = new THREE.Group();
-  private drum = new THREE.Group();
-  private posts: THREE.Group[] = [];
-  private capstan: THREE.Mesh;
-  private pinch: THREE.Group;
+  readonly group: THREE.Group;
+  /** ドラムの回る側 */
+  private drum: THREE.Object3D;
+  private posts: THREE.Object3D[];
+  private capstan: THREE.Object3D;
+  private pinch: THREE.Object3D;
   private ribbon: THREE.Mesh;
   private shown = -1;
 
   constructor() {
-    const steel = new THREE.MeshStandardMaterial({ color: "#b9bdc2", roughness: 0.24, metalness: 0.95 });
-    const plate = new THREE.MeshStandardMaterial({ color: "#5f6468", roughness: 0.42, metalness: 0.85 });
-    const dark = new THREE.MeshStandardMaterial({ color: "#1c1e20", roughness: 0.6 });
-    const rubber = new THREE.MeshStandardMaterial({ color: "#141414", roughness: 0.9 });
-    const brass = new THREE.MeshStandardMaterial({ color: "#b08d4a", roughness: 0.35, metalness: 0.9 });
-    const add = (g: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number, to: THREE.Object3D = this.group) => {
-      const o = new THREE.Mesh(g, m);
-      o.position.set(x, y, z);
-      o.castShadow = o.receiveShadow = true;
-      to.add(o);
-      return o;
-    };
+    const model = models.mechanism;
+    this.group = model.group;
+    this.drum = model.part("drum");
+    this.posts = [model.part("post_left"), model.part("post_right")];
+    this.capstan = model.part("capstan");
+    this.pinch = model.part("pinch");
 
-    // シャーシ
-    add(new THREE.BoxGeometry(2.25, 0.04, 2.35), plate, 0, -0.20, -0.66);
-    for (const s of [-1, 1]) {
-      // ポストの走る溝
-      const slot = add(new THREE.BoxGeometry(0.10, 0.01, 1.26), dark, s * 0.34, -0.176, -1.08);
-      slot.rotation.y = s * -0.16;
-      add(new THREE.CylinderGeometry(0.035, 0.035, 0.03, 12), brass, s * 0.98, -0.17, -1.68);
-      add(new THREE.CylinderGeometry(0.035, 0.035, 0.03, 12), brass, s * 0.98, -0.17, 0.36);
-    }
-
-    // ヘッドドラム (少し傾いている)。上半分だけが回る
-    const tilt = new THREE.Group();
-    tilt.position.set(DRUM.x, 0, DRUM.z);
-    tilt.rotation.z = 0.10;
-    this.group.add(tilt);
-    add(new THREE.CylinderGeometry(DRUM.r, DRUM.r + 0.01, 0.17, 72), steel, 0, -0.095, 0, tilt);
-    tilt.add(this.drum);
-    add(new THREE.CylinderGeometry(DRUM.r, DRUM.r, 0.165, 72), steel, 0, 0.085, 0, this.drum);
-    add(new THREE.CylinderGeometry(0.17, 0.17, 0.05, 36), dark, 0, 0.18, 0, this.drum);
-    add(new THREE.CylinderGeometry(0.05, 0.05, 0.05, 20), brass, 0, 0.21, 0, this.drum);
-    for (let i = 0; i < 4; i++) {
-      const a = (i * Math.PI) / 2;
-      // 4 つのビデオヘッドと、止めねじ
-      add(new THREE.BoxGeometry(0.03, 0.03, 0.05), brass, Math.cos(a) * (DRUM.r - 0.012), 0.02, Math.sin(a) * (DRUM.r - 0.012), this.drum).rotation.y = -a;
-      add(new THREE.CylinderGeometry(0.018, 0.018, 0.012, 10), brass, Math.cos(a + 0.6) * 0.235, 0.172, Math.sin(a + 0.6) * 0.235, this.drum);
-    }
-
-    for (let i = 0; i < 2; i++) {
-      const p = new THREE.Group();
-      add(new THREE.CylinderGeometry(0.03, 0.03, 0.22, 16), steel, 0, 0, 0, p);
-      add(new THREE.CylinderGeometry(0.046, 0.046, 0.025, 16), steel, 0, 0.09, 0, p);
-      add(new THREE.CylinderGeometry(0.046, 0.046, 0.025, 16), steel, 0, -0.09, 0, p);
-      add(new THREE.BoxGeometry(0.14, 0.05, 0.16), brass, 0, -0.14, 0, p);
-      this.group.add(p);
-      this.posts.push(p);
-    }
-
-    // 固定ヘッド (音声・コントロール) と、キャプスタン・ピンチローラー
-    add(new THREE.BoxGeometry(0.12, 0.2, 0.09), steel, 0.71, -0.02, -1.03).rotation.y = -0.9;
-    add(new THREE.BoxGeometry(0.10, 0.2, 0.09), steel, -0.80, -0.02, -0.83).rotation.y = 0.7;
-    this.capstan = add(new THREE.CylinderGeometry(0.022, 0.022, 0.32, 16), steel, 0.815, 0.0, -0.66);
-    this.pinch = new THREE.Group();
-    add(new THREE.CylinderGeometry(0.10, 0.10, 0.17, 28), rubber, 0, 0, 0, this.pinch);
-    add(new THREE.CylinderGeometry(0.035, 0.035, 0.19, 14), brass, 0, 0, 0, this.pinch);
-    this.group.add(this.pinch);
-
-    // 基板と平たい線
-    const board = new THREE.MeshStandardMaterial({ color: "#254a34", roughness: 0.6 });
-    add(new THREE.BoxGeometry(1.55, 0.03, 2.5), board, 2.0, -0.20, -0.72);
-    for (let i = 0; i < 26; i++) {
-      const r = (n: number) => ((Math.sin(i * 127.1 + n * 311.7) * 43758.5) % 1 + 1) % 1;
-      const [x, z] = [1.38 + r(1) * 1.25, -1.85 + r(2) * 2.2];
-      if (i % 3 === 0) add(new THREE.CylinderGeometry(0.05, 0.05, 0.12 + 0.1 * r(3), 14), i % 2 ? brass : dark, x, -0.10, z);
-      else add(new THREE.BoxGeometry(0.12 + 0.24 * r(4), 0.05, 0.10 + 0.14 * r(5)), dark, x, -0.16, z);
-    }
-    add(new THREE.BoxGeometry(0.62, 0.42, 0.7), plate, 2.42, 0.0, -1.55);
-
+    // 引き出されたテープ
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(POINTS * 2 * 3), 3));
     g.setAttribute("normal", new THREE.BufferAttribute(new Float32Array(POINTS * 2 * 3), 3));

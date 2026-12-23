@@ -1,18 +1,17 @@
 // 壁の箱。カメラやほかのアプリの映像を液晶とボタンで選び、箱から出ている線でテレビのビデオ 2 へ送る。
 // 選べるものの一覧と選んだものは `revhs/host` が持ち、ここでは液晶に書いて、押したボタンを伝える。
 import * as THREE from "three";
-import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
-import { type Jack, MOVE, type Panel, fittings, part } from "./cable.ts";
+import { type Jack, MOVE, SETTLE, jack, part, plug, rubber } from "./cable.ts";
 import type { Link, SourceKind, WallButton, WallState } from "./link.ts";
-import { PRINT, canvas } from "./textures.ts";
-import { touchable } from "./touch.ts";
+import { models } from "./model.ts";
+import { canvas } from "./textures.ts";
+import { type Touch, touchable } from "./touch.ts";
 import { say } from "./words.ts";
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 
-const BODY = { w: 1.56, h: 1.16, d: 0.24 };
-/** 液晶の大きさと、その点の数 */
-const LCD = { w: 1.3, h: 0.44, cols: 186, rows: 63 };
+/** 液晶の点の数 */
+const LCD = { cols: 186, rows: 63 };
 /** 1 点を描く画素の数 */
 const DOT = 6;
 /** 長い名前を送る速さ [点/秒] と、送り始めるまで [秒] */
@@ -51,7 +50,7 @@ function lines(s: WallState): { title: string; right: string; name: string; foot
 }
 
 interface Tail {
-  plug: THREE.Group;
+  plug: THREE.Object3D;
   tube: THREE.Mesh;
   jack: THREE.Vector3;
   rest: THREE.Vector3;
@@ -64,7 +63,8 @@ interface Tail {
 }
 
 interface Key {
-  mesh: THREE.Mesh;
+  part: THREE.Object3D;
+  z: number;
   press: number;
   want: number;
 }
@@ -90,12 +90,14 @@ export class WallBox {
   private want = false;
   /** 本体に最後に伝えた・聞いた状態 */
   private told: boolean | null = null;
+  /** 伝えた状態が返ってくるのを待つ、残りの時間 */
+  private unsure = 0;
   private moving = false;
 
+  /** テレビを部屋に置いてから作る */
   constructor(
     private link: Link,
     at: THREE.Vector3,
-    tv: Panel,
     /** 台の上面の高さ */
     board: number,
     grain: THREE.Texture,
@@ -103,37 +105,23 @@ export class WallBox {
     onBox: () => void,
     onWire: () => void,
   ) {
-    const box = new THREE.Group();
+    const model = models.wallbox;
+    model.grain("shell", grain, 0.4);
+    const box = model.group;
     box.position.copy(at);
     this.group.add(box);
-    const add = (g: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number, to: THREE.Object3D = box) => {
-      const o = new THREE.Mesh(g, m);
-      o.position.set(x, y, z);
-      o.castShadow = o.receiveShadow = true;
-      to.add(o);
-      return o;
-    };
-    const shell = new THREE.MeshStandardMaterial({ color: "#b9b3a2", roughness: 0.6, bumpMap: grain, bumpScale: 0.4 });
-    const dark = new THREE.MeshStandardMaterial({ color: "#1a1b1c", roughness: 0.45 });
-    const cap = new THREE.MeshStandardMaterial({ color: "#4b4a46", roughness: 0.55 });
-    const steel = new THREE.MeshStandardMaterial({ color: "#a9abad", roughness: 0.35, metalness: 0.9 });
-    add(new RoundedBoxGeometry(BODY.w, BODY.h, BODY.d, 4, 0.035), shell, 0, 0, BODY.d / 2);
-    for (const x of [-1, 1]) for (const y of [-1, 1]) add(new THREE.CylinderGeometry(0.022, 0.022, 0.012, 16).rotateX(Math.PI / 2), steel, x * (BODY.w / 2 - 0.06), y * (BODY.h / 2 - 0.06), BODY.d);
 
     // 液晶: 窓の奥に、裏から照らした板
-    add(new RoundedBoxGeometry(LCD.w + 0.08, LCD.h + 0.08, 0.03, 3, 0.012), dark, 0, 0.27, BODY.d);
     this.ink.canvas.width = LCD.cols;
     this.ink.canvas.height = LCD.rows;
     this.lcd = canvas(LCD.cols * DOT, LCD.rows * DOT, () => {});
     const glass = new THREE.MeshStandardMaterial({ color: "#000", emissive: "#fff", emissiveMap: this.lcd, emissiveIntensity: 0.62, roughness: 0.25 });
-    add(new THREE.PlaneGeometry(LCD.w, LCD.h), glass, 0, 0.27, BODY.d + 0.017).castShadow = false;
+    model.dress("lcd", glass);
 
     // ボタン。種類のボタンの上には、映しているものを示すランプ
-    const face = BODY.d + 0.01;
-    const printed: [string, number, number][] = [];
-    const button = (id: WallButton, x: number, y: number, w: number, label: string, name: string) => {
-      const b = add(new RoundedBoxGeometry(w, 0.085, 0.07, 3, 0.018), cap, x, y, face);
-      const k: Key = { mesh: b, press: 0, want: 0 };
+    const button = (id: WallButton, name: string) => {
+      const b = model.part(`button_${id}`);
+      const k: Key = { part: b, z: b.position.z, press: 0, want: 0 };
       this.keys.push(k);
       const move = (down: boolean) => {
         k.want = down ? 1 : 0;
@@ -147,33 +135,22 @@ export class WallBox {
           link.wall(id);
         },
       });
-      printed.push([label, x, y - 0.085]);
     };
-    const kind = (id: SourceKind, x: number, name: string) => {
-      button(id, x, -0.16, 0.26, KINDS[id], name);
+    const kind = (id: SourceKind, name: string) => {
+      button(id, name);
       const m = new THREE.MeshStandardMaterial({ color: "#1c0f0c", emissive: "#ff3a18", emissiveIntensity: 0 });
       this.leds.set(id, m);
-      add(new THREE.CircleGeometry(0.014, 16), m, x, -0.085, BODY.d + 0.002).castShadow = false;
+      model.dress(`lamp_${id}`, m);
     };
-    kind("camera", -0.51, say("カメラを探す", "Find cameras"));
-    kind("window", -0.17, say("ほかのアプリのウィンドウを探す", "Find app windows"));
-    kind("ndi", 0.17, say("NDI を探す", "Find NDI sources"));
-    kind("spout", 0.51, say("Spout2 を探す", "Find Spout2 senders"));
-    button("up", -0.58, -0.4, 0.16, "▲", say("前へ", "Previous"));
-    button("down", -0.36, -0.4, 0.16, "▼", say("次へ", "Next"));
-    button("enter", -0.08, -0.4, 0.26, "ENTER", say("これを映す", "Use this source"));
-    button("sound", 0.27, -0.4, 0.2, "AUDIO", say("音声を入 / 切", "Audio on / off"));
-    button("off", 0.56, -0.4, 0.2, "OFF", say("入力を切る", "Turn the source off"));
-    const print = canvas(1560, 1160, (g, w, h) => {
-      g.clearRect(0, 0, w, h);
-      g.fillStyle = "#2b2a27";
-      g.textAlign = "center";
-      g.textBaseline = "middle";
-      g.font = `600 42px ${PRINT}`;
-      for (const [t, x, y] of printed) g.fillText(t, (x / BODY.w + 0.5) * w, (0.5 - y / BODY.h) * h);
-    });
-    const sheet = add(new THREE.PlaneGeometry(BODY.w, BODY.h), new THREE.MeshStandardMaterial({ map: print, transparent: true, roughness: 0.7 }), 0, 0, BODY.d + 0.0015);
-    sheet.castShadow = false;
+    kind("camera", say("カメラを探す", "Find cameras"));
+    kind("window", say("ほかのアプリのウィンドウを探す", "Find app windows"));
+    kind("ndi", say("NDI を探す", "Find NDI sources"));
+    kind("spout", say("Spout2 を探す", "Find Spout2 senders"));
+    button("up", say("前へ", "Previous"));
+    button("down", say("次へ", "Next"));
+    button("enter", say("これを映す", "Use this source"));
+    button("sound", say("音声を入 / 切", "Audio on / off"));
+    button("off", say("入力を切る", "Turn the source off"));
     touchable(box, { hint: () => say("壁の箱に近づく", "Move closer to the wall box"), click: onBox });
 
     // 線: 箱の下から出て壁と台を伝い、テレビの横で 3 本に分かれる
@@ -181,36 +158,46 @@ export class WallBox {
     this.group.add(wire);
     // 端子はテレビの右の側面にあるので、+Z を外向き (部屋の +X) にした座標で組む
     const side = new THREE.Group();
-    side.position.copy(tv.at);
-    side.rotation.y = Math.PI / 2;
+    const input = models.tv.part("input2");
+    input.getWorldPosition(side.position);
+    input.getWorldQuaternion(side.quaternion);
     side.updateMatrixWorld();
     wire.add(side);
     this.side = side;
-    const { panel, plug, rubber } = fittings(side, grain);
     const row: Jack[] = ["composite", "left", "right"];
-    const jack = panel({ ...tv, at: V(0, 0, 0) }, "INPUT 2", row);
+    const jacks = row.map((k) => side.worldToLocal(jack(models.tv, "input2", k)));
     const r = 0.042;
-    const floor = board - tv.at.y;
+    const floor = board - side.position.y;
     this.low = floor + 0.024;
-    const split = V(tv.at.x + 0.8, board + r, tv.at.z - 1.6);
+    const split = V(side.position.x + 0.8, board + r, side.position.z - 1.6);
     this.fork = side.worldToLocal(split.clone());
-    const bottom = at.y - BODY.h / 2;
+    // 線の出口
+    const bushing = model.part("bushing");
+    const exit = bushing.getWorldPosition(V(0, 0, 0));
     const path = [
-      V(at.x, bottom + 0.02, BODY.d / 2),
-      V(at.x, bottom - 0.2, BODY.d / 2 + 0.01),
-      V(at.x - 0.02, board + 0.3, 0.22),
-      V(at.x + 0.04, board + r, 0.75),
-      V(at.x + 0.2, board + r, 1.7),
+      V(exit.x, exit.y + 0.05, exit.z),
+      V(exit.x, exit.y - 0.17, exit.z + 0.01),
+      V(exit.x - 0.02, board + 0.3, 0.22),
+      V(exit.x + 0.04, board + r, 0.75),
+      V(exit.x + 0.2, board + r, 1.7),
       V(split.x + 0.02, board + r, split.z - 0.35),
       split,
     ];
     const lay = (points: THREE.Vector3[], n: number, radius: number) => new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points, false, "centripetal"), n, radius, 10);
-    add(lay(path, 100, r), rubber, 0, 0, 0, wire);
-    add(new THREE.CylinderGeometry(0.06, 0.07, 0.1, 20), dark, at.x, bottom - 0.03, BODY.d / 2, wire);
-    add(new THREE.CylinderGeometry(0.058, 0.058, 0.2, 20).rotateX(Math.PI / 2), dark, split.x, board + 0.058, split.z, wire);
+    const tube = (g: THREE.BufferGeometry, to: THREE.Object3D) => {
+      const o = new THREE.Mesh(g, rubber);
+      o.castShadow = o.receiveShadow = true;
+      to.add(o);
+      return o;
+    };
+    tube(lay(path, 100, r), wire);
+    const splitter = models.plugs.part("splitter");
+    splitter.position.set(split.x, board + 0.058, split.z);
+    wire.add(splitter);
     this.tails = row.map((k, i) => {
-      const tube = add(new THREE.BufferGeometry(), rubber, 0, 0, 0, side);
-      return { plug: plug(k), tube, jack: jack(k).add(V(0, 0, 0.03)), rest: V(0.22 + i * 0.22, floor + 0.078, 0.2), yaw: 0.35, lane: i * 0.06, out: 1, wait: 0 };
+      const p = plug(k);
+      side.add(p);
+      return { plug: p, tube: tube(new THREE.BufferGeometry(), side), jack: jacks[i].clone().add(V(0, 0, 0.03)), rest: V(0.22 + i * 0.22, floor + 0.078, 0.2), yaw: 0.35, lane: i * 0.06, out: 1, wait: 0 };
     });
     // 細い線は狙いにくいので、端子のまわりと、台に置いたプラグのまわりごと触れるようにする
     const reach = (w: number, h: number, d: number, x: number, y: number, z: number) => {
@@ -218,13 +205,14 @@ export class WallBox {
       o.position.set(x, y, z);
       side.add(o);
     };
-    reach(0.42, tv.pitch * 3 + 0.2, 0.55, 0, 0, 0.28);
+    reach(0.42, Math.abs(jacks[0].y - jacks[2].y) + 0.5, 0.55, 0, 0, 0.28);
     reach(1.5, 0.4, 0.95, 0.85, floor + 0.2, 0.5);
-    touchable(wire, {
+    const touch: Touch = {
       hint: () => (this.want ? say("壁の箱の線を抜く", "Unplug the wall box") : say("壁の箱の線をテレビにさす", "Plug the wall box into the TV")),
       off: () => this.moving,
       click: onWire,
-    });
+    };
+    for (const o of [wire, input, bushing]) touchable(o, touch);
     for (const t of this.tails) this.lay(t);
   }
 
@@ -246,7 +234,11 @@ export class WallBox {
     this.state = s;
     if (before?.name !== s.name || before.choosing !== s.choosing) this.scroll = 0;
     for (const [k, m] of this.leds) m.emissiveIntensity = s.source !== k ? 0 : s.live === "on" ? 1.6 : 0.5;
-    if (wired === this.told) return;
+    if (wired === this.told) {
+      this.unsure = 0;
+      return;
+    }
+    if (this.unsure > 0) return;
     const first = this.told === null;
     this.told = wired;
     // 自分で動かしている途中なら、手の動きのほうが先に進んでいる
@@ -262,14 +254,16 @@ export class WallBox {
   private tell(on: boolean): void {
     if (this.told === on) return;
     this.told = on;
+    this.unsure = SETTLE;
     this.link.wire(on);
   }
 
   update(dt: number): void {
     for (const k of this.keys) {
       k.press += (k.want - k.press) * (1 - Math.exp(-dt / 0.03));
-      k.mesh.position.z = BODY.d + 0.01 - 0.022 * k.press;
+      k.part.position.z = k.z - 0.022 * k.press;
     }
+    this.unsure -= dt;
     this.scroll += dt;
     this.draw();
     if (!this.moving) return;

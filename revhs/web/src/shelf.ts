@@ -2,11 +2,13 @@
 import * as THREE from "three";
 import { SpineTape, TAPE } from "./cassette.ts";
 import type { Card, Shelf } from "./link.ts";
-import { HAND, canvas, column, fit, hash, random, wood } from "./textures.ts";
+import { models } from "./model.ts";
+import { HAND, canvas, column, fit, hash, random } from "./textures.ts";
 import { touchable } from "./touch.ts";
 import { length, say, vertical } from "./words.ts";
 
-const W = 7.4, DEPTH = 1.45, TIER = 2.3, T = 0.12;
+/** 棚の内側の幅、奥行き、1 段の高さと、箱の大きさ。`assets/models` の `shelf.glb` と `box.glb` の形に合わせてある */
+const W = 7.4, DEPTH = 1.45, TIER = 2.3;
 const BOX = { w: 0.66, h: 1.86, d: 1.15 };
 // 1 段に入るテープは 28 本。変えたら、`revhs/host/src/library.rs` の YOUTUBE_LIMIT も合わせる
 const PITCH = { tape: TAPE.h + 0.012, box: BOX.w + 0.03 };
@@ -57,40 +59,26 @@ function drawBox(name: string): THREE.CanvasTexture {
 }
 
 export class WallShelf {
-  readonly group = new THREE.Group();
+  readonly group: THREE.Group;
   shelf: Shelf | null = null;
   private items: Item[] = [];
   private rack = new THREE.Group();
   private pages: { path: number[]; at: number } = { path: [0], at: 0 };
   private plate: THREE.MeshStandardMaterial;
-  private pager: THREE.Mesh;
+  private pager: THREE.Object3D;
   private pagerFace: THREE.MeshStandardMaterial;
   private away = new Set<string>();
-  private card = new THREE.MeshStandardMaterial({ color: "#8d6a42", roughness: 0.95 });
   private under: Item | null = null;
 
   constructor(
     private on: { pick(card: Card, from: THREE.Object3D): void; open(path: string): void; turn(): void; busy(): boolean },
   ) {
-    const oak = new THREE.MeshStandardMaterial({ map: wood(31, [70, 42, 24], [146, 98, 58]), roughness: 0.55 });
-    const add = (w: number, h: number, d: number, x: number, y: number, z: number, m: THREE.Material = oak) => {
-      const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
-      o.position.set(x, y, z);
-      o.castShadow = o.receiveShadow = true;
-      this.group.add(o);
-      return o;
-    };
-    // 原点は、下の段の板の左奥
-    for (let i = 0; i <= 2; i++) add(W + 2 * T, T, DEPTH, W / 2, i * TIER - T / 2, DEPTH / 2);
-    for (const s of [0, 1]) add(T, TIER * 2, DEPTH, s ? W + T / 2 : -T / 2, TIER, DEPTH / 2);
-    add(W, TIER * 2, 0.04, W / 2, TIER, 0.02);
-
+    const model = models.shelf;
+    this.group = model.group;
     // 今いる場所の札。押すと 1 つ上の棚へ
     this.plate = new THREE.MeshStandardMaterial({ roughness: 0.75 });
-    const plate = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.30, 0.03), [this.card, this.card, this.card, this.card, this.plate, this.card]);
-    plate.position.set(1.85, -0.20, DEPTH + 0.02);
-    plate.castShadow = true;
-    this.group.add(plate);
+    model.dress("plate_face", this.plate);
+    const plate = model.part("plate");
     touchable(plate, {
       hint: () => (this.shelf?.parent != null ? `${this.shelf.path}\n${say("押すと 1 つ上の棚へ", "Press to go up")}` : ""),
       click: () => {
@@ -99,10 +87,9 @@ export class WallShelf {
     });
     // 棚に入りきらないときの、めくり札
     this.pagerFace = new THREE.MeshStandardMaterial({ roughness: 0.75 });
-    this.pager = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.30, 0.03), [this.card, this.card, this.card, this.card, this.pagerFace, this.card]);
-    this.pager.position.set(W - 0.9, -0.20, DEPTH + 0.02);
+    model.dress("pager_face", this.pagerFace);
+    this.pager = model.part("pager");
     this.pager.visible = false;
-    this.group.add(this.pager);
     for (const s of [-1, 1]) {
       const half = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.34, 0.05), new THREE.MeshBasicMaterial({ visible: false }));
       half.position.x = s * 0.425;
@@ -221,25 +208,25 @@ export class WallShelf {
 
   private tape(card: Card): Item {
     const t = new SpineTape(card);
-    t.mesh.rotation.z = -Math.PI / 2;
-    const item: Item = { object: t.mesh, tape: t, folder: null, home: new THREE.Vector3(), out: 0, delay: 0, dispose: () => t.dispose() };
-    touchable(t.mesh, {
+    t.object.rotation.z = -Math.PI / 2;
+    const item: Item = { object: t.object, tape: t, folder: null, home: new THREE.Vector3(), out: 0, delay: 0, dispose: () => t.dispose() };
+    touchable(t.object, {
       off: () => this.away.has(card.id),
       hint: () => {
         const c = t.card;
         return [c.title || say("(無題)", "(no title)"), [c.seconds ? length(c.seconds) : "", c.note].filter(Boolean).join("  ")].filter(Boolean).join("\n");
       },
-      click: () => this.on.pick(t.card, t.mesh),
+      click: () => this.on.pick(t.card, t.object),
     });
     return item;
   }
 
   private box(f: { path: string; name: string }): Item {
     const face = new THREE.MeshStandardMaterial({ map: drawBox(f.name), roughness: 0.95 });
-    const m = new THREE.Mesh(new THREE.BoxGeometry(BOX.w, BOX.h, BOX.d), [this.card, this.card, this.card, this.card, face, this.card]);
-    m.castShadow = m.receiveShadow = true;
+    const model = models.box.copy();
+    model.dress("face", face);
     const item: Item = {
-      object: m,
+      object: model.group,
       tape: null,
       folder: f.path,
       home: new THREE.Vector3(),
@@ -248,16 +235,16 @@ export class WallShelf {
       dispose: () => {
         face.map?.dispose();
         face.dispose();
-        m.geometry.dispose();
       },
     };
-    touchable(m, { hint: () => `${f.name}\n${say("箱を開ける", "Open the box")}`, click: () => this.on.open(f.path) });
+    touchable(model.group, { hint: () => `${f.name}\n${say("箱を開ける", "Open the box")}`, click: () => this.on.open(f.path) });
     return item;
   }
 
   /** 指しているものを、少しだけ手前に出す */
   point(o: THREE.Object3D | null): void {
-    this.under = this.items.find((i) => i.object === o) ?? null;
+    this.under = null;
+    for (let p = o; p && !this.under; p = p.parent) this.under = this.items.find((i) => i.object === p) ?? null;
   }
 
   /** 棚から出ているテープ (手元かデッキにある) */

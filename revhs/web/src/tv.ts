@@ -1,11 +1,11 @@
 // ブラウン管テレビ。絵はデッキ本体が受像機の復調まで済ませて送ってくるので、ここでは管面だけを受け持つ:
 // 電子ビームの走査線、アパーチャグリル、管面の丸み、電源を入れてから温まるまでと、切ったときに縮む光。
 import * as THREE from "three";
-import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { Beam, TUBE } from "./crt.ts";
 import type { Frame, Link, TvButton, TvState } from "./link.ts";
+import { models } from "./model.ts";
 import { type Touch, touchable } from "./touch.ts";
-import { PRINT, canvas, mesh } from "./textures.ts";
+import { canvas } from "./textures.ts";
 import { say } from "./words.ts";
 
 export const SCREEN = { w: 4.96, h: 3.72 };
@@ -129,7 +129,7 @@ const REPEATS = new Set<TvButton>(["vol_up", "vol_down", "bright_up", "bright_do
 const REPEAT_AFTER = 0.45, REPEAT_EVERY = 0.09;
 
 export class Television {
-  readonly group = new THREE.Group();
+  readonly group: THREE.Group;
   /** 画面から部屋に出る光の色と強さ */
   readonly glow = new THREE.Color(0, 0, 0);
   private uniforms: Record<string, THREE.IUniform>;
@@ -142,83 +142,12 @@ export class Television {
   private state: TvState | null = null;
   private target = new THREE.Color(0, 0, 0);
   private tick = 0;
-  readonly screen: THREE.Mesh;
-  readonly buttons: { mesh: THREE.Mesh; press: number; want: number; held: number; send: (() => void) | null }[] = [];
+  readonly buttons: { part: THREE.Object3D; z: number; press: number; want: number; held: number; send: (() => void) | null }[] = [];
 
   constructor(link: Link, sfx: (at: THREE.Vector3, down: boolean) => void, grain: THREE.Texture) {
-    const shell = new THREE.MeshStandardMaterial({ color: "#26272a", roughness: 0.58, bumpMap: grain, bumpScale: 0.6 });
-    const gloss = new THREE.MeshStandardMaterial({ color: "#0c0d0e", roughness: 0.32 });
-    const add = (g: THREE.BufferGeometry, m: THREE.Material | THREE.Material[], x: number, y: number, z: number) => {
-      const o = new THREE.Mesh(g, m);
-      o.position.set(x, y, z);
-      o.castShadow = o.receiveShadow = true;
-      this.group.add(o);
-      return o;
-    };
-    const W = 6.5, H = 5.0, cy = 2.95, cx = 0;
-
-    // 前枠: 管面の形に開けた、厚みのある枠
-    const face = new THREE.Shape();
-    const round = (s: THREE.Path, w: number, h: number, r: number, y = 0) => {
-      const [x1, y1] = [w / 2 - r, h / 2 - r];
-      s.moveTo(-x1, y - h / 2).lineTo(x1, y - h / 2).absarc(x1, y - y1, r, -Math.PI / 2, 0, false);
-      s.lineTo(w / 2, y + y1).absarc(x1, y + y1, r, 0, Math.PI / 2, false);
-      s.lineTo(-x1, y + h / 2).absarc(-x1, y + y1, r, Math.PI / 2, Math.PI, false);
-      s.lineTo(-w / 2, y - y1).absarc(-x1, y - y1, r, Math.PI, Math.PI * 1.5, false);
-    };
-    round(face, W, H + 0.6, 0.34, -0.3);
-    const hole = new THREE.Path();
-    round(hole, SCREEN.w + 0.03, SCREEN.h + 0.03, 0.46, 0.22);
-    face.holes.push(hole);
-    const front = new THREE.ExtrudeGeometry(face, { depth: 0.42, bevelEnabled: true, bevelSize: 0.05, bevelThickness: 0.05, bevelSegments: 3, curveSegments: 28 });
-    add(front, shell, cx, cy, 1.78);
-    // 管面のまわりの黒い縁
-    const ring = new THREE.Shape();
-    round(ring, SCREEN.w + 0.34, SCREEN.h + 0.34, 0.62, 0);
-    const ringHole = new THREE.Path();
-    round(ringHole, SCREEN.w - 0.06, SCREEN.h - 0.06, 0.46, 0);
-    ring.holes.push(ringHole);
-    add(new THREE.ExtrudeGeometry(ring, { depth: 0.03, bevelEnabled: true, bevelSize: 0.03, bevelThickness: 0.03, bevelSegments: 2, curveSegments: 28 }), gloss, cx, cy + 0.22, 2.24);
-    add(new THREE.PlaneGeometry(SCREEN.w + 0.5, SCREEN.h + 0.5), new THREE.MeshBasicMaterial({ color: "#020202" }), cx, cy + 0.22, 1.83);
-
-    // 後ろへすぼまる胴
-    const back = new THREE.CylinderGeometry(1, 1, 1, 4, 1);
-    back.rotateY(Math.PI / 4).rotateX(Math.PI / 2);
-    const p = back.attributes.position;
-    for (let i = 0; i < p.count; i++) {
-      const rear = p.getZ(i) < 0;
-      p.setXYZ(i, Math.sign(p.getX(i)) * (rear ? 1.9 : W / 2 - 0.08), (rear ? -0.35 : -0.3) + Math.sign(p.getY(i)) * (rear ? 1.6 : (H + 0.6) / 2 - 0.08), rear ? -2.1 : 1.8);
-    }
-    back.computeVertexNormals();
-    add(back, shell, cx, cy, 0);
-
-    // 左右のスピーカー
-    const holes = mesh();
-    holes.repeat.set(6, 42);
-    const grille = new THREE.MeshStandardMaterial({ map: holes, roughness: 0.8 });
-    for (const s of [-1, 1]) add(new THREE.PlaneGeometry(0.40, 3.5), grille, s * 2.98, cy + 0.22, 2.255);
-
-    const badge = canvas(512, 96, (g, w, h) => {
-      g.clearRect(0, 0, w, h);
-      g.fillStyle = "#c9cbce";
-      g.font = `600 58px ${PRINT}`;
-      g.textAlign = "center";
-      g.textBaseline = "middle";
-      g.letterSpacing = "14px";
-      g.fillText("RARVS", w / 2, h / 2);
-    });
-    add(new THREE.PlaneGeometry(0.9, 0.17), new THREE.MeshStandardMaterial({ map: badge, transparent: true, metalness: 0.6, roughness: 0.35 }), 0, 0.72, 2.252);
-
-    // 管面: 球の一部
-    const tube = new THREE.PlaneGeometry(SCREEN.w, SCREEN.h, 48, 36);
-    const tp = tube.attributes.position;
-    // これより丸くすると、四隅が奥の黒い板に潜って欠ける
-    const R = 13;
-    for (let i = 0; i < tp.count; i++) {
-      const [x, y] = [tp.getX(i), tp.getY(i)];
-      tp.setZ(i, Math.sqrt(R * R - x * x - y * y) - R);
-    }
-    tube.computeVertexNormals();
+    const model = models.tv;
+    this.group = model.group;
+    model.grain("shell", grain, 0.6);
     this.frame = new THREE.DataTexture(new Uint8Array(754 * 480 * 4), 754, 480);
     this.osd = canvas(640, 480, () => {});
     this.osd.minFilter = THREE.LinearFilter;
@@ -236,20 +165,20 @@ export class Television {
       uTime: { value: 0 },
     };
     this.setup(754, 480);
-    this.screen = new THREE.Mesh(tube, new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader: VERT, fragmentShader: FRAG }));
-    this.screen.position.set(cx, cy + 0.22, 2.27);
-    this.group.add(this.screen);
+    const screen = model.dress("screen", new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader: VERT, fragmentShader: FRAG }));
     // 前面のガラスの映り込み
-    const glass = new THREE.Mesh(tube, new THREE.MeshPhysicalMaterial({ color: "#000", roughness: 0.3, transparent: true, opacity: 0.05, blending: THREE.AdditiveBlending, depthWrite: false }));
-    glass.position.copy(this.screen.position).z += 0.004;
-    this.group.add(glass);
+    if (screen instanceof THREE.Mesh) {
+      const glass = new THREE.Mesh(screen.geometry, new THREE.MeshPhysicalMaterial({ color: "#000", roughness: 0.3, transparent: true, opacity: 0.05, blending: THREE.AdditiveBlending, depthWrite: false }));
+      glass.position.z = 0.004;
+      screen.add(glass);
+    }
 
     // 操作部
     this.lamp = new THREE.MeshStandardMaterial({ color: "#300", emissive: "#ff2010", emissiveIntensity: 0.9 });
-    add(new THREE.CircleGeometry(0.028, 16), this.lamp, 2.42, 0.72, 2.253);
-    const button = (id: TvButton, x: number, w: number, label: string, name: string) => {
-      const b = add(new RoundedBoxGeometry(w, 0.16, 0.12, 3, 0.03), gloss, x, 0.72, 2.26);
-      const e = { mesh: b, press: 0, want: 0, held: 0, send: REPEATS.has(id) ? () => link.tv(id) : null };
+    model.dress("lamp", this.lamp);
+    const button = (id: TvButton, name: string) => {
+      const b = model.part(`button_${id}`);
+      const e = { part: b, z: b.position.z, press: 0, want: 0, held: 0, send: REPEATS.has(id) ? () => link.tv(id) : null };
       this.buttons.push(e);
       const touch: Touch = {
         hint: () => name,
@@ -266,24 +195,15 @@ export class Television {
         },
       };
       touchable(b, touch);
-      const text = canvas(192, 48, (g, cw, ch) => {
-        g.clearRect(0, 0, cw, ch);
-        g.fillStyle = "#b9bbbd";
-        g.font = `26px ${PRINT}`;
-        g.textAlign = "center";
-        g.textBaseline = "middle";
-        g.fillText(label, cw / 2, ch / 2);
-      });
-      add(new THREE.PlaneGeometry(0.44, 0.11), new THREE.MeshStandardMaterial({ map: text, transparent: true, roughness: 0.6 }), x, 0.555, 2.253);
     };
-    button("power", 2.74, 0.36, "POWER", say("テレビの電源", "TV power"));
-    button("vol_up", 1.98, 0.24, "VOL +", say("音量を上げる", "Volume up"));
-    button("vol_down", 1.68, 0.24, "VOL −", say("音量を下げる", "Volume down"));
-    button("ch_up", 1.30, 0.24, "CH ∧", say("チャンネルを進める", "Channel up"));
-    button("ch_down", 1.00, 0.24, "CH ∨", say("チャンネルを戻す", "Channel down"));
-    button("bright_up", -0.68, 0.24, "BRIGHT +", say("画面を明るくする", "Brightness up"));
-    button("bright_down", -1.02, 0.24, "BRIGHT −", say("画面を暗くする", "Brightness down"));
-    button("input", -1.4, 0.36, "INPUT", say("ビデオ 1 / ビデオ 2 / テレビ", "Video 1 / Video 2 / TV"));
+    button("power", say("テレビの電源", "TV power"));
+    button("vol_up", say("音量を上げる", "Volume up"));
+    button("vol_down", say("音量を下げる", "Volume down"));
+    button("ch_up", say("チャンネルを進める", "Channel up"));
+    button("ch_down", say("チャンネルを戻す", "Channel down"));
+    button("bright_up", say("画面を明るくする", "Brightness up"));
+    button("bright_down", say("画面を暗くする", "Brightness down"));
+    button("input", say("ビデオ 1 / ビデオ 2 / テレビ", "Video 1 / Video 2 / TV"));
   }
 
   private setup(w: number, h: number): void {
@@ -367,7 +287,7 @@ export class Television {
         if (b.held >= next) b.send();
       }
       b.press += (b.want - b.press) * (1 - Math.exp(-dt / 0.03));
-      b.mesh.position.z = 2.26 - 0.035 * b.press;
+      b.part.position.z = b.z - 0.035 * b.press;
     }
   }
 }

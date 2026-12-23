@@ -17,6 +17,7 @@ import { VideoDeck } from "./deck.ts";
 import { type Card, type DeckButton, type DeckState, Link, type ParcelState, type Shelf, type TvState, type WallState } from "./link.ts";
 import { Guide } from "./guide.ts";
 import { Parcel, letter } from "./parcel.ts";
+import { Grasp } from "./grasp.ts";
 import { Remote } from "./remote.ts";
 import { BOARD, MEMO, Room } from "./room.ts";
 import { WallShelf } from "./shelf.ts";
@@ -110,8 +111,6 @@ scene.add(remote.group);
 
 const cables = new Cables(
   link,
-  { at: TV_AT.clone().add(new THREE.Vector3(2.1, 0.17, 2.25)), pitch: 0.34 },
-  { at: DECK_AT.clone().add(new THREE.Vector3(-1.61, 0.25, 1.772)), pitch: 0.24 },
   BOARD,
   rough,
   (at, into, metal) => audio.plug(at, into, metal),
@@ -122,7 +121,6 @@ scene.add(cables.group);
 const wall = new WallBox(
   link,
   WALL_AT,
-  { at: TV_AT.clone().add(new THREE.Vector3(3.302, 0.85, 1.99)), pitch: 0.3, upright: true },
   BOARD,
   rough,
   { key: (at, down) => audio.key(at, down), plug: (at, into) => audio.plug(at, into, true) },
@@ -201,10 +199,12 @@ function moveCamera(dt: number): void {
 const hand = new Cassette();
 hand.group.visible = false;
 scene.add(hand.group);
+const grasp = new Grasp();
 /** 手に持っている・じっくり見ている・デッキへ運んでいる・棚へ戻している */
 let grip: "none" | "hold" | "look" | "carry" | "shelve" = "none";
 const spin = new THREE.Vector2();
-let trip: { t: number; from: THREE.Vector3; turn: THREE.Quaternion; sent: boolean } | null = null;
+/** 手を離れてからの道のり。`from` と `turn` は目から見た値で、カメラが動いても手元から出ていく */
+let trip: { t: number; from: THREE.Vector3; turn: THREE.Quaternion; size: number; sent: boolean } | null = null;
 /** 抜いたばかりで、まだデッキの状態に残っているテープ */
 let taken: string | null = null;
 
@@ -237,6 +237,8 @@ function pick(card: Card, from: THREE.Object3D): void {
   hand.show(cards.get(card.id) ?? card);
   from.getWorldPosition(hand.group.position);
   from.getWorldQuaternion(hand.group.quaternion);
+  hand.group.scale.setScalar(1);
+  grasp.drop();
   hand.group.visible = true;
   hand.open(0);
   spin.set(0, 0);
@@ -247,6 +249,11 @@ function pick(card: Card, from: THREE.Object3D): void {
   go("room");
 }
 
+function leave(): NonNullable<typeof trip> {
+  const g = hand.group;
+  return { t: 0, from: camera.worldToLocal(g.position.clone()), turn: camera.quaternion.clone().invert().multiply(g.quaternion), size: g.scale.x, sent: false };
+}
+
 function insert(): void {
   if (grip !== "hold" && grip !== "look") return;
   if (deckState?.tape) {
@@ -255,7 +262,7 @@ function insert(): void {
   }
   stopWriting(true);
   grip = "carry";
-  trip = { t: 0, from: hand.group.position.clone(), turn: hand.group.quaternion.clone(), sent: false };
+  trip = leave();
   if (where === "room" || where === "shelf") go("deck");
 }
 
@@ -263,7 +270,7 @@ function shelve(): void {
   if (grip !== "hold" && grip !== "look") return;
   stopWriting(true);
   grip = "shelve";
-  trip = { t: 0, from: hand.group.position.clone(), turn: hand.group.quaternion.clone(), sent: false };
+  trip = leave();
   // 取り寄せたテープは「YouTube」の箱へ。見えていなければ、箱のある一番上の棚を出す
   if (hand.card?.ordered && !shelf.home(hand.card)) link.browse("");
 }
@@ -275,6 +282,8 @@ function takeOut(): void {
   hand.wind(deckState.wound, deckState.seconds);
   deck.cassette.group.getWorldPosition(hand.group.position);
   deck.cassette.group.getWorldQuaternion(hand.group.quaternion);
+  hand.group.scale.setScalar(1);
+  grasp.drop();
   hand.group.visible = true;
   deck.holding = false;
   deck.cassette.group.visible = false;
@@ -297,21 +306,22 @@ function moveHand(dt: number): void {
     const z = near ? 3.5 : 5.4;
     const half = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * z;
     const side = near ? 0 : -Math.min(Math.max(0, half * camera.aspect - 1.05), half * 1.0);
-    const p = camera.localToWorld(new THREE.Vector3(side, near ? 0 : -half + 0.56, -z));
     const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2 - (near ? 0.12 : 0.35) + spin.y, spin.x + (near ? 0 : 0.16), 0, "YXZ"));
-    const k = 1 - Math.exp(-dt / 0.10);
-    g.position.lerp(p, k);
-    g.quaternion.slerp(camera.quaternion.clone().multiply(q), k);
+    grasp.hold(g, camera, new THREE.Vector3(side, near ? 0 : -half + 0.56, -z), q, 1 - Math.exp(-dt / 0.10));
     return;
   }
+  grasp.drop();
   const t = trip!;
+  const from = camera.localToWorld(t.from.clone());
+  const turned = camera.quaternion.clone().multiply(t.turn);
   if (grip === "carry") {
     // 口の前まで運び、まっすぐ差し込む
     t.t += dt;
     const a = ease(Math.min(1, t.t / 0.62)), b = ease(Math.min(1, Math.max(0, (t.t - 0.66) / 0.26)));
-    g.position.lerpVectors(t.from, deck.mouth(true), a).lerp(deck.mouth(false), b);
+    g.position.lerpVectors(from, deck.mouth(true), a).lerp(deck.mouth(false), b);
     g.position.y += Math.sin(a * Math.PI) * 0.25;
-    g.quaternion.slerpQuaternions(t.turn, deck.group.quaternion, a);
+    g.quaternion.slerpQuaternions(turned, deck.group.quaternion, a);
+    g.scale.setScalar(THREE.MathUtils.lerp(t.size, 1, a));
     if (b >= 1 && !t.sent) {
       t.sent = true;
       link.send({ t: "insert", id: hand.card!.id });
@@ -321,8 +331,9 @@ function moveHand(dt: number): void {
   t.t += dt;
   const a = ease(Math.min(1, t.t / 0.5));
   const to = shelf.slot(hand.card!);
-  g.position.lerpVectors(t.from, to, a);
-  g.quaternion.slerpQuaternions(t.turn, new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, -Math.PI / 2)), a);
+  g.position.lerpVectors(from, to, a);
+  g.quaternion.slerpQuaternions(turned, new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, -Math.PI / 2)), a);
+  g.scale.setScalar(THREE.MathUtils.lerp(t.size, 1, a));
   if (t.t >= 0.55) {
     if (shelf.stow(hand.card!)) audio.box(to);
     else audio.put(to);
@@ -457,6 +468,8 @@ touchable(parcel.label, {
   },
 });
 touchable(parcel.paper, {
+  // 箱へ戻っていく途中の紙
+  off: () => parcel.state.state !== "error",
   hint: () => near(say("紙を片付ける", "Put the note away")),
   click: () => {
     if (where !== "parcel") return go("parcel");

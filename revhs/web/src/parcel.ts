@@ -1,16 +1,17 @@
 // 部屋の隅の段ボール箱。貼ってあるラベルに YouTube の URL を書くと、取り寄せたテープが中から出てくる。
 // うまくいかなかったときは、わけを書いた紙が出てくる。
 import * as THREE from "three";
+import { part } from "./cable.ts";
 import { Cassette } from "./cassette.ts";
 import type { ParcelState, Trouble } from "./link.ts";
-import { HAND, PRINT, canvas, fit, random } from "./textures.ts";
+import { models } from "./model.ts";
+import { HAND, PRINT, canvas, fit } from "./textures.ts";
 import { say } from "./words.ts";
 
-/** URL を書く箱と、その下に積んである箱 */
-const BOX = { w: 2.3, h: 1.9, d: 2.0, y: 3.4 };
-const UNDER = { w: 2.5, h: 3.4, d: 2.2 };
-const WALL = 0.035;
-const PAPER = { w: 1.72, h: 1.86 };
+/** URL を書く箱の高さ。`assets/models/parcel.glb` の形に合わせてある */
+const HEIGHT = 1.9;
+/** ふたが開く・閉まるのにかかる時間 [秒] */
+const OPEN = 0.6, CLOSE = 0.75;
 
 const TROUBLE: Record<Trouble, [title: string, body: string]> = {
   missing: [
@@ -69,78 +70,42 @@ function lines(g: CanvasRenderingContext2D, text: string, width: number): string
   return out;
 }
 
-function cardboard(seed: number): THREE.CanvasTexture {
-  return canvas(512, 512, (g, w, h) => {
-    const r = random(seed);
-    g.fillStyle = "#a27c4f";
-    g.fillRect(0, 0, w, h);
-    for (let i = 0; i < 700; i++) {
-      g.fillStyle = r() < 0.5 ? "#8b683f22" : "#c39a6722";
-      g.fillRect(r() * w - 40, r() * h, 30 + r() * 120, 1.5);
-    }
-  });
-}
-
 export class Parcel {
-  readonly group = new THREE.Group();
-  readonly label: THREE.Mesh;
-  readonly paper: THREE.Mesh;
+  readonly group: THREE.Group;
+  readonly label: THREE.Object3D;
+  readonly paper: THREE.Object3D;
   readonly tape = new Cassette();
   state: ParcelState = { state: "empty" };
   /** ラベルに書いてある URL */
   url = "";
-  private upper = new THREE.Group();
-  private flaps: { hinge: THREE.Group; axis: "x" | "z"; sign: number }[] = [];
+  private upper: THREE.Object3D;
+  /** 紙の、箱の底にあるときの高さ */
+  private bottom: number;
+  private flaps: { hinge: THREE.Object3D; axis: "x" | "z"; sign: number }[];
   private face = new THREE.MeshStandardMaterial({ roughness: 0.85 });
   private sheet = new THREE.MeshStandardMaterial({ roughness: 0.9, side: THREE.DoubleSide });
+  /** 箱から出ているもの。様子が変わっても、紙は戻り切るまで残る */
+  private content: "tape" | "error" | null = null;
+  /** ふたの開き (0..1) */
   private lid = 0;
   private rise = 0;
   private time = 0;
   private drawn = "";
 
   constructor() {
-    const skin = new THREE.MeshStandardMaterial({ map: cardboard(71), roughness: 0.95, side: THREE.DoubleSide });
-    const add = (g: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number, to: THREE.Object3D) => {
-      const o = new THREE.Mesh(g, m);
-      o.position.set(x, y, z);
-      o.castShadow = o.receiveShadow = true;
-      to.add(o);
-      return o;
-    };
-    // 下の箱は、テープで閉じたまま
-    add(new THREE.BoxGeometry(UNDER.w, UNDER.h, UNDER.d), skin, 0.06, UNDER.h / 2, 0, this.group).rotation.y = 0.05;
-    const tape = new THREE.MeshStandardMaterial({ color: "#b89a62", roughness: 0.35 });
-    const strip = add(new THREE.BoxGeometry(0.3, 0.6, 0.004), tape, 0.06, UNDER.h - 0.3, UNDER.d / 2 + 0.002, this.group);
-    strip.rotation.y = 0.05;
-
-    // 上の箱は、口が開く
-    this.upper.position.y = BOX.y;
-    this.group.add(this.upper);
-    const { w, h, d } = BOX;
-    add(new THREE.BoxGeometry(w, WALL, d), skin, 0, WALL / 2, 0, this.upper);
-    for (const s of [-1, 1]) {
-      add(new THREE.BoxGeometry(w, h, WALL), skin, 0, h / 2, s * (d / 2 - WALL / 2), this.upper);
-      add(new THREE.BoxGeometry(WALL, h, d - 2 * WALL), skin, s * (w / 2 - WALL / 2), h / 2, 0, this.upper);
-      // ふたは、前後が上、左右が下に重なる
-      const front = new THREE.Group();
-      front.position.set(0, h + 0.022, s * (d / 2 - WALL / 2));
-      add(new THREE.BoxGeometry(w - 0.02, 0.02, d / 2 - 0.02), skin, 0, 0, (-s * (d / 2 - 0.02)) / 2, front);
-      const side = new THREE.Group();
-      side.position.set(s * (w / 2 - WALL / 2), h, 0);
-      add(new THREE.BoxGeometry(d / 2, 0.02, d - 0.08), skin, (-s * d) / 4, 0, 0, side);
-      this.upper.add(front, side);
-      this.flaps.push({ hinge: front, axis: "x", sign: s }, { hinge: side, axis: "z", sign: -s });
-    }
-    this.label = add(new THREE.PlaneGeometry(1.9, 1.14), this.face, 0, h * 0.5, d / 2 + 0.004, this.upper);
-    this.label.castShadow = false;
-    this.label.rotation.z = 0.012;
-
-    // 紙は、少し反らせておく
-    const g = new THREE.PlaneGeometry(PAPER.w, PAPER.h, 1, 12).translate(0, PAPER.h / 2, 0);
-    const p = g.attributes.position;
-    for (let i = 0; i < p.count; i++) p.setZ(i, -0.16 * (p.getY(i) / PAPER.h) ** 2);
-    g.computeVertexNormals();
-    this.paper = add(g, this.sheet, 0, 0, 0.1, this.upper);
+    const model = models.parcel;
+    this.group = model.group;
+    this.upper = model.part("upper");
+    // ふたは、前後が上、左右が下に重なる
+    this.flaps = [
+      { hinge: model.part("flap_back"), axis: "x", sign: -1 },
+      { hinge: model.part("flap_front"), axis: "x", sign: 1 },
+      { hinge: model.part("flap_left"), axis: "z", sign: 1 },
+      { hinge: model.part("flap_right"), axis: "z", sign: -1 },
+    ];
+    this.label = model.dress("label", this.face);
+    this.paper = model.dress("paper", this.sheet);
+    this.bottom = this.paper.position.y;
     this.paper.visible = false;
     this.tape.group.rotation.x = Math.PI / 2 - 0.12;
     this.tape.group.visible = false;
@@ -150,7 +115,7 @@ export class Parcel {
 
   /** 箱の口の真ん中 (部屋の座標) */
   get mouth(): THREE.Vector3 {
-    return this.upper.localToWorld(new THREE.Vector3(0, BOX.h, 0));
+    return this.upper.localToWorld(new THREE.Vector3(0, HEIGHT, 0));
   }
 
   /** 様子が変わったら true */
@@ -159,7 +124,7 @@ export class Parcel {
     const other = to.state !== this.state.state;
     this.state = to;
     if (other) {
-      this.rise = 0;
+      if (to.state === "tape" || to.state === "error") this.rise = 0;
       if (to.state === "tape") this.url = "";
       if (to.state === "error") this.drawPaper(to.kind, to.detail);
     }
@@ -274,16 +239,24 @@ export class Parcel {
     const s = this.state.state;
     this.time += dt;
     const out = s === "tape" || s === "error";
-    this.lid += ((out ? 1 : 0) - this.lid) * (1 - Math.exp(-dt / (out ? 0.12 : 0.2)));
+    // テープは手に取られて消える。紙は、箱の中へ戻る
+    if (out) this.content = s;
+    else if (this.content === "tape" || this.rise === 0) this.content = null;
+    if (!this.content) this.rise = 0;
+    // 中身が戻ってから、ふたを閉める
+    this.lid = THREE.MathUtils.clamp(this.lid + (out ? dt / OPEN : this.content ? 0 : -dt / CLOSE), 0, 1);
     // ふたが開いてから、中身が上がる
-    if (out && this.lid > 0.6) this.rise += (1 - this.rise) * (1 - Math.exp(-dt / 0.22));
-    for (const f of this.flaps) f.hinge.rotation[f.axis] = f.sign * this.lid * (f.axis === "z" ? 2.3 : f.sign > 0 ? 2.95 : 2.5);
+    if (!out) this.rise = Math.max(0, this.rise - (this.rise + 0.05) * (1 - Math.exp(-dt / 0.1)));
+    else if (this.lid > 0.8) this.rise += (1 - this.rise) * (1 - Math.exp(-dt / 0.22));
+    // 左右のふたは下に重なっているので、前後のふたが立ち上がってから開く。閉めるときは逆になる
+    const over = part(this.lid, 0, 0.6), under = part(this.lid, 0.4, 1);
+    for (const f of this.flaps) f.hinge.rotation[f.axis] = f.sign * (f.axis === "z" ? 2.3 * under : (f.sign > 0 ? 2.95 : 2.5) * over);
     // 取り寄せているあいだは、ときどき中でごそごそ動く
     const stir = s === "busy" ? Math.max(0, Math.sin(this.time * 1.7)) ** 12 : 0;
     this.upper.rotation.z = stir * 0.012 * Math.sin(this.time * 38);
-    this.paper.visible = s === "error" && this.rise > 0;
-    this.paper.position.y = 0.03 + (BOX.h - 0.22) * this.rise;
-    this.tape.group.visible = s === "tape" && this.rise > 0;
-    this.tape.group.position.y = 0.6 + (BOX.h + 0.2) * this.rise;
+    this.paper.visible = this.content === "error" && this.rise > 0;
+    this.paper.position.y = this.bottom + (HEIGHT - 0.22) * this.rise;
+    this.tape.group.visible = this.content === "tape" && this.rise > 0;
+    this.tape.group.position.y = 0.6 + (HEIGHT + 0.2) * this.rise;
   }
 }

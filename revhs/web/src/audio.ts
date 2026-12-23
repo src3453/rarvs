@@ -2,6 +2,8 @@
 import type { Camera, Vector3 } from "three";
 import { Vector3 as V3 } from "three";
 import crtOn from "./assets/crt-on.wav?url";
+import roomIr from "./assets/room-ir.wav?url";
+import speakerIr from "./assets/tv-speaker-ir.wav?url";
 
 // 受け取った音を少しためてから流す。左右 (テレビ) と機構の 3 チャンネル
 const WORKLET = `
@@ -74,6 +76,17 @@ interface Burst {
   to?: number;
 }
 
+async function load(ctx: AudioContext, url: string): Promise<AudioBuffer | null> {
+  try {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error(`${r.status} ${url}`);
+    return await ctx.decodeAudioData(await r.arrayBuffer());
+  } catch (e) {
+    console.warn("音の素材を読めません", e);
+    return null;
+  }
+}
+
 export class RoomAudio {
   private ctx: AudioContext | null = null;
   private tape: AudioWorkletNode | null = null;
@@ -101,28 +114,17 @@ export class RoomAudio {
     const d = this.noise.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
 
-    void fetch(crtOn)
-      .then((r) => r.arrayBuffer())
-      .then((b) => ctx.decodeAudioData(b))
-      .then((b) => (this.crtOn = b), (e) => console.warn("起動音を読めません", e));
+    void load(ctx, crtOn).then((b) => (this.crtOn = b));
+    const speaker = load(ctx, speakerIr);
 
     const out = ctx.createDynamicsCompressor();
     out.threshold.value = -8;
     out.ratio.value = 6;
     out.connect(ctx.destination);
-    // 家具とカーテンのある小さな部屋
-    this.room = ctx.createConvolver();
-    const ir = ctx.createBuffer(2, ctx.sampleRate * 0.45, ctx.sampleRate);
-    for (let c = 0; c < 2; c++) {
-      const r = ir.getChannelData(c);
-      let low = 0;
-      for (let i = 0; i < r.length; i++) {
-        const t = i / ctx.sampleRate;
-        low += ((Math.random() * 2 - 1) * Math.exp(-t * 15) - low) * (0.5 - 0.42 * Math.min(1, t * 5));
-        r[i] = t < 0.004 ? 0 : low;
-      }
-    }
-    this.room.buffer = ir;
+    // 実際の居間の響き。直接音は別に鳴らすので、反射だけが入っている
+    const room = ctx.createConvolver();
+    this.room = room;
+    void load(ctx, roomIr).then((b) => (room.buffer = b));
     const wet = ctx.createGain();
     wet.gain.value = 0.22;
     this.room.connect(wet).connect(out);
@@ -137,18 +139,16 @@ export class RoomAudio {
     // テレビの小さなスピーカー
     this.tvGain = ctx.createGain();
     this.tvGain.gain.value = this.volume;
-    const low = ctx.createBiquadFilter();
-    low.type = "highpass";
-    low.frequency.value = 110;
-    const box = ctx.createBiquadFilter();
-    box.type = "peaking";
-    box.frequency.value = 420;
-    box.gain.value = 3;
-    const high = ctx.createBiquadFilter();
-    high.type = "lowpass";
-    high.frequency.value = 11500;
     const split = ctx.createChannelSplitter(2);
-    this.tape.connect(this.tvGain, 0).connect(low).connect(box).connect(high).connect(split);
+    this.tape.connect(this.tvGain, 0);
+    const ir = await speaker;
+    if (ir) {
+      // 音量は素材のほうで合わせてある
+      const box = ctx.createConvolver();
+      box.normalize = false;
+      box.buffer = ir;
+      this.tvGain.connect(box).connect(split);
+    } else this.tvGain.connect(split);
     split.connect(this.place(this.tvLeft), 0);
     split.connect(this.place(this.tvRight), 1);
 
