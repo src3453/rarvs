@@ -9,7 +9,7 @@ use crate::sound::MechanismSound;
 use rarvs_decksound::assets::Shot;
 use rarvs_decksound::layers::Motion;
 use rarvs_fx::audio::AudioProcessor;
-use rarvs_ntsc::params::{AudioMode, Params};
+use rarvs_ntsc::params::{AudioMode, Connection, Params};
 use rarvs_ntsc::{Pipeline, RgbFrame};
 use rarvs_tape::deck::{Deck as Transport, TapeMode, TapeScan, TapeSpeed};
 use rarvs_tape::tracking::{Tracking, rf_profile};
@@ -111,6 +111,21 @@ pub struct DeckStatus {
     pub searching: bool,
     pub ep: bool,
     pub hifi: bool,
+}
+
+/// デバッグ表示に出す、機構の内側の値
+#[derive(Debug, Serialize)]
+pub struct DeckProbe {
+    /// テープの位置 [トラック]
+    pub track: f64,
+    pub locked: bool,
+    /// トラッキングのずれ [トラック幅]
+    pub offset: f32,
+    /// 直前の走査の RF レベルの平均 (1 = 正常)。走っていなければ None
+    pub rf: Option<f32>,
+    pub wear: Option<f32>,
+    /// 動画ファイルを先読みできている長さ [秒]
+    pub ahead: Option<f64>,
 }
 
 struct Tape {
@@ -254,7 +269,9 @@ impl Deck {
             Err(e) => self.message = Some(e),
             Ok(l) => {
                 let pos = l.memory.pos.clamp(0.0, l.reel.end() - 2.0);
+                let connection = self.pipeline.params().output.connection;
                 self.pipeline.set_params(tape_params(l.memory.wear, l.fade, l.speed, l.seed));
+                self.connect(connection);
                 self.transport = Transport::new(pos, false);
                 self.transport.set_mode(TapeMode::Stop);
                 self.tape = Some(Tape { id: l.id, reel: l.reel, wear: l.memory.wear, protected: l.protected, ep: l.speed == Speed::Ep, counter_zero: pos });
@@ -565,11 +582,19 @@ impl Deck {
         Output::Tape
     }
 
-    /// 映像を信号に通す
-    pub fn picture(&mut self) -> &rarvs_ntsc::RgbaFrame {
-        let menu = self.menu();
+    /// テレビへの出し方 (コンポジット / S 映像) を変える
+    pub fn connect(&mut self, connection: Connection) {
+        let mut p = self.pipeline.params().clone();
+        p.output.connection = connection;
+        self.pipeline.set_params(p);
+    }
+
+    /// 映像を信号に通す。`wired` が偽なら線が抜けていて、受像機には何も届かない
+    pub fn picture(&mut self, wired: bool) -> &rarvs_ntsc::RgbaFrame {
+        let menu = self.menu().filter(|_| wired);
         self.pipeline.set_menu(menu);
         let color = match self.output() {
+            _ if !wired => Some([0; 3]),
             Output::Dead => Some([0; 3]),
             Output::Color(c) => Some(c),
             Output::Tape => None,
@@ -668,6 +693,20 @@ impl Deck {
         ((self.transport.position() - zero) / FIELD_RATE) as i32
     }
 
+    pub fn probe(&self) -> DeckProbe {
+        let track = self.transport.position();
+        let running = self.phase == Phase::Run;
+        let rf = &self.scan.rf;
+        DeckProbe {
+            track,
+            locked: running && self.transport.locked(),
+            offset: self.tracking.offset(),
+            rf: (running && !rf.is_empty()).then(|| rf.iter().sum::<f32>() / rf.len() as f32),
+            wear: self.tape.as_ref().map(|t| t.wear),
+            ahead: self.tape.as_ref().and_then(|t| t.reel.ahead(track)),
+        }
+    }
+
     pub fn status(&self) -> DeckStatus {
         let end = self.tape.as_ref().map_or(1.0, |t| t.reel.end());
         let pos = self.transport.position();
@@ -753,6 +792,27 @@ mod tests {
         assert_eq!((d.status().mode, d.status().tape), ("empty", None));
     }
 
+    /// 絵の違いそのものは `rarvs-ntsc` のテストで確かめてある
+    #[test]
+    fn the_connection_survives_a_new_tape() {
+        let mut d = deck();
+        d.connect(Connection::SVideo);
+        d.insert("demo-bars");
+        until(&mut d, "play", 4000);
+        assert_eq!(d.pipeline.params().output.connection, Connection::SVideo);
+        let mut brightest = |wired: bool| {
+            // 前のフィールドの絵が残らなくなるまで進めてから測る
+            (0..4).for_each(|_| {
+                d.align();
+                d.step();
+                d.picture(wired);
+            });
+            d.pipeline.output().data.chunks_exact(4).map(|p| p[0]).max().unwrap()
+        };
+        let (wired, cut) = (brightest(true), brightest(false));
+        assert!(wired > 150 && cut < 60, "つないだとき {wired}、抜いたとき {cut}");
+    }
+
     #[test]
     fn a_blank_tape_waits_and_shows_blue() {
         let mut d = deck();
@@ -818,7 +878,7 @@ mod tests {
                         let t = std::time::Instant::now();
                         d.align();
                         d.step();
-                        d.picture();
+                        d.picture(true);
                         let mut a = [0.0; 1602];
                         d.tape_audio(&mut a);
                         d.mechanism_audio(&mut a[..801]);

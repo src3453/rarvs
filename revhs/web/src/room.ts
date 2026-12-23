@@ -12,6 +12,8 @@ const LAMP = new THREE.Vector3(-8.3, 10.2, 2.6);
 export class Room {
   readonly group = new THREE.Group();
   readonly bead: THREE.Mesh;
+  /** 壁の付箋 */
+  readonly note: THREE.Mesh;
   lit = false;
   private lamp: THREE.PointLight;
   private bulb: THREE.MeshStandardMaterial;
@@ -23,6 +25,7 @@ export class Room {
   private cord: THREE.Group;
   private level = 0;
   private pull = 0;
+  private peel = 0;
 
   constructor(private scene: THREE.Scene, renderer: THREE.WebGLRenderer, tv: THREE.Vector3, onCord: () => void) {
     const env = new THREE.PMREMGenerator(renderer);
@@ -155,9 +158,11 @@ export class Room {
       g.font = `50px ${HAND}`;
       say("見たら\n巻き戻して\n棚へ返す!", "Rewind it,\nthen put it\nback!").split("\n").forEach((t, i) => g.fillText(t, 40, 120 + i * 84));
     });
-    const note = add(new THREE.PlaneGeometry(0.72, 0.72), new THREE.MeshStandardMaterial({ map: memo, roughness: 0.9 }), -0.05, 10.4, 0.02);
-    note.rotation.z = -0.05;
-    note.castShadow = false;
+    // 上の端だけが壁に付いている
+    const sheet = new THREE.PlaneGeometry(0.72, 0.72).translate(0, -0.36, 0);
+    this.note = add(sheet, new THREE.MeshStandardMaterial({ map: memo, roughness: 0.9 }), 0.22, 10.76, 0.02);
+    this.note.rotation.z = -0.05;
+    this.note.castShadow = false;
   }
 
   /** ひもを引いて、灯りをつける・消す */
@@ -166,10 +171,17 @@ export class Room {
     this.pull = 1;
   }
 
+  /** 付箋の下の端を、指でめくる */
+  flip(): void {
+    this.peel = 1;
+  }
+
   update(dt: number, glow: THREE.Color): void {
     const want = this.lit ? 1 : 0;
     this.level += (want - this.level) * (1 - Math.exp(-dt / 0.09));
     this.pull *= Math.exp(-dt / 0.10);
+    this.peel *= Math.exp(-dt / 0.14);
+    this.note.rotation.x = -0.75 * this.peel;
     this.cord.position.y = LAMP.y - 0.7 - 0.28 * this.pull;
     this.lamp.intensity = 88 * this.level;
     this.bulb.emissiveIntensity = 0.85 * this.level;

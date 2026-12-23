@@ -100,7 +100,7 @@ const DOTS: Record<string, string> = {
   "0": "7c8282827c", "1": "0042fe0200", "2": "4e92929262", "3": "44829292 6c".replace(" ", ""), "4": "182848fe08",
   "5": "e4a2a2a29c", "6": "3c5292920c", "7": "808e90a0c0", "8": "6c9292926c", "9": "609292947 8".replace(" ", ""),
   V: "f80402 04f8".replace(" ", ""), I: "0082fe8200", D: "fe8282827c", E: "fe92929282", O: "7c8282827c", L: "fe02020202",
-  M: "fe403040fe", U: "fc020202fc", T: "8080fe8080", " ": "0000000000",
+  M: "fe403040fe", U: "fc020202fc", T: "8080fe8080", S: "649292924c", "-": "1010101010", " ": "0000000000",
 };
 
 function drawOsd(g: CanvasRenderingContext2D, w: number, h: number, text: string): void {

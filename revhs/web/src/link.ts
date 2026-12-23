@@ -23,12 +23,16 @@ export interface DeckState {
   hifi: boolean;
 }
 
+export type Cable = "composite" | "s_video";
+
 export interface TvState {
   power: boolean;
   video: boolean;
   channel: number;
   volume: number;
   mute: boolean;
+  /** ささっている映像の線。抜けていれば null */
+  cable: Cable | null;
 }
 
 export interface Card {
@@ -65,18 +69,35 @@ export interface Frame {
   pixels: Uint8Array;
 }
 
+/** デッキ本体の処理時間 [ミリ秒] と、機構の内側の値 */
+export interface HostStats {
+  host: { rate: number; step: number; sound: number; picture: number; send: number; worst: number; over: number; skipped: number };
+  resets: number;
+  deck: { track: number; locked: boolean; offset: number; rf: number | null; wear: number | null; ahead: number | null };
+}
+
+/** つないでからの合計 */
+export interface Traffic {
+  frames: number;
+  /** 描く前に次が届いて捨てた映像 */
+  dropped: number;
+  bytes: number;
+}
+
 export interface Listener {
   state(deck: DeckState, tv: TvState, osd: string | null): void;
   shelf(s: Shelf): void;
   card(c: Card): void;
   message(text: string): void;
   sound(samples: Int16Array, levels: [number, number]): void;
+  stats(s: HostStats): void;
   connected(on: boolean): void;
 }
 
 export class Link {
   private ws: WebSocket | null = null;
   private latest: Frame | null = null;
+  readonly traffic: Traffic = { frames: 0, dropped: 0, bytes: 0 };
 
   constructor(private on: Listener) {
     this.open();
@@ -101,17 +122,23 @@ export class Link {
     if (m.t === "state") this.on.state(m.deck, m.tv, m.tv_osd);
     else if (m.t === "shelf") this.on.shelf(m.shelf);
     else if (m.t === "card" && m.card) this.on.card(m.card);
+    else if (m.t === "stats") this.on.stats(m);
     else if (m.t === "message") this.on.message(m.text);
   }
 
   private binary(b: ArrayBuffer): void {
     const head = new DataView(b);
+    this.traffic.bytes += b.byteLength;
     if (head.getUint8(0) === 2) {
       this.on.sound(new Int16Array(b, 4), [head.getUint8(1) / 255, head.getUint8(2) / 255]);
       return;
     }
     // 描く前に次が届いたら、古いほうは捨てて受け取ったことにする
-    if (this.latest) this.send({ t: "ack" });
+    this.traffic.frames++;
+    if (this.latest) {
+      this.traffic.dropped++;
+      this.send({ t: "ack" });
+    }
     this.latest = {
       parity: head.getUint8(1),
       width: head.getUint16(4, true),
@@ -140,6 +167,10 @@ export class Link {
 
   tv(button: TvButton): void {
     this.send({ t: "tv", button });
+  }
+
+  cable(to: Cable | null): void {
+    this.send({ t: "cable", to });
   }
 
   browse(path: string): void {

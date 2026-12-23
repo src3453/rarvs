@@ -185,7 +185,7 @@ fn home() -> Option<PathBuf> {
 }
 
 /// 覚え書きを置く場所。環境変数 `REVHS_HOME` で変えられる
-fn data_dir() -> PathBuf {
+pub fn data_dir() -> PathBuf {
     if let Some(d) = std::env::var_os("REVHS_HOME") {
         return d.into();
     }

@@ -5,7 +5,7 @@
 use crate::media::{FIELD_RATE, HEIGHT, Reel, WIDTH, sample_at};
 use crate::programs;
 use rarvs_fx::audio::AudioProcessor;
-use rarvs_ntsc::params::{AudioMode, Params, RfParams, RfPlacement};
+use rarvs_ntsc::params::{AudioMode, Connection, Params, RfParams, RfPlacement};
 use rarvs_ntsc::{Pipeline, RgbFrame, RgbaFrame};
 use rarvs_tape::deck::LineSource;
 use serde::{Deserialize, Serialize};
@@ -25,6 +25,36 @@ pub enum TvButton {
     Mute,
 }
 
+/// デッキからの映像をつなぐ線。音声は別の線なので、差し替えても切れない
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Cable {
+    /// 黄色の映像端子 (コンポジット)
+    Composite,
+    /// S 映像端子 (輝度と色を分けて送る)
+    SVideo,
+}
+
+impl Cable {
+    pub fn connection(self) -> Connection {
+        match self {
+            Cable::Composite => Connection::Composite,
+            Cable::SVideo => Connection::SVideo,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Cable::Composite => "VIDEO",
+            Cable::SVideo => "S-VIDEO",
+        }
+    }
+}
+
+/// 抜き差しの瞬間に、接点がついたり離れたりする様子 (残りフィールドの桁が 1 なら触れている)
+const CHATTER: u32 = 0b1_0110_0101_1010;
+const CHATTER_FIELDS: u32 = 13;
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct TvStatus {
     pub power: bool,
@@ -33,6 +63,8 @@ pub struct TvStatus {
     pub channel: u8,
     pub volume: u8,
     pub mute: bool,
+    /// ささっている映像の線。抜けていれば None
+    pub cable: Option<Cable>,
 }
 
 /// 放送している局: (チャンネル, 番組, 受信レベル [dB], 雑音 [IRE], ゴースト)
@@ -53,16 +85,40 @@ pub struct Tv {
     air: Option<Air>,
     frame: RgbFrame,
     osd: Option<(String, u32)>,
+    /// 接点が落ち着くまで [フィールド]
+    loose: u32,
 }
 
 impl Tv {
     pub fn new() -> Self {
         Self {
-            status: TvStatus { power: false, video: true, channel: 1, volume: 14, mute: false },
+            status: TvStatus { power: false, video: true, channel: 1, volume: 14, mute: false, cable: Some(Cable::Composite) },
             air: None,
             frame: RgbFrame::new(WIDTH, HEIGHT),
             osd: None,
+            loose: 0,
         }
+    }
+
+    /// 映像の線を差し替える・抜く
+    pub fn plug(&mut self, cable: Option<Cable>) {
+        if self.status.cable == cable {
+            return;
+        }
+        self.status.cable = cable;
+        self.loose = CHATTER_FIELDS;
+        if self.status.power && self.status.video && cable.is_some() {
+            self.osd = Some((self.input_name().to_owned(), 150));
+        }
+    }
+
+    /// デッキの映像が届いているか
+    pub fn signal(&self) -> bool {
+        if self.loose > 0 { CHATTER >> (self.loose - 1) & 1 == 1 } else { self.status.cable.is_some() }
+    }
+
+    fn input_name(&self) -> &'static str {
+        self.status.cable.unwrap_or(Cable::Composite).name()
     }
 
     pub fn press(&mut self, b: TvButton) {
@@ -91,7 +147,7 @@ impl Tv {
         }
         let s = self.status;
         let text = match b {
-            TvButton::Input | TvButton::ChUp | TvButton::ChDown if s.video => "VIDEO".to_owned(),
+            TvButton::Input | TvButton::ChUp | TvButton::ChDown if s.video => self.input_name().to_owned(),
             TvButton::Input | TvButton::ChUp | TvButton::ChDown => format!("{}", s.channel),
             _ if s.mute => "MUTE".to_owned(),
             _ => format!("VOL {:2}", s.volume),
@@ -105,6 +161,7 @@ impl Tv {
     }
 
     pub fn step(&mut self) {
+        self.loose = self.loose.saturating_sub(1);
         if let Some((_, left)) = &mut self.osd {
             *left -= 1;
             if *left == 0 {
@@ -173,6 +230,22 @@ fn tune(channel: u8) -> Air {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pulling_the_cable_cuts_the_signal() {
+        let mut tv = Tv::new();
+        assert!(tv.signal());
+        tv.plug(None);
+        (0..CHATTER_FIELDS).for_each(|_| tv.step());
+        assert!(!tv.signal());
+        tv.plug(Some(Cable::SVideo));
+        (0..CHATTER_FIELDS).for_each(|_| tv.step());
+        assert!(tv.signal());
+        assert_eq!(tv.osd(), None, "テレビが切れていれば何も出ない");
+        tv.press(TvButton::Power);
+        tv.plug(Some(Cable::Composite));
+        assert_eq!(tv.osd(), Some("VIDEO"));
+    }
 
     #[test]
     fn channels_wrap_around() {

@@ -1,7 +1,11 @@
 //! reVHS のデッキ本体。
 //!
 //! 1 秒に 59.94 回、デッキとテレビを 1 フィールド進め、RARVS のコアを通した映像と音を画面へ送る。
+//! 部屋は自前のウィンドウ ([`window`]) に映す。`--serve` を付けると、ウィンドウを出さずにブラウザを待つ。
 //! 部屋・カメラ・手の動きは画面側 (`revhs/web`) が持ち、機構の状態はすべてこちらが決める。
+
+// 配るビルドでは、ウィンドウの後ろにコンソールを出さない
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod deck;
 mod library;
@@ -10,6 +14,7 @@ mod programs;
 mod server;
 mod sound;
 mod tv;
+mod window;
 
 use deck::{Button, Deck};
 use library::Library;
@@ -22,7 +27,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 use tungstenite::Message;
-use tv::{Tv, TvButton};
+use tv::{Cable, Tv, TvButton};
 
 const PORT: u16 = 7390;
 
@@ -33,9 +38,13 @@ pub enum Cmd {
     Tv { button: TvButton },
     Insert { id: String },
     Take,
+    Cable { to: Option<Cable> },
     Label { id: String, text: String },
     #[serde(skip)]
     Connect(Connection),
+    /// 巻き位置を書き留めて終わる
+    #[serde(skip)]
+    Quit,
 }
 
 /// 1 フィールドぶんのサンプル数 (800.8) を、端数を持ち越しながら割り当てる
@@ -53,6 +62,49 @@ impl SampleClock {
     }
 }
 
+/// デバッグ表示に送る、[`METER_FIELDS`] フィールドぶんの処理時間
+struct Meter {
+    since: Instant,
+    fields: u32,
+    /// 機構・音・映像・送信に掛かった時間
+    parts: [Duration; 4],
+    worst: Duration,
+    /// 1 フィールドの持ち時間を超えた回数
+    over: u32,
+    /// 画面が前の映像を描き終えておらず、送らなかった枚数
+    skipped: u32,
+}
+
+const METER_FIELDS: u32 = 30;
+
+impl Meter {
+    fn new() -> Self {
+        Self { since: Instant::now(), fields: 0, parts: [Duration::ZERO; 4], worst: Duration::ZERO, over: 0, skipped: 0 }
+    }
+
+    /// 1 フィールドの区切りの時刻 (始まり、機構、音、映像、送信の終わり) を足す
+    fn add(&mut self, marks: [Instant; 5]) {
+        for (p, m) in self.parts.iter_mut().zip(marks.windows(2)) {
+            *p += m[1] - m[0];
+        }
+        let all = marks[4] - marks[0];
+        self.worst = self.worst.max(all);
+        self.over += (all.as_secs_f64() * FIELD_RATE > 1.0) as u32;
+        self.fields += 1;
+    }
+
+    fn report(&self) -> serde_json::Value {
+        let n = self.fields.max(1) as f64;
+        let ms = |d: Duration| d.as_secs_f64() * 1e3;
+        let [step, sound, picture, send] = self.parts.map(|d| ms(d) / n);
+        serde_json::json!({
+            "rate": n / self.since.elapsed().as_secs_f64(),
+            "step": step, "sound": sound, "picture": picture, "send": send,
+            "worst": ms(self.worst), "over": self.over, "skipped": self.skipped,
+        })
+    }
+}
+
 struct Engine {
     library: Arc<Mutex<Library>>,
     deck: Deck,
@@ -64,6 +116,9 @@ struct Engine {
     /// 最後に送った状態
     sent: String,
     busy: Duration,
+    meter: Meter,
+    /// 遅れを取り戻せずに仕切り直した回数
+    resets: u32,
 }
 
 impl Engine {
@@ -78,6 +133,12 @@ impl Engine {
                 // 抜いたテープの巻き位置を、棚の表示に反映する
                 if let Some(card) = id.and_then(|id| self.library.lock().unwrap().card(&id)) {
                     self.broadcast(server::json(&serde_json::json!({ "t": "card", "card": card })));
+                }
+            }
+            Cmd::Cable { to } => {
+                self.tv.plug(to);
+                if let Some(c) = to {
+                    self.deck.connect(c.connection());
                 }
             }
             Cmd::Label { id, text } => {
@@ -100,6 +161,8 @@ impl Engine {
                 self.clients.push(c);
                 self.sent.clear();
             }
+            // `run` が先に見て終わる
+            Cmd::Quit => {}
         }
     }
 
@@ -110,6 +173,7 @@ impl Engine {
     }
 
     fn field(&mut self) {
+        let start = Instant::now();
         self.fields += 1;
         let watching = self.tv.status.power && self.tv.status.video;
         if watching {
@@ -117,6 +181,7 @@ impl Engine {
         }
         self.deck.step();
         self.tv.step();
+        let stepped = Instant::now();
 
         let n = self.samples.next();
         let mut tape = vec![0.0f32; n * 2];
@@ -128,18 +193,22 @@ impl Engine {
             *l = peak.max(*l * 0.90);
         }
 
+        let heard = Instant::now();
         let picture = if watching {
             let field = self.deck.pipeline.field_index();
-            Some(server::video(self.deck.picture(), field))
+            Some(server::video(self.deck.picture(self.tv.signal()), field))
         } else {
             // テレビを消しているか、放送を見ている: テープの音はテレビから出ない
             tape.fill(0.0);
             self.tv.receive(&mut tape).map(|f| server::video(f, self.fields))
         };
+        let drawn = Instant::now();
         self.broadcast(server::audio(&tape, &mechanism, self.levels));
         if let Some(m) = picture {
             for c in &self.clients {
-                if c.credit.fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| (n > 0).then_some(n - 1)).is_ok() && c.tx.try_send(m.clone()).is_err() {
+                if c.credit.fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| (n > 0).then_some(n - 1)).is_err() {
+                    self.meter.skipped += 1;
+                } else if c.tx.try_send(m.clone()).is_err() {
                     c.credit.fetch_add(1, Ordering::AcqRel);
                 }
             }
@@ -155,6 +224,18 @@ impl Engine {
                 self.sent = text;
             }
         }
+        self.meter.add([start, stepped, heard, drawn, Instant::now()]);
+        if self.meter.fields >= METER_FIELDS {
+            let stats = serde_json::json!({ "t": "stats", "host": self.meter.report(), "resets": self.resets, "deck": self.deck.probe() });
+            self.broadcast(server::json(&stats));
+            self.meter = Meter::new();
+        }
+    }
+
+    /// 巻き位置と傷みを書き出す
+    fn save(&mut self) {
+        self.deck.remember();
+        self.library.lock().unwrap().save();
     }
 
     fn run(mut self, rx: mpsc::Receiver<Cmd>) {
@@ -163,15 +244,18 @@ impl Engine {
         loop {
             // 誰も見ていないあいだは、テープも止めておく
             if self.clients.is_empty() {
-                self.deck.remember();
-                self.library.lock().unwrap().save();
+                self.save();
                 match rx.recv() {
+                    Ok(Cmd::Quit) | Err(_) => return,
                     Ok(c) => self.command(c),
-                    Err(_) => return,
                 }
                 due = Instant::now();
+                self.meter = Meter::new();
             }
             while let Ok(c) = rx.try_recv() {
+                if matches!(c, Cmd::Quit) {
+                    return self.save();
+                }
                 self.command(c);
             }
             self.clients.retain(|c| !c.closed.load(Ordering::Acquire));
@@ -189,24 +273,59 @@ impl Engine {
             match due.checked_duration_since(Instant::now()) {
                 Some(d) => std::thread::sleep(d),
                 // 大きく遅れたら、取り戻そうとせずに仕切り直す
-                None if due.elapsed() > Duration::from_millis(100) => due = Instant::now(),
+                None if due.elapsed() > Duration::from_millis(100) => {
+                    self.resets += 1;
+                    due = Instant::now();
+                }
                 None => {}
             }
         }
     }
 }
 
-/// 画面のファイル: 環境変数 `REVHS_WEB` → 実行ファイルの隣の `web` → リポジトリのビルド結果
-fn web_root() -> PathBuf {
+/// 画面のファイルを読むフォルダ: 環境変数 `REVHS_WEB` → 実行ファイルの隣の `web`。どちらもなければ埋め込んだものを使う
+fn web_root() -> Option<PathBuf> {
     let beside = std::env::current_exe().ok().and_then(|p| Some(p.parent()?.join("web")));
-    std::env::var_os("REVHS_WEB")
-        .map(PathBuf::from)
-        .or(beside.filter(|p| p.is_dir()))
-        .unwrap_or_else(|| PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../web/dist")))
+    std::env::var_os("REVHS_WEB").map(PathBuf::from).or(beside.filter(|p| p.is_dir()))
+}
+
+/// コンソールから起動されたときは、そこに文字を出せるようにする
+fn attach_console() {
+    #[cfg(all(windows, not(debug_assertions)))]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn AttachConsole(process: u32) -> i32;
+        }
+        const PARENT: u32 = u32::MAX;
+        // SAFETY: ポインタを渡さない。親にコンソールがなければ失敗するだけ
+        unsafe { AttachConsole(PARENT) };
+    }
+}
+
+/// 始められない理由を伝えて終わる。`dialog` ならコンソールが見えないので、ダイアログでも出す
+fn fail(text: &str, dialog: bool) -> ! {
+    eprintln!("{text}");
+    #[cfg(windows)]
+    if dialog {
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn MessageBoxW(owner: *const u8, text: *const u16, title: *const u16, kind: u32) -> i32;
+        }
+        const ICON_ERROR: u32 = 0x10;
+        let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+        let (text, title) = (wide(text), wide("reVHS"));
+        // SAFETY: どちらの文字列も 0 で終わり、呼び出しのあいだ生きている
+        unsafe { MessageBoxW(std::ptr::null(), text.as_ptr(), title.as_ptr(), ICON_ERROR) };
+    }
+    #[cfg(not(windows))]
+    let _ = dialog;
+    std::process::exit(1);
 }
 
 fn main() {
-    let mut port = PORT;
+    attach_console();
+    let (mut port, mut serve) = (PORT, false);
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -214,34 +333,50 @@ fn main() {
                 Some(p) => port = p,
                 None => return eprintln!("--port には番号を指定してください"),
             },
-            _ => return println!("使い方: revhs [--port {PORT}]"),
+            "--serve" => serve = true,
+            _ => return println!("使い方: revhs [--serve] [--port {PORT}]"),
         }
     }
     let listener = match TcpListener::bind((Ipv4Addr::LOCALHOST, port)) {
         Ok(l) => l,
-        Err(e) => {
-            eprintln!("ポート {port} で待てません: {e}");
-            std::process::exit(1);
-        }
+        Err(e) => fail(&format!("ポート {port} が使われています。reVHS がもう動いていないか確かめてください。\n{e}"), !serve),
     };
+    // `--port 0` なら、空いている番号が決まる
+    let port = listener.local_addr().map_or(port, |a| a.port());
     println!("reVHS - Built on the RARVS Project");
-    println!("ブラウザで http://127.0.0.1:{port}/ を開いてください (終わるには Ctrl+C)");
     let library = Arc::new(Mutex::new(Library::open()));
     let (tx, rx) = mpsc::channel();
-    let shelf = library.clone();
-    std::thread::spawn(move || server::serve(listener, web_root(), shelf, tx));
-    let engine = Engine {
-        deck: Deck::new(library.clone()),
-        library,
-        tv: Tv::new(),
-        clients: Vec::new(),
-        samples: SampleClock::default(),
-        levels: [0.0; 2],
-        fields: 0,
-        sent: String::new(),
-        busy: Duration::ZERO,
+    let (shelf, commands) = (library.clone(), tx.clone());
+    std::thread::spawn(move || server::serve(listener, web_root(), shelf, commands));
+    // ウィンドウは主スレッドでしか動かせないので、デッキを別のスレッドで回す
+    let engine = std::thread::spawn(move || {
+        let engine = Engine {
+            deck: Deck::new(library.clone()),
+            library,
+            tv: Tv::new(),
+            clients: Vec::new(),
+            samples: SampleClock::default(),
+            levels: [0.0; 2],
+            fields: 0,
+            sent: String::new(),
+            busy: Duration::ZERO,
+            meter: Meter::new(),
+            resets: 0,
+        };
+        engine.run(rx);
+    });
+    if serve {
+        println!("ブラウザで http://127.0.0.1:{port}/ を開いてください (終わるには Ctrl+C)");
+        let _ = engine.join();
+        return;
+    }
+    let quit = move || {
+        let _ = tx.send(Cmd::Quit);
+        let _ = engine.join();
     };
-    engine.run(rx);
+    if let Err(e) = window::run(port, library::data_dir().join("webview"), quit) {
+        fail(&format!("ウィンドウを開けません。revhs --serve で起動すると、ブラウザで使えます。\n{e}"), true);
+    }
 }
 
 #[cfg(test)]

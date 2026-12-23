@@ -35,14 +35,20 @@ enum Request {
     Machine(Cmd),
 }
 
+/// 実行ファイルに埋め込んだ画面のファイル (`build.rs`)
+mod web {
+    include!(concat!(env!("OUT_DIR"), "/web.rs"));
+}
+
 struct Site {
     port: u16,
-    root: PathBuf,
+    /// 画面のファイルのフォルダ。None なら実行ファイルに埋め込んだもの
+    root: Option<PathBuf>,
     library: Arc<Mutex<Library>>,
     engine: mpsc::Sender<Cmd>,
 }
 
-pub fn serve(listener: TcpListener, root: PathBuf, library: Arc<Mutex<Library>>, engine: mpsc::Sender<Cmd>) {
+pub fn serve(listener: TcpListener, root: Option<PathBuf>, library: Arc<Mutex<Library>>, engine: mpsc::Sender<Cmd>) {
     let port = listener.local_addr().map_or(0, |a| a.port());
     let site = Arc::new(Site { port, root, library, engine });
     for stream in listener.incoming().flatten() {
@@ -147,7 +153,8 @@ impl Site {
     }
 
     fn file(&self, path: &str) -> (&'static str, &'static str, Vec<u8>) {
-        let rel = Path::new(if path == "/" { "index.html" } else { path.trim_start_matches('/') });
+        let name = if path == "/" { "index.html" } else { path.trim_start_matches('/') };
+        let rel = Path::new(name);
         let inside = rel.components().all(|c| matches!(c, Component::Normal(_)));
         let kind = match rel.extension().and_then(|e| e.to_str()) {
             Some("html") => "text/html; charset=utf-8",
@@ -158,12 +165,17 @@ impl Site {
             Some("svg") => "image/svg+xml",
             _ => "application/octet-stream",
         };
-        match std::fs::read(self.root.join(rel)) {
-            Ok(b) if inside => ("200 OK", kind, b),
+        let body = match &self.root {
+            Some(root) if inside => std::fs::read(root.join(rel)).ok(),
+            Some(_) => None,
+            None => web::FILES.iter().find(|f| f.0 == name).map(|f| f.1.to_vec()),
+        };
+        match body {
+            Some(b) => ("200 OK", kind, b),
             _ if path == "/" => (
                 "200 OK",
                 "text/html; charset=utf-8",
-                "<meta charset=utf-8><p>画面のファイルがありません。<code>revhs/web</code> で <code>npm install && npm run build</code> を実行してください。".into(),
+                "<meta charset=utf-8><p>画面のファイルがありません。<code>revhs/web</code> で <code>npm install && npm run build</code> を実行してから、reVHS をビルドし直してください。".into(),
             ),
             _ => ("404 Not Found", "text/plain", vec![]),
         }
@@ -292,6 +304,8 @@ mod tests {
         assert!(matches!(r(r#"{"t":"browse","path":""}"#), Request::Browse { .. }));
         assert!(matches!(r(r#"{"t":"deck","button":"track_up"}"#), Request::Machine(Cmd::Deck { .. })));
         assert!(matches!(r(r#"{"t":"insert","id":"demo-bars"}"#), Request::Machine(Cmd::Insert { .. })));
+        assert!(matches!(r(r#"{"t":"cable","to":"s_video"}"#), Request::Machine(Cmd::Cable { to: Some(_) })));
+        assert!(matches!(r(r#"{"t":"cable","to":null}"#), Request::Machine(Cmd::Cable { to: None })));
         assert!(serde_json::from_str::<Request>(r#"{"t":"connect"}"#).is_err());
     }
 }

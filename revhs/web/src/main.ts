@@ -11,12 +11,14 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { RoomAudio } from "./audio.ts";
+import { Cables } from "./cable.ts";
 import { Cassette } from "./cassette.ts";
 import { VideoDeck } from "./deck.ts";
 import { type Card, type DeckState, Link, type Shelf, type TvState } from "./link.ts";
 import { Remote } from "./remote.ts";
 import { BOARD, Room } from "./room.ts";
 import { WallShelf } from "./shelf.ts";
+import { Stats } from "./stats.ts";
 import { grain } from "./textures.ts";
 import { type Touch, touchOf, touchable } from "./touch.ts";
 import { Television } from "./tv.ts";
@@ -38,8 +40,8 @@ scene.add(camera);
 
 // ---- 部屋に置くもの ----
 
-const TV_AT = new THREE.Vector3(-3.1, BOARD + 0.2, 2.4);
-const DECK_AT = new THREE.Vector3(3.75, BOARD, 2.8);
+const TV_AT = new THREE.Vector3(-3.3, BOARD + 0.2, 2.4);
+const DECK_AT = new THREE.Vector3(4.05, BOARD, 2.8);
 const SCREEN_AT = TV_AT.clone().add(new THREE.Vector3(0, 3.17, 2.3));
 const audio = new RoomAudio(
   SCREEN_AT.clone().add(new THREE.Vector3(-2.98, 0, 0)),
@@ -60,6 +62,7 @@ const link = new Link({
     audio.push(samples);
     deck.levels = levels;
   },
+  stats: (s) => stats.receive(s),
   connected: onConnected,
 });
 
@@ -86,14 +89,28 @@ scene.add(shelf.group);
 const remote = new Remote(link, new THREE.Vector3(7.25, BOARD, 3.1), (at, down) => audio.rubber(at, down), () => toggleRemote(), rough);
 scene.add(remote.group);
 
+const cables = new Cables(
+  link,
+  new THREE.Vector3(0.24, BOARD + 0.04, 3.45),
+  new THREE.Vector3(1.61, BOARD + 0.04, 3.45),
+  rough,
+  (at, into, metal) => audio.plug(at, into, metal),
+  () => swapCable(),
+);
+scene.add(cables.group);
+
+const stats = new Stats(renderer, { traffic: () => link.traffic, sound: () => audio.stats, deck: () => deckState });
+
 // ---- 視点 ----
 
-type ViewName = "room" | "tv" | "deck" | "inside" | "shelf";
+type ViewName = "room" | "tv" | "deck" | "inside" | "shelf" | "cable";
 const VIEWS: Record<ViewName, { at: [number, number, number]; look: [number, number, number]; width: number }> = {
   room: { at: [0.6, 8.0, 19.4], look: [0.6, 7.1, 0], width: 1.62 },
-  tv: { at: [-3.1, 7.7, 13.2], look: [-3.1, 7.5, 4.6], width: 1.3 },
-  deck: { at: [3.75, 6.7, 10.6], look: [3.75, 4.95, 3.6], width: 1.2 },
-  inside: { at: [3.35, 9.5, 6.6], look: [3.35, 4.7, 2.75], width: 1.3 },
+  tv: { at: [-3.3, 7.7, 13.2], look: [-3.3, 7.5, 4.6], width: 1.3 },
+  deck: { at: [4.05, 6.7, 10.6], look: [4.05, 4.95, 3.6], width: 1.2 },
+  inside: { at: [3.65, 9.5, 6.6], look: [3.65, 4.7, 2.75], width: 1.3 },
+  // 端子と画面の両方が見えるところ
+  cable: { at: [0.5, 6.9, 11.6], look: [-0.5, 5.9, 3.6], width: 1.5 },
   shelf: { at: [4.65, 8.9, 10.6], look: [4.65, 8.75, 0.9], width: 1.5 },
 };
 let where: ViewName = "room";
@@ -351,6 +368,7 @@ function onState(d: DeckState, t: TvState, osd: string | null): void {
   tvState = t;
   deck.state = d;
   tv.setState(t, osd);
+  cables.set(t.cable);
   audio.setTv(t.power, t.volume, t.mute);
   if (!d.tape) taken = null;
   if (!changed) return;
@@ -413,9 +431,21 @@ function pullCord(): void {
 }
 let started = false;
 
+function swapCable(): void {
+  // 部屋の全体を見ているときは、手元が見えるところまで寄る
+  if (where !== "tv" && where !== "cable") go("cable");
+  cables.change();
+}
+
 function toggleRemote(): void {
   remote.held = !remote.held;
   audio.lift(remote.group.position, remote.held);
+}
+
+function toggleStats(): void {
+  room.flip();
+  audio.paper(room.note.getWorldPosition(new THREE.Vector3()));
+  stats.toggle();
 }
 
 function lidPressed(): void {
@@ -424,6 +454,10 @@ function lidPressed(): void {
   go("deck");
 }
 
+touchable(room.note, {
+  hint: () => (stats.shown ? say("デバッグ表示を消す", "Hide debug overlay") : say("デバッグ表示を出す", "Show debug overlay")),
+  click: toggleStats,
+});
 touchable(tv.group, {
   hint: () => (where === "tv" ? "" : say("テレビに近づく", "Move closer to the TV")),
   click: () => go("tv"),
@@ -533,7 +567,15 @@ view.addEventListener(
   { passive: false },
 );
 
+// 自前のウィンドウで動いているときだけある (`revhs/host/src/window.rs`)
+const shell = (window as { ipc?: { postMessage(m: string): void } }).ipc;
+
 addEventListener("keydown", (e) => {
+  if (e.key === "F11" && shell) {
+    e.preventDefault();
+    if (!e.repeat) shell.postMessage("fullscreen");
+    return;
+  }
   if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
   if (!started) return pullCord();
   const keys: Record<string, () => void> = {
@@ -548,12 +590,15 @@ addEventListener("keydown", (e) => {
     v: () => link.tv("input"),
     r: toggleRemote,
     l: pullCord,
+    c: swapCable,
+    d: toggleStats,
     Escape: back,
     "1": () => go("room"),
     "2": () => go("tv"),
     "3": () => go("deck"),
     "4": () => go("inside"),
     "5": () => go("shelf"),
+    "6": () => go("cable"),
   };
   const f = keys[e.key.length === 1 ? e.key.toLowerCase() : e.key];
   if (!f) return;
@@ -626,6 +671,7 @@ function draw(now: number): void {
   const raw = (now - before) / 1000;
   const dt = Math.min(0.05, Math.max(0.001, raw));
   before = now;
+  stats.begin(raw * 1000);
   // 描画が追いつかない状態が続いたら、細かさを落とす
   slow = raw > 0.024 && raw < 0.2 ? slow + 1 : Math.max(0, slow - 0.5);
   if (slow > 90 && ratio > 0.75) {
@@ -638,6 +684,7 @@ function draw(now: number): void {
   moveCamera(dt);
   moveHand(dt);
   remote.update(dt, camera);
+  cables.update(dt);
   shelf.update(dt);
   tv.update(dt);
   deck.update(dt);
@@ -646,5 +693,6 @@ function draw(now: number): void {
   point();
   film.uniforms.uTime.value = (now / 1000) % 10;
   composer.render(dt);
+  stats.end();
 }
 requestAnimationFrame(draw);

@@ -9,7 +9,7 @@ class Tape extends AudioWorkletProcessor {
     super();
     this.size = 48000;
     this.ring = [0, 1, 2].map(() => new Float32Array(this.size));
-    this.read = 0; this.count = 0; this.running = false; this.gain = 0;
+    this.read = 0; this.count = 0; this.running = false; this.gain = 0; this.gaps = 0; this.blocks = 0;
     this.port.onmessage = (e) => {
       const s = e.data, n = s.length / 3;
       let w = (this.read + this.count) % this.size;
@@ -27,7 +27,7 @@ class Tape extends AudioWorkletProcessor {
     if (!this.running && this.count > 4320) this.running = true;
     for (let i = 0; i < n; i++) {
       const on = this.running && this.count > 0;
-      if (!on) this.running = false;
+      if (!on && this.running) { this.running = false; this.gaps++; }
       this.gain += ((on ? 1 : 0) - this.gain) * 0.01;
       if (on) {
         this.last = [0, 1, 2].map((c) => this.ring[c][this.read]);
@@ -36,11 +36,19 @@ class Tape extends AudioWorkletProcessor {
       const v = this.last || [0, 0, 0];
       tv[0][i] = v[0] * this.gain; tv[1][i] = v[1] * this.gain; deck[0][i] = v[2] * this.gain;
     }
+    if (++this.blocks % 64 === 0) this.port.postMessage({ buffered: this.count / sampleRate, gaps: this.gaps });
     return true;
   }
 }
 registerProcessor("revhs-tape", Tape);
 `;
+
+export interface SoundStats {
+  /** 流す前にためてある長さ [秒] */
+  buffered: number;
+  /** ためが尽きて途切れた回数 */
+  gaps: number;
+}
 
 interface Tone {
   /** 音の高さ [Hz] の始めと終わり */
@@ -73,6 +81,8 @@ export class RoomAudio {
   private room: ConvolverNode | null = null;
   private noise: AudioBuffer | null = null;
   private volume = 0;
+  /** 音を出し始めるまでは null */
+  stats: SoundStats | null = null;
 
   constructor(
     private tvLeft: Vector3,
@@ -115,6 +125,7 @@ export class RoomAudio {
     await ctx.audioWorklet.addModule(url);
     URL.revokeObjectURL(url);
     this.tape = new AudioWorkletNode(ctx, "revhs-tape", { numberOfInputs: 0, numberOfOutputs: 2, outputChannelCount: [2, 1] });
+    this.tape.port.onmessage = (e) => (this.stats = e.data);
 
     // テレビの小さなスピーカー
     this.tvGain = ctx.createGain();
@@ -293,6 +304,13 @@ export class RoomAudio {
     this.tones(at, [{ from: 105, gain: 0.2, decay: 0.05, at: 0.14 }], [{ hz: 420, to: 760, q: 0.7, gain: 0.35, attack: 0.10, decay: 0.07 }, { hz: 300, gain: 0.4, decay: 0.03, at: 0.2 }]);
   }
 
+  /** 端子の抜き差し。RCA は金属の輪がこすれ、S 端子は軽い */
+  plug(at: Vector3, into: boolean, metal: boolean): void {
+    const hz = metal ? 2300 : 1500;
+    if (into) this.tones(at, [{ from: metal ? 300 : 210, gain: 0.14, decay: 0.016, at: 0.05 }], [{ hz: hz * 1.4, q: 1.4, gain: 0.10, attack: 0.04, decay: 0.015 }, { hz, gain: 0.42, decay: 0.008, at: 0.05 }]);
+    else this.tones(at, [{ from: metal ? 420 : 280, to: 200, gain: 0.10, decay: 0.012 }], [{ hz: hz * 1.2, gain: 0.32, decay: 0.007 }, { hz: hz * 1.7, q: 1.2, gain: 0.06, attack: 0.01, decay: 0.03 }]);
+  }
+
   /** デッキの蓋 (薄い鉄板) を開ける・閉める */
   lid(at: Vector3, open: boolean): void {
     if (open) this.tones(at, [{ from: 410, to: 520, gain: 0.05, decay: 0.05 }], [{ hz: 1900, gain: 0.25, decay: 0.008 }, { hz: 700, to: 1300, q: 2, gain: 0.10, attack: 0.16, decay: 0.08, at: 0.03 }]);
@@ -307,6 +325,11 @@ export class RoomAudio {
   /** ひもスイッチ */
   cord(at: Vector3): void {
     this.tones(at, [{ from: 1500, to: 900, gain: 0.08, decay: 0.01, at: 0.05 }], [{ hz: 2900, gain: 0.45, decay: 0.007, at: 0.05 }, { hz: 2200, gain: 0.25, decay: 0.006, at: 0.17 }]);
+  }
+
+  /** 壁の付箋をめくる */
+  paper(at: Vector3): void {
+    this.tones(at, [], [{ hz: 2600, to: 4800, q: 0.7, gain: 0.13, attack: 0.03, decay: 0.02 }, { hz: 3600, q: 0.8, gain: 0.08, decay: 0.012, at: 0.13 }]);
   }
 
   /** ラベルに書く */

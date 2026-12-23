@@ -91,6 +91,14 @@ impl Reel {
         }
     }
 
+    /// `pos` から先に、途切れずに読めている長さ [秒]。先読みの要らないテープなら None
+    pub fn ahead(&self, pos: f64) -> Option<f64> {
+        match &self.content {
+            Content::File(f) if self.recorded(pos) => Some(f.ahead(pos as i64) as f64 / FIELD_RATE),
+            _ => None,
+        }
+    }
+
     /// 走査で読めた行を並べる。まだ読めていない行は、前の画像のまま残す
     pub fn compose(&mut self, lines: &[Option<LineSource>], out: &mut RgbFrame) {
         let last = (self.recorded - 1).max(0);
@@ -233,6 +241,19 @@ impl FileReel {
         let Some(c) = self.chunks.get(&track.div_euclid(CHUNK)) else { return false };
         let need = (track.rem_euclid(CHUNK) as usize + 20).min(CHUNK as usize);
         (c.finished.load(Ordering::Acquire) || c.frames.lock().unwrap().len() >= need) && c.audio_finished.load(Ordering::Acquire)
+    }
+
+    fn ahead(&self, track: i64) -> i64 {
+        let mut at = track;
+        while let Some(c) = self.chunks.get(&at.div_euclid(CHUNK)) {
+            let start = at.div_euclid(CHUNK) * CHUNK;
+            let read = c.frames.lock().unwrap().len() as i64;
+            at = at.max(start + read);
+            if read < CHUNK {
+                break;
+            }
+        }
+        at - track
     }
 
     fn frame(&self, track: i64) -> Option<Arc<RgbFrame>> {
