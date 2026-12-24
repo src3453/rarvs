@@ -9,7 +9,7 @@ import { type Touch, touchable } from "./touch.ts";
 import { canvas, type Grain, OSD } from "./textures.ts";
 import { osd, say } from "./words.ts";
 
-export const SCREEN = { w: 4.96, h: 3.72 };
+export const SCREEN = { w: 4.07, h: 3.05 };
 
 /** 管面を動かす値 */
 const controls = () => ({ grow: uniform(1), bright: uniform(1), warm: uniform(0), shrink: uniform(1), spot: uniform(0), load: uniform(0) });

@@ -66,8 +66,8 @@ export class Guide {
         low: say("影とにじみを省き、粗く描く。ビデオの信号も簡単な計算で済ませる。", "No shadows or bloom, drawn at a lower resolution, with a simpler video signal model."),
         standard: say("影とにじみを付ける。画素の細かい画面では、少し粗く描く。", "Shadows and bloom, drawn slightly coarser on high-density displays."),
         high: engine === "webgpu"
-          ? say("光の照り返しとモーションブラーを加え、影を細かくする。GPU の負荷が高い。", "Adds bounced light, motion blur and finer shadows. Heavy on the GPU.")
-          : say("モーションブラーを加え、影を細かくする。光の照り返しは WebGPU のときだけ。", "Adds motion blur and finer shadows. Bounced light needs WebGPU."),
+          ? say("光の照り返し、被写界深度、モーションブラーを加え、影を細かくする。GPU の負荷が高い。", "Adds bounced light, depth of field, motion blur and finer shadows. Heavy on the GPU.")
+          : say("被写界深度とモーションブラーを加え、影を細かくする。光の照り返しは WebGPU のときだけ。", "Adds depth of field, motion blur and finer shadows. Bounced light needs WebGPU."),
       }[quality]) + (webgpu ? "" : say("この環境では WebGPU を使えない。", " WebGPU is not available here.")),
     );
     const picture = el("section", "", qualities, engines, about, this.advanced());
@@ -208,7 +208,7 @@ export class Guide {
       chooseSettings(next);
     });
     const touched = () => (apply.disabled = (Object.keys(next) as (keyof Settings)[]).every((k) => next[k] === settings[k]));
-    const check = (key: "adapt" | "bloom" | "bounce" | "blur" | "light", name: string) => {
+    const check = (key: "adapt" | "bloom" | "bounce" | "blur" | "dof" | "light", name: string) => {
       const box = el("input");
       box.type = "checkbox";
       box.checked = next[key];
@@ -261,6 +261,7 @@ export class Guide {
       check("bloom", say("ブルーム", "Bloom")),
       smoothing,
       check("blur", say("モーションブラー", "Motion blur")),
+      check("dof", say("被写界深度", "Depth of field")),
       check("light", say("ビデオ信号の簡易モデル", "Simpler video signal model")),
       bounce,
     );

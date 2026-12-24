@@ -1,7 +1,7 @@
 // 部屋を描いてから画面に出すまで。何を通すかは画質 (`quality.ts`) で決まる。
 import * as THREE from "three/webgpu";
 import {
-  builtinIndirectDiffuseContext, fract, mrt, normalView, packNormalToRGB, pass, renderOutput, rtt, sample, screenCoordinate, screenUV,
+  builtinIndirectDiffuseContext, convertToTexture, fract, mrt, normalView, packNormalToRGB, pass, renderOutput, rtt, sample, screenCoordinate, screenUV,
   sin, uniform, unpackRGBToNormal, uv, vec2, vec3, vec4, velocity, velocityViewZ,
 } from "three/tsl";
 import { bloom } from "three/examples/jsm/tsl/display/BloomNode.js";
@@ -11,6 +11,7 @@ import { motionBlur } from "three/examples/jsm/tsl/display/MotionBlur.js";
 import { reprojectedBeauty } from "three/examples/jsm/tsl/display/ReprojectedBeautyNode.js";
 import { ssgi } from "three/examples/jsm/tsl/display/SSGINode.js";
 import { Eye } from "./eye.ts";
+import { Lens } from "./lens.ts";
 import { running, settings } from "./quality.ts";
 
 /** 照り返しの強さと、届く範囲 (部屋の長さの単位) */
@@ -21,6 +22,8 @@ const SHUTTER = 1 / 90;
 export class Composer {
   private pipeline: THREE.RenderPipeline;
   private eye = new Eye();
+  /** ピントを合わせるレンズ。被写界深度を付けないときは `null` */
+  readonly lens = settings.dof ? new Lens() : null;
   private scenePass: THREE.PassNode;
   private time = uniform(0);
   /** 1 コマに動いた長さに対する、ぶれの長さ */
@@ -30,7 +33,7 @@ export class Composer {
     // WebGL 2 では照り返しの計算が粒だらけになるので、使わない
     const bounce = settings.bounce && running(renderer) === "webgpu" && renderer.hasFeature("rg11b10ufloat-renderable");
     this.scenePass = pass(scene, camera, { samples: settings.smoothing === "msaa" ? 4 : 0 });
-    const seen = bounce || settings.blur ? this.rich(scene, camera, bounce) : this.scenePass.getTextureNode();
+    const seen = bounce || settings.blur || this.lens ? this.rich(scene, camera, bounce) : this.scenePass.getTextureNode();
 
     // 慣れた目で見た明るさにしてから、にじませる
     let light = seen.rgb.mul(this.eye.exposure);
@@ -46,17 +49,18 @@ export class Composer {
     this.pipeline.outputColorTransform = false;
   }
 
-  /** 先に向きと動きだけを描き、それを使って照り返しとモーションブラーを加える */
+  /** 先に向きと動きだけを描き、それを使って照り返し、被写界深度、モーションブラーを加える */
   private rich(scene: THREE.Scene, camera: THREE.PerspectiveCamera, bounce: boolean) {
     const first = pass(scene, camera, { type: THREE.UnsignedByteType });
     first.transparent = false;
     first.setMRT(mrt({ output: packNormalToRGB(normalView), velocity: vec3(velocity, velocityViewZ) }));
     first.getTexture("velocity").type = THREE.HalfFloatType;
     if (bounce) this.bounce(first, camera);
-    const drawn = this.scenePass.getTextureNode();
+    const sharp = this.scenePass.getTextureNode();
+    const drawn = this.lens?.blur(sharp, first.getViewZNode()) ?? sharp;
     if (!settings.blur) return drawn;
     // 動きは画面の端から端までが 2 で、上が正
-    return motionBlur(drawn, first.getTextureNode("velocity").xy.mul(vec2(0.5, -0.5)).mul(this.shutter));
+    return motionBlur(convertToTexture(drawn), first.getTextureNode("velocity").xy.mul(vec2(0.5, -0.5)).mul(this.shutter));
   }
 
   /** 前のコマの明るさから照り返しを求めて、部屋の間接光として使う */

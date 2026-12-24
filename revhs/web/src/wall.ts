@@ -169,7 +169,7 @@ export class WallBox {
     const r = 0.042;
     const floor = board - side.position.y;
     this.low = floor + 0.024;
-    const split = V(side.position.x - 1.15, board + r, side.position.z - 0.7);
+    const split = V(side.position.x - 1.15, board + r, side.position.z - 0.6);
     this.fork = side.worldToLocal(split.clone());
     // 線の出口
     const bushing = model.part("bushing");

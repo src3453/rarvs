@@ -90,7 +90,7 @@
 
 - 物を置く位置と視点: `main.ts`。台の上面の高さは `room.ts` の `BOARD`
 - ケーブルと、引き出されたテープの形: `cable.ts`、`wall.ts`、`mechanism.ts`
-- カセットの大きさ (`cassette.ts` の `TAPE`) と、口の位置と通り道 (`deck.ts` の `SLOT`、`SEAT`、`OUT_Z`、`D`)
+- カセットの大きさ (`cassette.ts` の `TAPE`) と、口の位置と通り道 (`deck.ts` の `SLOT`、`SEAT`、`OUT_Z`、`FRONT`)
 - テープの通り道に合わせた、ドラムの位置と半径: `mechanism.ts` の `DRUM`
 - 棚の段と箱の大きさ: `shelf.ts` の先頭
 - 段ボール箱の高さ: `parcel.ts` の `HEIGHT`

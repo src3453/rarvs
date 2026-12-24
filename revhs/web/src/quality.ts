@@ -25,6 +25,8 @@ export interface Settings {
   bounce: boolean;
   /** モーションブラー */
   blur: boolean;
+  /** 被写界深度。ピントの外れたものをぼかす */
+  dof: boolean;
   /** デッキ本体に、ビデオの信号を簡単な計算で済ませてもらう */
   light: boolean;
 }
@@ -36,9 +38,9 @@ export interface Settings {
 const share = (most: number, scale = 1): number => Math.round((Math.min(devicePixelRatio, most) * scale * 100) / devicePixelRatio) / 100;
 
 export const PRESETS: Record<Quality, Settings> = {
-  low: { scale: share(1, 0.67), adapt: true, shadow: 0, smoothing: "fxaa", bloom: false, bounce: false, blur: false, light: true },
-  standard: { scale: share(1.25), adapt: true, shadow: 1024, smoothing: "msaa", bloom: true, bounce: false, blur: false, light: false },
-  high: { scale: share(1.5), adapt: true, shadow: 2048, smoothing: "msaa", bloom: true, bounce: true, blur: true, light: false },
+  low: { scale: share(1, 0.67), adapt: true, shadow: 0, smoothing: "fxaa", bloom: false, bounce: false, blur: false, dof: false, light: true },
+  standard: { scale: share(1.25), adapt: true, shadow: 1024, smoothing: "msaa", bloom: true, bounce: false, blur: false, dof: false, light: false },
+  high: { scale: share(1.5), adapt: true, shadow: 2048, smoothing: "msaa", bloom: true, bounce: true, blur: true, dof: true, light: false },
 };
 
 export const SCALE = { least: 0.25, most: 1 };
@@ -61,7 +63,7 @@ function changes(): Partial<Settings> {
     scale: (v) => typeof v === "number" && v >= SCALE.least && v <= SCALE.most,
     shadow: (v) => SHADOWS.includes(v as number),
     smoothing: (v) => SMOOTHINGS.includes(v as Smoothing),
-    adapt: isFlag, bloom: isFlag, bounce: isFlag, blur: isFlag, light: isFlag,
+    adapt: isFlag, bloom: isFlag, bounce: isFlag, blur: isFlag, dof: isFlag, light: isFlag,
   };
   return Object.fromEntries(Object.entries(kept).filter(([k, v]) => good[k as keyof Settings]?.(v)));
 }

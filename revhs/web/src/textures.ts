@@ -78,7 +78,7 @@ export const PRINT = '"Helvetica Neue", Arial, "Yu Gothic UI", "Hiragino Sans", 
 /** 描く前に、手書きの字体を読み込んでおく */
 export async function fonts(text: string): Promise<void> {
   const wait = new Promise<void>((r) => setTimeout(r, 2500));
-  const all = Promise.all([document.fonts.load(`48px ${HAND}`, text + "0123456789"), document.fonts.load('700 48px "DSEG7 Classic"', "0:"), document.fonts.load(`32px ${OSD}`, "Aｱ")]);
+  const all = Promise.all([document.fonts.load(`48px ${HAND}`, text + "0123456789"), document.fonts.load('italic 700 48px "DSEG7 Classic"', "0:"), document.fonts.load(`32px ${OSD}`, "Aｱ")]);
   await Promise.race([all.then(() => {}, () => {}), wait]);
 }
 

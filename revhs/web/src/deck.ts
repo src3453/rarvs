@@ -8,15 +8,15 @@ import { PRINT, canvas, type Grain } from "./textures.ts";
 import { touchable } from "./touch.ts";
 import { say } from "./words.ts";
 
-/** 箱の奥行き。ここから下の寸法は `assets/models/deck.glb` の形に合わせてある */
-const D = 3.4;
+/** 箱の前の端。ここから下の寸法は `assets/models/deck.glb` の形に合わせてある */
+const FRONT = 1.7;
 /** カセットの口の中心 */
-const SLOT = { x: -0.85, y: 0.62 };
+const SLOT = { x: -0.85, y: 0.71 };
 /** 収まったときの中心と、口から出ているときの奥行き */
-const SEAT = { y: 0.34, z: 0.85 };
+const SEAT = { y: 0.34, z: 0.7 };
 const OUT_Z = 1.76;
 /** 蓋の開く角度 */
-const LID = 1.08;
+const LID = 0.97;
 
 const GLOW = "#7dffe0";
 const VFD = { w: 1024, h: 232 };
@@ -130,8 +130,8 @@ export class VideoDeck {
     this.mechanism.group.position.set(SLOT.x, SEAT.y, SEAT.z);
     this.group.add(this.mechanism.group);
     // 届く距離を箱の奥行きまでにして、外へ漏らさない
-    this.inside = new THREE.PointLight("#ffdcae", 0, 2.35, 1);
-    this.inside.position.set(0.28, 0.88, -0.55);
+    this.inside = new THREE.PointLight("#ffdcae", 0, 2.5, 1);
+    this.inside.position.set(0.28, 1.05, -0.7);
     this.group.add(this.inside);
     this.cassette.group.visible = false;
   }
@@ -180,7 +180,7 @@ export class VideoDeck {
       c.group.rotation.set(0, 0, 0);
       c.wind(s.wound, s.seconds);
       c.open(Math.min(1, Math.max(0, (this.carriage - 0.7) / 0.3)));
-      push = Math.min(1, Math.max(0, (c.group.position.z + TAPE.d / 2 - (D / 2 - 0.3)) / 0.3));
+      push = Math.min(1, Math.max(0, (c.group.position.z + TAPE.d / 2 - (FRONT - 0.3)) / 0.3));
     }
     this.door.rotation.x += (push * 1.42 - this.door.rotation.x) * ease(0.04);
 
@@ -217,25 +217,31 @@ export class VideoDeck {
       g.shadowColor = GLOW;
       g.shadowBlur = on ? 10 : 0;
     };
-    const text = (t: string, x: number, y: number, size: number, on: boolean, font = PRINT) => {
+    const text = (t: string, x: number, y: number, size: number, on: boolean) => {
       lit(on);
-      g.font = `600 ${size}px ${font}`;
+      g.font = `600 ${size}px ${PRINT}`;
       g.textBaseline = "alphabetic";
       g.fillText(t, x, y);
     };
-    // 7 セグメントの数字。消えている棒もうっすら見える
-    const seg = '"DSEG7 Classic", monospace';
-    const digits = (t: string, ghost: string, size: number) => {
+    // 7 セグメントの数字。横に縮めた斜体で、消えている棒もうっすら見える
+    const digits = (t: string, ghost: string) => {
+      g.save();
+      g.translate(826, 148);
+      g.scale(0.84, 1);
+      g.font = 'italic 700 104px "DSEG7 Classic", monospace';
       g.textAlign = "right";
-      text(ghost, 812, 148, size, false, seg);
-      text(t, 812, 148, size, true, seg);
-      g.textAlign = "left";
+      g.textBaseline = "alphabetic";
+      for (const on of [false, true]) {
+        lit(on);
+        g.fillText(on ? t : ghost, 0, 0);
+      }
+      g.restore();
     };
     const two = (n: number) => String(n).padStart(2, "0");
     if (!s.power) {
       // 待機中は時計だけ
       g.save();
-      digits(`${now.getHours()}${blink ? ":" : " "}${two(now.getMinutes())}`, "88:88", 104);
+      digits(`${now.getHours()}${blink ? ":" : " "}${two(now.getMinutes())}`, "88:88");
       g.restore();
       g.globalAlpha = 0.45;
       g.fillStyle = "#020504";
@@ -245,11 +251,11 @@ export class VideoDeck {
       this.vfd.needsUpdate = true;
       return;
     }
-    if (s.display === 2) digits(`${now.getHours()}${blink ? ":" : " "}${two(now.getMinutes())}`, "88:88", 104);
+    if (s.display === 2) digits(`${now.getHours()}${blink ? ":" : " "}${two(now.getMinutes())}`, "88:88");
     else {
       const v = s.display === 1 ? s.remain : s.counter;
       const a = Math.abs(v);
-      digits(`${v < 0 ? "-" : ""}${Math.floor(a / 3600)}:${two(Math.floor(a / 60) % 60)}:${two(a % 60)}`, "-8:88:88", 104);
+      digits(`${v < 0 ? "-" : ""}${Math.floor(a / 3600)}:${two(Math.floor(a / 60) % 60)}:${two(a % 60)}`, "-8:88:88");
     }
     text("REMAIN", 330, 30, 24, s.display === 1);
     text("COUNTER", 460, 30, 24, s.display === 0);

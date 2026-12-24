@@ -2,7 +2,7 @@
 //
 // 部屋とカメラと手。デッキとテレビの状態は `revhs/host` から届き、ここではそれを見せて、触った結果を返す。
 import "@fontsource/covered-by-your-grace/400.css";
-import "@fontsource/dseg7-classic/700.css";
+import "@fontsource/dseg7-classic/700-italic.css";
 import "./style.css";
 import * as THREE from "three/webgpu";
 import { RoomAudio } from "./audio.ts";
@@ -49,14 +49,14 @@ await fonts(MEMO + say("ここに動画の URL を書く", "Write a video URL he
 const rough = await grain();
 models.cassette.grain("shell", rough, 1.5);
 
-const TV_AT = new THREE.Vector3(-3.3, BOARD + 0.2, 2.4);
-const DECK_AT = new THREE.Vector3(4.05, BOARD, 2.8);
-const SCREEN_AT = TV_AT.clone().add(new THREE.Vector3(0, 3.17, 2.3));
+const TV_AT = new THREE.Vector3(-3.3, BOARD + 0.164, 2.8);
+const DECK_AT = new THREE.Vector3(4.05, BOARD, 2.95);
+const SCREEN_AT = TV_AT.clone().add(new THREE.Vector3(0, 2.6, 1.9));
 const WALL_AT = new THREE.Vector3(0.74, 5.4, 0);
 const CLOCK_AT = new THREE.Vector3(10.6, 9.7, 0);
 const audio = new RoomAudio(
-  SCREEN_AT.clone().add(new THREE.Vector3(-2.98, 0, 0)),
-  SCREEN_AT.clone().add(new THREE.Vector3(2.98, 0, 0)),
+  SCREEN_AT.clone().add(new THREE.Vector3(-2.44, 0, 0)),
+  SCREEN_AT.clone().add(new THREE.Vector3(2.44, 0, 0)),
   DECK_AT.clone().add(new THREE.Vector3(-0.8, 0.4, 0.6)),
 );
 
@@ -148,14 +148,14 @@ const stats = new Stats(renderer, { traffic: () => link.traffic, sound: () => au
 type ViewName = "room" | "tv" | "deck" | "inside" | "shelf" | "cable" | "parcel" | "wall" | "rear" | "clock";
 const VIEWS: Record<ViewName, { at: [number, number, number]; look: [number, number, number]; width: number }> = {
   room: { at: [1.5, 8.0, 19.4], look: [1.5, 7.1, 0], width: 1.76 },
-  tv: { at: [-3.3, 7.7, 13.2], look: [-3.3, 7.5, 4.6], width: 1.3 },
-  deck: { at: [4.05, 6.7, 10.6], look: [4.05, 4.95, 3.6], width: 1.2 },
+  tv: { at: [-3.3, 7.07, 11.65], look: [-3.3, 6.9, 4.6], width: 1.3 },
+  deck: { at: [4.05, 6.8, 10.75], look: [4.05, 5.03, 3.75], width: 1.2 },
   inside: { at: [3.65, 9.5, 6.6], look: [3.65, 4.7, 2.75], width: 1.3 },
   // 端子と画面の両方が見えるところ
   cable: { at: [0.7, 7.3, 12.8], look: [-0.1, 5.7, 3.6], width: 1.5 },
   wall: { at: [0.74, 5.75, 4.7], look: [0.74, 5.4, 0.2], width: 1.1 },
   // デッキの裏の端子を、壁との間から見下ろす
-  rear: { at: [0.95, 5.95, 0.24], look: [2.5, 4.62, 0.9], width: 1.0 },
+  rear: { at: [1.62, 6.1, 0.2], look: [2.6, 4.55, 0.72], width: 1.0 },
   parcel: { at: [9.6, 7.3, 9.6], look: [9.9, 5.55, 2.6], width: 1.0 },
   // 時計と、棚に差す光の両方が見えるところ
   clock: { at: [8.6, 9.5, 9.5], look: [8.8, 9.2, 0.2], width: 1.4 },
@@ -202,6 +202,31 @@ function moveCamera(dt: number): void {
   camera.position.copy(eye);
   camera.lookAt(aim);
   camera.updateMatrixWorld();
+}
+
+// ---- ピント ----
+
+/** いちばん大きいぼけの半径 (画面の高さに対する割合)。部屋を見渡しているときと、何かに注目しているとき */
+const SOFT = { room: 0.01, close: 0.026 };
+/** 見ている点から手前と奥へ、どこまでピントが合うか。部屋では、奥の壁より手前の、台の上に合わせる */
+const DEEP: Partial<Record<ViewName, [number, number]>> = { room: [5, -2], cable: [1.6, 1.6], rear: [0.5, 0.5], wall: [0.5, 0.5] };
+/** 手に持ったものの、中心から端までの長さ (目に寄せる前) */
+const HELD = 1.1;
+
+/** 見ているものにピントを合わせる。手に持ったものは、奥を見ていてもぼかさない */
+function focus(dt: number): void {
+  if (!composer.lens) return;
+  const at = eye.distanceTo(aim), [before, behind] = DEEP[where] ?? [0.9, 0.9];
+  let near = at - before, far = at + behind;
+  const include = (g: THREE.Object3D, only: boolean) => {
+    const z = camera.worldToLocal(g.position.clone()).z, r = HELD * g.scale.x;
+    near = Math.min(near, -z - r);
+    if (only) far = -z + r;
+  };
+  if (remote.held) include(remote.group, false);
+  if (grip !== "none") include(hand.group, grip === "look");
+  const close = where !== "room" || grip === "look";
+  composer.lens.focus(Math.max(camera.near, near), far, close ? SOFT.close : SOFT.room, dt);
 }
 
 // ---- 手に持ったテープ ----
@@ -913,6 +938,7 @@ function draw(now: number): void {
   moveCamera(dt);
   moveHand(dt);
   remote.update(dt, camera);
+  focus(dt);
   cables.update(dt);
   wall.update(dt);
   shelf.update(dt);

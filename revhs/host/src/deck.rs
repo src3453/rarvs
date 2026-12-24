@@ -19,9 +19,12 @@ use rarvs_tape::tracking::{Tracking, rf_profile};
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex, mpsc};
 
-/// 早巻きの速さの上限 [倍] と、そこまで上がる時間 [秒]
+/// 早巻きの速さの上限 [倍] と、そこまで上がる時間、端の手前でそこから緩める時間 [秒]
 const WIND_SPEED: f64 = 110.0;
-const WIND_RAMP_S: f64 = 1.6;
+const WIND_UP_S: f64 = 3.0;
+const WIND_DOWN_S: f64 = 3.0;
+/// 再生中のサーチが 9 倍まで上がる時間 [ms] (スチルで止まるときの減速も同じ強さ)
+const SEARCH_RAMP_MS: f32 = 1000.0;
 /// 録画されていないテープと分かってから、青い画面に切り替えるまで [フィールド]
 const MUTE_AFTER: u32 = 55;
 /// スチルのまま放っておくと、テープを守るために止まる [フィールド]
@@ -305,6 +308,7 @@ fn tape_params(wear: f32, fade: f32, speed: TapeSpeed, seed: i32) -> Params {
     let mut p = rarvs_ffi::knobs::build(&knobs).expect("上書きのない設定");
     p.deck.tracking_shift = 0.75;
     p.deck.auto_tracking_s = 3.0;
+    p.deck.accel_ms = SEARCH_RAMP_MS;
     p.deck.tape_speed = speed;
     p.tape.luma_bw_mhz *= luma;
     p.audio.mode = AudioMode::Hifi;
@@ -961,13 +965,17 @@ impl Deck {
 
     fn step_wind(&mut self, end: f64) {
         let target = if let Phase::Wind(d) = self.phase { d as f64 * WIND_SPEED } else { 0.0 };
-        let (pos, step) = (self.transport.position(), WIND_SPEED / (WIND_RAMP_S * FIELD_RATE));
+        let pos = self.transport.position();
+        let (up, down) = (WIND_SPEED / (WIND_UP_S * FIELD_RATE), WIND_SPEED / (WIND_DOWN_S * FIELD_RATE));
         if target != 0.0 {
             // 端の手前では、当たらないように緩める
             let room = if target > 0.0 { end - pos } else { pos };
-            let limit = (2.0 * step * room.max(0.0)).sqrt().max(2.0);
+            let limit = (2.0 * down * room.max(0.0)).sqrt().max(2.0);
             let want = target.signum() * target.abs().min(limit);
-            self.wind += (want - self.wind).clamp(-step * 1.5, step * 1.5);
+            // 減速は、緩める曲線から遅れないように少し強くかける
+            let faster = self.wind * want >= 0.0 && want.abs() > self.wind.abs();
+            let step = if faster { up } else { down * 1.5 };
+            self.wind += (want - self.wind).clamp(-step, step);
             let next = (pos + self.wind).clamp(0.0, end);
             self.transport.seek(next);
             if (next <= 0.0 && target < 0.0) || (next >= end && target > 0.0) {
