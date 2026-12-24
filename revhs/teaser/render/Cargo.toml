@@ -1,0 +1,23 @@
+[package]
+name = "revhs-teaser"
+description = "reVHS のティザーを、RARVS の VHS に通すための道具"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+rarvs-ntsc = { path = "../../../crates/rarvs-ntsc", default-features = false }
+rarvs-fx = { path = "../../../crates/rarvs-fx" }
+rarvs-tape = { path = "../../../crates/rarvs-tape" }
+rarvs-ffi = { path = "../../../crates/rarvs-ffi" }
+rarvs-core = { path = "../../../crates/rarvs-core" }
+rayon = "1"
+nanomp3 = "0.2"
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+
+# リポジトリのワークスペースには入れない
+[workspace]
