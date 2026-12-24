@@ -429,8 +429,46 @@ pen.addEventListener("keydown", (e) => {
 
 let addressing = false;
 
+// ラベルを書いているあいだだけ出る、コピーと貼り付けのボタン (キーが使えないときのため)
+const clip = document.createElement("div");
+clip.id = "clip";
+clip.hidden = true;
+// 押しても、入力欄から抜けない
+clip.addEventListener("mousedown", (e) => e.preventDefault());
+document.body.append(clip);
+
+function clipButton(text: string, press: () => void): void {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.tabIndex = -1;
+  b.textContent = text;
+  b.addEventListener("click", press);
+  clip.append(b);
+}
+
+clipButton(say("貼り付け", "Paste"), () => void pasteAddress());
+clipButton(say("コピー", "Copy"), () => {
+  // 選んでいなければ、全部を写す
+  if (address.selectionStart === address.selectionEnd) address.select();
+  document.execCommand("copy");
+});
+
+async function pasteAddress(): Promise<void> {
+  // macOS のウィンドウでは、ページから読むと確認が挟まるので、本体に頼む
+  if (shell && /Mac/.test(navigator.userAgent)) return shell.postMessage("paste");
+  try {
+    const text = await navigator.clipboard.readText();
+    // 許可を尋ねる表示に入力を取られて、書くのをやめていることがある
+    if (!addressing) writeAddress();
+    document.execCommand("insertText", false, text.trim());
+  } catch {
+    tell(say("クリップボードを読めませんでした。", "Could not read the clipboard."));
+  }
+}
+
 function writeAddress(): void {
   addressing = true;
+  clip.hidden = false;
   address.value = parcel.url;
   address.focus();
   // 書き直すときは、そのまま貼り付ければ入れ替わる
@@ -441,6 +479,7 @@ function writeAddress(): void {
 function stopAddress(): void {
   if (!addressing) return;
   addressing = false;
+  clip.hidden = true;
   parcel.url = address.value.trim();
   parcel.write(null);
   address.blur();

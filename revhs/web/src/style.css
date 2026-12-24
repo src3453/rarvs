@@ -87,6 +87,33 @@ body {
   pointer-events: none;
 }
 
+/* 箱のラベルを書いているあいだの、コピーと貼り付けのボタン */
+#clip {
+  position: fixed;
+  left: 50%;
+  bottom: 2rem;
+  translate: -50% 0;
+  display: flex;
+  gap: 0.6rem;
+}
+
+#clip[hidden] {
+  display: none;
+}
+
+#clip button {
+  padding: 0.45em 1.6em;
+  border: 0;
+  background: #ece7da;
+  color: #23211c;
+  font: 14px/1.6 var(--ui);
+  cursor: pointer;
+}
+
+#clip button:hover {
+  background: #fffaf0;
+}
+
 /* デバッグ表示 (壁の付箋で出し入れする)。下の部屋にはそのまま触れる */
 #stats {
   position: fixed;

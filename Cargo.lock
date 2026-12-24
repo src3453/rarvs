@@ -4339,7 +4339,10 @@ name = "revhs"
 version = "0.1.0"
 dependencies = [
  "image",
+ "muda",
  "nanomp3",
+ "objc2",
+ "objc2-app-kit",
  "rarvs-composite",
  "rarvs-core",
  "rarvs-decksound",

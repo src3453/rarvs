@@ -27,6 +27,12 @@ tao = "0.38"
 wry = "0.58"
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# ⌘C や ⌘V を WebView に届けるメニュー
+muda = { version = "0.22", default-features = false }
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder"] }
+
 [build-dependencies]
 # VC++ 再頒布可能パッケージの無い Windows でも、実行ファイルだけで動かす
 static_vcruntime = "3"
