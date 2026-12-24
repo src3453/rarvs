@@ -18,6 +18,7 @@ import { type Card, type DeckButton, type DeckState, Link, type ParcelState, typ
 import { Guide } from "./guide.ts";
 import { Parcel, letter } from "./parcel.ts";
 import { Grasp } from "./grasp.ts";
+import { models } from "./model.ts";
 import { Remote } from "./remote.ts";
 import { BOARD, MEMO, Room } from "./room.ts";
 import { WallShelf } from "./shelf.ts";
@@ -49,6 +50,9 @@ scene.add(camera);
 
 // 付箋と、段ボール箱のラベルは、部屋を作るときに描く
 await fonts(MEMO + say("ここに動画の URL を書く", "Write a video URL here"));
+// 読み込みを待つものは、デッキ本体とつなぐ前に済ませる
+const rough = await grain();
+models.cassette.grain("shell", rough, 1.5);
 
 const TV_AT = new THREE.Vector3(-3.3, BOARD + 0.2, 2.4);
 const DECK_AT = new THREE.Vector3(4.05, BOARD, 2.8);
@@ -86,7 +90,6 @@ const link = new Link({
   connected: onConnected,
 });
 
-const rough = grain();
 const room = new Room(scene, renderer, SCREEN_AT, () => pullCord());
 const tv = new Television(link, (at, down) => audio.key(at, down), rough);
 tv.group.position.copy(TV_AT);

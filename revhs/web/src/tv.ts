@@ -5,7 +5,7 @@ import { Beam, TUBE } from "./crt.ts";
 import type { Frame, Link, TvButton, TvState } from "./link.ts";
 import { models } from "./model.ts";
 import { type Touch, touchable } from "./touch.ts";
-import { canvas } from "./textures.ts";
+import { canvas, type Grain } from "./textures.ts";
 import { say } from "./words.ts";
 
 export const SCREEN = { w: 4.96, h: 3.72 };
@@ -144,10 +144,10 @@ export class Television {
   private tick = 0;
   readonly buttons: { part: THREE.Object3D; z: number; press: number; want: number; held: number; send: (() => void) | null }[] = [];
 
-  constructor(link: Link, sfx: (at: THREE.Vector3, down: boolean) => void, grain: THREE.Texture) {
+  constructor(link: Link, sfx: (at: THREE.Vector3, down: boolean) => void, grain: Grain) {
     const model = models.tv;
     this.group = model.group;
-    model.grain("shell", grain, 0.6);
+    model.grain("shell", grain, 2.5);
     this.frame = new THREE.DataTexture(new Uint8Array(754 * 480 * 4), 754, 480);
     this.osd = canvas(640, 480, () => {});
     this.osd.minFilter = THREE.LinearFilter;

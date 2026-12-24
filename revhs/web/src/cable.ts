@@ -5,6 +5,7 @@ import type { Cable, Link } from "./link.ts";
 import { type Model, models } from "./model.ts";
 import { type Touch, touchable } from "./touch.ts";
 import { say } from "./words.ts";
+import { type Grain } from "./textures.ts";
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 const UP = V(0, 1, 0);
@@ -64,11 +65,11 @@ export class Cables {
     private link: Link,
     /** 台の上面の高さ */
     board: number,
-    grain: THREE.Texture,
+    grain: Grain,
     private sfx: (at: THREE.Vector3, into: boolean, metal: boolean) => void,
     onClick: () => void,
   ) {
-    models.plugs.grain("shell", grain, 0.5);
+    models.plugs.grain("shell", grain, 1);
     const jacks = [(k: Jack) => jack(models.tv, "input1", k), (k: Jack) => jack(models.deck, "output", k)];
 
     const lead = (kind: Jack, radius: number, lane: number, spread = 0): Lead => {

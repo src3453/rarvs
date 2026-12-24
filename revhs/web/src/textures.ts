@@ -1,5 +1,7 @@
-// 画像を使わず、その場で描く材質。
+// その場で描く材質と、樹脂のしぼ。
 import * as THREE from "three";
+import plasticNormal from "./assets/textures/plastic-normal.jpg?url&no-inline";
+import plasticRoughness from "./assets/textures/plastic-roughness.jpg?url&no-inline";
 import { say } from "./words.ts";
 
 export type Draw = (g: CanvasRenderingContext2D, w: number, h: number) => void;
@@ -32,45 +34,26 @@ export function hash(text: string): number {
   return h >>> 0;
 }
 
-function pixels(w: number, h: number, f: (x: number, y: number) => [number, number, number]): THREE.CanvasTexture {
-  return canvas(w, h, (g) => {
-    const img = g.createImageData(w, h);
-    for (let y = 0; y < h; y++)
-      for (let x = 0; x < w; x++) {
-        const [r, gg, b] = f(x, y);
-        img.data.set([r, gg, b, 255], (y * w + x) * 4);
-      }
-    g.putImageData(img, 0, 0);
-  });
+/** 樹脂のしぼ。色は材質ごとに違うので、凹凸と粗さだけを持つ */
+export interface Grain {
+  normal: THREE.Texture;
+  rough: THREE.Texture;
 }
 
-/** つなぎ目のない滑らかな雑音 (0..1) */
-function field(seed: number, cells: [number, number]): (u: number, v: number) => number {
-  const r = random(seed);
-  const [cx, cy] = cells;
-  const g = Array.from({ length: cx * cy }, r);
-  const s = (t: number) => t * t * (3 - 2 * t);
-  return (u, v) => {
-    const x = u * cx, y = v * cy;
-    const ix = Math.floor(x), iy = Math.floor(y);
-    const fx = s(x - ix), fy = s(y - iy);
-    const at = (a: number, b: number) => g[(((b % cy) + cy) % cy) * cx + (((a % cx) + cx) % cx)];
-    return (at(ix, iy) * (1 - fx) + at(ix + 1, iy) * fx) * (1 - fy) + (at(ix, iy + 1) * (1 - fx) + at(ix + 1, iy + 1) * fx) * fy;
+/** 粗さの画像の平均。材質の粗さは、これで割っておく */
+export const GRAIN_ROUGH = 0.8;
+
+export async function grain(): Promise<Grain> {
+  const load = async (url: string) => {
+    const t = await new THREE.TextureLoader().loadAsync(url);
+    // glTF の UV に合わせる
+    t.flipY = false;
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = 8;
+    return t;
   };
-}
-
-/** 樹脂の細かいしぼ (凹凸) */
-export function grain(): THREE.CanvasTexture {
-  const a = field(21, [128, 128]), b = field(22, [256, 256]);
-  const t = pixels(512, 512, (x, y) => {
-    const v = 255 * (0.5 * a(x / 512, y / 512) + 0.5 * b(x / 512, y / 512));
-    return [v, v, v];
-  });
-  t.colorSpace = THREE.NoColorSpace;
-  // glTF の UV に合わせる
-  t.flipY = false;
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  return t;
+  const [normal, rough] = await Promise.all([load(plasticNormal), load(plasticRoughness)]);
+  return { normal, rough };
 }
 
 /** ブラインド越しの月明かりの形 */

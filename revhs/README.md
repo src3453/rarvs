@@ -189,7 +189,7 @@ revhs/web   TypeScript + Three.js。部屋、カメラ、手、管面のシェ�
 | Tomorrow | Colorcast | 天気予報、1 チャンネル |
 | Pondering | Joseph Sacco | 熱帯魚、8 チャンネル |
 
-テレビの電源を入れる音は、corkob の [CRT Computer Monitor Startup](https://freesound.org/people/corkob/sounds/415594/) (CC0 1.0) です。テレビのスピーカーの鳴り方には、AdventureKid の [AK-SPKRS](https://github.com/idiap/acoustic-simulator/tree/master/impulse-responses-original/devices/adventure-kid/ak-spkrs) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)、形式と長さと音量を変更) を、部屋の響きには、Conner の [Impulse Response Library](https://github.com/itsmusician/IR-Library) (MIT) を使っています。曲ごとの出典と変更点は [host/assets/music/SOURCES.md](host/assets/music/SOURCES.md)、効果音は [web/src/assets/SOURCES.md](web/src/assets/SOURCES.md) にあります。
+テレビの電源を入れる音は、corkob の [CRT Computer Monitor Startup](https://freesound.org/people/corkob/sounds/415594/) (CC0 1.0) です。テレビのスピーカーの鳴り方には、AdventureKid の [AK-SPKRS](https://github.com/idiap/acoustic-simulator/tree/master/impulse-responses-original/devices/adventure-kid/ak-spkrs) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)、形式と長さと音量を変更) を、部屋の響きには、Conner の [Impulse Response Library](https://github.com/itsmusician/IR-Library) (MIT) を使っています。曲ごとの出典と変更点は [host/assets/music/SOURCES.md](host/assets/music/SOURCES.md)、効果音は [web/src/assets/SOURCES.md](web/src/assets/SOURCES.md) にあります。木目、壁紙、樹脂などのテクスチャは [Poly Haven](https://polyhaven.com/) と [ambientCG](https://ambientcg.com/) の素材 (CC0 1.0) で、一覧も同じファイルにあります。
 
 ## 管面のシェーダー
 

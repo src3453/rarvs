@@ -4,7 +4,7 @@ import { Cassette, TAPE } from "./cassette.ts";
 import type { DeckButton, DeckState, Link } from "./link.ts";
 import { Mechanism } from "./mechanism.ts";
 import { models } from "./model.ts";
-import { PRINT, canvas } from "./textures.ts";
+import { PRINT, canvas, type Grain } from "./textures.ts";
 import { touchable } from "./touch.ts";
 import { say } from "./words.ts";
 
@@ -42,10 +42,10 @@ export class VideoDeck {
   /** カセットを棚や手元から受け取って、デッキの中で動かしている */
   holding = false;
 
-  constructor(link: Link, sfx: (kind: "key" | "relay", at: THREE.Vector3, down: boolean) => void, grain: THREE.Texture) {
+  constructor(link: Link, sfx: (kind: "key" | "relay", at: THREE.Vector3, down: boolean) => void, grain: Grain) {
     const model = models.deck;
     this.group = model.group;
-    model.grain("shell", grain, 0.4);
+    model.grain("shell", grain, 1.2);
     // 天板。奥の辺を軸に開く
     this.lid = model.part("lid");
     // 裏に貼った注意書き

@@ -1,0 +1,77 @@
+1
+00:00:02,202 --> 00:00:05,072
+Watching a video, in a room at night.
+
+2
+00:00:05,105 --> 00:00:08,375
+reVHS: A VCR Simulator
+
+3
+00:00:08,408 --> 00:00:12,962
+Don't just watch.
+Reach out and use what's in the room.
+
+4
+00:00:15,215 --> 00:00:18,769
+A CRT television,
+faithfully recreated down to the scanlines.
+
+5
+00:00:18,802 --> 00:00:21,972
+On the shelf: your own video files.
+
+6
+00:00:22,005 --> 00:00:26,459
+Pick up a tape and turn it over.
+One file = one tape.
+
+7
+00:00:27,911 --> 00:00:28,829
+Ka-chunk.
+
+8
+00:00:28,862 --> 00:00:30,914
+Even the deck's insides really move.
+
+9
+00:00:31,064 --> 00:00:33,367
+Powered by the RARVS video engine.
+
+10
+00:00:33,400 --> 00:00:36,403
+Video signal and magnetic tape,
+fully simulated.
+
+11
+00:00:36,436 --> 00:00:38,288
+Fast-forward? Noise bars, too!
+
+12
+00:00:38,322 --> 00:00:40,173
+Set tape wear any way you like.
+
+13
+00:00:40,207 --> 00:00:42,075
+Go S-Video for a sharper picture.
+
+14
+00:00:42,109 --> 00:00:43,961
+Send a camera or PC screen to the TV.
+
+15
+00:00:43,994 --> 00:00:45,862
+Write a URL, get YouTube in a box.
+
+16
+00:00:45,896 --> 00:00:47,814
+Late-night TV over the antenna.
+
+17
+00:00:47,848 --> 00:00:51,168
+Out now on GitHub!
+github.com/src3453/rarvs
+
+18
+00:00:51,201 --> 00:00:54,287
+Music from Free Music Archive
+(CC BY 4.0, edited)

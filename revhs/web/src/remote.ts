@@ -5,6 +5,7 @@ import type { DeckButton, Link, TvButton } from "./link.ts";
 import { models } from "./model.ts";
 import { touchable } from "./touch.ts";
 import { say } from "./words.ts";
+import { type Grain } from "./textures.ts";
 
 /** 置いたときの、台から中心までの高さ */
 const HALF = 0.08;
@@ -53,10 +54,10 @@ export class Remote {
   private led: THREE.MeshStandardMaterial;
   private flash = 0;
 
-  constructor(link: Link, at: THREE.Vector3, sfx: (at: THREE.Vector3, down: boolean) => void, onBody: () => void, grain: THREE.Texture) {
+  constructor(link: Link, at: THREE.Vector3, sfx: (at: THREE.Vector3, down: boolean) => void, onBody: () => void, grain: Grain) {
     const model = models.remote;
     this.group = model.group;
-    model.grain("shell", grain, 0.3);
+    model.grain("shell", grain, 1);
     this.rest.copy(at).y += HALF;
     this.restTurn.setFromEuler(new THREE.Euler(0, -0.32, 0));
     this.group.position.copy(this.rest);

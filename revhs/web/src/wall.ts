@@ -4,7 +4,7 @@ import * as THREE from "three";
 import { type Jack, MOVE, SETTLE, jack, part, plug, rubber } from "./cable.ts";
 import type { Link, SourceKind, WallButton, WallState } from "./link.ts";
 import { models } from "./model.ts";
-import { canvas } from "./textures.ts";
+import { canvas, type Grain } from "./textures.ts";
 import { type Touch, touchable } from "./touch.ts";
 import { say } from "./words.ts";
 
@@ -100,13 +100,13 @@ export class WallBox {
     at: THREE.Vector3,
     /** 台の上面の高さ */
     board: number,
-    grain: THREE.Texture,
+    grain: Grain,
     private sfx: { key(at: THREE.Vector3, down: boolean): void; plug(at: THREE.Vector3, into: boolean): void },
     onBox: () => void,
     onWire: () => void,
   ) {
     const model = models.wallbox;
-    model.grain("shell", grain, 0.4);
+    model.grain("shell", grain, 1.2);
     const box = model.group;
     box.position.copy(at);
     this.group.add(box);

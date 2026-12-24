@@ -1,6 +1,7 @@
 // 手で作った形 (`assets/models/*.glb`)。動く部品は名前で探すので、名前と原点を残せば、形は自由に直せる。
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { GRAIN_ROUGH, type Grain } from "./textures.ts";
 
 /** 向きを直した形。同じ形を使い回す部品のために、覚えておく */
 const turned = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
@@ -33,7 +34,7 @@ export class Model {
       o.receiveShadow = true;
       // 印刷やガラスは影を落とさない
       o.castShadow = !m.transparent;
-      if (m.map) m.map.anisotropy = 8;
+      for (const t of [m.map, m.normalMap, m.roughnessMap, m.metalnessMap, m.aoMap]) if (t) t.anisotropy = 8;
     });
   }
 
@@ -69,14 +70,20 @@ export class Model {
     return o;
   }
 
-  /** 樹脂のしぼ。glTF では凹凸の画像を持てないので、材質の名前を見て足す */
-  grain(name: string, map: THREE.Texture, scale: number): void {
+  /** 樹脂のしぼ。どのモデルにも同じ画像を使うので、GLB には入れず、材質の名前を見て足す */
+  grain(name: string, { normal, rough }: Grain, scale: number): void {
+    const done = new Set<THREE.Material>();
     this.group.traverse((o) => {
       if (!(o instanceof THREE.Mesh)) return;
       const m = o.material as THREE.MeshStandardMaterial;
-      if (m.name.replace(/\.\d+$/, "") !== name) return;
-      m.bumpMap = map;
-      m.bumpScale = scale;
+      if (m.name.replace(/\.\d+$/, "") !== name || done.has(m)) return;
+      done.add(m);
+      m.normalMap = normal;
+      // glTF の UV は上下が逆なので、緑も返す
+      m.normalScale.set(scale, -scale);
+      m.roughnessMap = rough;
+      m.roughness /= GRAIN_ROUGH;
+      m.needsUpdate = true;
     });
   }
 
