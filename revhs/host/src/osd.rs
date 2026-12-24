@@ -1,16 +1,24 @@
 //! デッキの画面設定メニュー。どの項目を選んでいるかと、描く文字だけを持つ。値を変えるのは [`crate::deck`]。
+//!
+//! 文字は RARVS に内蔵のドットフォントで描く。日本語は半角カナで書く。年は '87、時間は 01h23m45s の形にする。
+//! 濁点と半濁点も 1 文字ぶんの幅を取る。
 
+use crate::library::SLOTS;
+use crate::words::osd;
 use rarvs_ntsc::params::Params;
 use rarvs_tape::deck::TapeSpeed;
 use serde::{Deserialize, Serialize};
 
+/// 項目の名前と値の、左端 [画素]。字の幅は字ごとに違うので、空白ではそろえない
+const NAME: usize = 85;
+const VALUE: usize = 318;
 /// 触らないまま放っておくと閉じる [フィールド]
 const LIMIT: u32 = 60 * 60;
 /// 画質の値の幅 (-10..10)
 const RANGE: i32 = 10;
 /// 新品のテープの傷みが最大になるまでの再生時間の選択肢 [分]
 const LIFE: [u32; 11] = [5, 10, 30, 60, 120, 180, 300, 600, 1200, 3000, 6000];
-const NOISE: [&str; 4] = ["OFF", "LOW", "MID", "HIGH"];
+const NOISE: [(&str, &str); 4] = [("ｷﾘ", "OFF"), ("ｼﾞｬｸ", "LOW"), ("ﾁｭｳ", "MID"), ("ｷｮｳ", "HIGH")];
 
 /// テープを替えても変わらない設定。`settings.json` に置く
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -28,11 +36,13 @@ pub struct Settings {
     pub auto_play: bool,
     /// 新品のテープの傷みが最大になるまでの再生時間 [分]
     pub tape_life: u32,
+    /// 棚に置く、録画できるテープの本数
+    pub blanks: u32,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { brightness: 0, contrast: 0, color: 0, tint: 0, sharpness: 0, noise: 0, auto_tracking: true, auto_play: true, tape_life: 1200 }
+        Self { brightness: 0, contrast: 0, color: 0, tint: 0, sharpness: 0, noise: 0, auto_tracking: true, auto_play: true, tape_life: 1200, blanks: 5 }
     }
 }
 
@@ -54,7 +64,7 @@ impl Settings {
         p.deck.auto_tracking = self.auto_tracking;
     }
 
-    /// 項目の値を `dir` だけ動かす。画質とテープの寿命の項目でなければ何もしない
+    /// 項目の値を `dir` だけ動かす。画質とテープの寿命と本数の項目でなければ何もしない
     pub fn change(&mut self, item: Item, dir: i32) {
         if item == Item::TapeLife {
             let next = match dir {
@@ -65,6 +75,10 @@ impl Settings {
             self.tape_life = next.copied().unwrap_or(self.tape_life);
             return;
         }
+        if item == Item::Blanks {
+            self.blanks = self.blanks.saturating_add_signed(dir).clamp(1, SLOTS);
+            return;
+        }
         let (value, low, high) = match item {
             Item::Brightness => (&mut self.brightness, -RANGE, RANGE),
             Item::Contrast => (&mut self.contrast, -RANGE, RANGE),
@@ -72,7 +86,7 @@ impl Settings {
             Item::Tint => (&mut self.tint, -RANGE, RANGE),
             Item::Sharpness => (&mut self.sharpness, -RANGE, RANGE),
             Item::Noise => (&mut self.noise, 0, NOISE.len() as i32 - 1),
-            Item::Standard => return *self = Self { auto_tracking: self.auto_tracking, auto_play: self.auto_play, tape_life: self.tape_life, ..Self::default() },
+            Item::Standard => return *self = Self { auto_tracking: self.auto_tracking, auto_play: self.auto_play, tape_life: self.tape_life, blanks: self.blanks, ..Self::default() },
             _ => return,
         };
         *value = (*value + dir).clamp(low, high);
@@ -94,6 +108,8 @@ pub enum Item {
     Tracking,
     AutoPlay,
     TapeLife,
+    /// 録画できるテープの本数
+    Blanks,
     Wear,
     Year,
     Speed,
@@ -111,11 +127,11 @@ pub enum Page {
 impl Page {
     fn title(self) -> &'static str {
         match self {
-            Page::Main => "MENU",
-            Page::Picture => "PICTURE",
-            Page::Tracking => "TRACKING",
-            Page::Deck => "DECK",
-            Page::Tape => "TAPE",
+            Page::Main => osd("ﾒﾆｭｰ", "MENU"),
+            Page::Picture => osd("ｶﾞｼﾂ", "PICTURE"),
+            Page::Tracking => osd("ﾄﾗｯｷﾝｸﾞ", "TRACKING"),
+            Page::Deck => osd("ﾃﾞｯｷ", "DECK"),
+            Page::Tape => osd("ﾃｰﾌﾟ", "TAPE"),
         }
     }
 
@@ -126,7 +142,7 @@ impl Page {
                 &[Item::Brightness, Item::Contrast, Item::Color, Item::Tint, Item::Sharpness, Item::Noise, Item::Standard]
             }
             Page::Tracking => &[Item::AutoTracking, Item::Tracking],
-            Page::Deck => &[Item::AutoPlay, Item::TapeLife],
+            Page::Deck => &[Item::AutoPlay, Item::TapeLife, Item::Blanks],
             Page::Tape => &[Item::Wear, Item::Year, Item::Speed],
         }
     }
@@ -222,14 +238,14 @@ impl Menu {
         let mut y = 104;
         for (i, item) in self.page.items().iter().enumerate() {
             let (name, value) = row(*item, v);
-            let text = if i == self.row { format!("<color=yellow>▶{name:<11}{value}</color>") } else { format!(" {name:<11}{value}") };
-            put(y, &text);
+            let text = format!("<pos={NAME},{y}>{name}<pos={VALUE},{y}>{value}");
+            put(y, &if i == self.row { format!("<color=yellow>▶{text}</color>") } else { text });
             y += 38;
             if *item == Item::Tracking {
-                put(y, &format!(" {}", tracking_bar(v.tracking)));
+                put(y, &format!("<pos={NAME},{y}>{}", tracking_bar(v.tracking)));
             }
         }
-        put(404, if self.page == Page::Main { "OK:SELECT  BACK:EXIT" } else { "◀ ▶:ADJUST BACK:MENU" });
+        put(404, if self.page == Page::Main { osd("OK:ｹｯﾃｲ  BACK:ｵﾜﾘ", "OK:SELECT  BACK:EXIT") } else { osd("◀ ▶:ﾁｮｳｾｲ BACK:ﾒﾆｭｰ", "◀ ▶:ADJUST BACK:MENU") });
         out + "</edge>"
     }
 }
@@ -237,28 +253,34 @@ impl Menu {
 fn row(item: Item, v: &Values) -> (&'static str, String) {
     let s = &v.settings;
     let level = |n: i32| if n == 0 { "0".to_owned() } else { format!("{n:+}") };
+    let on = |v: bool| if v { osd("ｲﾘ", "ON") } else { osd("ｷﾘ", "OFF") }.to_owned();
     match item {
         Item::Open(page) => (page.title(), String::new()),
-        Item::Brightness => ("BRIGHTNESS", level(s.brightness)),
-        Item::Contrast => ("CONTRAST", level(s.contrast)),
-        Item::Color => ("COLOR", level(s.color)),
-        Item::Tint => ("TINT", level(s.tint)),
-        Item::Sharpness => ("SHARPNESS", level(s.sharpness)),
-        Item::Noise => ("NOISE CUT", NOISE[s.noise.clamp(0, NOISE.len() as i32 - 1) as usize].to_owned()),
-        Item::Standard => ("STANDARD", "(OK)".to_owned()),
-        Item::AutoTracking => ("MODE", if s.auto_tracking { "AUTO" } else { "MANUAL" }.to_owned()),
-        Item::Tracking => ("ADJUST", level((v.tracking * 20.0).round() as i32)),
-        Item::AutoPlay => ("AUTO PLAY", if s.auto_play { "ON" } else { "OFF" }.to_owned()),
-        Item::TapeLife => ("TAPE LIFE", format!("{} MIN", s.tape_life)),
-        Item::Wear => ("DAMAGE", v.tape.map_or("--".to_owned(), |t| format!("{:.0}%", t.0))),
-        Item::Year => ("YEAR", v.tape.map_or("----".to_owned(), |t| t.1.to_string())),
-        Item::Speed => ("SPEED", v.tape.map_or("--", |t| speed_name(t.2)).to_owned()),
+        Item::Brightness => (osd("ｱｶﾙｻ", "BRIGHTNESS"), level(s.brightness)),
+        Item::Contrast => (osd("ｺﾝﾄﾗｽﾄ", "CONTRAST"), level(s.contrast)),
+        Item::Color => (osd("ｲﾛﾉｺｻ", "COLOR"), level(s.color)),
+        Item::Tint => (osd("ｲﾛｱｲ", "TINT"), level(s.tint)),
+        Item::Sharpness => (osd("ｼｬｰﾌﾟﾈｽ", "SHARPNESS"), level(s.sharpness)),
+        Item::Noise => {
+            let (ja, en) = NOISE[s.noise.clamp(0, NOISE.len() as i32 - 1) as usize];
+            (osd("ﾉｲｽﾞｼﾞｮｷｮ", "NOISE CUT"), osd(ja, en).to_owned())
+        }
+        Item::Standard => (osd("ﾋｮｳｼﾞｭﾝ", "STANDARD"), "(OK)".to_owned()),
+        Item::AutoTracking => (osd("ﾓｰﾄﾞ", "MODE"), if s.auto_tracking { osd("ｼﾞﾄﾞｳ", "AUTO") } else { osd("ｼｭﾄﾞｳ", "MANUAL") }.to_owned()),
+        Item::Tracking => (osd("ﾁｮｳｾｲ", "ADJUST"), level((v.tracking * 20.0).round() as i32)),
+        Item::AutoPlay => (osd("ｼﾞﾄﾞｳｻｲｾｲ", "AUTO PLAY"), on(s.auto_play)),
+        Item::TapeLife => (osd("ﾃｰﾌﾟｼﾞｭﾐｮｳ", "TAPE LIFE"), format!("{} {}", s.tape_life, osd("ﾌﾝ", "MIN"))),
+        Item::Blanks => (osd("ﾛｸｶﾞﾃｰﾌﾟ", "REC TAPES"), s.blanks.to_string()),
+        Item::Wear => (osd("ｲﾀﾐ", "DAMAGE"), v.tape.map_or("--".to_owned(), |t| format!("{:.0}%", t.0))),
+        Item::Year => (osd("ﾛｸｶﾞ", "YEAR"), v.tape.map_or("'--".to_owned(), |t| format!("'{:02}", t.1 % 100))),
+        Item::Speed => (osd("ﾃｰﾌﾟｿｸﾄﾞ", "SPEED"), v.tape.map_or("--", |t| speed_name(t.2)).to_owned()),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rarvs_composite::osd::{face, markup};
 
     #[test]
     fn keys_walk_the_pages() {
@@ -295,16 +317,22 @@ mod tests {
         assert_eq!(s, Settings { auto_tracking: false, tape_life: 5, ..Settings::default() });
     }
 
-    /// 一番長い行も、画面 (754 画素。1 文字 28 画素) に収まる
+    /// どの行も画面に余裕をもって収まり、名前が値に重ならない。内蔵の書体にある字だけを使う
     #[test]
     fn rows_fit_the_screen() {
+        let face = face::vcr(rarvs_ntsc::timing::NTSC.sample_aspect());
+        let ctx = markup::Context::new("", 0, 60.0);
         let v = Values { settings: Settings { contrast: -10, tape_life: 6000, ..Settings::default() }, tracking: -1.0, tape: Some((100.0, 1999, TapeSpeed::Ep)) };
-        for page in [Page::Main, Page::Picture, Page::Tracking, Page::Deck, Page::Tape] {
+        let pages = [Page::Main, Page::Picture, Page::Tracking, Page::Deck, Page::Tape];
+        for (japanese, page) in [false, true].into_iter().flat_map(|ja| pages.map(|p| (ja, p))) {
+            crate::words::TESTING.set(japanese);
             let text = Menu { page, row: 0, left: 1 }.draw(&v);
-            for line in text.lines() {
-                let mut inside = false;
-                let shown = line.chars().filter(|c| { let tag = inside || *c == '<'; inside = tag && *c != '>'; !tag }).count();
-                assert!(shown <= 22, "{line}");
+            let glyphs = markup::layout(&text, 2, &ctx, &face);
+            for (g, next) in glyphs.iter().zip(glyphs.iter().skip(1).map(Some).chain([None])) {
+                // 日本語の字は、フォントを描き終えるまでそろわない
+                assert!((japanese || face.has(g.ch)) && g.ch != '<', "{} {text}", g.ch);
+                let end = next.filter(|n| n.y == g.y).map_or(754 - 64, |n| n.x);
+                assert!(g.x + g.advance <= end, "{} {text}", g.ch);
             }
         }
     }

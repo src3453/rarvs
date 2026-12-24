@@ -165,6 +165,7 @@ impl Site {
             Some("js") => "text/javascript; charset=utf-8",
             Some("css") => "text/css; charset=utf-8",
             Some("woff2") => "font/woff2",
+            Some("ttf") => "font/ttf",
             Some("woff") => "font/woff",
             Some("svg") => "image/svg+xml",
             _ => "application/octet-stream",
@@ -235,8 +236,12 @@ impl Site {
         let mine = generation.fetch_add(1, Ordering::AcqRel) + 1;
         let (library, tx, generation) = (self.library.clone(), tx.clone(), generation.clone());
         std::thread::spawn(move || {
-            let shelf: Shelf = library.lock().unwrap().browse(&path);
-            let unknown: Vec<String> = shelf.tapes.iter().filter(|t| t.seconds.is_none()).map(|t| t.id.clone()).collect();
+            let (shelf, unknown): (Shelf, Vec<String>) = {
+                let mut l = library.lock().unwrap();
+                let shelf = l.browse(&path);
+                let unknown = shelf.tapes.iter().map(|t| t.id.clone()).filter(|id| l.seconds(id).is_none() && l.path(id).is_some()).collect();
+                (shelf, unknown)
+            };
             if generation.load(Ordering::Acquire) != mine {
                 return;
             }

@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>フォントエディタ</title>
+<style>
+  :root { color-scheme: dark; --bg: #1b1c1e; --raised: #2a2c2f; --line: #3b3e42; --text: #eceded; --dim: #a3a7ac; --video: #0f17b4; --accent: #ffd84a; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; height: 100vh; display: grid; grid: auto 1fr / 316px 1fr; background: var(--bg); color: var(--text); font: 14px/1.5 "Yu Gothic UI", "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif; }
+  header { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; padding: 10px 20px; border-bottom: 1px solid var(--line); }
+  h1 { margin: 0 auto 0 0; font-size: 16px; }
+  button, input, select { font: inherit; color: inherit; background: var(--raised); border: 1px solid var(--line); border-radius: 4px; padding: 4px 12px; }
+  select { padding: 4px 6px; }
+  button { cursor: pointer; }
+  button:hover:enabled { border-color: var(--dim); }
+  button:disabled { opacity: .4; cursor: default; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  #save:enabled { background: var(--accent); border-color: var(--accent); color: #000; }
+  nav { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); }
+  nav form { display: flex; gap: 8px; padding: 12px 12px 0; }
+  nav input { flex: 1; min-width: 0; }
+  #lists { overflow-y: auto; margin-top: 12px; padding: 0 12px 12px; }
+  #lists div { display: flex; flex-wrap: wrap; gap: 2px; }
+  #lists div:empty { display: none; }
+  #icons { margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+  #lists button { padding: 4px 6px; border-color: transparent; background: none; line-height: 0; }
+  #lists button:hover { background: var(--raised); }
+  #lists [aria-current] { background: var(--video); }
+  main { overflow: auto; padding: 14px 24px 24px; }
+  h2 { margin: 0 0 6px; font-size: 24px; line-height: 1.3; }
+  h2 small { margin-left: 8px; font-size: 13px; font-weight: normal; color: var(--dim); }
+  #grid { display: block; touch-action: none; cursor: crosshair; }
+  .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; margin: 8px 0; }
+  .tools > div { display: flex; align-items: center; gap: 4px; }
+  .tools label { display: flex; align-items: center; gap: 6px; }
+  .tools [aria-pressed=true] { border-color: var(--accent); color: var(--accent); }
+  input[type=number] { width: 64px; padding-right: 4px; }
+  input[type=checkbox] { accent-color: var(--accent); }
+  input[type=color] { width: 40px; height: 32px; padding: 3px; }
+  h3 { margin: 24px 0 0; font-size: 16px; }
+  #text { width: min(100%, 640px); }
+  #scroll { overflow-x: auto; }
+  #preview { display: block; }
+  #missing { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 8px; }
+  #missing:empty { display: none; }
+</style>
+<header>
+  <h1 id="name"></h1>
+  <span id="status" role="status"></span>
+  <button id="reload" hidden>読み直す</button>
+  <button id="undo" title="Ctrl+Z">元に戻す</button>
+  <button id="redo" title="Ctrl+Y">やり直す</button>
+  <button id="save" title="Ctrl+S">保存</button>
+</header>
+<nav>
+  <form id="add"><input aria-label="追加する字" placeholder="字 (例: 録画)" autocomplete="off"><button>追加</button></form>
+  <form id="addIcon"><input aria-label="追加するアイコンの名前" placeholder="アイコン名 (例: hi8)" pattern="[a-z0-9_\-]+" title="小文字の英数字と - _ だけ" required autocomplete="off"><button>追加</button></form>
+  <div id="lists"><div id="icons"></div><div id="chars"></div></div>
+</nav>
+<main>
+  <h2><span id="char"></span><small id="code"></small></h2>
+  <div class="tools">
+    <div role="group" aria-label="道具">
+      <button data-tool="pen" title="P">ペン</button>
+      <button data-tool="line" title="L">直線</button>
+      <button data-tool="box" title="R">四角</button>
+      <button data-tool="fill" title="F">塗りつぶし</button>
+      <button data-tool="select" title="S">選択</button>
+    </div>
+    <div id="drafts">jiskan16 の字形: <button id="thin">細い</button><button id="thick">太い</button></div>
+  </div>
+  <canvas id="grid"></canvas>
+  <div class="tools">
+    <label>幅 <input type="number" id="width" min="1" max="64"> ドット</label>
+    <div>
+      <button data-move="-1,0" aria-label="左へずらす" title="左へずらす">←</button>
+      <button data-move="1,0" aria-label="右へずらす" title="右へずらす">→</button>
+      <button data-move="0,-1" aria-label="上へずらす" title="上へずらす">↑</button>
+      <button data-move="0,1" aria-label="下へずらす" title="下へずらす">↓</button>
+    </div>
+    <div>
+      <button id="flipX">左右反転</button>
+      <button id="flipY">上下反転</button>
+      <button id="invert">白黒反転</button>
+    </div>
+    <div>
+      <button id="copy" title="Ctrl+C">コピー</button>
+      <button id="paste" title="Ctrl+V">貼り付け</button>
+      <button id="clear">消去</button>
+    </div>
+    <button id="remove">削除</button>
+  </div>
+  <h3>映像での見え方</h3>
+  <div class="tools"><input id="text" aria-label="表示する文" value="ｽﾀﾝﾊﾞｲ 0:00:00" autocomplete="off"></div>
+  <div class="tools">
+    <label>文字 <input type="color" id="color" value="#ffffff"></label>
+    <div><label><input type="checkbox" id="edgeOn" checked> 縁取り</label><input type="color" id="edge" value="#000000" aria-label="縁取りの色"></div>
+    <div><label><input type="checkbox" id="shadowOn"> 影</label><input type="color" id="shadow" value="#000000" aria-label="影の色"></div>
+    <label>大きさ <select id="size"><option>1<option selected>2<option>3<option>4</select></label>
+    <label>背景 <select id="back">
+      <option value="#a0a09c">グレー<option value="#000000">黒<option value="#ffffff">白<option value="#0000ff">青<option value="bars">カラーバー<option value="image">画像…
+    </select></label>
+    <label>画質 <select id="signal"><option value="none">劣化なし<option value="composite" selected>コンポジット<option value="vhs">VHS</select></label>
+    <input type="file" id="file" accept="image/*" aria-label="背景の画像" hidden>
+  </div>
+  <div id="scroll"><canvas id="preview"></canvas></div>
+  <div id="missing"></div>
+</main>
+<script type="module" src="editor.js"></script>

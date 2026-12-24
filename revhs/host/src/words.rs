@@ -43,9 +43,28 @@ fn asked(path: &str) -> Option<bool> {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// テストで使う言語。OS の表示言語に左右されないように、決めなければ英語
+    pub static TESTING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// 今の言語の言葉を選ぶ
 pub fn say<T>(ja: T, en: T) -> T {
+    #[cfg(test)]
+    return if TESTING.get() { ja } else { en };
+    #[cfg(not(test))]
     if japanese().load(Ordering::Relaxed) { ja } else { en }
+}
+
+/// 日本語の部屋で、デッキとテレビの画面の文字も日本語にするか。
+/// 日本語のフォント (`crates/rarvs-composite/fonts`) を描き終えるまでの間、英語にしておく。
+/// 戻すときは `web/src/words.ts` の同じ名前の値も変える
+const JAPANESE_OSD: bool = cfg!(test);
+
+/// デッキとテレビの画面に出す言葉を選ぶ
+pub fn osd<T>(ja: T, en: T) -> T {
+    if JAPANESE_OSD { say(ja, en) } else { en }
 }
 
 #[cfg(test)]

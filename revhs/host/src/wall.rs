@@ -1,12 +1,12 @@
-//! 壁の箱。外部の映像を選んで、テレビの 2 つめのビデオ入力へ線で送る。
+//! 壁の箱。外部の映像を選んで、デッキの裏の入力端子 (LINE IN) へ線で送る。
 //!
 //! 種類のボタンで選べる入力を探し、上下で選んで ENTER で決める。液晶の文字は画面側が描く。
 
 use crate::feed::{self, Entry, Feed, Kind, Live, Trouble};
-use rarvs_ntsc::params::{Connection, Params};
-use rarvs_ntsc::{Pipeline, RgbaFrame};
+use crate::tv::{CHATTER_FIELDS, touching};
+use rarvs_ntsc::RgbFrame;
 use serde::{Deserialize, Serialize};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 
 /// 選びかけのまま放っておくと、映しているものの表示に戻る [フィールド]
 const CHOOSE_FIELDS: u32 = 60 * 20;
@@ -57,6 +57,8 @@ pub struct WallStatus {
     pub source: Option<Kind>,
     pub live: Option<Live>,
     pub sound: bool,
+    /// 線が、デッキの裏にささっている
+    pub wire: bool,
 }
 
 type Found = Result<Vec<Entry>, Trouble>;
@@ -83,7 +85,9 @@ pub struct Wall {
     choice: Option<Choice>,
     source: Option<(Kind, Entry, Feed)>,
     sound: bool,
-    pipeline: Pipeline,
+    wire: bool,
+    /// 線の接点が落ち着くまで [フィールド]
+    loose: u32,
 }
 
 impl Wall {
@@ -92,17 +96,14 @@ impl Wall {
     }
 
     fn with_list(list: fn(Kind) -> Found) -> Self {
-        // テープも電波も通らない、線 1 本ぶんの信号
-        let mut p = Params { seed: 4409, ..Params::default() };
-        p.tape.enabled = false;
-        p.rf.enabled = false;
-        p.output.connection = Connection::Composite;
         Self {
             list,
             choice: None,
             source: None,
             sound: true,
-            pipeline: Pipeline::new(p),
+            // 裏の端子は普段は見えないので、はじめからさしておく
+            wire: true,
+            loose: 0,
         }
     }
 
@@ -167,7 +168,15 @@ impl Wall {
         }
     }
 
+    /// 線をデッキにさす・抜く
+    pub fn plug(&mut self, on: bool) {
+        if self.wire != on {
+            (self.wire, self.loose) = (on, CHATTER_FIELDS);
+        }
+    }
+
     pub fn step(&mut self) {
+        self.loose = self.loose.saturating_sub(1);
         let Some(c) = &mut self.choice else { return };
         c.idle += 1;
         c.age += 1;
@@ -192,32 +201,17 @@ impl Wall {
         }
     }
 
-    /// 箱から出る映像と音声。`wired` が偽なら、線がテレビに届いていない
-    pub fn send(&mut self, wired: bool, heard: bool, sound: &mut [f32]) -> &RgbaFrame {
-        self.drain(sound);
-        if !heard {
-            sound.fill(0.0);
-        }
-        match self.source.as_ref().and_then(|s| s.2.frame()).filter(|_| wired) {
-            Some(f) => self.pipeline.process_field(&f),
-            None => self.pipeline.process_standby([0; 3]),
-        }
-    }
-
-    /// テレビが別のものを映しているあいだも、音声を引き取って遅れを溜めない
-    pub fn drain(&mut self, sound: &mut [f32]) {
+    /// 線の先に届く映像と音声。何も選んでいないか、線が抜けていれば None。
+    /// 使わないときも毎回呼んで、音声の遅れを溜めない
+    pub fn send(&mut self, sound: &mut [f32]) -> Option<Arc<RgbFrame>> {
         match &mut self.source {
             Some((_, _, feed)) => feed.sound(sound),
             None => sound.fill(0.0),
         }
-        if !self.sound {
+        if !self.sound || !self.wire {
             sound.fill(0.0);
         }
-    }
-
-    /// 次に送るフィールドの番号
-    pub fn field_index(&self) -> u64 {
-        self.pipeline.field_index()
+        self.source.as_ref().and_then(|s| s.2.frame()).filter(|_| touching(self.loose, self.wire))
     }
 
     pub fn status(&self) -> WallStatus {
@@ -233,6 +227,7 @@ impl Wall {
             source: source.map(|s| s.0),
             live: source.map(|s| s.2.live()),
             sound: self.sound,
+            wire: self.wire,
         };
         if let Some(c) = &self.choice {
             let here = c.entries().get(c.at);
@@ -303,11 +298,11 @@ mod tests {
         assert_eq!((w.status().source, w.status().kind), (None, None));
     }
 
-    /// GPU が必要: 実際の送信元を選んで、テレビに届く絵になるまで
+    /// GPU が必要: 実際の送信元を選んで、デッキに届く絵になるまで
     #[cfg(windows)]
     #[test]
     #[ignore]
-    fn spout_reaches_the_television() {
+    fn spout_reaches_the_deck() {
         use rarvs_livein::{Sink, VideoInfo, spout::Sender};
         let mut tx = Sender::create("reVHS wall test").unwrap();
         let info = VideoInfo { width: 1280, height: 720, aspect: (16, 9), rate: (60, 1) };
@@ -328,12 +323,11 @@ mod tests {
             std::thread::sleep(Duration::from_millis(16));
         }
         let mut sound = vec![0.0; 1600];
-        (0..4).for_each(|_| { w.send(true, true, &mut sound); });
-        let middle = |f: &RgbaFrame| f.data[(f.height / 2 * f.width + f.width / 2) * 4..][..3].to_vec();
-        let p = middle(w.send(true, true, &mut sound));
+        let f = w.send(&mut sound).unwrap();
+        let p = &f.data[(f.height / 2 * f.width + f.width / 2) * 3..][..3];
         assert!(p[0] > 150 && p[1] < 90 && p[2] < 90, "{p:?}");
-        (0..4).for_each(|_| { w.send(false, true, &mut sound); });
-        let p = middle(w.send(false, true, &mut sound));
-        assert!(p.iter().all(|v| *v < 60), "線を抜けば映らない: {p:?}");
+        w.plug(false);
+        (0..CHATTER_FIELDS).for_each(|_| w.step());
+        assert!(w.send(&mut sound).is_none(), "線を抜けば届かない");
     }
 }

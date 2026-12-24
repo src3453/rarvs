@@ -9,6 +9,8 @@ export default defineConfig({
     host: "127.0.0.1",
     port: 1430,
     strictPort: true,
+    // 画面の文字の書体は、RARVS のものを使う
+    fs: { allow: [".", "../../crates/rarvs-composite/fonts"] },
     proxy: { "/ws": { target: deck, ws: true }, "/photo": { target: deck } },
   },
   build: { chunkSizeWarningLimit: 1200 },

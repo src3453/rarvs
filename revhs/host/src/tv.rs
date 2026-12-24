@@ -1,10 +1,11 @@
-//! テレビ。ビデオ 1 ではデッキの出力を、ビデオ 2 では壁の箱の出力を、チャンネルではアンテナの信号を受ける。
+//! テレビ。ビデオ入力ではデッキの出力を、チャンネルではアンテナの信号を受ける。
 //!
 //! 放送も、番組をコアの RF 経路に通して受信する。何も来ていないチャンネルは、雑音だけを復調した砂嵐になる。
 
 use crate::media::{FIELD_RATE, HEIGHT, Reel, WIDTH, sample_at};
 use crate::osd::Key;
 use crate::programs;
+use crate::words::osd;
 use rarvs_fx::audio::AudioProcessor;
 use rarvs_ntsc::params::{AudioMode, Connection, Params, RfParams, RfPlacement};
 use rarvs_ntsc::{Pipeline, RgbFrame, RgbaFrame};
@@ -68,28 +69,26 @@ impl Cable {
 
     fn name(self) -> &'static str {
         match self {
-            Cable::Composite => "VIDEO 1",
-            Cable::SVideo => "S-VIDEO 1",
+            Cable::Composite => osd("ﾋﾞﾃﾞｵ 1", "VIDEO 1"),
+            Cable::SVideo => osd("Sﾋﾞﾃﾞｵ 1", "S-VIDEO 1"),
         }
     }
 }
 
 /// 抜き差しの瞬間に、接点がついたり離れたりする様子 (残りフィールドの桁が 1 なら触れている)
 const CHATTER: u32 = 0b1_0110_0101_1010;
-const CHATTER_FIELDS: u32 = 13;
+pub const CHATTER_FIELDS: u32 = 13;
 
 /// 端子がつながっているか。`loose` は、接点が落ち着くまでのフィールド数
-fn touching(loose: u32, plugged: bool) -> bool {
+pub fn touching(loose: u32, plugged: bool) -> bool {
     if loose > 0 { CHATTER >> (loose - 1) & 1 == 1 } else { plugged }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct TvStatus {
     pub power: bool,
-    /// ビデオ 1 (デッキ) を映している
+    /// ビデオ入力 (デッキ) を映している
     pub video: bool,
-    /// ビデオ 2 (壁の箱) を映している
-    pub external: bool,
     pub channel: u8,
     pub volume: u8,
     pub mute: bool,
@@ -101,8 +100,6 @@ pub struct TvStatus {
     pub menu: bool,
     /// ささっている映像の線。抜けていれば None
     pub cable: Option<Cable>,
-    /// 壁の箱の線が、ビデオ 2 にささっている
-    pub wire: bool,
 }
 
 /// 放送している局: (チャンネル, 番組, 受信レベル [dB], 雑音 [IRE], ゴースト)
@@ -125,8 +122,6 @@ pub struct Tv {
     osd: Option<(String, u32)>,
     /// 接点が落ち着くまで [フィールド]
     loose: u32,
-    /// 同じく、壁の箱の線
-    loose_wire: u32,
 }
 
 impl Tv {
@@ -135,7 +130,6 @@ impl Tv {
             status: TvStatus {
                 power: false,
                 video: true,
-                external: false,
                 channel: 1,
                 volume: 14,
                 mute: false,
@@ -143,13 +137,11 @@ impl Tv {
                 overscan: settings.overscan.clamp(-SCAN_MAX, SCAN_MAX),
                 menu: false,
                 cable: Some(Cable::Composite),
-                wire: false,
             },
             air: None,
             frame: RgbFrame::new(WIDTH, HEIGHT),
             osd: None,
             loose: 0,
-            loose_wire: 0,
         }
     }
 
@@ -175,24 +167,6 @@ impl Tv {
         touching(self.loose, self.status.cable.is_some())
     }
 
-    /// 壁の箱の線を、ビデオ 2 にさす・抜く
-    pub fn wire(&mut self, on: bool) {
-        if self.status.wire == on {
-            return;
-        }
-        self.status.wire = on;
-        self.loose_wire = CHATTER_FIELDS;
-        if self.status.power && self.status.external && on {
-            self.status.menu = false;
-            self.osd = Some((self.source(), 150));
-        }
-    }
-
-    /// 壁の箱の映像が届いているか
-    pub fn wired(&self) -> bool {
-        touching(self.loose_wire, self.status.wire)
-    }
-
     fn input_name(&self) -> &'static str {
         self.status.cable.unwrap_or(Cable::Composite).name()
     }
@@ -201,7 +175,6 @@ impl Tv {
     fn source(&self) -> String {
         match self.status {
             TvStatus { video: true, .. } => self.input_name().to_owned(),
-            TvStatus { external: true, .. } => "VIDEO 2".to_owned(),
             s => s.channel.to_string(),
         }
     }
@@ -220,11 +193,10 @@ impl Tv {
             return;
         }
         match b {
-            // ビデオ 1 → ビデオ 2 → テレビ
-            TvButton::Input => (s.video, s.external) = (!s.video && !s.external, s.video),
+            TvButton::Input => s.video = !s.video,
             TvButton::ChUp | TvButton::ChDown => {
                 // ビデオ入力から押したときは、前に見ていたチャンネルに戻る
-                if !(std::mem::take(&mut s.video) | std::mem::take(&mut s.external)) {
+                if !std::mem::take(&mut s.video) {
                     let step = if b == TvButton::ChUp { 0 } else { CHANNELS - 2 };
                     s.channel = (s.channel + step) % CHANNELS + 1;
                 }
@@ -241,9 +213,9 @@ impl Tv {
         let s = self.status;
         let text = match b {
             TvButton::Input | TvButton::ChUp | TvButton::ChDown => self.source(),
-            TvButton::BrightUp | TvButton::BrightDown => format!("BRIGHT {:2}", s.brightness),
-            _ if s.mute => "MUTE".to_owned(),
-            _ => format!("VOL {:2}", s.volume),
+            TvButton::BrightUp | TvButton::BrightDown => format!("{} {:2}", osd("ｱｶﾙｻ", "BRIGHT"), s.brightness),
+            _ if s.mute => osd("ｼｮｳｵﾝ", "MUTE").to_owned(),
+            _ => format!("{} {:2}", osd("ｵﾝﾘｮｳ", "VOL"), s.volume),
         };
         self.osd = Some((text, 150));
     }
@@ -252,8 +224,8 @@ impl Tv {
     fn show_menu(&mut self) {
         self.status.menu = true;
         let scan = self.status.overscan;
-        let name = if scan < 0 { "UNDERSCAN" } else { "OVERSCAN" };
-        self.osd = Some((format!("TV MENU\n>{name:<9} {:2}%", scan.unsigned_abs()), MENU_FIELDS));
+        let name = if scan < 0 { osd("ｱﾝﾀﾞｰｽｷｬﾝ", "UNDERSCAN") } else { osd("ｵｰﾊﾞｰｽｷｬﾝ", "OVERSCAN") };
+        self.osd = Some((format!("{}\n>{name:<9} {:2}%", osd("ﾃﾚﾋﾞ ﾒﾆｭｰ", "TV MENU"), scan.unsigned_abs()), MENU_FIELDS));
     }
 
     /// メニューが出ているあいだの、リモコンの矢印と OK と BACK
@@ -279,7 +251,6 @@ impl Tv {
 
     pub fn step(&mut self) {
         self.loose = self.loose.saturating_sub(1);
-        self.loose_wire = self.loose_wire.saturating_sub(1);
         if let Some((_, left)) = &mut self.osd {
             *left -= 1;
             if *left == 0 {
@@ -287,7 +258,7 @@ impl Tv {
                 self.status.menu = false;
             }
         }
-        let want = (self.status.power && !self.status.video && !self.status.external).then_some(self.status.channel);
+        let want = (self.status.power && !self.status.video).then_some(self.status.channel);
         if self.air.as_ref().map(|a| a.channel) != want {
             self.air = want.map(tune);
         }
@@ -370,19 +341,13 @@ mod tests {
     fn input_goes_around() {
         let mut tv = Tv::new(TvSettings::default());
         tv.press(TvButton::Power);
-        assert!(!tv.wired());
-        tv.wire(true);
-        (0..CHATTER_FIELDS).for_each(|_| tv.step());
-        assert!(tv.wired() && tv.signal(), "2 つの入力は同時につないでおける");
         let mut go = |b| {
             tv.press(b);
-            (tv.status.video, tv.status.external, tv.osd().unwrap().to_owned())
+            (tv.status.video, tv.osd().unwrap().to_owned())
         };
-        assert_eq!(go(TvButton::Input), (false, true, "VIDEO 2".into()));
-        assert_eq!(go(TvButton::Input), (false, false, "1".into()));
-        assert_eq!(go(TvButton::Input), (true, false, "VIDEO 1".into()));
-        go(TvButton::Input);
-        assert_eq!(go(TvButton::ChUp), (false, false, "1".into()), "前に見ていたチャンネルに戻る");
+        assert_eq!(go(TvButton::Input), (false, "1".into()));
+        assert_eq!(go(TvButton::Input), (true, "VIDEO 1".into()));
+        assert_eq!(go(TvButton::ChUp), (false, "1".into()), "前に見ていたチャンネルに戻る");
     }
 
     #[test]

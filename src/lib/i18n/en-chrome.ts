@@ -230,10 +230,10 @@ export const chrome: Record<string, string> = {
   "defaults.dblclick": "(double-click for the default)",
 
   // フォント
-  "font.placeholder": "Built-in VCR-JP dot font",
+  "font.placeholder": "Built-in dot font",
   "font.pick": "Pick a font file",
   "font.internal": "Built-in",
-  "font.internal.title": "Restore the built-in VCR-JP font",
+  "font.internal.title": "Restore the built-in font",
   "font.ok": "Loaded OK: {name}",
   "font.fallback": "{error} (showing with the built-in font)",
 

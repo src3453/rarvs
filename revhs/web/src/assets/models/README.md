@@ -45,14 +45,16 @@
 | `tv.glb` | `screen` | 管面。材質は替わる。1 つの材質で作る |
 | | `lamp` | 電源のランプ。材質は替わる |
 | | `button_*` | ボタン。押すと奥 (-Z) へ動く |
-| | `input1`、`input2` | 前面と側面の端子の列。`input2` は +Z が外を向くように回してある |
-| | `input1_*`、`input2_*` | 端子 (`composite`、`s_video`、`left`、`right`)。原点が差し口の中心で、ケーブルはここにささる |
+| | `input1` | 前面の端子の列 |
+| | `input1_*` | 端子 (`composite`、`s_video`、`left`、`right`)。原点が差し口の中心で、ケーブルはここにささる |
 | `deck.glb` | `lid` | 天板。X 軸で開く |
 | | `door` | カセットの口のふた。X 軸で内側へ開く |
 | | `caution` | 蓋の裏の注意書き。材質は替わる |
 | | `vfd`、`vfd_glass` | 表示管とそのガラス。材質は替わる |
 | | `button_*`、`lamp_*` | ボタンと、その子のランプ。押すと奥へ動く。ランプの材質は替わる |
-| | `output`、`output_*` | 端子の列と端子。`tv.glb` と同じ |
+| | `lamp_source_deck`、`lamp_source_line` | ビデオスイッチ (`button_source`) の横の、選んでいる映像のランプ。材質は替わる |
+| | `output`、`output_*` | 前面の端子の列と端子。`tv.glb` と同じ |
+| | `input`、`input_*` | 背面の端子の列と端子 (`composite`、`left`、`right`)。`input` は +Z が外を向くように回してある |
 | `mechanism.glb` | `drum` | ドラムの回る側 |
 | | `post_left`、`post_right` | テープを引き出すポスト。位置はプログラムが決める |
 | | `capstan`、`pinch` | キャプスタンとピンチローラー。`pinch` の位置はプログラムが決める |

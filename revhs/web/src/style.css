@@ -4,6 +4,12 @@
   src: url("./assets/851tegaki-zatsu-tight.woff2") format("woff2");
 }
 
+/* RARVS の画面の文字。デッキの画面は、同じ原本 (rarvs_osd.txt) から本体が描く */
+@font-face {
+  font-family: "RARVS OSD";
+  src: url("../../../crates/rarvs-composite/fonts/rarvs_osd.ttf") format("truetype");
+}
+
 :root {
   --ui: "Yu Gothic UI", "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif;
 }

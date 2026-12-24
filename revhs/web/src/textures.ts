@@ -71,12 +71,14 @@ export function blinds(): THREE.CanvasTexture {
 
 /** 手書きの字体。英語の字体にない文字 (日本語の題など) は、日本語の字体で書く */
 export const HAND = say("", '"Covered By Your Grace", ') + '"851 Tegaki Zatsu", "Klee One", "Yu Gothic", cursive';
+/** テレビの画面の文字。デッキの画面の文字と同じ、RARVS の書体 */
+export const OSD = '"RARVS OSD"';
 export const PRINT = '"Helvetica Neue", Arial, "Yu Gothic UI", "Hiragino Sans", sans-serif';
 
 /** 描く前に、手書きの字体を読み込んでおく */
 export async function fonts(text: string): Promise<void> {
   const wait = new Promise<void>((r) => setTimeout(r, 2500));
-  const all = Promise.all([document.fonts.load(`48px ${HAND}`, text + "0123456789"), document.fonts.load('700 48px "DSEG7 Classic"', "0:")]);
+  const all = Promise.all([document.fonts.load(`48px ${HAND}`, text + "0123456789"), document.fonts.load('700 48px "DSEG7 Classic"', "0:"), document.fonts.load(`32px ${OSD}`, "Aｱ")]);
   await Promise.race([all.then(() => {}, () => {}), wait]);
 }
 

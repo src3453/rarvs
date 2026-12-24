@@ -36,6 +36,8 @@ export class VideoDeck {
   private door: THREE.Object3D;
   private inside: THREE.PointLight;
   private keys: { part: THREE.Object3D; z: number; press: number; want: number }[] = [];
+  /** ビデオスイッチの横の、選んでいる映像を示すランプ */
+  private chosen: Record<DeckState["source"], THREE.MeshStandardMaterial>;
   private lamps: Record<string, THREE.MeshStandardMaterial> = {};
   private carriage = 0;
   private threadShown = 0;
@@ -112,10 +114,18 @@ export class VideoDeck {
     button("ff", say("早送り", "Fast forward"));
     button("stop", say("停止", "Stop"));
     button("pause", say("一時停止", "Pause"), "#ffb020");
+    button("rec", say("録画", "Record"), "#ff3018");
     button("track_down", say("トラッキング −", "Tracking −"));
     button("track_up", say("トラッキング +", "Tracking +"));
     button("reset", say("カウンタを 0 に", "Counter reset"));
     button("display", say("表示の切り替え", "Display"));
+    button("source", say("ビデオスイッチ (デッキ / ライン入力)", "Video switch (deck / line in)"));
+    const lamp = (id: DeckState["source"]) => {
+      const m = new THREE.MeshStandardMaterial({ color: "#111", emissive: "#40ff70", emissiveIntensity: 0 });
+      model.dress(`lamp_source_${id}`, m);
+      return m;
+    };
+    this.chosen = { deck: lamp("deck"), line: lamp("line") };
 
     this.mechanism.group.position.set(SLOT.x, SEAT.y, SEAT.z);
     this.group.add(this.mechanism.group);
@@ -157,8 +167,10 @@ export class VideoDeck {
     if (Math.abs(s.thread - this.threadShown) < 0.002) this.threadShown = s.thread;
     this.inside.intensity += ((s.power ? 2.6 * this.lift : 0) - this.inside.intensity) * ease(0.12);
     this.lamps.power.emissiveIntensity = s.power ? 0 : 1.1;
-    this.lamps.play.emissiveIntensity = s.mode === "play" || s.mode === "thread" ? 1.6 : 0;
-    this.lamps.pause.emissiveIntensity = s.mode === "still" ? 1.6 : 0;
+    this.lamps.play.emissiveIntensity = s.mode === "play" || (s.mode === "thread" && !s.recording) ? 1.6 : 0;
+    this.lamps.pause.emissiveIntensity = s.mode === "still" || s.mode === "rec_pause" ? 1.6 : 0;
+    this.lamps.rec.emissiveIntensity = s.recording ? 1.8 : 0;
+    for (const id of ["deck", "line"] as const) this.chosen[id].emissiveIntensity = s.power && s.source === id ? 1.6 : 0;
 
     const loaded = this.holding;
     let push = 0;
@@ -191,7 +203,7 @@ export class VideoDeck {
     const at = Math.floor(performance.now() / 110) % 4;
     const moving = ["ff", "rew", "cue", "review", "thread", "unthread", "insert", "eject", "loading"].includes(s.mode);
     const time = `${now.getHours()}:${String(now.getMinutes()).padStart(2, "0")}`;
-    const key = [s.power, s.mode, s.counter, s.remain, s.display, s.tape, s.tape_speed, s.hifi, s.searching, bars, moving && at, time, blink].join();
+    const key = [s.power, s.mode, s.counter, s.remain, s.display, s.tape, s.tape_speed, s.hifi, s.searching, s.recording, bars, moving && at, time, blink].join();
     if (key === this.vfdKey) return;
     this.vfdKey = key;
 
@@ -242,6 +254,15 @@ export class VideoDeck {
     text("REMAIN", 330, 30, 24, s.display === 1);
     text("COUNTER", 460, 30, 24, s.display === 0);
     text("CLOCK", 610, 30, 24, s.display === 2);
+    if (s.recording) {
+      lit(true);
+      g.fillStyle = g.shadowColor = "#ff5a3c";
+      g.font = `600 30px ${PRINT}`;
+      g.fillText("REC", 752, 34);
+      g.beginPath();
+      g.arc(736, 24, 9, 0, 7);
+      g.fill();
+    } else text("REC", 752, 34, 30, false);
 
     // 動作の印
     const tri = (x: number, dir: number, on: boolean) => {
@@ -253,12 +274,13 @@ export class VideoDeck {
       g.fill();
     };
     const m = s.mode;
-    const fwd = m === "play" || m === "cue" || m === "ff", back = m === "rew" || m === "review";
+    const run = m === "play" || m === "rec";
+    const fwd = run || m === "cue" || m === "ff", back = m === "rew" || m === "review";
     tri(62, -1, back && (at + 1) % 4 < 3);
     tri(108, -1, back && (at + 3) % 4 < 3);
-    tri(172, 1, fwd && (m === "play" || at % 4 < 3));
+    tri(172, 1, fwd && (run || at % 4 < 3));
     tri(218, 1, (m === "cue" || m === "ff") && (at + 2) % 4 < 3);
-    lit(m === "still");
+    lit(m === "still" || m === "rec_pause");
     g.fillRect(262, 68, 13, 56);
     g.fillRect(284, 68, 13, 56);
 
@@ -273,7 +295,7 @@ export class VideoDeck {
       g.arc(x, 101, 15, 0, 7);
       g.stroke();
       if (box) for (let k = 0; k < 3; k++) {
-        const spin = moving || m === "play" ? at * 0.55 * (back ? -1 : 1) : 0;
+        const spin = moving || run ? at * 0.55 * (back ? -1 : 1) : 0;
         const a = (k * Math.PI * 2) / 3 + spin + i;
         g.beginPath();
         g.moveTo(x, 101);

@@ -229,8 +229,9 @@ Besides "Open file…", you can drag and drop a video or image file onto the win
 
 The toolbar's "Immersive" button or F11 hides the UI, shows only the video fullscreen, and lets you operate via the deck's on-screen menu.
 The menu is superimposed on the playback output (composite / S-Video) like a VCR character generator,
-so it receives RF, receiver and CRT shader degradation along with the video (and is recorded too). Text is drawn with the built-in VCR-JP font
-(`crates/rarvs-composite/fonts/vcr-jp.ttf`, half-width katakana capable) with SAA5050-style diagonal smoothing.
+so it receives RF, receiver and CRT shader degradation along with the video (and is recorded too). Text is drawn with the built-in 16-dot font
+(`crates/rarvs-composite/fonts/rarvs_osd.txt`, half-width katakana capable). Glyphs and icons can be added with
+[the bundled editor](crates/rarvs-composite/fonts/README.md).
 
 | Key | Menu closed | Menu open |
 | --- | --- | --- |

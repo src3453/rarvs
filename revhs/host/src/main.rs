@@ -14,6 +14,7 @@ mod library;
 mod media;
 mod osd;
 mod programs;
+mod record;
 mod server;
 mod sound;
 mod tv;
@@ -49,7 +50,7 @@ pub enum Cmd {
     Cable { to: Option<Cable> },
     /// 壁の箱のボタン
     Wall { button: WallButton },
-    /// 壁の箱の線を、テレビにさす・抜く
+    /// 壁の箱の線を、デッキの裏にさす・抜く
     Wire { on: bool },
     Label { id: String, text: String },
     /// 段ボール箱のラベルに書かれた URL の動画を取り寄せる
@@ -180,7 +181,7 @@ impl Engine {
                 }
             }
             Cmd::Wall { button } => self.wall.press(button),
-            Cmd::Wire { on } => self.tv.wire(on),
+            Cmd::Wire { on } => self.wall.plug(on),
             Cmd::Label { id, text } => {
                 let text: String = text.chars().filter(|c| !c.is_control()).take(60).collect();
                 let card = {
@@ -243,9 +244,13 @@ impl Engine {
         if watching {
             self.deck.align();
         }
+        let n = self.samples.next();
+        self.wall.step();
+        let mut line = vec![0.0f32; n * 2];
+        let frame = self.wall.send(&mut line);
+        self.deck.feed(frame, &line);
         self.deck.step();
         self.tv.step();
-        self.wall.step();
         if let Some(id) = self.parcel.step() {
             let mut keep = self.deck.tapes();
             keep.extend(self.held.clone());
@@ -265,9 +270,11 @@ impl Engine {
             let card = self.library.lock().unwrap().card(&id);
             self.broadcast(server::json(&serde_json::json!({ "t": "card", "card": card })));
         }
+        if std::mem::take(&mut self.deck.restocked) {
+            self.broadcast(server::json(&serde_json::json!({ "t": "restock" })));
+        }
         let stepped = Instant::now();
 
-        let n = self.samples.next();
         let mut tape = vec![0.0f32; n * 2];
         let mut mechanism = vec![0.0f32; n];
         self.deck.tape_audio(&mut tape);
@@ -279,16 +286,10 @@ impl Engine {
 
         let heard = Instant::now();
         let picture = if watching {
-            let field = self.deck.pipeline.field_index();
-            // 壁の箱の音は、引き取って捨てる
-            self.wall.drain(&mut vec![0.0; n * 2]);
-            Some(server::video(self.deck.picture(self.tv.signal()), field))
-        } else if self.tv.status.power && self.tv.status.external {
-            let field = self.wall.field_index();
-            Some(server::video(self.wall.send(self.tv.wired(), self.tv.status.wire, &mut tape), field))
+            let (frame, field) = self.deck.picture(self.tv.signal());
+            Some(server::video(frame, field))
         } else {
-            // テレビを消しているか、放送を見ている: テープや壁の箱の音はテレビから出ない
-            self.wall.drain(&mut tape);
+            // テレビを消しているか、放送を見ている: デッキの音はテレビから出ない
             tape.fill(0.0);
             self.tv.receive(&mut tape).map(|f| server::video(f, self.fields))
         };
@@ -328,17 +329,27 @@ impl Engine {
         self.library.lock().unwrap().save();
     }
 
+    /// 録画を止めて、動画にまとめ終わるのを待ってから、覚え書きを書き出す
+    fn close(&mut self) {
+        self.deck.halt();
+        while !self.library.lock().unwrap().busy.is_empty() {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        self.save();
+    }
+
     fn run(mut self, rx: mpsc::Receiver<Cmd>) {
         let period = Duration::from_secs_f64(1.0 / FIELD_RATE);
         let mut due = Instant::now();
         loop {
             // 誰も見ていないあいだは、テープも止めておく
             if self.clients.is_empty() {
+                // カメラも放すので、録画もここまでにする
+                self.deck.halt();
                 self.save();
-                // カメラも放す
                 self.wall.off();
                 match rx.recv() {
-                    Ok(Cmd::Quit) | Err(_) => return,
+                    Ok(Cmd::Quit) | Err(_) => return self.close(),
                     Ok(c) => self.command(c),
                 }
                 due = Instant::now();
@@ -346,7 +357,7 @@ impl Engine {
             }
             while let Ok(c) = rx.try_recv() {
                 if matches!(c, Cmd::Quit) {
-                    return self.save();
+                    return self.close();
                 }
                 self.command(c);
             }
@@ -443,6 +454,7 @@ fn main() {
     let port = listener.local_addr().map_or(port, |a| a.port());
     println!("reVHS - Built on the RARVS Project");
     let library = Arc::new(Mutex::new(Library::open()));
+    record::recover(&library);
     let (tx, rx) = mpsc::channel();
     let (shelf, commands) = (library.clone(), tx.clone());
     std::thread::spawn(move || server::serve(listener, web_root(), shelf, commands));

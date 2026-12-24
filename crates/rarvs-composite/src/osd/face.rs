@@ -1,4 +1,4 @@
-//! OSD の書体: 内蔵 VCR-JP フォントと、外部の TrueType / OpenType フォント。
+//! OSD の書体: 内蔵のドットフォント ([`super::dots`]) と、外部の TrueType / OpenType フォント。
 //!
 //! 外部フォントは 2 通りで描ける。
 //! - ドット表示 (`dots` > 0): 1 em を `dots` ドットでラスタライズして 2 値化し、ドットを
@@ -7,6 +7,7 @@
 //!
 //! どちらも最後は「セル左上を原点とした、サンプル × ライン単位のカバレッジマスク」にする。
 
+use super::dots;
 use super::font::{GLYPH_H, GLYPH_W, glyph};
 use super::markup::Metrics;
 use super::smooth::Smoothing;
@@ -54,22 +55,16 @@ pub enum Face {
     Builtin,
     /// `aspect`: 画面上の正方形 1 つが何サンプル幅になるか ([`Standard::sample_aspect`](crate::timing::Standard::sample_aspect))
     /// `em_lines`: サイズ 1 での em の高さ [ライン]。
-    /// `smoothing`: ドット表示の斜めの段差の補間
+    /// `smoothing`: ドット表示の斜めの段差の補間。
     External { font: Box<fontdue::Font>, dots: u32, ascent: f32, descent: f32, aspect: f32, em_lines: f32, smoothing: Smoothing },
+    /// 内蔵のドットフォント (ASCII・半角カナ・記号・アイコン)。1 ドット = 0.75 ライン × サイズ。角の補間はしない。
+    /// フォントにない字は、内蔵の 5×7 ドットの字を、同じ高さと送りで描く
+    Dots { font: &'static dots::Font, aspect: f32 },
 }
 
-/// 内蔵の VCR 風ドットフォント (VCR-JP: ASCII・半角カナ・ブロック要素・矢印)
-const VCR_FONT: &[u8] = include_bytes!("../../fonts/vcr-jp.ttf");
-
-/// デッキのメニュー表示用の書体。1 em = 8 ドット、サイズ 1 で 1 ドット = 1.5 ライン
-/// (サイズ 2 で 1 ドット = 3 ライン、サイズ 4 で 6 ライン)
-pub fn vcr(aspect: f32, smooth: Smoothing) -> Face {
-    let mut f = load_bytes(VCR_FONT.to_vec(), 0, 8, aspect).expect("内蔵 VCR フォント");
-    if let Face::External { em_lines, smoothing, .. } = &mut f {
-        *em_lines = 12.0;
-        *smoothing = smooth;
-    }
-    f
+/// 内蔵のドットフォント。サイズ 2 で 1 ドット = 1.5 ライン、1 字の高さは 24 ライン
+pub fn vcr(aspect: f32) -> Face {
+    Face::Dots { font: dots::builtin(), aspect }
 }
 
 /// ドット表示の文字の角の補間を設定する。
@@ -107,7 +102,7 @@ pub fn load_bytes(data: Vec<u8>, index: u32, dots: u32, aspect: f32) -> Result<F
 pub fn describe(path: &str, index: u32) -> Result<String, String> {
     match load(path, index, 0, 1.0)? {
         Face::External { font, .. } => Ok(font.name().unwrap_or("(名前なし)").to_string()),
-        Face::Builtin => unreachable!(),
+        _ => unreachable!(),
     }
 }
 
@@ -123,16 +118,31 @@ fn raster_unit(size: u32, dots: u32, aspect: f32, em_lines: f32) -> (f32, f32, f
     }
 }
 
+/// 内蔵のドットフォントの、1 ドットの高さ [ライン]
+fn dot_lines(size: u32) -> f32 {
+    0.75 * size as f32
+}
+
 fn builtin_advance(size: u32) -> i32 {
     (GLYPH_W as i32 + 1) * 2 * size as i32
 }
 
 impl Face {
-    /// 外部フォントにこの文字があるか (なければ内蔵フォントで代用する)
-    fn has(&self, ch: char) -> bool {
+    /// 内蔵の 5×7 ドットの文字の、1 ドットの大きさ [サンプル, ライン]
+    fn builtin_unit(&self, size: u32) -> (f32, f32) {
+        match self {
+            // 5×7 の 1 ドットは、ドットフォントの 2 ドット
+            Face::Dots { aspect, .. } => (2.0 * dot_lines(size) * aspect, 2.0 * dot_lines(size)),
+            _ => (2.0 * size as f32, 2.0 * size as f32),
+        }
+    }
+
+    /// この書体に文字があるか (なければ内蔵の 5×7 ドットの字で代用する)
+    pub fn has(&self, ch: char) -> bool {
         match self {
             Face::Builtin => false,
             Face::External { font, .. } => ch == ' ' || font.lookup_glyph_index(ch) != 0,
+            Face::Dots { font, .. } => font.glyphs.contains_key(&ch),
         }
     }
 
@@ -144,9 +154,12 @@ impl Face {
         }
     }
 
-    /// 縦横の倍率 (横, 縦) と角の補間を指定してマスクを作る
-    pub fn mask_with(&self, ch: char, size: u32, (sx, sy): (f32, f32), smoothing: Smoothing) -> Mask {
+    /// 縦横の倍率 (横, 縦) と角の補間を指定してマスクを作る。内蔵のドットフォントでは、補間は使わない
+    pub fn mask_with(&self, ch: char, size: u32, (sx, sy): (f32, f32), mut smoothing: Smoothing) -> Mask {
         let base = self.baseline(size) as f32;
+        if matches!(self, Face::Dots { .. }) {
+            smoothing = Smoothing::NONE;
+        }
         let (raster, w, h, uw, uh, ox, oy) = match self {
             Face::External { font, dots, aspect, em_lines, .. } if self.has(ch) => {
                 let (uw, uh, px) = raster_unit(size, *dots, *aspect, *em_lines);
@@ -159,12 +172,18 @@ impl Face {
                 }
                 (bytes.iter().map(|&b| (b >= 128) as u8).collect::<Vec<_>>(), m.width, m.height, uw, uh, ox, oy)
             }
+            // 線がラインの間に来てぼけないように、セルの上端にそろえる
+            Face::Dots { font, aspect } if self.has(ch) => {
+                let (g, uh) = (&font.glyphs[&ch], dot_lines(size));
+                let uw = uh * aspect;
+                (g.dots.clone(), g.w, dots::HEIGHT, uw, uh, 0.0, 0.0)
+            }
             _ => {
-                // 内蔵フォント (外部フォントの代用時はベースラインを揃える)
-                let s = 2.0 * size as f32;
+                // 内蔵の 5×7 ドットの字 (外部フォントの代用時はベースラインを揃える)
+                let (uw, uh) = self.builtin_unit(size);
                 let raster =
                     glyph(ch).iter().flat_map(|row| (0..GLYPH_W).map(move |c| (row >> (GLYPH_W - 1 - c)) & 1)).collect();
-                (raster, GLYPH_W, GLYPH_H, s, s, 0.0, base - GLYPH_H as f32 * s)
+                (raster, GLYPH_W, GLYPH_H, uw, uh, 0.0, base - GLYPH_H as f32 * uh)
             }
         };
         let n = smoothing.factor();
@@ -180,24 +199,29 @@ impl Metrics for Face {
                 let (uw, _, px) = raster_unit(size, *dots, *aspect, *em_lines);
                 (font.metrics(ch, px).advance_width * uw).round() as i32
             }
+            Face::Dots { font, aspect } => {
+                (font.glyphs.get(&ch).map_or(dots::HALF, |g| g.w) as f32 * dot_lines(size) * aspect).round() as i32
+            }
             _ => builtin_advance(size),
         }
     }
 
     fn spacing(&self, ch: char, size: u32) -> i32 {
-        if self.has(ch) { 0 } else { 2 * size as i32 }
+        if self.has(ch) || matches!(self, Face::Dots { .. }) { 0 } else { 2 * size as i32 }
     }
 
     fn baseline(&self, size: u32) -> i32 {
         match self {
             Face::Builtin => GLYPH_H as i32 * 2 * size as i32,
             Face::External { ascent, em_lines, .. } => (ascent * em_lines * size as f32).round() as i32,
+            Face::Dots { .. } => (dots::ASCENT as f32 * dot_lines(size)).round() as i32,
         }
     }
 
     fn cell_height(&self, size: u32) -> i32 {
         match self {
             Face::Builtin => GLYPH_H as i32 * 2 * size as i32,
+            Face::Dots { .. } => (dots::HEIGHT as f32 * dot_lines(size)).round() as i32,
             Face::External { ascent, descent, em_lines, .. } => {
                 ((ascent + descent) * em_lines * size as f32).round() as i32
             }
@@ -261,6 +285,53 @@ mod tests {
         // 'I' の 1 行目は 01110 → 4..16 サンプルが 1
         let want: Vec<f32> = (0..20).map(|x| if (4..16).contains(&x) { 1.0 } else { 0.0 }).collect();
         assert_eq!(&m.data[0..20], &want[..]);
+    }
+
+    /// フォントにない記号も、大文字と同じ高さと送りになる
+    #[test]
+    fn symbols_line_up_with_the_vcr_font() {
+        let face = vcr(1.18);
+        // 私用領域の終わりの、アイコンにまだ使っていない文字。代わりに、大文字と同じ大きさの箱を描く
+        let none = '\u{F8FF}';
+        let (a, spare) = (face.mask('H', 2), face.mask(none, 2));
+        assert!(!face.has(none));
+        // 点いている行の範囲
+        let lit = |m: &Mask| {
+            let rows: Vec<i32> = (0..m.h).filter(|y| m.data[y * m.w..(y + 1) * m.w].iter().any(|&v| v > 0.0)).map(|y| m.y + y as i32).collect();
+            (rows[0], *rows.last().unwrap())
+        };
+        assert_eq!(lit(&spare), lit(&a));
+        assert_eq!((face.advance(none, 2), face.spacing(none, 2)), (face.advance('H', 2), 0));
+    }
+
+    /// 書き出した TTF が、原本と同じ (原本を手で直したら `node fonts/editor/serve.mjs --build`)
+    #[test]
+    fn exported_ttf_matches_the_source() {
+        let ttf = include_bytes!("../../fonts/rarvs_osd.ttf");
+        let font = fontdue::Font::from_bytes(&ttf[..], fontdue::FontSettings::default()).unwrap();
+        let glyphs = &dots::builtin().glyphs;
+        assert_eq!(font.chars().len(), glyphs.len());
+        for (&ch, g) in glyphs {
+            // 1 em = 32 画素で描き、1 ドットを 2 画素とする
+            let (m, got) = font.rasterize(ch, 32.0);
+            assert_eq!(m.advance_width, 2.0 * g.w as f32, "{ch}");
+            let top = 2 * dots::ASCENT as i32 - m.ymin - m.height as i32;
+            for y in 0..2 * dots::HEIGHT {
+                for x in 0..2 * g.w {
+                    let (gx, gy) = (x as i32 - m.xmin, y as i32 - top);
+                    let inside = gx >= 0 && gy >= 0 && (gx as usize) < m.width && (gy as usize) < m.height;
+                    let on = inside && got[gy as usize * m.width + gx as usize] >= 128;
+                    assert_eq!(on, g.dots[y / 2 * g.w + x / 2] == 1, "{ch} ({x}, {y})");
+                }
+            }
+        }
+    }
+
+    /// 内蔵のドットフォントは、角の補間の設定によらず、ドットのまま描く
+    #[test]
+    fn the_dot_font_is_drawn_as_it_is() {
+        let face = vcr(1.18);
+        assert_eq!(face.mask_with('/', 2, (1.0, 1.0), Smoothing::default()).data, face.mask('/', 2).data);
     }
 
     #[test]

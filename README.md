@@ -245,8 +245,9 @@ npm run tauri dev -- -- --detail
 
 ツールバーの「イマーシブ」か F11 で、UI を隠して映像だけを全画面に出し、デッキのメニュー表示で操作する。
 メニューはビデオデッキのキャラクタジェネレータのように再生出力 (コンポジット / S 映像) に重畳するので、
-RF・受像機・CRT シェーダーの劣化を映像と一緒に受ける (録画にも映る)。文字は内蔵の VCR-JP フォント
-(`crates/rarvs-composite/fonts/vcr-jp.ttf`、半角カナ対応) を SAA5050 風に斜めを補間して描く。
+RF・受像機・CRT シェーダーの劣化を映像と一緒に受ける (録画にも映る)。文字は内蔵の 16 ドットのフォント
+(`crates/rarvs-composite/fonts/rarvs_osd.txt`、半角カナ対応) で描く。字やアイコンは
+[付属のエディタ](crates/rarvs-composite/fonts/README.md)で足せる。
 
 | キー | メニューなし | メニュー中 |
 | --- | --- | --- |

@@ -18,6 +18,11 @@ export function choose(to: Language): void {
 
 export const say = <T>(japanese: T, english: T): T => (language === "ja" ? japanese : english);
 
+/** 日本語の部屋で、デッキとテレビの画面の文字も日本語にするか。戻すときは `host/src/words.rs` の同じ名前の値も変える */
+const JAPANESE_OSD = false;
+/** デッキとテレビの画面に出す言葉を選ぶ */
+export const osd = (japanese: string, english: string): string => (JAPANESE_OSD ? say(japanese, english) : english);
+
 const CJK = /[\u3000-\u30ff\u3400-\u9fff\uff00-\uffef]/;
 /** 手書きの題を縦書きにするか。英語では、日本語の題も横に書く */
 export const vertical = (text: string): boolean => language === "ja" && CJK.test(text);

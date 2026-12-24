@@ -3,7 +3,7 @@ import { language } from "./words.ts";
 
 export type Mode =
   | "empty" | "loading" | "insert" | "stop" | "thread" | "unthread" | "play" | "cue" | "review" | "still"
-  | "ff" | "rew" | "eject" | "out";
+  | "ff" | "rew" | "eject" | "out" | "rec" | "rec_pause";
 
 /** テープに録画した速さ */
 export type TapeSpeed = "sp" | "lp" | "ep";
@@ -28,16 +28,18 @@ export interface DeckState {
   hifi: boolean;
   /** 設定のメニューを開いている */
   menu: boolean;
+  /** 録画している (一時停止中と、テープを引き出しているあいだも) */
+  recording: boolean;
+  /** ビデオスイッチで選んでいる映像 (テープか、裏の入力端子) */
+  source: "deck" | "line";
 }
 
 export type Cable = "composite" | "s_video";
 
 export interface TvState {
   power: boolean;
-  /** ビデオ 1 (デッキ) を映している */
+  /** ビデオ (デッキ) を映している */
   video: boolean;
-  /** ビデオ 2 (壁の箱) を映している */
-  external: boolean;
   channel: number;
   volume: number;
   mute: boolean;
@@ -49,8 +51,6 @@ export interface TvState {
   menu: boolean;
   /** ささっている映像の線。抜けていれば null */
   cable: Cable | null;
-  /** 壁の箱の線が、ビデオ 2 にささっている */
-  wire: boolean;
 }
 
 export type SourceKind = "camera" | "window" | "ndi" | "spout";
@@ -71,6 +71,8 @@ export interface WallState {
   source: SourceKind | null;
   live: "waiting" | "on" | "lost" | "failed" | null;
   sound: boolean;
+  /** 箱の線が、デッキの裏の入力にささっている */
+  wire: boolean;
 }
 
 /** 段ボール箱から物が出てこなかったわけ */
@@ -111,7 +113,7 @@ export interface Shelf {
 
 export type DeckButton =
   | "power" | "play" | "stop" | "pause" | "ff" | "rew" | "eject" | "track_up" | "track_down" | "reset" | "display"
-  | "up" | "down" | "left" | "right" | "back" | "enter";
+  | "rec" | "source" | "up" | "down" | "left" | "right" | "back" | "enter";
 export type TvButton = "power" | "input" | "ch_up" | "ch_down" | "vol_up" | "vol_down" | "mute" | "bright_up" | "bright_down" | "menu";
 
 export interface Frame {
@@ -143,6 +145,8 @@ export interface Listener {
   message(text: string): void;
   /** 古くなって消えた、取り寄せた動画 */
   gone(ids: string[]): void;
+  /** 棚に置く録画用テープの本数が変わった */
+  restock(): void;
   /** 本体の設定と覚え書きが、はじめの状態に戻った */
   reset(): void;
   sound(samples: Int16Array, levels: [number, number]): void;
@@ -205,6 +209,7 @@ export class Link {
     else if (m.t === "card" && m.card) this.on.card(m.card);
     else if (m.t === "stats") this.on.stats(m);
     else if (m.t === "gone") this.on.gone(m.ids);
+    else if (m.t === "restock") this.on.restock();
     else if (m.t === "reset") this.on.reset();
     else if (m.t === "message") this.on.message(m.text);
   }
@@ -260,7 +265,7 @@ export class Link {
     this.send({ t: "wall", button });
   }
 
-  /** 壁の箱の線を、テレビにさした・抜いた */
+  /** 壁の箱の線を、デッキの裏にさした・抜いた */
   wire(on: boolean): void {
     this.send({ t: "wire", on });
   }

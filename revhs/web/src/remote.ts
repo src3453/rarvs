@@ -17,7 +17,7 @@ type Key = [name: string, send: ["deck", DeckButton] | ["tv", TvButton]];
 
 const KEYS: Key[] = [
   [say("テレビの電源", "TV power"), ["tv", "power"]],
-  [say("ビデオ 1 / ビデオ 2 / テレビ", "Video 1 / Video 2 / TV"), ["tv", "input"]],
+  [say("ビデオ / テレビ", "Video / TV"), ["tv", "input"]],
   [say("デッキの電源", "Deck power"), ["deck", "power"]],
   [say("チャンネルを進める", "Channel up"), ["tv", "ch_up"]],
   [say("チャンネルを戻す", "Channel down"), ["tv", "ch_down"]],
@@ -31,11 +31,13 @@ const KEYS: Key[] = [
   [say("メニューの右へ・値を上げる", "Menu right, increase"), ["deck", "right"]],
   [say("メニューの下へ", "Menu down"), ["deck", "down"]],
   [say("メニューを戻る・閉じる", "Menu back, close"), ["deck", "back"]],
+  [say("ビデオスイッチ (デッキ / ライン入力)", "Video switch (deck / line in)"), ["deck", "source"]],
   [say("再生", "Play"), ["deck", "play"]],
   [say("巻き戻し", "Rewind"), ["deck", "rew"]],
   [say("早送り", "Fast forward"), ["deck", "ff"]],
   [say("停止", "Stop"), ["deck", "stop"]],
   [say("一時停止", "Pause"), ["deck", "pause"]],
+  [say("録画", "Record"), ["deck", "rec"]],
   [say("トラッキング −", "Tracking −"), ["deck", "track_down"]],
   [say("トラッキング +", "Tracking +"), ["deck", "track_up"]],
   [say("表示の切り替え", "Display"), ["deck", "display"]],

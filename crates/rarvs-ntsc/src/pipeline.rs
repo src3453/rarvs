@@ -872,7 +872,8 @@ mod timecode_tests {
         let lit = |d: &[f32]| d.iter().filter(|&&v| v > 0.5).count();
         assert!(lit(&base) > 0);
         assert!(lit(&draw(|p| p.osd.scale = 3)) > lit(&base) * 3 / 2);
-        assert_ne!(draw(|p| p.osd.smoothing = crate::params::OsdSmoothing::None), base);
+        const FONT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../rarvs-composite/fonts/rarvs_osd.ttf");
+        assert_ne!(draw(|p| p.osd.font = FONT.into()), base);
         assert!(draw(|p| p.osd.opacity = 0.0).iter().all(|&v| v == 0.0));
         assert_eq!(draw(|p| p.osd.markup = "X".into()), base);
     }

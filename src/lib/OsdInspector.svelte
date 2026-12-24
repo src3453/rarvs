@@ -83,7 +83,7 @@
 
   const smoothing = $derived(SMOOTHINGS.find((s) => s.value === e.smoothing)!);
   /** 補間は、なめらかに描く外部フォントとメーターには効かない */
-  const dotted = $derived(e.content.type === "graphic" || (e.content.type === "text" && (!isFile || e.font_dots > 0)));
+  const dotted = $derived(e.content.type === "graphic" || (e.content.type === "text" && (e.font === "5x7" || (isFile && e.font_dots > 0))));
   const show = (v: number, step: number) => (step >= 1 ? String(Math.round(v)) : v.toFixed(step >= 0.1 ? 1 : 2));
 </script>
 
@@ -129,7 +129,7 @@
   <label class="row wide">
     <span class="name">{t("osdEd.font", "フォント")}</span>
     <select value={isFile ? "current" : e.font} onchange={(x) => { const v = x.currentTarget.value; x.currentTarget.value = isFile ? "current" : e.font; setFont(v); }}>
-      <option value="">{t("osdEd.font.vcr", "内蔵 VCR-JP")}</option>
+      <option value="">{t("osdEd.font.vcr", "内蔵ドットフォント")}</option>
       <option value="5x7">{t("osdEd.font.5x7", "内蔵 5×7 ドット")}</option>
       {#if isFile}<option value="current">{e.font.replace(/^.*[\\/]/, "")}</option>{/if}
       <option value="file">{t("osdEd.font.file", "ファイルを選ぶ…")}</option>

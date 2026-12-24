@@ -28,6 +28,8 @@
 //! 要素の表示 ([`super::scene`]) では `{remain}` (テープ残量 H:MM), `{remain_min}` (分), `{battery}` (%),
 //! `{tc}` `{hh}` `{mm}` `{ss}` `{ff}` (タイムコード) も使える。
 //!
+//! `{icon:名前}` は、内蔵のドットフォントのアイコン (`fonts/rarvs_osd.txt`)。ほかの書体では出ない。
+//!
 //! `\<` `\{` `\\` で記号そのものを書ける。解釈できないタグや置換はそのまま表示する。
 
 
@@ -173,6 +175,9 @@ impl Context {
         let el = self.elapsed as u64;
         if let Some((_, v)) = self.vars.iter().find(|(k, _)| *k == key) {
             return Some(v.clone());
+        }
+        if let Some(name) = key.strip_prefix("icon:") {
+            return super::dots::icon(name.trim()).map(String::from);
         }
         Some(match key {
             "counter" => format!("{}:{:02}:{:02}", el / 3600, el / 60 % 60, el % 60),

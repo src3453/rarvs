@@ -6,8 +6,8 @@ import { Beam, grille } from "./crt.ts";
 import type { Frame, Link, TvButton, TvState } from "./link.ts";
 import { models } from "./model.ts";
 import { type Touch, touchable } from "./touch.ts";
-import { canvas, type Grain } from "./textures.ts";
-import { say } from "./words.ts";
+import { canvas, type Grain, OSD } from "./textures.ts";
+import { osd, say } from "./words.ts";
 
 export const SCREEN = { w: 4.96, h: 3.72 };
 
@@ -46,66 +46,41 @@ function tube(beam: Beam, u: ReturnType<typeof controls>): THREE.NodeMaterial {
   return material;
 }
 
-/** 5×7 ドットの文字 (テレビの内蔵文字) */
-const DOTS: Record<string, string> = {
-  "0": "7c8282827c", "1": "0042fe0200", "2": "4e92929262", "3": "44829292 6c".replace(" ", ""), "4": "182848fe08",
-  "5": "e4a2a2a29c", "6": "3c5292920c", "7": "808e90a0c0", "8": "6c9292926c", "9": "609292947 8".replace(" ", ""),
-  V: "f80402 04f8".replace(" ", ""), I: "0082fe8200", D: "fe8282827c", E: "fe92929282", O: "7c8282827c", L: "fe02020202",
-  M: "fe403040fe", U: "fc020202fc", T: "8080fe8080", B: "fe9292926c", R: "fe90989462", G: "7c8292925e", H: "fe101010fe", S: "649292924c", "-": "1010101010",
-  A: "7e8888887e", C: "7c82828244", N: "fe201008fe", J: "040282fc80", K: "fe10284482", X: "c6281028c6",
-  "%": "c4c8102646", ">": "8244281000", "<": "0010284482", ":": "006c6c0000", " ": "0000000000",
-};
-
 /**
- * 1 文字を描く。`dot` は 1 ドットの大きさ (偶数)。
- * 文字発生器 SAA5050 と同じく、斜めだけでつながる 2 ドットの角を半ドットで埋めて、斜めの線を滑らかにする
+ * 1 行を、左上を `x`、`y` に合わせて描く。書体は RARVS のドットフォントで、日本語は半角カナだけ。
+ * `size` は 1 字の高さで、うち上の 7/8 がベースラインより上。幅は字ごとに違う
  */
-function drawGlyph(g: CanvasRenderingContext2D, bits: string, x: number, y: number, dot: number): void {
-  const on = (i: number, j: number) => i >= 0 && i < 5 && j >= 0 && j < 7 && (parseInt(bits.slice(i * 2, i * 2 + 2), 16) & (0x80 >> j)) !== 0;
-  const half = dot / 2;
-  for (let j = 0; j < 7; j++) for (let i = 0; i < 5; i++) {
-    if (on(i, j)) {
-      g.fillRect(x + i * dot, y + j * dot, dot, dot);
-      continue;
-    }
-    // 消えているドットの四隅: 隣り合う 2 辺が点いていて、その間の角が消えていれば埋める
-    for (const dy of [-1, 1]) for (const dx of [-1, 1]) {
-      if (on(i + dx, j) && on(i, j + dy) && !on(i + dx, j + dy)) g.fillRect(x + i * dot + (dx > 0 ? half : 0), y + j * dot + (dy > 0 ? half : 0), half, half);
-    }
-  }
+function print(g: CanvasRenderingContext2D, text: string, x: number, y: number, size: number, align: CanvasTextAlign = "left"): void {
+  g.font = `${size}px ${OSD}`;
+  g.textAlign = align;
+  g.fillText(text, x, y + (size * 7) / 8);
 }
 
 /** テレビのメニュー。1 行目が題、2 行目が選んでいる項目 */
-function drawMenu(g: CanvasRenderingContext2D, title: string, row: string): void {
+function drawMenu(g: CanvasRenderingContext2D, title: string, row: string, scan: number): void {
   // 後ろの絵や、デッキのメニューと重なっても読めるように、地を黒くする
   g.fillStyle = "#000";
   g.fillRect(56, 120, 528, 240);
   g.fillStyle = "#fff";
-  const put = (text: string, y: number) => [...text].forEach((c, i) => drawGlyph(g, DOTS[c] ?? DOTS[" "], 80 + i * 24, y, 4));
+  const put = (text: string, y: number) => print(g, text, 80, y, 32);
   put(title, 140);
   put(row, 192);
   // 目盛り: 真ん中が 0、左がアンダースキャン、右がオーバースキャン
-  const at = (row.includes("UNDER") ? -1 : 1) * +/(\d+)%/.exec(row)![1];
   for (let i = -12; i <= 12; i++) {
-    const tall = i === at ? 28 : i === 0 ? 16 : 6;
-    g.fillRect(320 + i * 16 - 2, 248 - tall / 2, i === at ? 8 : 4, tall);
+    const tall = i === scan ? 28 : i === 0 ? 16 : 6;
+    g.fillRect(320 + i * 16 - 2, 248 - tall / 2, i === scan ? 8 : 4, tall);
   }
-  put("< >:ADJUST OK:RESET", 284);
-  put("BACK:EXIT", 320);
+  put(osd("< >:ﾁｮｳｾｲ OK:ﾋｮｳｼﾞｭﾝ", "< >:ADJUST OK:RESET"), 284);
+  put(osd("BACK:ｵﾜﾘ", "BACK:EXIT"), 320);
 }
 
-function drawOsd(g: CanvasRenderingContext2D, w: number, h: number, text: string): void {
+function drawOsd(g: CanvasRenderingContext2D, w: number, h: number, text: string, scan: number): void {
   g.clearRect(0, 0, w, h);
   const [title, row] = text.split("\n");
-  if (row) return drawMenu(g, title, row);
+  if (row) return drawMenu(g, title, row, scan);
   g.fillStyle = "#fff";
-  const dot = text.length <= 2 ? 8 : 4;
-  let x = w - 44 - text.length * dot * 6;
-  for (const c of text) {
-    drawGlyph(g, DOTS[c] ?? DOTS[" "], x, 40, dot);
-    x += dot * 6;
-  }
-  const level = /^(?:VOL|BRIGHT)\s+(\d+)$/.exec(text);
+  print(g, text, w - 44, 40, text.length <= 2 ? 64 : 32, "right");
+  const level = /^(?:VOL|BRIGHT|ｵﾝﾘｮｳ|ｱｶﾙｻ)\s+(\d+)$/.exec(text);
   if (level) for (let i = 0; i < 30; i++) g.fillRect(w - 44 - (30 - i) * 7, 84, i < +level[1] ? 4 : 1, 16);
 }
 
@@ -178,7 +153,7 @@ export class Television {
     button("ch_down", say("チャンネルを戻す", "Channel down"));
     button("bright_up", say("画面を明るくする", "Brightness up"));
     button("bright_down", say("画面を暗くする", "Brightness down"));
-    button("input", say("ビデオ 1 / ビデオ 2 / テレビ", "Video 1 / Video 2 / TV"));
+    button("input", say("ビデオ / テレビ", "Video / TV"));
   }
 
   private setup(w: number, h: number): void {
@@ -224,7 +199,7 @@ export class Television {
     if (osd !== this.osdText) {
       this.osdText = osd;
       const c = this.osd.image as HTMLCanvasElement;
-      drawOsd(c.getContext("2d")!, c.width, c.height, osd ?? "");
+      drawOsd(c.getContext("2d")!, c.width, c.height, osd ?? "", s.overscan);
       this.osd.needsUpdate = true;
       this.fresh = true;
     }

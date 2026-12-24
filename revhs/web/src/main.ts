@@ -73,6 +73,10 @@ const link = new Link({
     // 見えている棚から消えたときだけ、並べ直す
     if (shelf.shelf?.tapes.some((t) => ids.includes(t.id))) link.browse(shelf.shelf.path);
   },
+  restock: () => {
+    // 録画用テープは、一番上の棚にある
+    if (shelf.shelf?.path === "") link.browse("");
+  },
   reset: () => {
     // 言語とガイドの表示も、はじめに戻す
     localStorage.clear();
@@ -141,7 +145,7 @@ const stats = new Stats(renderer, { traffic: () => link.traffic, sound: () => au
 
 // ---- 視点 ----
 
-type ViewName = "room" | "tv" | "deck" | "inside" | "shelf" | "cable" | "parcel" | "wall" | "side" | "clock";
+type ViewName = "room" | "tv" | "deck" | "inside" | "shelf" | "cable" | "parcel" | "wall" | "rear" | "clock";
 const VIEWS: Record<ViewName, { at: [number, number, number]; look: [number, number, number]; width: number }> = {
   room: { at: [1.5, 8.0, 19.4], look: [1.5, 7.1, 0], width: 1.76 },
   tv: { at: [-3.3, 7.7, 13.2], look: [-3.3, 7.5, 4.6], width: 1.3 },
@@ -150,8 +154,8 @@ const VIEWS: Record<ViewName, { at: [number, number, number]; look: [number, num
   // 端子と画面の両方が見えるところ
   cable: { at: [0.7, 7.3, 12.8], look: [-0.1, 5.7, 3.6], width: 1.5 },
   wall: { at: [0.74, 5.75, 4.7], look: [0.74, 5.4, 0.2], width: 1.1 },
-  // テレビの右の側面にある、ビデオ 2 の端子
-  side: { at: [4.3, 6.7, 6.6], look: [0.25, 4.95, 3.9], width: 1.0 },
+  // デッキの裏の端子を、壁との間から見下ろす
+  rear: { at: [0.95, 5.95, 0.24], look: [2.5, 4.62, 0.9], width: 1.0 },
   parcel: { at: [9.6, 7.3, 9.6], look: [9.9, 5.55, 2.6], width: 1.0 },
   // 時計と、棚に差す光の両方が見えるところ
   clock: { at: [8.6, 9.5, 9.5], look: [8.8, 9.2, 0.2], width: 1.4 },
@@ -528,7 +532,7 @@ function onState(d: DeckState, t: TvState, osd: string | null, p: ParcelState, w
   deck.state = d;
   tv.setState(t, osd);
   cables.set(t.cable);
-  wall.set(w, t.wire);
+  wall.set(w);
   audio.setTv(t.power, t.volume, t.mute);
   void onParcel(p);
   if (!d.tape) taken = null;
@@ -607,8 +611,8 @@ function swapCable(): void {
 }
 
 function moveWire(): void {
-  // 端子は正面から見えないので、横へ回り込む
-  if (where !== "side") go("side");
+  // 端子は正面から見えないので、裏をのぞき込む
+  if (where !== "rear") go("rear");
   wall.change();
 }
 
@@ -805,7 +809,9 @@ addEventListener("keydown", (e) => {
   if (e.key.toLowerCase() === "h") return guide.show();
   if (!started) return pullCord();
   const keys: Record<string, () => void> = {
-    " ": () => link.deck(deckState?.mode === "play" ? "pause" : "play"),
+    " ": () => link.deck(["play", "rec", "rec_pause"].includes(deckState?.mode ?? "") ? "pause" : "play"),
+    o: () => link.deck("rec"),
+    i: () => link.deck("source"),
     s: () => link.deck("stop"),
     ArrowLeft: () => link.deck("rew"),
     ArrowRight: () => link.deck("ff"),
@@ -831,7 +837,7 @@ addEventListener("keydown", (e) => {
     "6": () => go("cable"),
     "7": () => go("parcel"),
     "8": () => go("wall"),
-    "9": () => go("side"),
+    "9": () => go("rear"),
     "0": () => go("clock"),
   };
   const f = keys[e.key.length === 1 ? e.key.toLowerCase() : e.key];

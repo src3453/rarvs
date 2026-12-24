@@ -523,7 +523,7 @@ pub struct OsdParams {
     pub opacity: f32,
     /// `{date}` `{time}` などの起点となる日時 ("YYYY-MM-DD HH:MM:SS")
     pub start_datetime: String,
-    /// フォントファイル (.ttf / .otf / .ttc) のパス。空なら内蔵の VCR-JP フォント
+    /// フォントファイル (.ttf / .otf / .ttc) のパス。空なら内蔵のドットフォント
     pub font: String,
     /// .ttc 内のフォント番号
     pub font_index: u32,
@@ -627,7 +627,7 @@ pub struct OsdElement {
     /// 横・縦の倍率
     pub width: f32,
     pub height: f32,
-    /// フォントファイルのパス。空なら内蔵 VCR-JP、"5x7" なら内蔵の 5×7 ドット
+    /// フォントファイルのパス。空なら内蔵のドットフォント、"5x7" なら内蔵の 5×7 ドット
     pub font: String,
     pub font_index: u32,
     pub font_dots: u32,

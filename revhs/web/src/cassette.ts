@@ -184,18 +184,19 @@ export class Cassette {
   }
 
   show(card: Card): void {
-    const same = this.card?.id === card.id;
+    // 録画したテープは、同じテープのまま中身と写真が変わる
+    const same = this.card?.id === card.id && this.card.photo === card.photo && this.card.size === card.size;
     this.card = card;
     if (!same) {
       this.photo = null;
       if (card.photo) {
         const img = new Image();
         img.onload = () => {
-          if (this.card?.id !== card.id) return;
+          if (this.card?.id !== card.id || this.card.size !== card.size) return;
           this.photo = img;
           this.paint(null);
         };
-        img.src = `/photo/${card.id}`;
+        img.src = `/photo/${card.id}?${card.size}`;
       }
     }
     this.spine.map?.dispose();

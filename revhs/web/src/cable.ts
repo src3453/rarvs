@@ -41,7 +41,7 @@ export const part = (t: number, a: number, b: number) => ease(Math.min(1, Math.m
 /** 線の材質 */
 export const rubber = new THREE.MeshStandardMaterial({ color: "#1b1c1f", roughness: 0.55 });
 
-/** 端子の差し口の中心 (部屋の座標)。`panel` は、テレビの `input1`・`input2` か、デッキの `output` */
+/** 端子の差し口の中心 (部屋の座標)。`panel` は、テレビの `input1` か、デッキの `output`・`input` */
 export function jack(model: Model, panel: string, kind: Jack): THREE.Vector3 {
   return model.part(`${panel}_${kind}`).getWorldPosition(new THREE.Vector3());
 }

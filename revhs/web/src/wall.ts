@@ -1,4 +1,4 @@
-// 壁の箱。カメラやほかのアプリの映像を液晶とボタンで選び、箱から出ている線でテレビのビデオ 2 へ送る。
+// 壁の箱。カメラやほかのアプリの映像を液晶とボタンで選び、箱から出ている線でデッキの裏の入力へ送る。
 // 選べるものの一覧と選んだものは `revhs/host` が持ち、ここでは液晶に書いて、押したボタンを伝える。
 import * as THREE from "three";
 import { type Jack, MOVE, SETTLE, jack, part, plug, rubber } from "./cable.ts";
@@ -94,7 +94,7 @@ export class WallBox {
   private unsure = 0;
   private moving = false;
 
-  /** テレビを部屋に置いてから作る */
+  /** デッキを部屋に置いてから作る */
   constructor(
     private link: Link,
     at: THREE.Vector3,
@@ -153,23 +153,23 @@ export class WallBox {
     button("off", say("入力を切る", "Turn the source off"));
     touchable(box, { hint: () => say("壁の箱に近づく", "Move closer to the wall box"), click: onBox });
 
-    // 線: 箱の下から出て壁と台を伝い、テレビの横で 3 本に分かれる
+    // 線: 箱の下から出て壁と台を伝い、デッキの裏で 3 本に分かれる
     const wire = new THREE.Group();
     this.group.add(wire);
-    // 端子はテレビの右の側面にあるので、+Z を外向き (部屋の +X) にした座標で組む
+    // 端子はデッキの裏にあるので、+Z を外向き (部屋の -Z) にした座標で組む
     const side = new THREE.Group();
-    const input = models.tv.part("input2");
+    const input = models.deck.part("input");
     input.getWorldPosition(side.position);
     input.getWorldQuaternion(side.quaternion);
     side.updateMatrixWorld();
     wire.add(side);
     this.side = side;
     const row: Jack[] = ["composite", "left", "right"];
-    const jacks = row.map((k) => side.worldToLocal(jack(models.tv, "input2", k)));
+    const jacks = row.map((k) => side.worldToLocal(jack(models.deck, "input", k)));
     const r = 0.042;
     const floor = board - side.position.y;
     this.low = floor + 0.024;
-    const split = V(side.position.x + 0.8, board + r, side.position.z - 1.6);
+    const split = V(side.position.x - 1.15, board + r, side.position.z - 0.7);
     this.fork = side.worldToLocal(split.clone());
     // 線の出口
     const bushing = model.part("bushing");
@@ -177,10 +177,9 @@ export class WallBox {
     const path = [
       V(exit.x, exit.y + 0.05, exit.z),
       V(exit.x, exit.y - 0.17, exit.z + 0.01),
-      V(exit.x - 0.02, board + 0.3, 0.22),
-      V(exit.x + 0.04, board + r, 0.75),
-      V(exit.x + 0.2, board + r, 1.7),
-      V(split.x + 0.02, board + r, split.z - 0.35),
+      V(exit.x - 0.02, board + 0.3, 0.16),
+      V(exit.x + 0.08, board + r, 0.34),
+      V(split.x - 0.35, board + r, split.z),
       split,
     ];
     const lay = (points: THREE.Vector3[], n: number, radius: number) => new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points, false, "centripetal"), n, radius, 10);
@@ -193,11 +192,12 @@ export class WallBox {
     tube(lay(path, 100, r), wire);
     const splitter = models.plugs.part("splitter");
     splitter.position.set(split.x, board + 0.058, split.z);
+    splitter.rotation.y = Math.PI / 2;
     wire.add(splitter);
     this.tails = row.map((k, i) => {
       const p = plug(k);
       side.add(p);
-      return { plug: p, tube: tube(new THREE.BufferGeometry(), side), jack: jacks[i].clone().add(V(0, 0, 0.03)), rest: V(0.22 + i * 0.22, floor + 0.078, 0.2), yaw: 0.35, lane: i * 0.06, out: 1, wait: 0 };
+      return { plug: p, tube: tube(new THREE.BufferGeometry(), side), jack: jacks[i].clone().add(V(0, 0, 0.03)), rest: V(-0.32 + i * 0.27, floor + 0.078, 0.2), yaw: 0.35, lane: i * 0.06, out: 1, wait: 0 };
     });
     // 細い線は狙いにくいので、端子のまわりと、台に置いたプラグのまわりごと触れるようにする
     const reach = (w: number, h: number, d: number, x: number, y: number, z: number) => {
@@ -205,10 +205,10 @@ export class WallBox {
       o.position.set(x, y, z);
       side.add(o);
     };
-    reach(0.42, Math.abs(jacks[0].y - jacks[2].y) + 0.5, 0.55, 0, 0, 0.28);
-    reach(1.5, 0.4, 0.95, 0.85, floor + 0.2, 0.5);
+    reach(Math.abs(jacks[0].x - jacks[2].x) + 0.4, 0.5, 0.55, 0, 0, 0.28);
+    reach(1.7, 0.4, 0.95, 0.4, floor + 0.2, 0.5);
     const touch: Touch = {
-      hint: () => (this.want ? say("壁の箱の線を抜く", "Unplug the wall box") : say("壁の箱の線をテレビにさす", "Plug the wall box into the TV")),
+      hint: () => (this.want ? say("壁の箱の線を抜く", "Unplug the wall box") : say("壁の箱の線をデッキにさす", "Plug the wall box into the deck")),
       off: () => this.moving,
       click: onWire,
     };
@@ -229,7 +229,8 @@ export class WallBox {
   }
 
   /** デッキ本体の状態に合わせる */
-  set(s: WallState, wired: boolean): void {
+  set(s: WallState): void {
+    const wired = s.wire;
     const before = this.state;
     this.state = s;
     if (before?.name !== s.name || before.choosing !== s.choosing) this.scroll = 0;

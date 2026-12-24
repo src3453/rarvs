@@ -9,6 +9,7 @@
 //!   同期分離で得たタイミングに文字発生器を同期させ、映像ミキサーで出力へ重ねる VCR の OSD を再現する。
 //!   文字自体はテープ処理を受けないが、後段の RF・復調処理を受け、同期に残るジッタで位置も揺れる。
 
+mod dots;
 pub mod face;
 pub(crate) use rarvs_core::font;
 pub mod markup;
@@ -64,9 +65,9 @@ impl Osd {
         }
     }
 
-    /// 書体を固定した OSD (デッキのメニュー表示用。内蔵 VCR-JP フォントを使う)
+    /// 書体を固定した OSD (デッキのメニュー表示用。内蔵のドットフォントを使う)
     pub fn with_vcr_face(std: &'static Standard) -> Self {
-        Self { face: Arc::new(face::vcr(std.sample_aspect(), Smoothing::default())), fixed_face: true, ..Self::new(std) }
+        Self { face: Arc::new(face::vcr(std.sample_aspect())), fixed_face: true, ..Self::new(std) }
     }
 }
 
@@ -149,14 +150,14 @@ impl Osd {
             return false;
         }
         let (face, error) = if path.is_empty() {
-            (face::vcr(self.std.sample_aspect(), smoothing), None)
+            (face::vcr(self.std.sample_aspect()), None)
         } else {
             match face::load(path, key.1, key.2, self.std.sample_aspect()) {
                 Ok(mut f) => {
                     face::set_smoothing(&mut f, smoothing);
                     (f, None)
                 }
-                Err(e) => (face::vcr(self.std.sample_aspect(), smoothing), Some(e)),
+                Err(e) => (face::vcr(self.std.sample_aspect()), Some(e)),
             }
         };
         (self.face, self.face_error) = (Arc::new(face), error);

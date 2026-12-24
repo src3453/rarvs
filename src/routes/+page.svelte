@@ -1568,13 +1568,13 @@
                 <input
                   type="text"
                   disabled={off}
-                  placeholder={t("font.placeholder", "内蔵 VCR-JP ドットフォント")}
+                  placeholder={t("font.placeholder", "内蔵のドットフォント")}
                   value={getPath(params, c.path)}
                   onchange={(e) => setPath(params, c.path, (e.target as HTMLInputElement).value.trim())}
                 />
                 <span class="btns">
                   <button class="small" disabled={off} onclick={() => pickFont(c.path)} data-tip={t("font.pick", "フォントファイルを選ぶ")} aria-label={t("font.pick", "フォントファイルを選ぶ")}><Icon name="more_horiz" /></button>
-                  <button class="small" disabled={off} onclick={() => setPath(params, c.path, "")} data-tip={t("font.internal.title", "内蔵 VCR-JP フォントに戻す")}>{t("font.internal", "内蔵")}</button>
+                  <button class="small" disabled={off} onclick={() => setPath(params, c.path, "")} data-tip={t("font.internal.title", "内蔵のフォントに戻す")}>{t("font.internal", "内蔵")}</button>
                 </span>
               </div>
               {#if fontStatus && !off}

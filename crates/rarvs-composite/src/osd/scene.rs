@@ -14,7 +14,7 @@ use crate::vbi::Timecode;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// ドット絵 1 ドットの高さ [ライン / サイズ]。内蔵 VCR-JP フォントの 1 ドットと同じ
+/// ドット絵 1 ドットの高さ [ライン / サイズ]。内蔵のドットフォントの 2 ドットぶん
 const DOT_LINES: f32 = 1.5;
 /// ドット絵の一辺の上限 [ドット]
 const MAX_DOTS: usize = 256;
@@ -198,7 +198,7 @@ impl OsdScene {
             return f.clone();
         }
         let aspect = self.std.sample_aspect();
-        let vcr = || face::vcr(aspect, Smoothing::NONE);
+        let vcr = || face::vcr(aspect);
         let f = Arc::new(match path {
             "" => vcr(),
             "5x7" => Face::Builtin,

@@ -1,17 +1,19 @@
 //! ビデオデッキ。ボタンと機構の状態を 1 フィールドずつ進める。
 //!
 //! 走行・ヘッドの軌跡・トラッキングは `rarvs-tape` のモデルがそのまま動く。ここにあるのは、その外側の
-//! カセットの出し入れ、テープの装填、早巻き、カウンタ、画面表示。
+//! カセットの出し入れ、テープの装填、早巻き、カウンタ、画面表示、裏の入力端子に来た映像の録画。
 
-use crate::library::{Library, Loaded, fade, now, this_year};
+use crate::library::{Library, Loaded, fade, now, slot_seconds, this_year};
 use crate::media::{FIELD_RATE, HEIGHT, Reel, WIDTH, sample_at};
 use crate::osd::{Action, Item, Key, Menu, Settings, Values, speed_name, tracking_bar};
+use crate::words::{osd, say};
+use crate::record::{GOP, Recorder, Saved};
 use crate::sound::MechanismSound;
 use rarvs_decksound::assets::Shot;
 use rarvs_decksound::layers::Motion;
 use rarvs_fx::audio::AudioProcessor;
 use rarvs_ntsc::params::{AudioMode, Connection, LumaModel, MagneticModel, Params};
-use rarvs_ntsc::{Pipeline, RgbFrame};
+use rarvs_ntsc::{Pipeline, RgbFrame, RgbaFrame};
 use rarvs_tape::deck::{Deck as Transport, TapeMode, TapeScan, TapeSpeed};
 use rarvs_tape::tracking::{Tracking, rf_profile};
 use serde::{Deserialize, Serialize};
@@ -42,6 +44,7 @@ pub enum Button {
     Play,
     Stop,
     Pause,
+    Rec,
     Ff,
     Rew,
     Eject,
@@ -49,6 +52,8 @@ pub enum Button {
     TrackDown,
     Reset,
     Display,
+    /// ビデオスイッチ
+    Source,
     Up,
     Down,
     Left,
@@ -102,6 +107,47 @@ enum After {
     PowerOff,
 }
 
+// 何か所かで出す、画面の文字。字の選び方は [`crate::osd`] と同じ
+
+fn stopped() -> &'static str {
+    osd("ﾃｲｼ ■", "STOP ■")
+}
+
+fn forward() -> &'static str {
+    osd("ﾊﾔｵｸﾘ ▶▶", "FF ▶▶")
+}
+
+fn rewind() -> &'static str {
+    osd("ﾏｷﾓﾄﾞｼ ◀◀", "REW ◀◀")
+}
+
+fn no_tape() -> &'static str {
+    osd("ﾃｰﾌﾟｶﾞｱﾘﾏｾﾝ", "NO TAPE")
+}
+
+fn no_signal() -> &'static str {
+    osd("ｼﾝｺﾞｳｶﾞｱﾘﾏｾﾝ", "NO SIGNAL")
+}
+
+/// ビデオスイッチで選んだ、テレビに出す映像
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Source {
+    /// デッキの映像。止まっているあいだは青い画面で、録画中は録っている映像
+    Deck,
+    /// 裏の入力端子に来ている映像。テープが回っていても、こちらを出す
+    Line,
+}
+
+impl Source {
+    fn name(self) -> &'static str {
+        match self {
+            Source::Deck => osd("ﾃﾞｯｷ", "DECK"),
+            Source::Line => osd("ﾗｲﾝﾆｭｳﾘｮｸ", "LINE IN"),
+        }
+    }
+}
+
 /// デッキの映像出力
 #[derive(Debug, PartialEq)]
 pub enum Output {
@@ -109,6 +155,8 @@ pub enum Output {
     Dead,
     /// デッキが作る一色の画面
     Color([u8; 3]),
+    /// 裏の入力端子に来ている映像
+    Line,
     /// `frame` に並べた、テープから読んだ画像
     Tape,
 }
@@ -139,8 +187,12 @@ pub struct DeckStatus {
     /// 録画の速さ (`speed` はいまの送りの速さ)
     pub tape_speed: TapeSpeed,
     pub hifi: bool,
+    /// 録画しているか、録画を始めるところ
+    pub recording: bool,
     /// 設定のメニューを開いている
     pub menu: bool,
+    /// ビデオスイッチで選んでいる映像
+    pub source: Source,
 }
 
 /// デバッグ表示に出す、機構の内側の値
@@ -203,8 +255,21 @@ pub struct Deck {
     /// テープの信号を軽い近似で計算する
     light: bool,
     menu: Option<Menu>,
-    /// メニューで書き換えたテープ。棚とラベルの表示に反映する
+    /// メニューで書き換えたか、録画したテープ。棚とラベルの表示に反映する
     pub edited: Option<String>,
+    /// 棚に置く、録画できるテープの本数が変わった
+    pub restocked: bool,
+    source: Source,
+    /// 裏の入力端子に来ている映像と音声
+    line: Option<Arc<RgbFrame>>,
+    line_sound: Vec<f32>,
+    /// 入力をそのままテレビへ通す、テープの劣化のない経路
+    through: Pipeline,
+    /// テープを巻き終えたら録画を始める
+    armed: bool,
+    take: Option<Recorder>,
+    /// 録り終えて、動画にまとめているテープ
+    saving: Vec<(String, mpsc::Receiver<Saved>)>,
 }
 
 fn fields(shot: Shot) -> u32 {
@@ -218,7 +283,7 @@ fn wear_per_field(life: u32) -> f64 {
 
 fn clock(seconds: i32) -> String {
     let s = seconds.unsigned_abs();
-    format!("{}{}:{:02}:{:02}", if seconds < 0 { "-" } else { " " }, s / 3600, s / 60 % 60, s % 60)
+    format!("{}{:02}h{:02}m{:02}s", if seconds < 0 { "-" } else { " " }, s / 3600, s / 60 % 60, s % 60)
 }
 
 /// テープの状態から、録画・再生の経路の設定を作る
@@ -283,6 +348,14 @@ impl Deck {
             light: false,
             menu: None,
             edited: None,
+            restocked: false,
+            source: Source::Deck,
+            line: None,
+            line_sound: Vec::new(),
+            through: Pipeline::new(Params::default()),
+            armed: false,
+            take: None,
+            saving: Vec::new(),
         };
         deck.retune();
         deck
@@ -298,8 +371,16 @@ impl Deck {
         if self.light {
             lighten(&mut p);
         }
-        p.output.connection = self.pipeline.params().output.connection;
+        let connection = self.pipeline.params().output.connection;
+        p.output.connection = connection;
         self.pipeline.set_params(p);
+        // テープも電波も通らない、線 1 本ぶんの信号
+        let mut p = Params { seed: 4409, ..Params::default() };
+        self.settings.apply(&mut p);
+        p.tape.enabled = false;
+        p.rf.enabled = false;
+        p.output.connection = connection;
+        self.through.set_params(p);
     }
 
     /// 軽い近似との切り替え。テープは止めない
@@ -321,6 +402,9 @@ impl Deck {
 
     /// 何が入っていても、すぐにこのテープと入れ替える。読めるまでは、前のテープがそのまま動く
     pub fn swap(&mut self, id: &str) {
+        if self.recording() && self.tape.as_ref().is_some_and(|t| t.id == id) {
+            return;
+        }
         let (tx, rx) = mpsc::channel();
         let (library, key) = (self.library.clone(), id.to_owned());
         std::thread::spawn(move || {
@@ -353,13 +437,14 @@ impl Deck {
         let Some((_, rx)) = &self.loader else { return };
         let loaded = match rx.try_recv() {
             Err(mpsc::TryRecvError::Empty) => return,
-            Err(_) => Err(crate::words::say("テープを読めません", "Cannot read the tape").to_owned()),
+            Err(_) => Err(say("テープを読めません", "Cannot read the tape").to_owned()),
             Ok(r) => r,
         };
         self.loader = None;
         match loaded {
             Err(e) => self.message = Some(e),
             Ok(mut l) => {
+                self.cut();
                 self.remember();
                 // 同じテープの入れ直しなら、読んでいるあいだに進んだぶんも引き継ぐ
                 if let Some(t) = self.tape.as_ref().filter(|t| t.id == l.id) {
@@ -433,9 +518,22 @@ impl Deck {
         if !self.power {
             return;
         }
+        if self.recording() && matches!(b, Button::Play | Button::Pause | Button::Rec | Button::Ff | Button::Rew) {
+            // 録画中は、一時停止と再開だけを受ける
+            if let Some(take) = &mut self.take
+                && (b == Button::Pause || (take.paused && matches!(b, Button::Play | Button::Rec)))
+            {
+                take.paused = !take.paused;
+                let text = self.rec_text();
+                self.sound.clunk();
+                self.show(Some(text));
+            }
+            return;
+        }
         match b {
+            Button::Rec => self.record(),
             Button::Play if self.phase == Phase::Out => self.pull_in(),
-            Button::Play => self.go(TapeMode::Play),
+            Button::Play => self.play(),
             Button::Pause => match (self.phase, self.transport.mode()) {
                 (Phase::Run, TapeMode::Still) => self.go(TapeMode::Play),
                 (Phase::Run | Phase::Threading(..), _) => self.go(TapeMode::Still),
@@ -455,14 +553,14 @@ impl Deck {
                     self.sound.clunk();
                     self.phase = Phase::Stop;
                     self.remember();
-                    self.show(Some("STOP ■"));
+                    self.show(Some(stopped()));
                 }
                 _ => {}
             },
             Button::TrackUp | Button::TrackDown => {
                 let step = if b == Button::TrackUp { 0.05 } else { -0.05 };
                 self.manual = (self.manual + step).clamp(-1.0, 1.0);
-                self.osd = Some((format!("TRACKING\n{}", tracking_bar(self.manual)), OSD_FIELDS));
+                self.osd = Some((format!("{}\n{}", osd("ﾄﾗｯｷﾝｸﾞ", "TRACKING"), tracking_bar(self.manual)), OSD_FIELDS));
             }
             Button::Reset => {
                 let pos = self.transport.position();
@@ -471,12 +569,137 @@ impl Deck {
                 }
             }
             Button::Display => self.display = (self.display + 1) % 3,
+            Button::Source => {
+                self.source = if self.source == Source::Deck { Source::Line } else { Source::Deck };
+                self.sound.clunk();
+                // 選んだ映像の名前は、ほかの文字と一緒に出る
+                let text = if self.recording() { self.rec_text() } else { "" };
+                self.show(Some(text));
+            }
             _ => {
                 if let Some(key) = b.key() {
                     self.navigate(key);
                 }
             }
         }
+    }
+
+    // ---- 録画 ----
+
+    /// 裏の入力端子に来ているもの。`step` の前に、毎フィールド渡す
+    pub fn feed(&mut self, frame: Option<Arc<RgbFrame>>, sound: &[f32]) {
+        self.line = frame;
+        self.line_sound.clear();
+        self.line_sound.extend(sound);
+    }
+
+    fn rec_text(&self) -> &'static str {
+        if self.take.as_ref().is_some_and(|t| t.paused) { osd("ﾛｸｶﾞ ｲﾁｼﾞﾃｲｼ", "REC PAUSE") } else { osd("ﾛｸｶﾞ ●", "REC ●") }
+    }
+
+    fn recording(&self) -> bool {
+        self.armed || self.take.is_some()
+    }
+
+    /// 録画ボタン。つめの残ったテープが止まっていて、入力に映像が来ているときだけ効く
+    fn record(&mut self) {
+        let refusal = match (&self.tape, self.phase) {
+            (Some(t), Phase::Stop) if self.saving(&t.id) => osd("ｵﾏﾁｸﾀﾞｻｲ", "PLEASE WAIT"),
+            (Some(t), Phase::Stop) if t.protected => osd("ﾛｸｶﾞﾃﾞｷﾏｾﾝ", "CANNOT REC"),
+            (Some(_), Phase::Stop) if self.line.is_none() => no_signal(),
+            (Some(_), Phase::Stop) => {
+                self.go(TapeMode::Play);
+                self.armed = true;
+                return self.show(Some(self.rec_text()));
+            }
+            (None, Phase::Empty) => no_tape(),
+            _ => return,
+        };
+        self.show(Some(refusal));
+    }
+
+    fn saving(&self, id: &str) -> bool {
+        self.saving.iter().any(|s| s.0 == id)
+    }
+
+    /// テープを巻き終えて、録り始める
+    fn start_take(&mut self) {
+        self.armed = false;
+        let Some(t) = &mut self.tape else { return };
+        // 前の録画の途中からなら区切りまで、何も録っていない所からなら前の録画の終わりまで、戻してからつなぐ
+        let pos = self.transport.position();
+        let start = (pos as i64).min(t.reel.recorded_end()) / GOP * GOP;
+        t.counter_zero += start as f64 - pos;
+        // 動画を置き換えられるように、読むのをやめる
+        t.reel.erase();
+        self.transport = Transport::new(start as f64, false);
+        (self.unrecorded, self.still, self.audio) = (0, 0, None);
+        self.take = Some(Recorder::start(&self.library, &t.id, start));
+    }
+
+    /// 録画の 1 フィールド
+    fn run_take(&mut self, end: f64) {
+        let Some(take) = &mut self.take else { return };
+        let pos = self.transport.position();
+        if take.broken() {
+            return self.unthread(After::Stop);
+        }
+        if pos >= end - 4.0 {
+            return self.unthread(After::Rewind);
+        }
+        if take.paused {
+            self.still += 1;
+            if self.still > STILL_LIMIT {
+                self.unthread(After::Stop);
+            }
+            return;
+        }
+        self.still = 0;
+        take.push(self.line.clone(), &self.line_sound);
+        self.transport.seek(pos + 1.0);
+        self.rub(1.0);
+    }
+
+    /// 録画をここまでにして、動画にまとめ始める
+    fn cut(&mut self) {
+        self.armed = false;
+        if let (Some(take), Some(t)) = (self.take.take(), &self.tape) {
+            self.saving.push((t.id.clone(), take.finish()));
+        }
+    }
+
+    /// 録画していれば止める。画面を閉じるときに使う
+    pub fn halt(&mut self) {
+        if self.recording() {
+            self.unthread(After::Stop);
+        }
+    }
+
+    /// まとめ終わった録画を、デッキの中のテープに反映する
+    fn collect(&mut self) {
+        let Some((i, saved)) = self.saving.iter().enumerate().find_map(|(i, s)| match s.1.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => None,
+            Ok(saved) => Some((i, Some(saved))),
+            Err(_) => Some((i, None)),
+        }) else {
+            return;
+        };
+        let (id, _) = self.saving.remove(i);
+        if let Some((loaded, trouble)) = saved {
+            if let Some(why) = trouble {
+                self.message = Some(format!("{}\n{why}", say("録画を保存できませんでした。", "The recording could not be saved.")));
+            }
+            if let (Some(t), Ok(l)) = (self.tape.as_mut().filter(|t| t.id == id), loaded) {
+                (t.reel, t.year, t.original_year, t.protected) = (l.reel, l.year, l.original_year, l.protected);
+                self.retune();
+            }
+        }
+        self.edited = Some(id);
+    }
+
+    /// テープではなく、入力の映像を出しているか。録画中は、どちらを選んでいても録っている映像になる
+    fn monitoring(&self) -> bool {
+        self.source == Source::Line || self.recording()
     }
 
     // ---- 設定のメニュー ----
@@ -514,6 +737,7 @@ impl Deck {
                 if self.settings == before {
                     return;
                 }
+                self.restocked |= self.settings.blanks != before.blanks;
                 self.library.lock().unwrap().set_settings(self.settings);
                 self.retune();
                 if item == Item::AutoTracking && self.settings.auto_tracking {
@@ -528,6 +752,10 @@ impl Deck {
 
     /// 入っているテープの傷みか、録画した年か速さを書き換える
     fn rewrite(&mut self, item: Item, dir: i32) {
+        // 録っている途中で、テープの長さや傷みは変えられない
+        if self.recording() {
+            return;
+        }
         let Some(t) = self.tape.as_mut().filter(|_| dir != 0 || item == Item::Speed) else { return };
         if item == Item::Wear {
             // 半端な値からは、まず隣の刻みに合わせる
@@ -542,7 +770,15 @@ impl Deck {
                 (TapeSpeed::Ep, false) | (TapeSpeed::Lp, true) => TapeSpeed::Sp,
             };
             let speed = (t.speed != t.original_speed).then_some(t.speed);
-            self.library.lock().unwrap().update(&t.id, |m| m.speed = speed);
+            let mut l = self.library.lock().unwrap();
+            l.update(&t.id, |m| m.speed = speed);
+            if l.slot_path(&t.id).is_some() {
+                // 同じカセットに、遅いほど長く入る
+                t.reel.stretch(slot_seconds(t.speed));
+                if self.transport.position() > t.reel.end() - 2.0 {
+                    self.transport.seek(t.reel.end() - 2.0);
+                }
+            }
         } else {
             t.year = (t.year + dir).clamp(FIRST_YEAR, this_year());
             let year = (t.year != t.original_year).then_some(t.year);
@@ -561,13 +797,19 @@ impl Deck {
         self.osd = text.map(|t| (t.to_owned(), OSD_FIELDS));
     }
 
+    /// 再生する。本物のデッキのように、映像もテープに切り替わる
+    fn play(&mut self) {
+        self.source = Source::Deck;
+        self.go(TapeMode::Play);
+    }
+
     fn go(&mut self, mode: TapeMode) {
         self.show(Some(match mode {
-            TapeMode::Play => "PLAY ▶",
-            TapeMode::Cue => "FF ▶▶",
-            TapeMode::Review => "REW ◀◀",
-            TapeMode::Still => "PAUSE",
-            TapeMode::Stop => "STOP ■",
+            TapeMode::Play => osd("ｻｲｾｲ ▶", "PLAY ▶"),
+            TapeMode::Cue => forward(),
+            TapeMode::Review => rewind(),
+            TapeMode::Still => osd("ｲﾁｼﾞﾃｲｼ", "PAUSE"),
+            TapeMode::Stop => stopped(),
         }));
         match self.phase {
             Phase::Stop | Phase::Wind(_) => {
@@ -611,6 +853,7 @@ impl Deck {
     }
 
     fn unthread(&mut self, after: After) {
+        self.cut();
         // 引き出している途中なら、引き出したぶんだけ戻す
         let total = fields(Shot::Unload);
         let left = (total as f32 * self.threaded()).ceil() as u32;
@@ -619,13 +862,13 @@ impl Deck {
         self.phase = Phase::Unthreading(left.max(1), after);
         self.remember();
         match after {
-            After::Rewind => self.show(Some("REW ◀◀")),
-            _ => self.show(Some("STOP ■")),
+            After::Rewind => self.show(Some(rewind())),
+            _ => self.show(Some(stopped())),
         }
     }
 
     fn wind(&mut self, dir: i8) {
-        self.show(Some(if dir > 0 { "FF ▶▶" } else { "REW ◀◀" }));
+        self.show(Some(if dir > 0 { forward() } else { rewind() }));
         if self.phase != Phase::Wind(dir) {
             self.sound.clunk();
             self.phase = Phase::Wind(dir);
@@ -644,13 +887,14 @@ impl Deck {
     pub fn step(&mut self) {
         self.fields += 1;
         self.receive();
+        self.collect();
         let end = self.tape.as_ref().map_or(0.0, |t| t.reel.end());
         self.phase = match self.phase {
             Phase::Inserting(0) => {
                 if self.tape.as_ref().is_some_and(|t| t.protected) && self.settings.auto_play {
                     // つめの折れたテープは、入れるとそのまま再生が始まる (メニューで切れる)
                     self.phase = Phase::Stop;
-                    self.go(TapeMode::Play);
+                    self.play();
                     self.phase
                 } else {
                     Phase::Stop
@@ -661,8 +905,12 @@ impl Deck {
             Phase::Ejecting(n) => Phase::Ejecting(n - 1),
             Phase::Threading(0, mode) => {
                 let pos = self.transport.position();
-                if self.tape.as_ref().is_some_and(|t| t.reel.ready(pos)) {
-                    self.start(mode);
+                if self.tape.as_ref().is_some_and(|t| t.reel.ready(pos) && !self.saving(&t.id)) {
+                    if self.armed {
+                        self.start_take();
+                    } else {
+                        self.start(mode);
+                    }
                     Phase::Run
                 } else {
                     self.phase
@@ -691,7 +939,11 @@ impl Deck {
             }
         }
         if self.phase == Phase::Run {
-            self.run(end);
+            if self.take.is_some() {
+                self.run_take(end);
+            } else {
+                self.run(end);
+            }
         }
         if let Some((_, left)) = &mut self.osd {
             *left -= 1;
@@ -721,7 +973,7 @@ impl Deck {
             if (next <= 0.0 && target < 0.0) || (next >= end && target > 0.0) {
                 self.sound.clunk();
                 self.phase = Phase::Stop;
-                self.show(Some("STOP ■"));
+                self.show(Some(stopped()));
                 self.remember();
             }
         } else {
@@ -766,24 +1018,29 @@ impl Deck {
             self.unrecorded += 1;
             self.scan.rf.fill(NO_RF);
         }
-        // 再生するたびに少しずつ傷む
-        t.rub += wear_per_field(self.settings.tape_life) * if mode == TapeMode::Still { STILL_WEAR } else { 1.0 };
+        self.rub(if mode == TapeMode::Still { STILL_WEAR } else { 1.0 });
+    }
+
+    /// ドラムに巻かれているあいだ、テープは少しずつ傷む
+    fn rub(&mut self, times: f64) {
+        let Some(t) = &mut self.tape else { return };
+        t.rub += wear_per_field(self.settings.tape_life) * times;
         if t.rub >= 0.001 {
             t.wear = (t.wear + std::mem::take(&mut t.rub) as f32).min(100.0);
         }
     }
 
-    /// この走査の映像出力。`composite` が偽なら (テレビに出ていなければ) 絵は作らない
-    pub fn output(&mut self) -> Output {
+    /// この走査の映像出力
+    pub fn output(&self) -> Output {
         if !self.power {
             return Output::Dead;
+        }
+        if self.monitoring() {
+            return if self.line.is_some() { Output::Line } else { Output::Color(BLUE) };
         }
         let blank = self.unrecorded > MUTE_AFTER && self.transport.mode() == TapeMode::Play;
         if self.phase != Phase::Run || blank {
             return Output::Color(BLUE);
-        }
-        if let Some(t) = &mut self.tape {
-            t.reel.compose(&self.scan.lines, &mut self.frame);
         }
         Output::Tape
     }
@@ -793,28 +1050,38 @@ impl Deck {
         let mut p = self.pipeline.params().clone();
         p.output.connection = connection;
         self.pipeline.set_params(p);
+        let mut p = self.through.params().clone();
+        p.output.connection = connection;
+        self.through.set_params(p);
     }
 
-    /// 映像を信号に通す。`wired` が偽なら線が抜けていて、受像機には何も届かない
-    pub fn picture(&mut self, wired: bool) -> &rarvs_ntsc::RgbaFrame {
+    /// 映像を信号に通す。`wired` が偽なら線が抜けていて、受像機には何も届かない。絵と、そのフィールドの番号を返す
+    pub fn picture(&mut self, wired: bool) -> (&RgbaFrame, u64) {
         let menu = self.menu().filter(|_| wired);
+        let output = self.output();
+        if output == Output::Line && wired && let Some(line) = &self.line {
+            self.through.set_menu(menu);
+            let field = self.through.field_index();
+            return (self.through.process_field(line), field);
+        }
         self.pipeline.set_menu(menu);
-        let color = match self.output() {
+        let field = self.pipeline.field_index();
+        let color = match output {
             _ if !wired => Some([0; 3]),
-            Output::Dead => Some([0; 3]),
+            Output::Dead | Output::Line => Some([0; 3]),
             Output::Color(c) => Some(c),
             Output::Tape => None,
         };
         // 走査の偶奇を、出力するフィールドに合わせる
         if let Some(c) = color {
             self.pipeline.set_tape_scan(None);
-            return self.pipeline.process_standby(c);
+            return (self.pipeline.process_standby(c), field);
+        }
+        if let Some(t) = &mut self.tape {
+            t.reel.compose(&self.scan.lines, &mut self.frame);
         }
         self.pipeline.set_tape_scan(Some(self.scan.clone()));
-        let frame = std::mem::replace(&mut self.frame, RgbFrame::new(1, 1));
-        self.pipeline.process_field(&frame);
-        self.frame = frame;
-        self.pipeline.output()
+        (self.pipeline.process_field(&self.frame), field)
     }
 
     /// 次の走査と信号の処理が、同じ偶奇のフィールドになるようにする。テレビに出していないあいだ、信号の処理は止まっている。
@@ -836,13 +1103,23 @@ impl Deck {
         }
         let shadow = |s: &str| format!("<edge=black>{s}</edge>");
         let mut out = String::new();
-        let standby = self.phase != Phase::Run;
-        if let Some((text, _)) = &self.osd {
+        // 映像が出ているときは、上に重ねたままにしない
+        let monitoring = self.monitoring();
+        let standby = if monitoring { self.line.is_none() } else { self.phase != Phase::Run };
+        if let Some((text, _)) = self.osd.as_ref().filter(|o| !o.0.is_empty()) {
             for (i, line) in text.lines().enumerate() {
-                out += &format!("<pos=64,{}>{}\n", 52 + i * 34, shadow(line));
+                let red = self.recording() && line == self.rec_text();
+                let line = if red { format!("<color=red>{line}</color>") } else { line.to_owned() };
+                out += &format!("<pos=64,{}>{}\n", 52 + i * 34, shadow(&line));
             }
-        } else if self.phase == Phase::Empty && self.loader.is_none() {
-            out += &format!("<pos=64,52>{}\n", shadow("NO TAPE"));
+        } else if standby && monitoring {
+            out += &format!("<pos=64,52>{}\n", shadow(no_signal()));
+        } else if standby && self.phase == Phase::Empty && self.loader.is_none() {
+            out += &format!("<pos=64,52>{}\n", shadow(no_tape()));
+        }
+        if standby || self.osd.is_some() {
+            // 選んでいる映像の名前。右上に、右端をそろえて書く
+            out += &format!("<pos={},52><align=right>{}\n<align=left>", WIDTH - 64, shadow(self.source.name()));
         }
         if self.tape.is_some() && (standby || self.osd.is_some()) {
             out += &format!("<pos=64,404>{}\n", shadow(&format!("{}  {}", speed_name(self.tape_speed()), clock(self.counter()))));
@@ -850,9 +1127,13 @@ impl Deck {
         (!out.is_empty()).then_some(out)
     }
 
-    /// テープの音声 (ステレオ) を 1 フィールドぶん作る
+    /// テープか、通している入力の音声 (ステレオ) を 1 フィールドぶん作る
     pub fn tape_audio(&mut self, out: &mut [f32]) {
         out.fill(0.0);
+        if self.monitoring() {
+            out.iter_mut().zip(&self.line_sound).for_each(|(o, v)| *o = *v);
+            return;
+        }
         let Some(p) = &mut self.audio else { return };
         let audible = self.phase == Phase::Run && self.transport.locked() && self.unrecorded == 0;
         if audible && let Some(t) = &self.tape {
@@ -874,12 +1155,22 @@ impl Deck {
         let s = self.pipeline.standard();
         let motion = Motion {
             drum: self.drum(),
-            velocity: if self.phase == Phase::Run { self.transport.velocity() as f32 } else { 0.0 },
+            velocity: self.velocity(),
             drum_hz: s.field_rate / 2.0,
             field_lines: s.total_lines_per_field as f32,
             track_shift: self.pipeline.params().deck.tape_speed.alignment(),
         };
         self.sound.render(&motion, (self.wind.abs() / WIND_SPEED) as f32, out);
+    }
+
+    /// ドラムに巻かれて走っているテープの速さ [倍]
+    fn velocity(&self) -> f32 {
+        match &self.take {
+            Some(take) if take.paused => 0.0,
+            Some(_) => 1.0,
+            None if self.phase == Phase::Run => self.transport.velocity() as f32,
+            None => 0.0,
+        }
     }
 
     fn drum(&self) -> bool {
@@ -906,7 +1197,7 @@ impl Deck {
 
     pub fn probe(&self) -> DeckProbe {
         let track = self.transport.position();
-        let running = self.phase == Phase::Run;
+        let running = self.phase == Phase::Run && self.take.is_none();
         let rf = &self.scan.rf;
         DeckProbe {
             track,
@@ -935,6 +1226,8 @@ impl Deck {
                 Phase::Wind(d) if d > 0 => "ff",
                 Phase::Wind(_) => "rew",
                 Phase::Ejecting(_) => "eject",
+                Phase::Run if self.take.as_ref().is_some_and(|t| t.paused) => "rec_pause",
+                Phase::Run if self.take.is_some() => "rec",
                 Phase::Run => match self.transport.mode() {
                     TapeMode::Play => "play",
                     TapeMode::Cue => "cue",
@@ -949,7 +1242,7 @@ impl Deck {
                 _ => 1.0,
             },
             thread: self.threaded(),
-            speed: if self.phase == Phase::Run { self.transport.velocity() as f32 } else { self.wind as f32 },
+            speed: if self.phase == Phase::Run { self.velocity() } else { self.wind as f32 },
             drum: self.drum(),
             wound: if self.tape.is_some() { (pos / end).clamp(0.0, 1.0) as f32 } else { 0.0 },
             seconds: (end / FIELD_RATE) as f32,
@@ -959,8 +1252,10 @@ impl Deck {
             tracking: self.manual,
             searching: self.phase == Phase::Run && self.tracking.searching(),
             tape_speed: self.tape_speed(),
-            hifi: self.phase == Phase::Run && self.transport.locked() && self.unrecorded == 0,
+            hifi: self.take.is_some() || (self.phase == Phase::Run && self.transport.locked() && self.unrecorded == 0),
+            recording: self.recording(),
             menu: self.menu.is_some(),
+            source: self.source,
         }
     }
 }
@@ -1119,7 +1414,8 @@ mod tests {
     #[test]
     fn a_blank_tape_waits_and_shows_blue() {
         let mut d = deck();
-        d.insert("demo-blank");
+        let id = d.library.lock().unwrap().slot(1);
+        d.insert(&id);
         until(&mut d, "stop", 2000);
         d.press(Button::Play);
         until(&mut d, "play", 300);
@@ -1181,7 +1477,7 @@ mod tests {
             last = p.tape.luma_bw_mhz;
             assert_eq!((d.status().tape_speed, d.edited.take().as_deref()), (speed, Some("demo-bars")));
             assert_eq!(d.library.lock().unwrap().card("demo-bars").unwrap().speed, speed);
-            assert!(d.menu().unwrap().contains(&format!("SPEED      {name}")));
+            assert!(d.menu().unwrap().lines().any(|l| l.contains("SPEED<pos=") && l.contains(&format!(">{name}"))));
         }
         // 閉じた後の、再生中の表示
         [Back, Back].into_iter().for_each(|b| d.press(b));
@@ -1221,10 +1517,172 @@ mod tests {
         }
     }
 
+    /// 録画のフィールドを、入力を与えながら進める
+    fn feed(d: &mut Deck, level: u8, fields: usize) {
+        let mut f = RgbFrame::new(WIDTH, HEIGHT);
+        f.data.fill(level);
+        let f = Arc::new(f);
+        for _ in 0..fields {
+            d.feed(Some(f.clone()), &[0.25; 1602]);
+            d.step();
+            std::thread::sleep(std::time::Duration::from_millis(4));
+        }
+    }
+
+    #[test]
+    fn rec_needs_a_tape_with_its_tab_and_a_signal() {
+        let mut d = deck();
+        d.power = true;
+        d.settings.auto_play = false;
+        let says = |d: &mut Deck| {
+            d.press(Button::Rec);
+            assert!(!d.status().recording);
+            d.osd.clone().map(|o| o.0)
+        };
+        assert_eq!(says(&mut d).as_deref(), Some("NO TAPE"));
+        d.insert("demo-bars");
+        until(&mut d, "stop", 4000);
+        feed(&mut d, 100, 1);
+        assert_eq!(says(&mut d).as_deref(), Some("CANNOT REC"), "ほかの映像のテープには録れない");
+        d.press(Button::Play);
+        until(&mut d, "play", 4000);
+        says(&mut d);
+        assert_eq!(d.status().mode, "play", "再生中は何も起きない");
+        let id = d.library.lock().unwrap().slot(1);
+        d.swap(&id);
+        until(&mut d, "insert", 4000);
+        until(&mut d, "stop", 4000);
+        d.feed(None, &[]);
+        assert_eq!(says(&mut d).as_deref(), Some("NO SIGNAL"));
+    }
+
+    #[test]
+    fn the_switch_chooses_the_picture() {
+        let mut d = deck();
+        feed(&mut d, 200, 1);
+        d.press(Button::Source);
+        assert_eq!((d.output(), d.source), (Output::Dead, Source::Deck), "電源が切れていれば動かない");
+        d.power = true;
+        assert_eq!(d.output(), Output::Color(BLUE), "デッキを選んでいて、テープは止まっている");
+        assert!(d.menu().is_some_and(|m| m.contains("NO TAPE") && m.contains("DECK")));
+        d.press(Button::Source);
+        assert_eq!(d.output(), Output::Line);
+        assert!(d.menu().is_some_and(|m| m.contains("LINE IN") && !m.contains("NO TAPE")));
+        feed(&mut d, 200, OSD_FIELDS as usize);
+        assert_eq!(d.menu(), None, "映像の上に出したままにしない");
+        let mut a = [0.0; 1602];
+        d.tape_audio(&mut a);
+        assert_eq!(a[0], 0.25);
+        (0..3).for_each(|_| _ = d.picture(true));
+        let (f, _) = d.picture(true);
+        assert!(f.data[(f.height / 2 * f.width + f.width / 2) * 4].abs_diff(200) < 25);
+        d.insert("demo-bars");
+        while d.status().mode != "play" {
+            feed(&mut d, 200, 1);
+        }
+        assert_eq!((d.output(), d.source), (Output::Tape, Source::Deck), "再生すると、テープの映像に切り替わる");
+        d.press(Button::Source);
+        feed(&mut d, 200, 61);
+        assert_eq!((d.output(), d.status().mode), (Output::Line, "play"), "テープを回したまま、入力を見る");
+        d.feed(None, &[]);
+        assert_eq!(d.output(), Output::Color(BLUE));
+        assert!(d.menu().is_some_and(|m| m.contains("NO SIGNAL")));
+        d.press(Button::Source);
+        assert_eq!(d.output(), Output::Tape);
+    }
+
+    /// 空のテープに録り、一時停止を挟み、止めて、巻き戻して見る (ffmpeg が必要)
+    #[test]
+    fn a_blank_tape_records_and_plays_back() {
+        let dir = std::env::temp_dir().join(format!("revhs-deck-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut d = Deck::new(Arc::new(Mutex::new(Library::open_at(&dir))));
+        let id = d.library.lock().unwrap().slot(2);
+        d.insert(&id);
+        until(&mut d, "stop", 4000);
+        feed(&mut d, 100, 1);
+        d.press(Button::Rec);
+        assert!(d.status().recording && d.status().mode == "thread");
+        while d.status().mode != "rec" {
+            feed(&mut d, 100, 1);
+        }
+        feed(&mut d, 100, 60);
+        assert_eq!((d.output(), d.source), (Output::Line, Source::Deck), "録っている映像が見える");
+        d.press(Button::Source);
+        assert_eq!((d.output(), d.source), (Output::Line, Source::Line), "切り替えても、録っている映像のまま");
+        assert!(d.menu().is_some_and(|m| m.contains("<color=red>REC ●</color>")));
+        d.press(Button::Source);
+        d.press(Button::Ff);
+        d.press(Button::Rec);
+        assert_eq!(d.status().mode, "rec", "録画中は、ほかの動作に移らない");
+        d.press(Button::Pause);
+        let at = d.transport.position();
+        feed(&mut d, 100, 20);
+        assert_eq!((d.status().mode, d.transport.position()), ("rec_pause", at));
+        d.press(Button::Pause);
+        feed(&mut d, 180, 60);
+        d.press(Button::Stop);
+        assert!(!d.status().recording);
+        until(&mut d, "stop", 400);
+        while d.saving(&id) {
+            d.step();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!((d.message.take(), d.edited.take()), (None, Some(id.clone())));
+        let end = d.tape.as_ref().unwrap().reel.recorded_end();
+        assert!((120..=150).contains(&end), "{end}");
+        d.press(Button::Rew);
+        until(&mut d, "stop", 600);
+        d.press(Button::Play);
+        until(&mut d, "play", 4000);
+        assert_eq!(d.output(), Output::Tape);
+        // 巻き戻さずに録ると、続きになる
+        d.press(Button::Stop);
+        until(&mut d, "stop", 400);
+        d.transport.seek(5000.0);
+        feed(&mut d, 60, 1);
+        d.press(Button::Rec);
+        while d.status().mode != "rec" {
+            feed(&mut d, 60, 1);
+        }
+        assert!((d.transport.position() - end as f64) < 5.0, "何も録っていない所は空けない");
+        // 録っているあいだに取り出しても、そこまでが残る
+        feed(&mut d, 60, 40);
+        d.press(Button::Eject);
+        until(&mut d, "out", 600);
+        d.take();
+        while !d.saving.is_empty() {
+            d.step();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let l = Library::load(&d.library, &id).unwrap();
+        assert!(l.reel.recorded_end() >= end + 30, "{}", l.reel.recorded_end());
+        drop((l, d));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_slower_tape_holds_more() {
+        let mut d = deck();
+        let id = d.library.lock().unwrap().slot(1);
+        d.insert(&id);
+        until(&mut d, "stop", 4000);
+        let sp = d.status().seconds;
+        [Button::Enter, Button::Up, Button::Enter, Button::Up, Button::Left].into_iter().for_each(|b| d.press(b));
+        let s = d.status();
+        assert_eq!((s.tape_speed, s.seconds.round()), (TapeSpeed::Ep, sp.round() * 3.0));
+        // DECK: REC TAPES
+        [Button::Back, Button::Up, Button::Enter, Button::Up, Button::Right].into_iter().for_each(|b| d.press(b));
+        assert!(d.restocked && d.library.lock().unwrap().settings().blanks == 6);
+        let shelf = d.library.lock().unwrap().browse("");
+        assert_eq!(shelf.tapes.iter().filter(|t| !t.id.starts_with("demo-")).count(), 6);
+    }
+
     #[test]
     fn winding_stops_at_both_ends() {
         let mut d = deck();
-        d.insert("demo-blank");
+        let id = d.library.lock().unwrap().slot(1);
+        d.insert(&id);
         until(&mut d, "stop", 2000);
         d.press(Button::Rew);
         until(&mut d, "stop", 60);

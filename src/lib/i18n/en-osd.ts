@@ -15,7 +15,7 @@ const words: Record<string, string> = {
   "drive.note": "The first frame is empty and the last one is full.", frame: "Frame", fps: "Speed",
   edge: "Outline", edgeColor: "Outline color", edgeWidth: "Outline width", fg: "Element color", ownColor: "Fixed color", removeColor: "Delete color",
   elementName: "Name", elements: "Elements", empty: "Start from Add or Templates.", enabled: "Show the OSD", show: "Show {name}",
-  font: "Font", "font.vcr": "Built-in VCR-JP", "font.5x7": "Built-in 5×7 dots", "font.file": "Choose a file…", fontIndex: "Face index",
+  font: "Font", "font.vcr": "Built-in dot font", "font.5x7": "Built-in 5×7 dots", "font.file": "Choose a file…", fontIndex: "Face index",
   fontDots: "Dots", "fontDots.title": "Dots per character height. 0 draws smoothly",
   flipH: "Flip horizontally", flipV: "Flip vertically", left: "Shift left", right: "Shift right", up: "Shift up", down: "Shift down",
   frameBack: "Move frame back", frameForward: "Move frame forward", removeFrame: "Delete",

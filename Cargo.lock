@@ -4340,6 +4340,7 @@ version = "0.1.0"
 dependencies = [
  "image",
  "nanomp3",
+ "rarvs-composite",
  "rarvs-core",
  "rarvs-decksound",
  "rarvs-ffi",

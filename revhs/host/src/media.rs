@@ -63,6 +63,21 @@ impl Reel {
         Self { content: Content::Blank, recorded: 0, end: (seconds * FIELD_RATE) as i64 }
     }
 
+    /// テープの長さを `seconds` にする。録画より短くはしない
+    pub fn stretch(&mut self, seconds: f64) {
+        self.end = ((seconds * FIELD_RATE) as i64).max(self.recorded + LEADER);
+    }
+
+    /// 中身を手放して、長さだけを残す。重ねて録るときに使う
+    pub fn erase(&mut self) {
+        (self.content, self.recorded) = (Content::Blank, 0);
+    }
+
+    /// 録画の終わり [トラック]
+    pub fn recorded_end(&self) -> i64 {
+        self.recorded
+    }
+
     pub fn end(&self) -> f64 {
         self.end as f64
     }
@@ -318,7 +333,8 @@ fn load_video(path: &Path, index: i64, chunk: &Chunk) {
     cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-threads", "2"])
         .args(["-ss", &format!("{:.6}", start - pre), "-i"])
         .arg(path)
-        .args(["-an", "-sn", "-dn", "-vf", &vf, "-frames:v", &CHUNK.to_string()])
+        // ffmpeg 7.1 は、setpts のあとの速さを 25 枚と取り違える
+        .args(["-an", "-sn", "-dn", "-vf", &vf, "-r", "60000/1001", "-frames:v", &CHUNK.to_string()])
         .args(["-c:v", "mjpeg", "-pix_fmt", "yuvj420p", "-q:v", "3", "-f", "mjpeg", "-"]);
     let Some(mut out) = spawn(cmd, chunk) else { return };
     let mut buf: Vec<u8> = Vec::with_capacity(1 << 20);

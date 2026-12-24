@@ -5,6 +5,9 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[dev-dependencies]
+rarvs-composite = { path = "../../crates/rarvs-composite" }
+
 [dependencies]
 rarvs-core = { path = "../../crates/rarvs-core" }
 rarvs-ntsc = { path = "../../crates/rarvs-ntsc" }

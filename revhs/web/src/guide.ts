@@ -81,8 +81,9 @@ export class Guide {
         say("テープを持ったまま、デッキをクリックして入れる", "With the tape in hand, click the deck to insert it"),
         ...(windowed ? [say("動画ファイルをウィンドウに落とすと、すぐにデッキに入る", "Or drop a video file on the window; it goes straight into the deck")] : []),
         say("右の段ボール箱のラベルに YouTube の URL を書くと、テープが届く", "Write a YouTube URL on the cardboard box at the right to order a tape"),
-        say("カメラやほかのアプリの映像は、壁の箱で選び、箱の線をテレビの横にさして、V で VIDEO 2 に切り替える", "For a camera or another app, pick it on the wall box, plug the box's cable into the side of the TV, then press V for VIDEO 2"),
         say("テレビの POWER とデッキの PLAY を押す", "Press POWER on the TV and PLAY on the deck"),
+        say("カメラやほかのアプリの映像は、壁の箱で選ぶ。デッキの電源を入れて、VIDEO SWITCH を LINE IN にすると、テレビに映る", "For a camera or another app, pick it on the wall box, turn the deck on, and set its VIDEO SWITCH to LINE IN"),
+        say("その映像を録るには、棚の録画用テープをデッキに入れて、REC を押す", "To record it, put a blank tape from the shelf in the deck and press REC"),
       ].map((t) => el("li", t)),
     );
     const mouse: Row[] = [
@@ -96,6 +97,8 @@ export class Guide {
       ["S", say("停止", "Stop")],
       ["← →", say("巻き戻し / 早送り", "Rewind / fast forward")],
       ["E", say("取り出し", "Eject")],
+      ["O", say("録画", "Record")],
+      ["I", say("ビデオスイッチ (デッキ / ライン入力)", "Video switch (deck / line in)")],
       ["↑ ↓", say("音量", "Volume")],
       ["Enter", say("デッキの設定メニューを開く・決定", "Open the deck menu, select")],
       [say("メニュー中 ↑ ↓ ← →", "In menu ↑ ↓ ← →"), say("選ぶ・値を変える", "Move, adjust")],
@@ -143,8 +146,8 @@ export class Guide {
       el(
         "p",
         say(
-          "巻き位置、再生回数、傷み、書き直したラベルと録画の年、デッキとテレビの設定、画質、表示の言語を、はじめの状態に戻します。元には戻せません。デッキの中のテープは棚に戻ります。動画ファイルは消えません。",
-          "This resets tape positions, play counts, damage, rewritten labels and years, the deck and TV settings, the graphics quality, and the language. It cannot be undone. A tape in the deck goes back to the shelf. Your video files are not deleted.",
+          "巻き位置、再生回数、傷み、書き直したラベルと録画の年、デッキとテレビの設定、画質、表示の言語を、はじめの状態に戻します。元には戻せません。デッキの中のテープは棚に戻ります。動画ファイルと録画は消えません。",
+          "This resets tape positions, play counts, damage, rewritten labels and years, the deck and TV settings, the graphics quality, and the language. It cannot be undone. A tape in the deck goes back to the shelf. Your video files and recordings are not deleted.",
         ),
       ),
       cancel,

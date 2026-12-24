@@ -1811,13 +1811,13 @@ export const help: Record<string, string> = {
   "osd.scale": "既定の文字サイズ。1 = 1 ドットが 2×2 画素。<size=> タグで部分的に変更できる。",
   "osd.opacity": "OSD 全体の不透明度。0 で透明、1 で不透明。",
   "osd.font":
-    "表示に使うフォントファイル (.ttf / .otf / .ttc)。空なら内蔵の VCR-JP ドットフォント (半角カナ対応)。\n" +
+    "表示に使うフォントファイル (.ttf / .otf / .ttc)。空なら内蔵のドットフォント (半角カナ対応)。\n" +
     "例: C:\\Windows\\Fonts\\msgothic.ttc (日本語も表示できる)。フォントにない文字は内蔵フォントで代用する。",
   "osd.font_index": ".ttc (フォントコレクション) の中のどのフォントを使うか。msgothic.ttc なら 0 = MS ゴシック、2 = MS P ゴシック。",
   "osd.font_dots":
-    "外部フォントを 1 文字の高さあたり何ドットで描くか。16 で漢字 ROM 風のドット文字になる。0 はなめらかに描く。内蔵 VCR-JP は 8 ドット。",
+    "外部フォントを 1 文字の高さあたり何ドットで描くか。16 で漢字 ROM 風のドット文字になる。0 はなめらかに描く。内蔵のドットフォントは 16 ドット。",
   "osd.smoothing":
-    "ドット表示の斜めの角を滑らかにする方式。なめらかな外部フォントには効かない。\n" +
+    "ドット表示の斜めの角を滑らかにする方式。外部フォントをドットで描くときにだけ効く。\n" +
     "SAA5050: テレテキストの文字発生器の方式。斜めの角を半ドットで埋める。\n" +
     "EPX (Scale2x / 3x): 色を混ぜずに段差を細かくする。角は丸くなる。\n" +
     "MMPX: EPX の改良。直角を保ったまま斜めを滑らかにする。色は混ざらない。\n" +
@@ -2354,7 +2354,8 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
   "osd.markup": (p) => p.osd.enabled,
   "osd.font_index": (p) => /\.(ttc|otc)$/i.test(p.osd.font.trim()),
   "osd.font_dots": (p) => p.osd.font.trim() !== "",
-  "osd.smoothing_scale": (p) => p.osd.smoothing !== "none" && p.osd.smoothing !== "saa5050",
+  "osd.smoothing": (p) => p.osd.font.trim() !== "",
+  "osd.smoothing_scale": (p) => p.osd.font.trim() !== "" && p.osd.smoothing !== "none" && p.osd.smoothing !== "saa5050",
 
   // テープ (アナログ)
   "tape.": analogTape,
