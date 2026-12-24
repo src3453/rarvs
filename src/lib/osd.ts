@@ -2,7 +2,7 @@
 
 export type OsdStage = "tape" | "composite" | "capture" | "direct";
 export type OsdAnchor = "start" | "center" | "end";
-export type OsdSmoothing = "none" | "saa5050" | "epx" | "mmpx" | "xbr" | "omniscale";
+export type OsdSmoothing = "none" | "saa5050" | "epx" | "mmpx" | "omniscale";
 export type OsdDrive = "fixed" | "animate" | "battery" | "tape";
 export type OsdMeterSource = "audio" | "simulated" | "battery" | "tape";
 
@@ -98,7 +98,6 @@ export const SMOOTHINGS: { value: OsdSmoothing; label: string; scales: number[] 
   { value: "saa5050", label: "SAA5050", scales: [] },
   { value: "epx", label: "Scale2x / 3x (EPX)", scales: [2, 3, 4, 6] },
   { value: "mmpx", label: "MMPX", scales: [2, 4] },
-  { value: "xbr", label: "xBR", scales: [2, 3, 4, 5, 6] },
   { value: "omniscale", label: "OmniScale", scales: [2, 3, 4, 5, 6] },
 ];
 

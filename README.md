@@ -60,7 +60,7 @@ RGB 画像 ─ encoder ─▶ コンポジット信号 (4fsc, 910 サンプル/�
 
 - 要素ごとに重ねる場所を選ぶ: テープの前 (記録され、テープの劣化を受ける) / テープの後 (デッキの出力) / 取り込みの前 / 最後 (劣化しない)
 - テープの残りとバッテリーはシミュレーション。レベルメーターは処理後の音声に合わせて動き、音声のない入力ではシミュレーションになる
-- 角の補間: SAA5050、EPX (Scale2x / 3x)、MMPX、xBR、OmniScale。移植元のライセンスは [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
+- 角の補間: SAA5050、EPX (Scale2x / 3x)、MMPX、OmniScale。移植元のライセンスは [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
 - MUSE / W-VHS / DVD-Video / LaserDisc / Video CD の経路では出ない
 
 ### テープモデル (`crates/rarvs-tape/` と `crates/rarvs-ntsc/src/tape/`)
@@ -304,3 +304,7 @@ ffmpeg -i in.mp4 -vn -ac 2 -ar 48000 -f f32le - | cargo run -p rarvs-ntsc --rele
 ## 今後
 
 垂直同期波形の明示的なモデル化、標準 QTGMC 相当のデインターレース、DV ビットストリーム互換、GPU 経路へのテープ/RF等の追加は未実装または簡易モデルの範囲外。実装上の制約は各節と [docs](docs/) を参照。
+
+## ライセンス
+
+コードは [MIT ライセンス](LICENSE)です。同梱の ffmpeg、音楽、一部のフォントなどは別の条件で配られています。一覧は [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) にあります。

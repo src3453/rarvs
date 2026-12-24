@@ -58,7 +58,7 @@ Combines text, level meter and dot-art elements (`crates/rarvs-composite/src/osd
 
 - Each element chooses where it is added: before tape (recorded, so it degrades with the tape) / after tape (deck output) / before capture / last (not degraded)
 - Tape remaining and battery are simulated. Level meters follow the processed audio, or a simulation when the input has no sound
-- Corner smoothing: SAA5050, EPX (Scale2x / 3x), MMPX, xBR, OmniScale. Licenses of the ported code are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
+- Corner smoothing: SAA5050, EPX (Scale2x / 3x), MMPX, OmniScale. Licenses of the ported code are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
 - Not shown on the MUSE / W-VHS / DVD-Video / LaserDisc / Video CD routes
 
 ### Tape model (`crates/rarvs-tape/` and `crates/rarvs-ntsc/src/tape/`)
@@ -288,3 +288,7 @@ See [docs/render-hosts.md](docs/render-hosts.md) and [integrations/unity/README.
 ## Future work
 
 Explicit modeling of vertical sync waveforms, standard-QTGMC-equivalent deinterlacing, DV bitstream compatibility, and adding tape/RF and so on to GPU paths are unimplemented or outside the simplified model. See each section and [docs](docs/) for implementation constraints.
+
+## License
+
+The code is under the [MIT License](LICENSE). The bundled ffmpeg, the music, some fonts and a few other items have their own terms, listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

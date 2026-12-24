@@ -5,8 +5,6 @@
 //!
 //! - SAA5050: テレテキストの文字発生器の方式。斜めだけでつながる 2 ドットの角を半ドットで埋める (2 倍固定)
 //! - EPX: Scale2x / Scale3x。色を混ぜずに段差だけを細かくする
-//! - xBR: 周囲の色の差から輪郭の向きを決め、斜め・緩い・急な直線で角を切る。境目は中間の濃さになる
-//!   (xBR / xBRZ と同じ考え方を、直線の面積から計算するように書いたもの)
 //! - MMPX: EPX の改良。直角や 1 ドットの出っ張りを保ち、2:1 の斜めもつなぐ。色は混ぜない ([`super::mmpx`])
 //! - OmniScale: HQnx の改良。周囲の並びから曲線・斜めを描く ([`super::omniscale`])
 
@@ -37,7 +35,7 @@ impl Smoothing {
             OsdSmoothing::Saa5050 => 2,
             OsdSmoothing::Epx => [2, 2, 2, 3, 4, 4, 6][scale.min(6) as usize],
             OsdSmoothing::Mmpx => if scale < 4 { 2 } else { 4 },
-            OsdSmoothing::Xbr | OsdSmoothing::OmniScale => scale.clamp(2, 6),
+            OsdSmoothing::OmniScale => scale.clamp(2, 6),
         };
         Self { kind, scale }
     }
@@ -63,7 +61,6 @@ impl Smoothing {
                 let twice = mmpx(src, w, h);
                 split(&if self.scale == 2 { twice } else { mmpx(&twice, 2 * w, 2 * h) })
             }
-            OsdSmoothing::Xbr => xbr(src, w, h, self.factor(), labels, dist),
             OsdSmoothing::OmniScale => omniscale(src, w, h, self.factor(), labels, &|a, b| a != b && dist(a, b) > 0.0),
         }
     }
@@ -149,158 +146,6 @@ fn epx3(src: &[u8], w: usize, h: usize) -> Vec<u8> {
     out
 }
 
-/// 角の混ぜ方
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Corner {
-    Keep,
-    /// 輪郭がある
-    Normal,
-    /// 輪郭がはっきりしている
-    Strong,
-}
-
-/// 右下の角を切る形 (ドットの左上を原点、一辺 1)
-#[derive(Clone, Copy)]
-enum Cut {
-    /// 角を丸める
-    Round,
-    /// 45°
-    Diagonal,
-    /// 緩い直線 (横に長い)、急な直線 (縦に長い)
-    Line { shallow: bool, steep: bool },
-}
-
-impl Cut {
-    fn contains(self, x: f32, y: f32) -> bool {
-        match self {
-            Cut::Round => x > 0.5 && y > 0.5 && (x - 0.5).hypot(y - 0.5) > 0.5,
-            Cut::Diagonal => x + y > 1.5,
-            Cut::Line { shallow, steep } => (shallow && y > 1.0 - x / 2.0) || (steep && x > 1.0 - y / 2.0),
-        }
-    }
-
-    /// 一辺を n に分けたマス (cx, cy) のうち切り取る割合
-    fn area(self, n: usize, cx: usize, cy: usize) -> f32 {
-        const S: usize = 8;
-        let at = |c: usize, k: usize| (c as f32 + (k as f32 + 0.5) / S as f32) / n as f32;
-        let hit = (0..S * S).filter(|k| self.contains(at(cx, k % S), at(cy, k / S))).count();
-        hit as f32 / (S * S) as f32
-    }
-}
-
-fn xbr(src: &[u8], w: usize, h: usize, n: usize, labels: &[u8], dist: &dyn Fn(u8, u8) -> f32) -> Vec<Vec<f32>> {
-    /// 輪郭がはっきりしているとみなす差の比
-    const STRONG: f32 = 3.6;
-    /// 緩い・急な直線とみなす差の比
-    const SLOPE: f32 = 2.2;
-    let g = |x: isize, y: isize| at(src, w, h, x, y);
-    // 4 ドットの交点ごとに、左上・右上・左下・右下のドットの角の混ぜ方を決める
-    // (交点 (x, y) は、ドット (x-1, y-1) と (x, y) の間)
-    let corners: Vec<[Corner; 4]> = (0..(w + 1) * (h + 1))
-        .map(|i| {
-            let (x, y) = ((i % (w + 1)) as isize, (i / (w + 1)) as isize);
-            let p = |dx: isize, dy: isize| g(x + dx, y + dy);
-            let (tl, tr, bl, br) = (p(-1, -1), p(0, -1), p(-1, 0), p(0, 0));
-            let mut out = [Corner::Keep; 4];
-            if (tl == tr && bl == br) || (tl == bl && tr == br) {
-                return out;
-            }
-            // 右上-左下の向きの差と、左上-右下の向きの差。小さい方に輪郭が走っている
-            let rise = dist(p(-2, 0), tl) + dist(tl, p(0, -2)) + dist(p(-1, 1), br) + dist(br, p(1, -1)) + 4.0 * dist(bl, tr);
-            let fall = dist(p(-2, -1), bl) + dist(bl, p(0, 1)) + dist(p(-1, -2), tr) + dist(tr, p(1, 0)) + 4.0 * dist(tl, br);
-            let grade = |a: f32, b: f32| if STRONG * a < b { Corner::Strong } else { Corner::Normal };
-            if rise < fall {
-                let c = grade(rise, fall);
-                if tl != tr && tl != bl {
-                    out[0] = c;
-                }
-                if br != tr && br != bl {
-                    out[3] = c;
-                }
-            } else if fall < rise {
-                let c = grade(fall, rise);
-                if tr != tl && tr != br {
-                    out[1] = c;
-                }
-                if bl != tl && bl != br {
-                    out[2] = c;
-                }
-            }
-            out
-        })
-        .collect();
-
-    let nw = n * w;
-    let mut out: Vec<Vec<f32>> = labels.iter().map(|_| vec![0.0; nw * n * h]).collect();
-    for y in 0..h {
-        for x in 0..w {
-            let own = src[y * w + x];
-            for (o, &l) in out.iter_mut().zip(labels) {
-                if own == l {
-                    for cy in 0..n {
-                        o[(n * y + cy) * nw + n * x..][..n].fill(1.0);
-                    }
-                }
-            }
-            // 4 つの角を、右下を向くように 90° ずつ回して同じ処理をする
-            for turn in 0..4 {
-                let rot = |mut dx: isize, mut dy: isize| {
-                    for _ in 0..turn {
-                        (dx, dy) = (-dy, dx);
-                    }
-                    (dx, dy)
-                };
-                let q = |dx: isize, dy: isize| {
-                    let (dx, dy) = rot(dx, dy);
-                    g(x as isize + dx, y as isize + dy)
-                };
-                // (sx, sy) の側の角。交点から見たこのドットの位置を番号にする
-                let corner = |sx: isize, sy: isize| {
-                    let (sx, sy) = rot(sx, sy);
-                    let (right, down) = (sx > 0, sy > 0);
-                    corners[(y + down as usize) * (w + 1) + x + right as usize][(!right) as usize + 2 * (!down) as usize]
-                };
-                let here = corner(1, 1);
-                if here == Corner::Keep {
-                    continue;
-                }
-                let (b, c, d, f, gg, k, i) = (q(0, -1), q(1, -1), q(-1, 0), q(1, 0), q(-1, 1), q(0, 1), q(1, 1));
-                let line = here == Corner::Strong
-                    || !((corner(1, -1) != Corner::Keep && own != gg)
-                        || (corner(-1, 1) != Corner::Keep && own != c)
-                        || (own != i && gg == k && k == i && i == f && f == c));
-                let cut = if line {
-                    let (fg, kc) = (dist(f, gg), dist(k, c));
-                    let shallow = SLOPE * fg <= kc && own != gg && d != gg;
-                    let steep = SLOPE * kc <= fg && own != c && b != c;
-                    if shallow || steep { Cut::Line { shallow, steep } } else { Cut::Diagonal }
-                } else {
-                    Cut::Round
-                };
-                let with = if dist(own, f) <= dist(own, k) { f } else { k };
-                for cy in 0..n {
-                    for cx in 0..n {
-                        let a = cut.area(n, cx, cy);
-                        if a <= 0.0 {
-                            continue;
-                        }
-                        // 回した座標のマスを元の向きに戻す
-                        let (mut px, mut py) = (cx, cy);
-                        for _ in 0..turn {
-                            (px, py) = (n - 1 - py, px);
-                        }
-                        let at = (n * y + py) * nw + n * x + px;
-                        for (o, &l) in out.iter_mut().zip(labels) {
-                            o[at] = o[at] * (1.0 - a) + if l == with { a } else { 0.0 };
-                        }
-                    }
-                }
-            }
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -351,7 +196,8 @@ mod tests {
     #[test]
     fn blending_kinds_are_symmetric_and_keep_area() {
         let rows = [".......", "...#...", "..###..", ".#####.", "..###..", "...#...", "......."];
-        for (kind, scale) in [OsdSmoothing::Xbr, OsdSmoothing::OmniScale].into_iter().flat_map(|k| (2..=6).map(move |s| (k, s))) {
+        for scale in 2..=6 {
+            let kind = OsdSmoothing::OmniScale;
             let (r, w) = cover(kind, scale, &rows);
             for y in 0..w {
                 for x in 0..w {

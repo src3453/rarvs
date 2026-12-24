@@ -259,7 +259,7 @@
 | `vbi.rs` `service` | 文字多重は 10〜20 H / 273〜283 H の空きラインに先頭から割り当て | 実装済み: JTES は 14〜16・21 / 277〜279・284 H を n と n + 263 の対で割り当て、両方が空いている対だけ使う（`teletext_lines` は対の数）。ライン 21/284 は EIA-608 字幕・VITC と競合するので、それらが有効なら避ける（自動では切らない。日本の字幕を JTES で送るなら CC を切る） |
 | `crates/rarvs-ntsc/src/params.rs` `VbiParams` | `teletext: bool`、`teletext_lines` | `teletext_system`（`Nabts` / `Jtes`）と、送るページの内容（本文・色・付加音の MML 風テキスト・画像） |
 | `crates/rarvs-composite/src/decoder.rs` | ライン 21 の CC をスライスして `rarvs-cc` で描画 | JTES スライサ + (272,190) 多数決復号 + 番組データ解析 + 画面描画 + 付加音 |
-| `crates/rarvs-composite/src/osd/`、`fonts/vcr-jp.ttf` | OSD 文字描画 | 248 × 204 の文字放送画面の描画に流用（JIS 第1水準の字形が必要） |
+| `crates/rarvs-composite/src/osd/`、`fonts/` | OSD 文字描画 | 248 × 204 の文字放送画面の描画に流用（JIS 第1水準の字形が必要） |
 | `crates/rarvs-fx/src/audio.rs` | テープ音声の劣化 | OPLL 出力のミックス先 |
 
 ## 実装ステップ

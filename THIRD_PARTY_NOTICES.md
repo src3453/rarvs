@@ -1,6 +1,6 @@
 # Third-party notices
 
-RARVS に取り込んだ (書き直して移植した) コードの著作権表示とライセンスです。reVHS に入っている音楽 (CC BY 4.0) の表示は [revhs/host/assets/music/SOURCES.md](revhs/host/assets/music/SOURCES.md) に、テレビのスピーカーの応答 (CC BY 4.0) の表示は [revhs/web/src/assets/SOURCES.md](revhs/web/src/assets/SOURCES.md) にあります。
+RARVS と reVHS のコードは [MIT ライセンス](LICENSE)です。ここには、取り込んだ (書き直して移植した) コードと、別の条件で配られている素材の著作権表示とライセンスをまとめています。reVHS に入っている音楽 (CC BY 4.0) の表示は [revhs/host/assets/music/SOURCES.md](revhs/host/assets/music/SOURCES.md) に、テレビのスピーカーの応答 (CC BY 4.0) の表示は [revhs/web/src/assets/SOURCES.md](revhs/web/src/assets/SOURCES.md) にあります。
 
 ## OmniScale (SameBoy)
 
@@ -30,9 +30,30 @@ Copyright (c) 2024 Andrew Duffey
 
 Copyright (c) 2022 Conner
 
+## Oscilloscope
+
+- 出典: https://github.com/kritzikratzi/Oscilloscope (`bin/data/shaders/osci.frag`、`src/OsciMesh.cpp`)
+- 使用箇所: `src/lib/crtBeam.ts` (オシロスコープのビーム)
+
+Copyright (c) 2017 hansi raber
+
+## woscope
+
+- 出典: https://github.com/m1el/woscope
+- 使用箇所: `src/lib/crtBeam.ts` (オシロスコープのビーム)
+
+Copyright (c) 2015 Igor Null <m1el.2027@gmail.com>, Chad von Nau <chad@vonnau.com>
+
+## three.js
+
+- 出典: https://github.com/mrdoob/three.js
+- 使用箇所: reVHS の画面
+
+Copyright © 2010-2026 three.js authors
+
 ## MIT (Expat) License
 
-上のどれにも、次の条件が適用されます。
+ここまでのどれにも、次の条件が適用されます。
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -51,3 +72,22 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## MIT 以外のライセンスのもの
+
+次のものには、RARVS の MIT ライセンスは適用されません。それぞれの条件に従ってください。
+
+| もの | 使用箇所 | ライセンス |
+| --- | --- | --- |
+| [FFmpeg](https://ffmpeg.org/) (`ffmpeg`、`ffprobe`) | RARVS の Windows 版と Linux 版に、別の実行ファイルとして同梱 | [LGPL 3.0 以降](https://www.gnu.org/licenses/lgpl-3.0.html)。[BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds) の `lgpl` 版を、変更せずに使っている。版は [`7deb6639f9`](https://github.com/FFmpeg/FFmpeg/commit/7deb6639f9) ([autobuild-2026-11-30-12-45](https://github.com/BtbN/FFmpeg-Builds/releases/tag/autobuild-2026-11-30-12-45))。ソースは FFmpeg と FFmpeg-Builds のリポジトリにある。設定で別の ffmpeg に替えられる |
+| [librashader](https://github.com/SnowflakePowered/librashader) | RARVS の CRT シェーダー | [MPL 2.0](https://www.mozilla.org/MPL/2.0/) (MPL 2.0 と GPL 3.0 のうち MPL 2.0 を選択)。変更なし |
+| [persy](https://gitlab.com/persy/persy)、[smartstring](https://github.com/bodil/smartstring)、[cssparser](https://github.com/servo/rust-cssparser)、[selectors](https://github.com/servo/stylo)、[dtoa-short](https://github.com/upsuper/dtoa-short)、[option-ext](https://github.com/soc/option-ext) | 依存ライブラリ | [MPL 2.0](https://www.mozilla.org/MPL/2.0/)。変更なし |
+| [Material Icons](https://fonts.google.com/icons) (Google) | `src/lib/Icon.svelte` | [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) |
+| [DSEG](https://github.com/keshikan/DSEG) | reVHS の表示管の数字 | [SIL OFL 1.1](https://openfontlicense.org/)。Copyright (c) 2020, keshikan (https://www.keshikan.net), with Reserved Font Name "DSEG" |
+| [Covered By Your Grace](https://fonts.google.com/specimen/Covered+By+Your+Grace) | reVHS の英語の手書き文字 | [SIL OFL 1.1](https://openfontlicense.org/)。Copyright (c) 2010, Kimberly Geswein (kimberlygeswein.com) |
+| [851手書き雑フォント](https://pm85122.onamae.jp/851fontpage.html) (8:51:22 pm) を改造したもの | reVHS の日本語の手書き文字 | [独自の規約](https://pm85122.onamae.jp/851fontTerm.html)。改造、再配布、商用利用は自由。単品での販売は不可 |
+| jiskan16 | 文字放送の漢字、RARVS OSD のかなと漢字のもと | [crates/rarvs-jtes/fonts/README.md](crates/rarvs-jtes/fonts/README.md) を参照 |
+| 音楽 6 曲、テレビのスピーカーの応答 | reVHS | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。作者と変更点は冒頭の 2 つのファイルを参照 |
+| 8088 MPH のタイトル画面 (Desire/CRTC/Hornet) | 紹介サイト | 権利は作者にある。RARVS の出力例としての引用 |
+
+デッキの動作音、テレビの電源の音、テクスチャは CC0 1.0 です ([デッキの動作音](crates/rarvs-decksound/assets/SOURCES.md)、[reVHS の素材](revhs/web/src/assets/SOURCES.md))。

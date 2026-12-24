@@ -627,7 +627,7 @@ const options: Record<string, Record<string, string>> = {
   "deck.heads": { two: "Standard 2-head", wide_two: "Wide 2-head", four: "4-head" },
   "deck.tape_speed": { sp: "SP", lp: "LP", ep: "EP" },
   "deck.servo": { capstan: "Capstan (phase locked)", reel: "Reel (speed only)" },
-  "osd.smoothing": { none: "None", saa5050: "SAA5050", epx: "EPX (Scale2x / 3x)", mmpx: "MMPX", xbr: "xBR", omniscale: "OmniScale" },
+  "osd.smoothing": { none: "None", saa5050: "SAA5050", epx: "EPX (Scale2x / 3x)", mmpx: "MMPX", omniscale: "OmniScale" },
   "osd.mode": {
     direct: "Direct (no processing)",
     capture: "Capture stage only",

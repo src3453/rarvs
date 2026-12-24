@@ -207,7 +207,7 @@ export const help1: Record<string, string> = {
   "osd.font_index": "Which font inside a .ttc collection to use. For msgothic.ttc, 0 = MS Gothic, 2 = MS P Gothic.",
   "osd.font_dots": "Dots per character height when drawing an external font. 16 gives kanji-ROM-like dot text; 0 draws smoothly. The built-in dot font is 16 dots.",
   "osd.smoothing":
-    "How the diagonal corners of dots are smoothed. Only affects external fonts drawn as dots.\nSAA5050: the teletext character generator's method; fills diagonal corners with half dots.\nEPX (Scale2x / 3x): refines the steps without blending colours. Corners become round.\nMMPX: an improved EPX. Smooths diagonals while keeping right angles, without blending.\nxBR: follows edge directions and antialiases diagonals.\nOmniScale: an improved HQnx. Antialiases curves and diagonals.",
+    "How the diagonal corners of dots are smoothed. Only affects external fonts drawn as dots.\nSAA5050: the teletext character generator's method; fills diagonal corners with half dots.\nEPX (Scale2x / 3x): refines the steps without blending colours. Corners become round.\nMMPX: an improved EPX. Smooths diagonals while keeping right angles, without blending.\nOmniScale: an improved HQnx. Antialiases curves and diagonals.",
   "osd.smoothing_scale": "How finely each dot is subdivided when smoothing. SAA5050 is fixed at 2×. EPX uses the nearest of 2, 3, 4 or 6 at or below this value, and MMPX 2 or 4.",
   "osd.start_datetime": "Start date/time for {date} {time} and similar (YYYY-MM-DD HH:MM:SS). Advances with playback time.",
   "tape.enabled": "Off bypasses tape, showing the broadcast as received.",

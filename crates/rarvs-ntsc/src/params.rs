@@ -848,6 +848,14 @@ pub struct SourceParams {
 mod tests {
     use super::*;
 
+    /// 廃止した xBR の補間を使う古い設定は、OmniScale として読む
+    #[test]
+    fn old_xbr_smoothing_loads_as_omniscale() {
+        let p: Params = serde_json::from_str(r#"{"osd":{"smoothing":"xbr","elements":[{"smoothing":"xbr"}]}}"#).unwrap();
+        assert_eq!((p.osd.smoothing, p.osd.elements[0].smoothing), (OsdSmoothing::OmniScale, OsdSmoothing::OmniScale));
+        assert!(!serde_json::to_string(&p).unwrap().contains("xbr"));
+    }
+
     /// 映像と音声が同じテープの欠陥を共有できるのは、アナログのテープを通すときだけ
     #[test]
     fn audio_shares_defects_only_through_analog_tape() {

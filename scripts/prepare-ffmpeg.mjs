@@ -1,6 +1,9 @@
 // ビルド時に LGPL 版の ffmpeg / ffprobe を src-tauri/binaries へ用意する (Tauri の externalBin 用)。
 // BtbN/FFmpeg-Builds の `*-lgpl` ビルド (libx264 などの GPL ライブラリを含まない) を取得し、
-// 同じリリースの checksums.sha256 で検証してから `<名前>-<ターゲットtriple>[.exe]` として置く。
+// 下に書いた SHA-256 で検証してから `<名前>-<ターゲットtriple>[.exe]` として置く。
+// `latest` は毎日作り直され、その間はファイルが消えて 404 になるので、日付付きのリリースに固定する。
+// 月末のビルドは 2 年間、ほかは 14 日間だけ残る。更新するときは月末のものを選び、
+// リリースの checksums.sha256 から `*-lgpl.zip` と `*-lgpl.tar.xz` の値を写す。
 // 対応は Windows / Linux (x64, arm64)。macOS には LGPL の配布元が無いので同梱しない (PATH 上の ffmpeg を使う)。
 import { execFileSync, execSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -11,7 +14,15 @@ import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const outDir = join(root, "src-tauri", "binaries");
-const BASE = process.env.FFMPEG_BUILDS_URL || "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest";
+const RELEASE = "autobuild-2026-11-30-12-45";
+const VERSION = "N-129410-g7deb6639f9";
+const SHA256 = {
+  win64: "b63089a6e0f4f5d15f5e7f84b230277dedbe1d5db23f0ab0b21200589ce58237",
+  winarm64: "7dd0f81049fa503032bf023df39bf994c803db22c0ac94d6818f6124d99ca557",
+  linux64: "0b657db17dd40917b19e8cf79a5c8808f15f1d9c21150d731df4fd9bb6ecba8b",
+  linuxarm64: "ec1a54062d3a9e0b7ac4ce8955292ad555a7b279b3c4ceb576784339630de9b3",
+};
+const BASE = process.env.FFMPEG_BUILDS_URL || `https://github.com/BtbN/FFmpeg-Builds/releases/download/${RELEASE}`;
 
 const triple =
   process.env.TAURI_ENV_TARGET_TRIPLE ||
@@ -35,7 +46,7 @@ const names = ["ffmpeg", "ffprobe"];
 const dest = (n) => join(outDir, `${n}-${triple}${ext}`);
 if (names.every((n) => existsSync(dest(n)))) process.exit(0);
 
-const archive = `ffmpeg-master-latest-${platform}-lgpl.${win ? "zip" : "tar.xz"}`;
+const archive = `ffmpeg-${VERSION}-${platform}-lgpl.${win ? "zip" : "tar.xz"}`;
 const get = async (url) => {
   const r = await fetch(url);
   if (!r.ok) throw new Error(`${url}: ${r.status}`);
@@ -46,19 +57,15 @@ const work = mkdtempSync(join(tmpdir(), "rarvs-ffmpeg-"));
 try {
   console.log(`取得: ${BASE}/${archive}`);
   const data = await get(`${BASE}/${archive}`);
-  const sums = (await get(`${BASE}/checksums.sha256`)).toString("utf8");
-  const expected = sums
-    .split(/\r?\n/)
-    .map((l) => l.trim().split(/\s+\*?/))
-    .find(([, f]) => f === archive)?.[0];
   const actual = createHash("sha256").update(data).digest("hex");
-  if (!expected || expected.toLowerCase() !== actual) {
-    throw new Error(`${archive} のチェックサムが一致しません (期待 ${expected}, 実際 ${actual})`);
+  if (actual !== SHA256[platform]) {
+    throw new Error(`${archive} のチェックサムが一致しません (期待 ${SHA256[platform]}, 実際 ${actual})`);
   }
   const file = join(work, archive);
   writeFileSync(file, data);
-  // Windows 10 以降の tar (bsdtar) は zip も展開できる
-  execFileSync("tar", ["-xf", file, "-C", work], { stdio: "inherit" });
+  // Windows 10 以降の tar (bsdtar) は zip も展開できる。Git に付く GNU tar は展開できないので、場所を指定する
+  const tar = process.platform === "win32" ? join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe") : "tar";
+  execFileSync(tar, ["-xf", file, "-C", work], { stdio: "inherit" });
   const dir = join(work, archive.replace(/\.(zip|tar\.xz)$/, ""), "bin");
   mkdirSync(outDir, { recursive: true });
   for (const n of names) {

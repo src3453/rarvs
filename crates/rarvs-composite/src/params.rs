@@ -562,15 +562,14 @@ pub enum OsdSmoothing {
     Epx,
     /// MMPX (形と色を保つ 2 倍)
     Mmpx,
-    /// xBR 系 (斜め線をアンチエイリアスする)
-    Xbr,
-    /// OmniScale (HQnx 系。曲線と斜めをアンチエイリアスする)
-    #[serde(rename = "omniscale")]
+    /// OmniScale (HQnx 系。曲線と斜めをアンチエイリアスする)。
+    /// 廃止した xBR を使う古い設定も、これとして読む
+    #[serde(rename = "omniscale", alias = "xbr")]
     OmniScale,
 }
 
 impl OsdSmoothing {
-    pub const ALL: [Self; 6] = [Self::None, Self::Saa5050, Self::Epx, Self::Mmpx, Self::Xbr, Self::OmniScale];
+    pub const ALL: [Self; 5] = [Self::None, Self::Saa5050, Self::Epx, Self::Mmpx, Self::OmniScale];
 }
 
 fn smoothing_or_bool<'de, D: serde::Deserializer<'de>>(d: D) -> Result<OsdSmoothing, D::Error> {

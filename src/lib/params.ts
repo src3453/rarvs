@@ -901,7 +901,6 @@ export const groups: Group[] = [
           { value: "saa5050", label: "SAA5050" },
           { value: "epx", label: "EPX (Scale2x / 3x)" },
           { value: "mmpx", label: "MMPX" },
-          { value: "xbr", label: "xBR" },
           { value: "omniscale", label: "OmniScale" },
         ],
       },
@@ -1821,7 +1820,6 @@ export const help: Record<string, string> = {
     "SAA5050: テレテキストの文字発生器の方式。斜めの角を半ドットで埋める。\n" +
     "EPX (Scale2x / 3x): 色を混ぜずに段差を細かくする。角は丸くなる。\n" +
     "MMPX: EPX の改良。直角を保ったまま斜めを滑らかにする。色は混ざらない。\n" +
-    "xBR: 輪郭の向きを見て、斜めの線をアンチエイリアスする。\n" +
     "OmniScale: HQnx の改良。曲線と斜めをアンチエイリアスする。",
   "osd.smoothing_scale": "角を補間するときに 1 ドットを縦横いくつに分けるか。SAA5050 は 2 倍で固定。EPX は 2・3・4・6 倍、MMPX は 2・4 倍のうち、指定以下でいちばん近いものを使う。",
   "osd.start_datetime": "{date} {time} などの起点となる日時 (YYYY-MM-DD HH:MM:SS)。再生時間に合わせて進む。",
