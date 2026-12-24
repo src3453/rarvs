@@ -1,0 +1,113 @@
+// 画質と、描画に使う API。操作ガイドで選び、ページを開き直して効かせる。
+import * as THREE from "three/webgpu";
+
+export type Quality = "low" | "standard" | "high";
+export type Engine = "webgpu" | "webgl";
+
+const QUALITY = "revhs-quality";
+const ENGINE = "revhs-engine";
+const SETTINGS = "revhs-settings";
+
+/** 輪郭のならし方。TRAA は前のコマと重ねる */
+export type Smoothing = "none" | "fxaa" | "msaa" | "traa";
+
+/** 1 つずつ変えられる項目 */
+export interface Settings {
+  /** 描く細かさ。画面の画素の密度に対する割合 */
+  scale: number;
+  /** 描画が追いつかないとき、細かさを自動で下げる */
+  adapt: boolean;
+  /** 影の細かさ。0 なら影を落とさない */
+  shadow: number;
+  smoothing: Smoothing;
+  bloom: boolean;
+  /** 画面に見えている面どうしの照り返し (SSGI)。WebGPU のときだけ効き、粗い粒を TRAA で消す */
+  bounce: boolean;
+  /** モーションブラー */
+  blur: boolean;
+  /** デッキ本体に、ビデオの信号を簡単な計算で済ませてもらう */
+  light: boolean;
+}
+
+/**
+ * CSS の 1 画素を、縦横それぞれ何画素で描くか。
+ * MacBook の Retina のような密度 2 の画面をそのまま描くと GPU が追いつかないので、`most` で抑える
+ */
+const share = (most: number, scale = 1): number => Math.round((Math.min(devicePixelRatio, most) * scale * 100) / devicePixelRatio) / 100;
+
+export const PRESETS: Record<Quality, Settings> = {
+  low: { scale: share(1, 0.67), adapt: true, shadow: 0, smoothing: "fxaa", bloom: false, bounce: false, blur: false, light: true },
+  standard: { scale: share(1.25), adapt: true, shadow: 1024, smoothing: "msaa", bloom: true, bounce: false, blur: false, light: false },
+  high: { scale: share(1.5), adapt: true, shadow: 2048, smoothing: "traa", bloom: true, bounce: true, blur: true, light: false },
+};
+
+export const SCALE = { least: 0.25, most: 1 };
+export const SHADOWS = [0, 512, 1024, 2048];
+export const SMOOTHINGS: Smoothing[] = ["none", "fxaa", "msaa", "traa"];
+
+const stored = localStorage.getItem(QUALITY);
+export const quality: Quality = stored === "low" || stored === "high" ? stored : "standard";
+
+/** `quality` から変えた項目。読めない値は捨てる */
+function changes(): Partial<Settings> {
+  let kept: Partial<Settings>;
+  try {
+    kept = JSON.parse(localStorage.getItem(SETTINGS) ?? "{}") ?? {};
+  } catch {
+    return {};
+  }
+  const isFlag = (v: unknown): boolean => typeof v === "boolean";
+  const good: { [K in keyof Settings]: (v: unknown) => boolean } = {
+    scale: (v) => typeof v === "number" && v >= SCALE.least && v <= SCALE.most,
+    shadow: (v) => SHADOWS.includes(v as number),
+    smoothing: (v) => SMOOTHINGS.includes(v as Smoothing),
+    adapt: isFlag, bloom: isFlag, bounce: isFlag, blur: isFlag, light: isFlag,
+  };
+  return Object.fromEntries(Object.entries(kept).filter(([k, v]) => good[k as keyof Settings]?.(v)));
+}
+
+const changed = changes();
+export const settings: Settings = { ...PRESETS[quality], ...changed };
+/** `quality` のとおりではなく、項目を変えてある */
+export const custom = Object.keys(changed).length > 0;
+
+/** WebGPU が使えるか。API があっても、GPU やドライバーが対応していないことがある */
+export const webgpu: boolean = !!(await navigator.gpu?.requestAdapter().catch(() => null));
+export const engine: Engine = webgpu && localStorage.getItem(ENGINE) !== "webgl" ? "webgpu" : "webgl";
+
+function keep(key: string, value: string, usual: string): void {
+  if (value === usual) localStorage.removeItem(key);
+  else localStorage.setItem(key, value);
+}
+
+/** まとめて変える。1 つずつ変えた項目は忘れる */
+export function chooseQuality(to: Quality): void {
+  localStorage.removeItem(SETTINGS);
+  keep(QUALITY, to, "standard");
+  location.reload();
+}
+
+export function chooseEngine(to: Engine): void {
+  keep(ENGINE, to, "webgpu");
+  location.reload();
+}
+
+/** `quality` から変わった項目だけを覚える */
+export function chooseSettings(to: Settings): void {
+  const usual = PRESETS[quality];
+  const differ = Object.entries(to).filter(([k, v]) => v !== usual[k as keyof Settings]);
+  keep(SETTINGS, JSON.stringify(Object.fromEntries(differ)), "{}");
+  location.reload();
+}
+
+export async function createRenderer(canvas: HTMLCanvasElement): Promise<THREE.WebGPURenderer> {
+  const renderer = new THREE.WebGPURenderer({ canvas, antialias: false, powerPreference: "high-performance", forceWebGL: engine === "webgl" });
+  await renderer.init();
+  renderer.shadowMap.enabled = settings.shadow > 0;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.toneMapping = THREE.NeutralToneMapping;
+  return renderer;
+}
+
+/** 実際に動いている API。WebGPU を始められなければ、three.js が WebGL 2 に切り替える */
+export const running = (renderer: THREE.WebGPURenderer): Engine => ("isWebGPUBackend" in renderer.backend ? "webgpu" : "webgl");

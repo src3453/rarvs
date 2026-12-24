@@ -1,7 +1,8 @@
 // ブラウン管テレビ。絵はデッキ本体が受像機の復調まで済ませて送ってくるので、ここでは管面だけを受け持つ:
 // 電子ビームの走査線、アパーチャグリル、管面の丸み、電源を入れてから温まるまでと、切ったときに縮む光。
-import * as THREE from "three";
-import { Beam, TUBE } from "./crt.ts";
+import * as THREE from "three/webgpu";
+import { Fn, exp, float, length, max, min, mix, normalView, positionViewDirection, pow, smoothstep, step, uniform, uv, vec2, vec3, vec4 } from "three/tsl";
+import { Beam, grille } from "./crt.ts";
 import type { Frame, Link, TvButton, TvState } from "./link.ts";
 import { models } from "./model.ts";
 import { type Touch, touchable } from "./touch.ts";
@@ -10,56 +11,40 @@ import { say } from "./words.ts";
 
 export const SCREEN = { w: 4.96, h: 3.72 };
 
-const VERT = `
-varying vec2 vUv;
-varying vec3 vView;
-varying vec3 vNormal2;
-void main() {
-  vUv = uv;
-  vec4 p = modelViewMatrix * vec4(position, 1.0);
-  vView = -p.xyz;
-  vNormal2 = normalMatrix * normal;
-  gl_Position = projectionMatrix * p;
-}`;
+/** 管面を動かす値 */
+const controls = () => ({ grow: uniform(1), bright: uniform(1), warm: uniform(0), shrink: uniform(1), spot: uniform(0), load: uniform(0) });
 
-const FRAG = `
-uniform float uGrow, uBright, uWarm, uShrink, uSpot, uLoad, uTime;
-varying vec2 vUv;
-varying vec3 vView;
-varying vec3 vNormal2;
-${TUBE}
+/** 管面。光をそのまま出し、部屋の灯りには照らされない */
+function tube(beam: Beam, u: ReturnType<typeof controls>): THREE.NodeMaterial {
+  const material = new THREE.NodeMaterial();
+  material.outputNode = Fn(() => {
+    const p = uv().sub(0.5).mul(2).toConst();
+    // 明るい絵では高圧が下がり、画面が少し膨らむ
+    const grow = u.grow.sub(u.load.mul(0.012)).add(u.warm.oneMinus().mul(0.1));
+    const q = p.mul(grow).div(vec2(max(mix(float(1), u.shrink.mul(8), step(u.shrink, 0.12)), 0.004), max(u.shrink, 0.002))).toConst();
+    const inside = step(q.x.abs(), 1).mul(step(q.y.abs(), 1));
+    // 絵の座標は上から下へ
+    const at = vec2(q.x, q.y.negate()).mul(0.5).add(0.5).toConst();
 
-float corner(vec2 p, vec2 b, float r) {
-  vec2 q = abs(p) - b + r;
-  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+    const c = grille(beam.scanlines(at), uv().x).toVar();
+    c.assign(mix(c, beam.glow(at), 0.06).mul(0.93));
+    c.mulAssign(inside.mul(u.bright).mul(u.warm).mul(u.warm).mul(u.shrink.oneMinus().mul(2.2).add(1)));
+    // 電源を切ったあとに中央に残る光
+    const near = p.mul(vec2(4, 3)).toConst();
+    c.addAssign(vec3(0.72, 0.86, 1).mul(u.spot).mul(exp(near.dot(near).mul(-26)).mul(5).add(exp(p.dot(p).mul(-9)).mul(0.12))));
+
+    // 消えた管面は真っ黒ではなく、暗い灰緑に見える
+    const rim = pow(max(normalView.dot(positionViewDirection), 0).oneMinus(), 3);
+    c.assign(c.mul(1.55).add(vec3(0.0042, 0.005, 0.0048)).add(rim.mul(0.01)));
+    // 角の丸い枠までの距離
+    const round = 0.24;
+    const e = p.mul(vec2(4 / 3, 1)).abs().sub(vec2(4 / 3, 1)).add(round).toConst();
+    const a = length(e.max(0)).add(min(max(e.x, e.y), 0)).sub(round).toConst();
+    c.mulAssign(smoothstep(-0.01, 0.004, a).oneMinus().mul(smoothstep(-0.22, 0, a).oneMinus().mul(0.2).add(0.8)));
+    return vec4(c, 1);
+  })();
+  return material;
 }
-
-void main() {
-  vec2 p = (vUv - 0.5) * 2.0;
-  // 明るい絵では高圧が下がり、画面が少し膨らむ
-  float grow = uGrow - 0.012 * uLoad + 0.10 * (1.0 - uWarm);
-  vec2 q = p * grow;
-  q.y /= max(uShrink, 0.002);
-  q.x /= max(mix(1.0, uShrink * 8.0, step(uShrink, 0.12)), 0.004);
-  vec2 uv = q * 0.5 + 0.5;
-  float inside = step(abs(q.x), 1.0) * step(abs(q.y), 1.0);
-
-  vec3 c = grille(scanlines(uv), vUv.x);
-  // 管面のガラスの中で散る光
-  c = mix(c, texture2D(tGlow, uv).rgb, 0.06) * 0.93;
-
-  c *= inside * uBright * uWarm * uWarm * (1.0 + 2.2 * (1.0 - uShrink));
-  // 電源を切ったあとに中央に残る光
-  c += vec3(0.72, 0.86, 1.0) * uSpot * (exp(-dot(p * vec2(4.0, 3.0), p * vec2(4.0, 3.0)) * 26.0) * 5.0 + exp(-dot(p, p) * 9.0) * 0.12);
-
-  // 消えた管面は真っ黒ではなく、暗い灰緑に見える
-  vec3 n = normalize(vNormal2), v = normalize(vView);
-  float rim = pow(1.0 - max(dot(n, v), 0.0), 3.0);
-  c = c * 1.55 + vec3(0.0042, 0.0050, 0.0048) + rim * 0.01;
-  float a = corner(p * vec2(1.3333, 1.0), vec2(1.3333, 1.0), 0.24);
-  c *= smoothstep(0.004, -0.010, a) * (0.80 + 0.20 * smoothstep(0.0, -0.22, a));
-  gl_FragColor = vec4(c, 1.0);
-}`;
 
 /** 5×7 ドットの文字 (テレビの内蔵文字) */
 const DOTS: Record<string, string> = {
@@ -132,7 +117,7 @@ export class Television {
   readonly group: THREE.Group;
   /** 画面から部屋に出る光の色と強さ */
   readonly glow = new THREE.Color(0, 0, 0);
-  private uniforms: Record<string, THREE.IUniform>;
+  private controls = controls();
   private beam = new Beam();
   private fresh = true;
   private frame: THREE.DataTexture;
@@ -150,22 +135,12 @@ export class Television {
     model.grain("shell", grain, 2.5);
     this.frame = new THREE.DataTexture(new Uint8Array(754 * 480 * 4), 754, 480);
     this.osd = canvas(640, 480, () => {});
+    // 映像と同じく、上の行から並べる
+    this.osd.flipY = false;
     this.osd.minFilter = THREE.LinearFilter;
-    this.uniforms = {
-      tEnergy: { value: this.beam.energy },
-      tWidth: { value: this.beam.width },
-      tGlow: { value: this.beam.glow },
-      uSize: { value: new THREE.Vector2(754, 480) },
-      uGrow: { value: 1 },
-      uBright: { value: 1 },
-      uWarm: { value: 0 },
-      uShrink: { value: 1 },
-      uSpot: { value: 0 },
-      uLoad: { value: 0 },
-      uTime: { value: 0 },
-    };
+    this.osd.generateMipmaps = false;
     this.setup(754, 480);
-    const screen = model.dress("screen", new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader: VERT, fragmentShader: FRAG }));
+    const screen = model.dress("screen", tube(this.beam, this.controls));
     // 前面のガラスの映り込み
     if (screen instanceof THREE.Mesh) {
       const glass = new THREE.Mesh(screen.geometry, new THREE.MeshPhysicalMaterial({ color: "#000", roughness: 0.3, transparent: true, opacity: 0.05, blending: THREE.AdditiveBlending, depthWrite: false }));
@@ -210,9 +185,7 @@ export class Television {
     this.frame.dispose();
     this.frame = new THREE.DataTexture(new Uint8Array(w * h * 4), w, h, THREE.RGBAFormat);
     this.frame.minFilter = this.frame.magFilter = THREE.LinearFilter;
-    this.frame.flipY = true;
     this.frame.needsUpdate = true;
-    this.uniforms.uSize.value.set(w, h);
   }
 
   show(f: Frame): void {
@@ -234,7 +207,7 @@ export class Television {
   }
 
   /** 部屋を描く前に、届いた映像とテレビの文字をビームの走査に直す */
-  scan(renderer: THREE.WebGLRenderer): void {
+  scan(renderer: THREE.WebGPURenderer): void {
     if (!this.fresh) return;
     this.fresh = false;
     this.beam.render(renderer, this.frame, this.osd);
@@ -243,9 +216,9 @@ export class Television {
   setState(s: TvState, osd: string | null): void {
     this.state = s;
     // 12 目盛りで 2 倍。真ん中 (15) が標準
-    this.uniforms.uBright.value = 2 ** ((s.brightness - 15) / 12);
+    this.controls.bright.value = 2 ** ((s.brightness - 15) / 12);
     // 絵を広げるほど、端が枠に隠れる
-    this.uniforms.uGrow.value = 1 - s.overscan / 100;
+    this.controls.grow.value = 1 - s.overscan / 100;
     this.lamp.emissive.set(s.power ? "#28ff50" : "#ff2010");
     this.lamp.color.set(s.power ? "#031" : "#300");
     if (osd !== this.osdText) {
@@ -258,28 +231,28 @@ export class Television {
   }
 
   update(dt: number): void {
-    const u = this.uniforms;
+    const u = this.controls;
     const on = !!this.state?.power;
     if (on) {
       // ヒーターが温まるにつれて、ゆっくり明るくなる
-      u.uShrink.value = 1;
-      u.uSpot.value = 0;
-      u.uWarm.value += (1 - u.uWarm.value) * (1 - Math.exp(-dt / (u.uWarm.value < 0.03 ? 6 : 0.55)));
-      if (u.uWarm.value < 0.03) u.uWarm.value = Math.min(0.031, u.uWarm.value + dt * 0.04);
-    } else if (u.uWarm.value > 0) {
-      u.uShrink.value *= Math.exp(-dt / 0.028);
-      if (u.uShrink.value < 0.004) {
-        u.uSpot.value = u.uWarm.value;
-        u.uWarm.value = 0;
+      u.shrink.value = 1;
+      u.spot.value = 0;
+      u.warm.value += (1 - u.warm.value) * (1 - Math.exp(-dt / (u.warm.value < 0.03 ? 6 : 0.55)));
+      if (u.warm.value < 0.03) u.warm.value = Math.min(0.031, u.warm.value + dt * 0.04);
+    } else if (u.warm.value > 0) {
+      u.shrink.value *= Math.exp(-dt / 0.028);
+      if (u.shrink.value < 0.004) {
+        u.spot.value = u.warm.value;
+        u.warm.value = 0;
       }
     } else {
-      u.uShrink.value = 1;
-      u.uSpot.value *= Math.exp(-dt / 0.32);
+      u.shrink.value = 1;
+      u.spot.value *= Math.exp(-dt / 0.32);
     }
     const k = 1 - Math.exp(-dt / 0.045);
-    const lit = on ? u.uWarm.value ** 2 * u.uBright.value : 0;
+    const lit = on ? u.warm.value ** 2 * u.bright.value : 0;
     this.glow.lerp(new THREE.Color().copy(this.target).multiplyScalar(lit), k);
-    u.uLoad.value += ((this.target.r + this.target.g + this.target.b) / 3 - u.uLoad.value) * (1 - Math.exp(-dt / 0.12));
+    u.load.value += ((this.target.r + this.target.g + this.target.b) / 3 - u.load.value) * (1 - Math.exp(-dt / 0.12));
     for (const b of this.buttons) {
       if (b.send && b.want) {
         const next = b.held < REPEAT_AFTER ? REPEAT_AFTER : b.held + REPEAT_EVERY - ((b.held - REPEAT_AFTER) % REPEAT_EVERY);

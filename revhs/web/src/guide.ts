@@ -1,4 +1,5 @@
 // 起動したときに出す操作ガイド。閉じたあとは H で開き直せる。
+import { type Engine, type Quality, type Settings, type Smoothing, SCALE, chooseEngine, chooseQuality, chooseSettings, custom, engine, quality, settings, webgpu } from "./quality.ts";
 import { type Language, choose, language, say } from "./words.ts";
 
 /** CC BY 4.0 の表示。`revhs/host/assets/music/SOURCES.md` と合わせる */
@@ -12,42 +13,65 @@ const MUSIC: [string, string][] = [
 ];
 
 const HIDE = "revhs-guide-hidden";
-/** 言語を変えて開き直したあとも、ガイドを出しておくための印 */
+/** 言語や画質を変えて開き直したあとも、ガイドを出しておくための印 */
 const REOPEN = "revhs-guide-reopen";
 
 type Row = [string, string];
+
+const el = <K extends keyof HTMLElementTagNameMap>(tag: K, text = "", ...inside: (Node | string)[]) => {
+  const e = document.createElement(tag);
+  if (text) e.textContent = text;
+  e.append(...inside);
+  return e;
+};
 
 export class Guide {
   private box = document.getElementById("guide") as HTMLDialogElement;
 
   /** `windowed` は、自前のウィンドウで動いているか (F11 を受けられるか)。`reset` は、すべてをはじめの状態に戻す */
   constructor(windowed: boolean, reset: () => void) {
-    const el = <K extends keyof HTMLElementTagNameMap>(tag: K, text = "", ...inside: (Node | string)[]) => {
-      const e = document.createElement(tag);
-      if (text) e.textContent = text;
-      e.append(...inside);
-      return e;
-    };
     const table = (rows: Row[], key: "kbd" | "span") => el("dl", "", ...rows.flatMap(([k, v]) => [el("dt", "", el(key, k)), el("dd", v)]));
 
     const title = el("h1", "reVHS");
     title.id = "guide-title";
     this.box.setAttribute("aria-labelledby", title.id);
-    const languages = el("fieldset", "", el("legend", say("言語", "Language")));
-    languages.id = "guide-language";
-    for (const [to, name] of [["ja", "日本語"], ["en", "English"]] as [Language, string][]) {
-      const pick = el("input");
-      pick.type = "radio";
-      pick.name = "language";
-      pick.checked = to === language;
-      pick.addEventListener("change", () => {
-        sessionStorage.setItem(REOPEN, "1");
-        choose(to);
-      });
-      const label = el("label", "", pick, name);
-      label.lang = to;
-      languages.append(label);
-    }
+    // 選ぶとページを開き直すので、ガイドを出し直す印を付けておく
+    const choices = <T extends string>(id: string, name: string, now: T | null, options: [T, string][], choose: (to: T) => void) => {
+      const set = el("fieldset", "", el("legend", name));
+      set.id = `guide-${id}`;
+      for (const [to, text] of options) {
+        const pick = el("input");
+        pick.type = "radio";
+        pick.name = id;
+        pick.value = to;
+        pick.checked = to === now;
+        pick.addEventListener("change", () => {
+          sessionStorage.setItem(REOPEN, "1");
+          choose(to);
+        });
+        set.append(el("label", "", pick, text));
+      }
+      return set;
+    };
+    const languages = choices<Language>("language", say("言語", "Language"), language, [["ja", "日本語"], ["en", "English"]], choose);
+    languages.querySelectorAll("label").forEach((l) => (l.lang = l.querySelector("input")!.value));
+    const qualities = choices<Quality>(
+      "quality", say("画質", "Quality"), custom ? null : quality, [["low", say("低", "Low")], ["standard", say("標準", "Standard")], ["high", say("高", "High")]], chooseQuality,
+    );
+    const engines = choices<Engine>("engine", say("描画", "Graphics API"), engine, [["webgpu", "WebGPU"], ["webgl", "WebGL 2"]], chooseEngine);
+    engines.querySelector<HTMLInputElement>("input[value=webgpu]")!.disabled = !webgpu;
+    const about = el(
+      "p",
+      (custom ? say("「詳しい設定」で変えた項目がある。", "Some items were changed under “Advanced settings”.") : {
+        low: say("影とにじみを省き、粗く描く。ビデオの信号も簡単な計算で済ませる。", "No shadows or bloom, drawn at a lower resolution, with a simpler video signal model."),
+        standard: say("影とにじみを付ける。画素の細かい画面では、少し粗く描く。", "Shadows and bloom, drawn slightly coarser on high-density displays."),
+        high: engine === "webgpu"
+          ? say("光の照り返しとモーションブラーを加え、影を細かくする。GPU の負荷が高い。", "Adds bounced light, motion blur and finer shadows. Heavy on the GPU.")
+          : say("モーションブラーを加え、影を細かくする。光の照り返しは WebGPU のときだけ。", "Adds motion blur and finer shadows. Bounced light needs WebGPU."),
+      }[quality]) + (webgpu ? "" : say("この環境では WebGPU を使えない。", " WebGPU is not available here.")),
+    );
+    const picture = el("section", "", qualities, engines, about, this.advanced());
+    picture.id = "guide-picture";
     const steps = el(
       "ol",
       "",
@@ -119,8 +143,8 @@ export class Guide {
       el(
         "p",
         say(
-          "巻き位置、再生回数、傷み、書き直したラベルと録画の年、デッキとテレビの設定、表示の言語を、はじめの状態に戻します。元には戻せません。デッキの中のテープは棚に戻ります。動画ファイルは消えません。",
-          "This resets tape positions, play counts, damage, rewritten labels and years, the deck and TV settings, and the language. It cannot be undone. A tape in the deck goes back to the shelf. Your video files are not deleted.",
+          "巻き位置、再生回数、傷み、書き直したラベルと録画の年、デッキとテレビの設定、画質、表示の言語を、はじめの状態に戻します。元には戻せません。デッキの中のテープは棚に戻ります。動画ファイルは消えません。",
+          "This resets tape positions, play counts, damage, rewritten labels and years, the deck and TV settings, the graphics quality, and the language. It cannot be undone. A tape in the deck goes back to the shelf. Your video files are not deleted.",
         ),
       ),
       cancel,
@@ -147,6 +171,7 @@ export class Guide {
         languages,
         title,
         el("p", say("夜ふかしの部屋に、ブラウン管がひとつ。\n棚からテープを抜いて、この前の続きを見よう。", "A dark room, a glowing tube, a shelf of tapes.\nPick one and carry on from where you stopped.")),
+        picture,
         el("h2", say("操作ガイド", "How to play a tape")),
         steps,
         el("section", "", el("h2", say("マウス", "Mouse")), table(mouse, "span")),
@@ -168,6 +193,85 @@ export class Guide {
     const reopen = sessionStorage.getItem(REOPEN) !== null;
     sessionStorage.removeItem(REOPEN);
     if (this.wanted || reopen) this.show();
+  }
+
+  /** 画質の項目を 1 つずつ変える。まとめて選んでから、ページを開き直して効かせる */
+  private advanced(): HTMLElement {
+    const next: Settings = { ...settings };
+    const apply = el("button", say("適用", "Apply"));
+    apply.type = "button";
+    apply.addEventListener("click", () => {
+      sessionStorage.setItem(REOPEN, "1");
+      chooseSettings(next);
+    });
+    const touched = () => (apply.disabled = (Object.keys(next) as (keyof Settings)[]).every((k) => next[k] === settings[k]));
+    const check = (key: "adapt" | "bloom" | "bounce" | "blur" | "light", name: string) => {
+      const box = el("input");
+      box.type = "checkbox";
+      box.checked = next[key];
+      box.addEventListener("change", () => {
+        next[key] = box.checked;
+        touched();
+      });
+      return el("label", "", box, name);
+    };
+    const select = <T extends string>(name: string, now: T, options: [T, string][], pick: (to: T) => void) => {
+      const list = el("select");
+      for (const [value, text] of options) list.add(new Option(text, value, false, value === now));
+      list.addEventListener("change", () => {
+        pick(list.value as T);
+        touched();
+      });
+      return el("label", "", el("span", name), list);
+    };
+
+    const scale = el("input"), percent = el("output");
+    scale.type = "range";
+    scale.min = `${SCALE.least * 100}`;
+    scale.max = `${SCALE.most * 100}`;
+    scale.value = `${Math.round(next.scale * 100)}`;
+    const show = () => (percent.textContent = `${scale.value}%`);
+    show();
+    scale.addEventListener("input", () => {
+      next.scale = +scale.value / 100;
+      show();
+      touched();
+    });
+
+    const smoothing = select<Smoothing>(
+      say("輪郭のならし方", "Anti-aliasing"), next.smoothing,
+      [["none", say("なし", "None")], ["fxaa", "FXAA"], ["msaa", "MSAA 4x"], ["traa", "TRAA"]], (to) => (next.smoothing = to),
+    );
+    const bounce = check("bounce", say("光の照り返し (SSGI)", "Bounced light (SSGI)"));
+    bounce.querySelector("input")!.disabled = engine !== "webgpu";
+    // 照り返しは TRAA と組で使う
+    const tie = () => {
+      const list = smoothing.querySelector("select")!;
+      list.disabled = engine === "webgpu" && next.bounce;
+      if (list.disabled) list.value = next.smoothing = "traa";
+      touched();
+    };
+    bounce.addEventListener("change", tie);
+    tie();
+
+    const items = el(
+      "div",
+      "",
+      el("label", "", el("span", say("レンダースケール", "Render scale")), scale, percent),
+      check("adapt", say("遅いときは自動で下げる", "Lower it when slow")),
+      select(
+        say("影", "Shadows"), `${next.shadow}`,
+        [["0", say("なし", "None")], ["512", say("粗い", "Coarse")], ["1024", say("標準", "Standard")], ["2048", say("細かい", "Fine")]], (to) => (next.shadow = +to),
+      ),
+      check("bloom", say("光のにじみ", "Bloom")),
+      smoothing,
+      check("blur", say("モーションブラー", "Motion blur")),
+      check("light", say("ビデオの信号を簡単な計算で済ませる", "Simpler video signal model")),
+      bounce,
+    );
+    const box = el("details", "", el("summary", say("詳しい設定", "Advanced settings")), items, apply);
+    box.open = custom;
+    return box;
   }
 
   private get wanted(): boolean {

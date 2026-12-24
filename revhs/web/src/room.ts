@@ -1,8 +1,9 @@
 // 部屋。壁、台、床の灯り、時刻で変わるブラインド越しの光。
-import * as THREE from "three";
+import * as THREE from "three/webgpu";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { type Daylight, daylight } from "./daylight.ts";
 import { models } from "./model.ts";
+import { settings } from "./quality.ts";
 import { HAND, blinds, canvas } from "./textures.ts";
 import { touchable } from "./touch.ts";
 import { say } from "./words.ts";
@@ -34,8 +35,9 @@ export class Room {
   private level = 0;
   private pull = 0;
   private peel = 0;
+  private odd = false;
 
-  constructor(private scene: THREE.Scene, renderer: THREE.WebGLRenderer, tv: THREE.Vector3, onCord: () => void) {
+  constructor(private scene: THREE.Scene, renderer: THREE.WebGPURenderer, tv: THREE.Vector3, onCord: () => void) {
     const env = new THREE.PMREMGenerator(renderer);
     scene.environment = env.fromScene(new RoomEnvironment(), 0.04).texture;
     env.dispose();
@@ -49,8 +51,8 @@ export class Room {
     model.dress("lamp_shade", this.bulb);
     this.lamp = new THREE.PointLight("#ffb46a", 0, 0, 2);
     model.part("lamp_light").getWorldPosition(this.lamp.position);
-    this.lamp.castShadow = true;
-    this.lamp.shadow.mapSize.set(1024, 1024);
+    this.lamp.castShadow = settings.shadow > 0;
+    if (settings.shadow) this.lamp.shadow.mapSize.set(settings.shadow, settings.shadow);
     this.lamp.shadow.bias = -0.002;
     this.lamp.shadow.normalBias = 0.03;
     this.lamp.shadow.radius = 5;
@@ -72,13 +74,16 @@ export class Room {
     this.beam.position.set(17, 17, 24);
     this.beam.target.position.set(1.5, 9.6, 0);
     this.beam.map = blinds();
-    this.beam.castShadow = true;
-    this.beam.shadow.mapSize.set(1024, 1024);
+    this.beam.castShadow = settings.shadow > 0;
+    // ブラインドの形を映す向きも、影の縦横比から決まる。影を落とさないときも 0 にはしない
+    if (settings.shadow) this.beam.shadow.mapSize.set(settings.shadow, settings.shadow);
     this.beam.shadow.camera.near = 8;
     this.beam.shadow.camera.far = 50;
     this.beam.shadow.bias = -0.0015;
     this.beam.shadow.normalBias = 0.04;
     this.group.add(this.beam, this.beam.target);
+
+    this.lamp.shadow.autoUpdate = this.beam.shadow.autoUpdate = false;
 
     this.sky = new THREE.HemisphereLight("#fff", "#4a3a2c", 0);
     this.group.add(this.sky);
@@ -128,6 +133,10 @@ export class Room {
     this.note.rotation.x = -0.75 * this.peel;
     this.cord.position.y = this.hang - 0.28 * this.pull;
     this.lamp.intensity = 88 * this.level;
+    // 描画命令の大半は影なので、2 つの灯りの影を 1 コマずつ交互に描き直す。消えている灯りの影は描かない
+    this.odd = !this.odd;
+    if (this.odd) this.lamp.shadow.needsUpdate = this.level > 0.001;
+    else this.beam.shadow.needsUpdate = true;
     this.bulb.emissiveIntensity = 0.85 * this.level;
     this.beadLight.emissiveIntensity = 0.12 + 0.8 * (1 - this.level);
     this.sky.color.copy(day.sky);

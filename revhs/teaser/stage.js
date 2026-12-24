@@ -95,10 +95,13 @@ async function roomPass() {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
-  let pending = null;
-  globalThis.requestAnimationFrame = (f) => ((pending = f), 1);
+  // 部屋のほかに、three.js も毎コマ呼ばれるのを待つ
+  let pending = [];
+  globalThis.requestAnimationFrame = (f) => pending.push(f);
   localStorage.setItem("revhs-guide-hidden", "1");
   localStorage.setItem("revhs-language", "ja");
+  // 描いた画素を readPixels で読むので、WebGL 2 で描く
+  localStorage.setItem("revhs-engine", "webgl");
 
   // ---- 部屋のソースから呼ばれる入口 ----
   let room = null, drawing = false, target = null;
@@ -165,7 +168,7 @@ async function roomPass() {
   Object.defineProperty(globalThis, "innerHeight", { value: H });
   Object.defineProperty(globalThis, "devicePixelRatio", { value: 1 });
   await import("/src/main.ts");
-  for (let i = 0; i < 400 && !(room && pending); i++) await new Promise((r) => setTimeout(r, 25));
+  for (let i = 0; i < 400 && !(room && pending.length); i++) await new Promise((r) => setTimeout(r, 25));
   if (!room) throw new Error("部屋が始まらない");
   const { touchOf } = await import("/src/touch.ts");
   const { models } = await import("/src/model.ts");
@@ -228,9 +231,9 @@ async function roomPass() {
     // 字体と写真の読み込みを待つ
     if (i < warm || s?.text.length) await new Promise((r) => setTimeout(r, i < 90 ? 12 : 0));
     drawing = mode === "video" ? i >= warm : mode === "still" && wanted.has(i);
-    const f = pending;
-    pending = null;
-    f(clock.now);
+    const due = pending;
+    pending = [];
+    for (const f of due) f(clock.now);
   };
 
   if (!sound) room.audio.start = async () => {};

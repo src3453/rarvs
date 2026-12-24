@@ -4,23 +4,19 @@
 import "@fontsource/covered-by-your-grace/400.css";
 import "@fontsource/dseg7-classic/700.css";
 import "./style.css";
-import * as THREE from "three";
-import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
-import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
-import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
-import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
-import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
+import * as THREE from "three/webgpu";
 import { RoomAudio } from "./audio.ts";
 import { Cables } from "./cable.ts";
 import { Cassette } from "./cassette.ts";
+import { Composer } from "./composer.ts";
 import { WallClock } from "./clock.ts";
 import { VideoDeck } from "./deck.ts";
 import { type Card, type DeckButton, type DeckState, Link, type ParcelState, type Shelf, type TvState, type WallState } from "./link.ts";
-import { EyePass } from "./eye.ts";
 import { Guide } from "./guide.ts";
 import { Parcel, letter } from "./parcel.ts";
 import { Grasp } from "./grasp.ts";
 import { models } from "./model.ts";
+import { createRenderer, settings } from "./quality.ts";
 import { Remote } from "./remote.ts";
 import { BOARD, MEMO, Room } from "./room.ts";
 import { WallShelf } from "./shelf.ts";
@@ -40,10 +36,7 @@ const address = $<HTMLInputElement>("address");
 pen.ariaLabel = say("ラベル", "Label");
 address.ariaLabel = say("YouTube の URL", "YouTube URL");
 
-const renderer = new THREE.WebGLRenderer({ canvas: view, antialias: false, powerPreference: "high-performance" });
-renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFShadowMap;
-renderer.toneMapping = THREE.NeutralToneMapping;
+const renderer = await createRenderer(view);
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(36, 1, 0.1, 80);
 scene.add(camera);
@@ -578,6 +571,7 @@ let connected = false;
 function onConnected(on: boolean): void {
   if (on) {
     connected = true;
+    link.quality(settings.light);
     held = null;
     away();
     note.hidden = true;
@@ -846,6 +840,13 @@ addEventListener("keydown", (e) => {
   f();
 });
 
+// GPU が切り離されると (ドライバーの更新など)、開き直すまで描けない
+const lost = renderer.onDeviceLost;
+renderer.onDeviceLost = (info) => {
+  lost.call(renderer, info);
+  tell(say("画面を描けなくなりました。reVHS を開き直してください。", "The graphics device was lost. Please reopen reVHS."), true);
+};
+
 let last: PointerEvent | null = null;
 let shelfUnder = false;
 view.addEventListener("pointermove", (e) => (last = e));
@@ -871,36 +872,17 @@ function point(): void {
 
 // ---- 描く ----
 
-const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 }));
-composer.addPass(new RenderPass(scene, camera));
-composer.addPass(new EyePass());
-const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.15, 0.42, 0.95);
-composer.addPass(bloom);
-composer.addPass(new OutputPass());
-const film = new ShaderPass({
-  uniforms: { tDiffuse: { value: null }, uTime: { value: 0 } },
-  vertexShader: "varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
-  fragmentShader: `
-    uniform sampler2D tDiffuse; uniform float uTime; varying vec2 vUv;
-    float rnd(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233)) + uTime) * 43758.5453); }
-    void main() {
-      vec3 c = texture2D(tDiffuse, vUv).rgb;
-      vec2 d = vUv - 0.5;
-      c *= 1.0 - 0.55 * dot(d, d);
-      gl_FragColor = vec4(c + (rnd(gl_FragCoord.xy) - 0.5) * 0.014, 1.0);
-    }`,
-});
-composer.addPass(film);
+const composer = new Composer(renderer, scene, camera);
 
-let ratio = Math.min(devicePixelRatio, 2);
+let ratio = devicePixelRatio * settings.scale;
+/** 自動で下げるときの下限 */
+const LEAST = 0.4;
 function resize(): void {
   const w = innerWidth, h = innerHeight;
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
   renderer.setPixelRatio(ratio);
   renderer.setSize(w, h, false);
-  composer.setPixelRatio(ratio);
-  composer.setSize(w, h);
 }
 addEventListener("resize", resize);
 resize();
@@ -915,8 +897,8 @@ function draw(now: number): void {
   stats.begin(raw * 1000);
   // 描画が追いつかない状態が続いたら、細かさを落とす
   slow = raw > 0.024 && raw < 0.2 ? slow + 1 : Math.max(0, slow - 0.5);
-  if (slow > 90 && ratio > 0.75) {
-    ratio = Math.max(0.75, ratio * 0.8);
+  if (settings.adapt && slow > 90 && ratio > LEAST) {
+    ratio = Math.max(LEAST, ratio * 0.8);
     slow = 0;
     resize();
   }
@@ -935,7 +917,6 @@ function draw(now: number): void {
   room.update(dt, tv.glow, clock.hour);
   audio.listen(camera);
   point();
-  film.uniforms.uTime.value = (now / 1000) % 10;
   tv.scan(renderer);
   composer.render(dt);
   stats.end();

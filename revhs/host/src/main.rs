@@ -58,6 +58,8 @@ pub enum Cmd {
     Unbox,
     /// 手に持っているテープ
     Hold { id: Option<String> },
+    /// 画面で選んだ画質。`light` なら、テープの信号を軽い近似で計算する
+    Quality { light: bool },
     /// 設定と、テープごとに覚えたことを、すべてはじめの状態に戻す
     Reset,
     /// ウィンドウに落とされた動画ファイル
@@ -194,6 +196,7 @@ impl Engine {
             Cmd::Fetch { url } => self.parcel.order(&url, &self.library),
             Cmd::Unbox => self.parcel.clear(),
             Cmd::Hold { id } => self.held = id,
+            Cmd::Quality { light } => self.deck.set_light(light),
             Cmd::Reset => {
                 // 入っているテープは、巻き位置を書き留めずに棚へ戻す
                 self.library.lock().unwrap().reset();

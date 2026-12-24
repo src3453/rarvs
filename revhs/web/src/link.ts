@@ -265,6 +265,11 @@ export class Link {
     this.send({ t: "wire", on });
   }
 
+  /** `light` なら、本体もテープの信号を軽い近似で計算する */
+  quality(light: boolean): void {
+    this.send({ t: "quality", light });
+  }
+
   browse(path: string): void {
     this.send({ t: "browse", path });
   }

@@ -139,7 +139,7 @@ const patch = {
       swap("  moveCamera(dt);\n  moveHand(dt);", "  moveCamera(dt);\n  globalThis.__stage.camera(camera);\n  moveHand(dt);");
       swap("  composer.render(dt);", "  globalThis.__stage.render(() => composer.render(dt), renderer);");
       return `${code}
-globalThis.__stage.ready({ scene, camera, room, tv, deck, shelf, remote, cables, wall, parcel, hand, spin, audio, cards, link, film, bloom,
+globalThis.__stage.ready({ scene, camera, room, tv, deck, shelf, remote, cables, wall, parcel, hand, spin, audio, cards, link,
   go, pick, insert, shelve, takeOut, pullCord, openLid, toggleRemote, swapCable, moveWire, writeAddress, stopAddress, lidPressed,
   look() { grip = "look"; spin.set(0, 0); audio.rattle(hand.group.position); }, relax() { grip = "hold"; },
   get grip() { return grip; }, get where() { return where; } });

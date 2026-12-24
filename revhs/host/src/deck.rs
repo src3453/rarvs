@@ -10,7 +10,7 @@ use crate::sound::MechanismSound;
 use rarvs_decksound::assets::Shot;
 use rarvs_decksound::layers::Motion;
 use rarvs_fx::audio::AudioProcessor;
-use rarvs_ntsc::params::{AudioMode, Connection, Params};
+use rarvs_ntsc::params::{AudioMode, Connection, LumaModel, MagneticModel, Params};
 use rarvs_ntsc::{Pipeline, RgbFrame};
 use rarvs_tape::deck::{Deck as Transport, TapeMode, TapeScan, TapeSpeed};
 use rarvs_tape::tracking::{Tracking, rf_profile};
@@ -200,6 +200,8 @@ pub struct Deck {
     scan: TapeScan,
     pub message: Option<String>,
     settings: Settings,
+    /// テープの信号を軽い近似で計算する
+    light: bool,
     menu: Option<Menu>,
     /// メニューで書き換えたテープ。棚とラベルの表示に反映する
     pub edited: Option<String>,
@@ -245,6 +247,13 @@ fn tape_params(wear: f32, fade: f32, speed: TapeSpeed, seed: i32) -> Params {
     p
 }
 
+/// 画質を落として軽くする。輝度の FM の変調と復調をやめて帯域と雑音だけの近似にし、磁気の飽和も省く。
+/// 雑音、ドロップアウト、トラッキングのずれ、早送りのノイズバーは近似でも出る
+fn lighten(p: &mut Params) {
+    p.tape.luma_model = LumaModel::Simple;
+    p.tape.magnetic_model = MagneticModel::Linear;
+}
+
 impl Deck {
     pub fn new(library: Arc<Mutex<Library>>) -> Self {
         let settings = library.lock().unwrap().settings();
@@ -271,6 +280,7 @@ impl Deck {
             scan: TapeScan::default(),
             message: None,
             settings,
+            light: false,
             menu: None,
             edited: None,
         };
@@ -285,8 +295,19 @@ impl Deck {
             None => tape_params(0.0, 0.0, TapeSpeed::Sp, 0),
         };
         self.settings.apply(&mut p);
+        if self.light {
+            lighten(&mut p);
+        }
         p.output.connection = self.pipeline.params().output.connection;
         self.pipeline.set_params(p);
+    }
+
+    /// 軽い近似との切り替え。テープは止めない
+    pub fn set_light(&mut self, light: bool) {
+        if self.light != light {
+            self.light = light;
+            self.retune();
+        }
     }
 
     // ---- カセットの出し入れ ----
@@ -796,10 +817,11 @@ impl Deck {
         self.pipeline.output()
     }
 
-    /// 次の走査が、信号の処理と同じ偶奇のフィールドになるようにする
+    /// 次の走査と信号の処理が、同じ偶奇のフィールドになるようにする。テレビに出していないあいだ、信号の処理は止まっている。
+    /// 走査の偶奇はテープの位置と組なので、そちらを動かすとヘッドが隣のトラックに乗ってしまう
     pub fn align(&mut self) {
         if (self.fields + 1) & 1 != self.pipeline.field_index() & 1 {
-            self.fields += 1;
+            self.pipeline.skip_field();
         }
     }
 
@@ -1035,6 +1057,63 @@ mod tests {
         };
         let (wired, cut) = (brightest(true), brightest(false));
         assert!(wired > 150 && cut < 60, "つないだとき {wired}、抜いたとき {cut}");
+    }
+
+    /// 再生中にテレビを点け直しても、ヘッドは自分のアジマスのトラックに乗ったままでいる
+    #[test]
+    fn the_heads_stay_on_track_while_nobody_watches() {
+        let mut d = deck();
+        d.insert("demo-bars");
+        until(&mut d, "play", 4000);
+        // 自動トラッキングが落ち着くまで待つ
+        (0..900).for_each(|_| d.step());
+        for unseen in [1, 2, 3, 4, 5] {
+            (0..unseen).for_each(|_| d.step());
+            for _ in 0..4 {
+                d.align();
+                d.step();
+                let rf = d.probe().rf.unwrap();
+                assert!(rf > 0.9, "{unseen} フィールド見なかったあと: {rf}");
+                assert_eq!(d.fields & 1, d.pipeline.field_index() & 1, "映像の偶奇はヘッドと同じ");
+                d.picture(true);
+            }
+        }
+    }
+
+    #[test]
+    fn the_light_model_keeps_the_picture_and_the_noise_bars() {
+        let mut d = deck();
+        d.connect(Connection::SVideo);
+        d.insert("demo-bars");
+        until(&mut d, "play", 4000);
+        let model = |d: &Deck| d.pipeline.params().tape.luma_model;
+        // 画面全体の明るさの平均と、隣り合う行の違い (ノイズバーと雑音で増える)
+        let measure = |d: &mut Deck| {
+            (0..40).for_each(|_| {
+                d.align();
+                d.step();
+                d.picture(true);
+            });
+            let f = d.pipeline.output();
+            let (w, n) = (f.width * 4, f.data.len() as f64);
+            let mean = f.data.iter().map(|v| *v as f64).sum::<f64>() / n;
+            let rough = f.data.iter().zip(&f.data[w..]).map(|(a, b)| a.abs_diff(*b) as f64).sum::<f64>() / n;
+            (mean, rough)
+        };
+        let full = measure(&mut d);
+        d.set_light(true);
+        assert_eq!((model(&d), d.status().mode), (LumaModel::Simple, "play"));
+        let light = measure(&mut d);
+        assert!((full.0 - light.0).abs() < 8.0, "明るさは変わらない: {full:?} {light:?}");
+        d.press(Button::Ff);
+        let cue = measure(&mut d);
+        assert!(cue.1 > light.1 * 1.3, "早送りではノイズバーが出る: {light:?} {cue:?}");
+        // テープを入れ替えても、つなぎ方と一緒に残る
+        d.swap("demo-cg");
+        until(&mut d, "insert", 4000);
+        assert_eq!((model(&d), d.pipeline.params().output.connection), (LumaModel::Simple, Connection::SVideo));
+        d.set_light(false);
+        assert_eq!(model(&d), LumaModel::Fm);
     }
 
     #[test]

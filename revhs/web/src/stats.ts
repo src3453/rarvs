@@ -1,7 +1,8 @@
 // デバッグ表示。壁の付箋を押すと出て、描画・デッキ本体・通信・テープの内側の値を見せる。
-import type { WebGLRenderer } from "three";
+import { GPUTimer, type WebGPURenderer } from "three/webgpu";
 import type { SoundStats } from "./audio.ts";
 import type { DeckState, HostStats, Traffic } from "./link.ts";
+import { running } from "./quality.ts";
 import { say } from "./words.ts";
 
 /** 数字を書き換える間隔 [ミリ秒] */
@@ -22,6 +23,17 @@ const NONE = "-";
 const ms = (v: number) => `${v.toFixed(1)} ms`;
 const count = (v: number) => Math.round(v).toLocaleString("en-US");
 
+/** 使っている API と GPU の名前 */
+function describe(renderer: WebGPURenderer): string {
+  if (running(renderer) === "webgpu") {
+    const info = (renderer.backend as unknown as { device: { adapterInfo?: GPUAdapterInfo } }).device.adapterInfo;
+    return `WebGPU: ${info?.description || [info?.vendor, info?.architecture].filter(Boolean).join(" ")}`;
+  }
+  const gl = renderer.getContext() as WebGL2RenderingContext;
+  const info = gl.getExtension("WEBGL_debug_renderer_info");
+  return `WebGL 2: ${gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER)}`;
+}
+
 export class Stats {
   private root = document.getElementById("stats") as HTMLDivElement;
   private graph = document.createElement("canvas");
@@ -37,17 +49,15 @@ export class Stats {
   private started = 0;
   private before: Traffic | null = null;
   private host: HostStats | null = null;
-  private gl: WebGL2RenderingContext;
-  private timer: { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number } | null;
-  private waiting: WebGLQuery[] = [];
-  private running: WebGLQuery | null = null;
+  private timer: GPUTimer;
+  private timing = false;
+  private waiting = 0;
 
   constructor(
-    private renderer: WebGLRenderer,
+    private renderer: WebGPURenderer,
     private from: Sources,
   ) {
-    this.gl = renderer.getContext() as WebGL2RenderingContext;
-    this.timer = this.gl.getExtension("EXT_disjoint_timer_query_webgl2");
+    this.timer = new GPUTimer(renderer);
     // 1 フレームに何度も描く (影、本番、にじみ) ので、合計は自分で区切る
     renderer.info.autoReset = false;
 
@@ -84,9 +94,8 @@ export class Stats {
       ["wear", say("傷み", "Wear")],
       ["ahead", say("先読み", "Read ahead")],
     ]);
-    const info = this.gl.getExtension("WEBGL_debug_renderer_info");
     const name = document.createElement("p");
-    name.textContent = String(this.gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : this.gl.RENDERER));
+    name.textContent = describe(renderer);
     this.root.append(name);
   }
 
@@ -134,20 +143,28 @@ export class Stats {
     this.intervals[this.head] = interval;
     this.head = (this.head + 1) % HISTORY;
     // 結果は数フレーム遅れて届く。詰まっているあいだは測らない
-    if (this.timer && this.waiting.length < 8) {
-      this.running = this.gl.createQuery();
-      if (this.running) this.gl.beginQuery(this.timer.TIME_ELAPSED_EXT, this.running);
+    if (this.waiting < 8) {
+      this.timer.begin();
+      this.timing = true;
     }
   }
 
   /** 描き終わり */
   end(): void {
-    if (this.running && this.timer) {
-      this.gl.endQuery(this.timer.TIME_ELAPSED_EXT);
-      this.waiting.push(this.running);
-      this.running = null;
+    if (this.timing) {
+      this.timing = false;
+      this.waiting++;
+      void this.timer.end().then(
+        (t) => {
+          this.waiting--;
+          // 測れない環境では null
+          if (!t) return;
+          this.gpuTotal += t.delta;
+          this.gpuCount++;
+        },
+        () => this.waiting--,
+      );
     }
-    this.collect();
     if (!this.shown) return;
     const now = performance.now();
     this.cpu += now - this.started;
@@ -155,21 +172,6 @@ export class Stats {
     if (now - this.since >= EVERY) {
       this.write(now - this.since);
       this.restart(now);
-    }
-  }
-
-  private collect(): void {
-    if (!this.timer || !this.waiting.length) return;
-    const gl = this.gl;
-    // 途中で GPU の時計が乱れたら、待っているぶんは使えない
-    const broken = gl.getParameter(this.timer.GPU_DISJOINT_EXT);
-    while (this.waiting.length && (broken || gl.getQueryParameter(this.waiting[0], gl.QUERY_RESULT_AVAILABLE))) {
-      const q = this.waiting.shift()!;
-      if (!broken) {
-        this.gpuTotal += gl.getQueryParameter(q, gl.QUERY_RESULT) / 1e6;
-        this.gpuCount++;
-      }
-      gl.deleteQuery(q);
     }
   }
 
@@ -204,7 +206,7 @@ export class Stats {
     set("cpu", ms(this.cpu / n));
     set("gpu", this.gpuCount ? ms(this.gpuTotal / this.gpuCount) : NONE);
     set("size", `${c.width} × ${c.height} (×${this.renderer.getPixelRatio().toFixed(2)})`);
-    set("calls", count(render.calls));
+    set("calls", count(render.drawCalls));
     set("triangles", count(render.triangles));
     set("textures", `${memory.textures} / ${memory.geometries}`);
     // Chromium だけにある

@@ -221,6 +221,11 @@ impl Pipeline {
         self.field_index
     }
 
+    /// 処理をせずに 1 フィールド進める。止めていた処理を、入力の偶奇に合わせて再開するときに使う
+    pub fn skip_field(&mut self) {
+        self.field_index += 1;
+    }
+
     /// 1 フィールドぶん処理する。入力 1 枚 = 1 フィールド (NTSC なら 59.94 Hz)。
     pub fn process_field(&mut self, input: &RgbFrame) -> &RgbaFrame {
         let (w, h) = self.input_size();

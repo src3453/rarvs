@@ -163,17 +163,71 @@ body {
   padding: 1.25rem 1.75rem;
 }
 
-/* 右上の、言語の選択 */
-#guide-language {
-  float: right;
+/* 言語、画質、描画の選択 */
+#guide fieldset {
   display: flex;
-  gap: 1rem;
+  flex-wrap: wrap;
+  gap: 0 1rem;
   margin: 0;
   padding: 0;
   border: 0;
 }
 
-#guide-language legend {
+/* 言語は右上に置く */
+#guide-language {
+  float: right;
+}
+
+#guide-picture {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 2.5rem;
+  margin-top: 0.85rem;
+}
+
+#guide-picture p {
+  flex-basis: 100%;
+}
+
+#guide-picture details {
+  flex-basis: 100%;
+}
+
+#guide-picture summary {
+  width: max-content;
+  cursor: pointer;
+}
+
+#guide-picture details div {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.35rem 2.5rem;
+  margin: 0.4rem 0 0.6rem;
+}
+
+#guide-picture details span {
+  min-width: 8.5em;
+}
+
+#guide-picture output {
+  min-width: 3em;
+  font-variant-numeric: tabular-nums;
+}
+
+#guide select {
+  font: inherit;
+}
+
+#guide button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+#guide label:has(:disabled) {
+  opacity: 0.5;
+}
+
+#guide legend {
   float: left;
   padding: 0;
   font-weight: 600;
@@ -275,6 +329,10 @@ body {
 }
 
 @media (max-width: 560px) {
+  #guide-picture details div {
+    grid-template-columns: 1fr;
+  }
+
   #guide dl {
     grid-template-columns: max-content 1fr;
   }
