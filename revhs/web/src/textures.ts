@@ -56,7 +56,7 @@ export async function grain(): Promise<Grain> {
   return { normal, rough };
 }
 
-/** ブラインド越しの月明かりの形 */
+/** ブラインド越しの光の形 */
 export function blinds(): THREE.CanvasTexture {
   return canvas(512, 512, (g) => {
     g.fillStyle = "#000";

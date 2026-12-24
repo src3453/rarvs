@@ -13,8 +13,10 @@ import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPa
 import { RoomAudio } from "./audio.ts";
 import { Cables } from "./cable.ts";
 import { Cassette } from "./cassette.ts";
+import { WallClock } from "./clock.ts";
 import { VideoDeck } from "./deck.ts";
 import { type Card, type DeckButton, type DeckState, Link, type ParcelState, type Shelf, type TvState, type WallState } from "./link.ts";
+import { EyePass } from "./eye.ts";
 import { Guide } from "./guide.ts";
 import { Parcel, letter } from "./parcel.ts";
 import { Grasp } from "./grasp.ts";
@@ -58,6 +60,7 @@ const TV_AT = new THREE.Vector3(-3.3, BOARD + 0.2, 2.4);
 const DECK_AT = new THREE.Vector3(4.05, BOARD, 2.8);
 const SCREEN_AT = TV_AT.clone().add(new THREE.Vector3(0, 3.17, 2.3));
 const WALL_AT = new THREE.Vector3(0.74, 5.4, 0);
+const CLOCK_AT = new THREE.Vector3(10.6, 9.7, 0);
 const audio = new RoomAudio(
   SCREEN_AT.clone().add(new THREE.Vector3(-2.98, 0, 0)),
   SCREEN_AT.clone().add(new THREE.Vector3(2.98, 0, 0)),
@@ -137,11 +140,15 @@ parcel.group.position.set(9.95, 0, 2.3);
 parcel.group.rotation.y = -0.1;
 scene.add(parcel.group);
 
+const clock = new WallClock();
+clock.group.position.copy(CLOCK_AT);
+scene.add(clock.group);
+
 const stats = new Stats(renderer, { traffic: () => link.traffic, sound: () => audio.stats, deck: () => deckState });
 
 // ---- 視点 ----
 
-type ViewName = "room" | "tv" | "deck" | "inside" | "shelf" | "cable" | "parcel" | "wall" | "side";
+type ViewName = "room" | "tv" | "deck" | "inside" | "shelf" | "cable" | "parcel" | "wall" | "side" | "clock";
 const VIEWS: Record<ViewName, { at: [number, number, number]; look: [number, number, number]; width: number }> = {
   room: { at: [1.5, 8.0, 19.4], look: [1.5, 7.1, 0], width: 1.76 },
   tv: { at: [-3.3, 7.7, 13.2], look: [-3.3, 7.5, 4.6], width: 1.3 },
@@ -153,6 +160,8 @@ const VIEWS: Record<ViewName, { at: [number, number, number]; look: [number, num
   // テレビの右の側面にある、ビデオ 2 の端子
   side: { at: [4.3, 6.7, 6.6], look: [0.25, 4.95, 3.9], width: 1.0 },
   parcel: { at: [9.6, 7.3, 9.6], look: [9.9, 5.55, 2.6], width: 1.0 },
+  // 時計と、棚に差す光の両方が見えるところ
+  clock: { at: [8.6, 9.5, 9.5], look: [8.8, 9.2, 0.2], width: 1.4 },
   shelf: { at: [4.65, 8.9, 10.6], look: [4.65, 8.75, 0.9], width: 1.5 },
 };
 let where: ViewName = "room";
@@ -620,6 +629,18 @@ function toggleStats(): void {
   stats.toggle();
 }
 
+function advanceClock(): void {
+  clock.turn(60);
+  audio.key(CLOCK_AT, true);
+}
+
+/** 時計の中心から見た、マウスの向き。中心に近すぎれば `null` */
+function clockAngle(e: PointerEvent): number | null {
+  const c = CLOCK_AT.clone().project(camera);
+  const x = e.clientX - ((c.x + 1) / 2) * innerWidth, y = e.clientY - ((1 - c.y) / 2) * innerHeight;
+  return Math.hypot(x, y) < 12 ? null : Math.atan2(x, -y);
+}
+
 function lidPressed(): void {
   if (!deck.opened) return go("inside");
   openLid(false);
@@ -629,6 +650,18 @@ function lidPressed(): void {
 touchable(room.note, {
   hint: () => (stats.shown ? say("デバッグ表示を消す", "Hide debug overlay") : say("デバッグ表示を出す", "Show debug overlay")),
   click: toggleStats,
+});
+touchable(clock.group, {
+  hint: () => (where === "clock" ? `${clock.text}\n${say("クリックで 1 時間進める。ドラッグで針を回す", "Click to go 1 hour ahead, drag to turn the hands")}` : `${clock.text}\n${say("時計に近づく", "Move closer to the clock")}`),
+  click: () => (where === "clock" ? advanceClock() : go("clock")),
+});
+touchable(clock.knob, {
+  hint: () => `${clock.text}\n${where === "clock" ? say("今の時刻に合わせる", "Set to the current time") : say("時計に近づく", "Move closer to the clock")}`,
+  click: () => {
+    if (where !== "clock") return go("clock");
+    clock.reset();
+    audio.key(CLOCK_AT, true);
+  },
 });
 touchable(tv.group, {
   hint: () => (where === "tv" ? "" : say("テレビに近づく", "Move closer to the TV")),
@@ -664,7 +697,12 @@ function find(e: PointerEvent): { touch: Touch | null; object: THREE.Object3D | 
   return { touch: null, object: null };
 }
 
-let drag: { x: number; y: number; moved: boolean; touch: Touch | null; hand: boolean } | null = null;
+let drag: { x: number; y: number; moved: boolean; touch: Touch | null; hand: boolean; clock: boolean; angle: number | null } | null = null;
+
+function onClock(o: THREE.Object3D | null): boolean {
+  for (let p = o; p; p = p.parent) if (p === clock.group) return where === "clock";
+  return false;
+}
 
 function inHand(o: THREE.Object3D | null): boolean {
   for (let p = o; p; p = p.parent) if (p === hand.group) return grip === "hold" || grip === "look";
@@ -677,7 +715,7 @@ view.addEventListener("pointerdown", (e) => {
   stopAddress();
   view.setPointerCapture(e.pointerId);
   const { touch, object } = find(e);
-  drag = { x: e.clientX, y: e.clientY, moved: false, touch, hand: inHand(object) };
+  drag = { x: e.clientX, y: e.clientY, moved: false, touch, hand: inHand(object), clock: onClock(object), angle: clockAngle(e) };
   if (started) touch?.press?.();
 });
 
@@ -689,7 +727,15 @@ view.addEventListener("pointermove", (e) => {
   if (drag.touch?.press) return;
   const [dx, dy] = [e.movementX, e.movementY];
   if (drag.hand) spin.set(spin.x + dx * 0.009, spin.y + dy * 0.009);
-  else {
+  else if (drag.clock) {
+    // 短針をつまんで回すように、1 周で 12 時間
+    const angle = clockAngle(e);
+    if (angle !== null && drag.angle !== null) {
+      const by = angle - drag.angle;
+      clock.turn((Math.atan2(Math.sin(by), Math.cos(by)) / Math.PI) * 360);
+    }
+    drag.angle = angle;
+  } else {
     turn.x = THREE.MathUtils.clamp(turn.x + dx * 0.0022, -0.55, 0.55);
     turn.y = THREE.MathUtils.clamp(turn.y + dy * 0.0018, -0.18, 0.22);
   }
@@ -781,6 +827,7 @@ addEventListener("keydown", (e) => {
     c: swapCable,
     x: moveWire,
     d: toggleStats,
+    t: advanceClock,
     Escape: back,
     "1": () => go("room"),
     "2": () => go("tv"),
@@ -791,6 +838,7 @@ addEventListener("keydown", (e) => {
     "7": () => go("parcel"),
     "8": () => go("wall"),
     "9": () => go("side"),
+    "0": () => go("clock"),
   };
   const f = keys[e.key.length === 1 ? e.key.toLowerCase() : e.key];
   if (!f) return;
@@ -825,6 +873,7 @@ function point(): void {
 
 const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 }));
 composer.addPass(new RenderPass(scene, camera));
+composer.addPass(new EyePass());
 const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.15, 0.42, 0.95);
 composer.addPass(bloom);
 composer.addPass(new OutputPass());
@@ -882,7 +931,8 @@ function draw(now: number): void {
   parcel.update(dt);
   tv.update(dt);
   deck.update(dt);
-  room.update(dt, tv.glow);
+  clock.update(dt);
+  room.update(dt, tv.glow, clock.hour);
   audio.listen(camera);
   point();
   film.uniforms.uTime.value = (now / 1000) % 10;

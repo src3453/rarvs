@@ -1,6 +1,7 @@
-// 夜の部屋。壁、台、床の灯り、ブラインド越しの月明かり。
+// 部屋。壁、台、床の灯り、時刻で変わるブラインド越しの光。
 import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { type Daylight, daylight } from "./daylight.ts";
 import { models } from "./model.ts";
 import { HAND, blinds, canvas } from "./textures.ts";
 import { touchable } from "./touch.ts";
@@ -20,7 +21,9 @@ export class Room {
   lit = false;
   private lamp: THREE.PointLight;
   private bulb: THREE.MeshStandardMaterial;
-  private moon: THREE.SpotLight;
+  /** ブラインド越しの、窓の外の光 */
+  private beam: THREE.SpotLight;
+  private day: Daylight = { beam: new THREE.Color(), strength: 0, sky: new THREE.Color(), fill: 0 };
   private sky: THREE.HemisphereLight;
   private screen: THREE.SpotLight;
   private bounce: THREE.PointLight;
@@ -65,20 +68,19 @@ export class Room {
     this.cord.add(reach);
     touchable(this.cord, { hint: () => say("灯りのひも", "Lamp cord"), click: onCord });
 
-    this.moon = new THREE.SpotLight("#7f9fc8", 0, 0, 0.30, 0.4, 0);
-    this.moon.position.set(17, 17, 24);
-    this.moon.target.position.set(1.5, 9.6, 0);
-    this.moon.map = blinds();
-    this.moon.castShadow = true;
-    this.moon.shadow.mapSize.set(1024, 1024);
-    this.moon.shadow.camera.near = 8;
-    this.moon.shadow.camera.far = 50;
-    this.moon.shadow.bias = -0.0015;
-    this.moon.shadow.normalBias = 0.04;
-    this.moon.intensity = 1.1;
-    this.group.add(this.moon, this.moon.target);
+    this.beam = new THREE.SpotLight("#fff", 0, 0, 0.30, 0.4, 0);
+    this.beam.position.set(17, 17, 24);
+    this.beam.target.position.set(1.5, 9.6, 0);
+    this.beam.map = blinds();
+    this.beam.castShadow = true;
+    this.beam.shadow.mapSize.set(1024, 1024);
+    this.beam.shadow.camera.near = 8;
+    this.beam.shadow.camera.far = 50;
+    this.beam.shadow.bias = -0.0015;
+    this.beam.shadow.normalBias = 0.04;
+    this.group.add(this.beam, this.beam.target);
 
-    this.sky = new THREE.HemisphereLight("#8f9fb8", "#4a3a2c", 0.03);
+    this.sky = new THREE.HemisphereLight("#fff", "#4a3a2c", 0);
     this.group.add(this.sky);
 
     // 画面の光: 手前へ直接出るぶんと、部屋に当たって返ってくるぶん
@@ -113,7 +115,12 @@ export class Room {
     this.peel = 1;
   }
 
-  update(dt: number, glow: THREE.Color): void {
+  /** `glow` は画面の光、`hour` は部屋の時刻 */
+  update(dt: number, glow: THREE.Color, hour: number): void {
+    const day = this.day;
+    daylight(hour, day);
+    this.beam.color.copy(day.beam);
+    this.beam.intensity = day.strength;
     const want = this.lit ? 1 : 0;
     this.level += (want - this.level) * (1 - Math.exp(-dt / 0.09));
     this.pull *= Math.exp(-dt / 0.10);
@@ -123,8 +130,9 @@ export class Room {
     this.lamp.intensity = 88 * this.level;
     this.bulb.emissiveIntensity = 0.85 * this.level;
     this.beadLight.emissiveIntensity = 0.12 + 0.8 * (1 - this.level);
-    this.sky.intensity = 0.03 + 0.62 * this.level;
-    this.scene.environmentIntensity = 0.02 + 0.20 * this.level;
+    this.sky.color.copy(day.sky);
+    this.sky.intensity = 0.03 + 0.62 * this.level + 1.5 * day.fill;
+    this.scene.environmentIntensity = 0.02 + 0.20 * this.level + 0.28 * day.fill;
     const peak = Math.max(glow.r, glow.g, glow.b, 1e-5);
     const color = new THREE.Color(glow.r / peak, glow.g / peak, glow.b / peak);
     this.screen.color.copy(color);

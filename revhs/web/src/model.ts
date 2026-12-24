@@ -98,7 +98,7 @@ async function load(url: string): Promise<Model> {
   return new Model(url.split("/").pop()!, scene);
 }
 
-const NAMES = ["tv", "deck", "mechanism", "cassette", "tape", "remote", "plugs", "wallbox", "shelf", "box", "parcel", "room"] as const;
+const NAMES = ["tv", "deck", "mechanism", "cassette", "tape", "remote", "plugs", "wallbox", "shelf", "box", "parcel", "clock", "room"] as const;
 const files = import.meta.glob<string>("./assets/models/*.glb", { query: "?url&no-inline", import: "default", eager: true });
 
 /** 読み込んだ形。いくつも置くものは `copy()` して使う */
