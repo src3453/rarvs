@@ -10,8 +10,8 @@ import { Fn, Loop, cos, float, int, mix, rtt, screenSize, sin, smoothstep, sqrt,
 const TAPS = 64;
 /** ピントから外れたときの、ぼけの増え方。大きいほど、少し外れただけで大きくぼける */
 const GAIN = 1.8;
-/** ピントが移る時間 [秒] */
-const PULL = 0.22;
+/** ピントが移る時間と、ぼけの強さが変わる時間 [秒]。先にピントが合ってから、まわりがぼけていく */
+const PULL = 0.05, SOFTEN = 0.3;
 /** これより小さいぼけは元の絵のまま、大きいぼけは集めた絵だけにする [画素] */
 const BLEND = [0.5, 2.5];
 
@@ -25,12 +25,13 @@ export class Lens {
 
   /** `near` から `far` までにピントを合わせる。手前と奥は、離れるほどぼけて、`size` で頭打ちになる */
   focus(near: number, far: number, size: number, dt: number): void {
-    const k = this.first ? 1 : 1 - Math.exp(-dt / PULL);
+    const step = (time: number) => (this.first ? 1 : 1 - Math.exp(-dt / time));
+    const k = step(PULL), soften = step(SOFTEN);
     this.first = false;
     // 近くほど細かく効くので、距離の逆数で寄せる
     this.near.value = 1 / THREE.MathUtils.lerp(1 / this.near.value, 1 / near, k);
     this.far.value = 1 / THREE.MathUtils.lerp(1 / this.far.value, 1 / far, k);
-    this.size.value = THREE.MathUtils.lerp(this.size.value, size, k);
+    this.size.value = THREE.MathUtils.lerp(this.size.value, size, soften);
   }
 
   /** `drawn` をぼかす。`viewZ` は、その画素の奥行き (前が負) */

@@ -207,7 +207,7 @@ function moveCamera(dt: number): void {
 // ---- ピント ----
 
 /** いちばん大きいぼけの半径 (画面の高さに対する割合)。部屋を見渡しているときと、何かに注目しているとき */
-const SOFT = { room: 0.01, close: 0.026 };
+const SOFT = { room: 0.005, close: 0.014 };
 /** 見ている点から手前と奥へ、どこまでピントが合うか。部屋では、奥の壁より手前の、台の上に合わせる */
 const DEEP: Partial<Record<ViewName, [number, number]>> = { room: [5, -2], cable: [1.6, 1.6], rear: [0.5, 0.5], wall: [0.5, 0.5] };
 /** 手に持ったものの、中心から端までの長さ (目に寄せる前) */
@@ -216,7 +216,9 @@ const HELD = 1.1;
 /** 見ているものにピントを合わせる。手に持ったものは、奥を見ていてもぼかさない */
 function focus(dt: number): void {
   if (!composer.lens) return;
-  const at = eye.distanceTo(aim), [before, behind] = DEEP[where] ?? [0.9, 0.9];
+  // 近づいている途中でもぼけないように、視線の先ではなく、行き先のものまでの奥行きに合わせる
+  const at = -camera.worldToLocal(new THREE.Vector3(...VIEWS[where].look)).z;
+  const [before, behind] = DEEP[where] ?? [0.9, 0.9];
   let near = at - before, far = at + behind;
   const include = (g: THREE.Object3D, only: boolean) => {
     const z = camera.worldToLocal(g.position.clone()).z, r = HELD * g.scale.x;
