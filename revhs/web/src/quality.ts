@@ -8,8 +8,8 @@ const QUALITY = "revhs-quality";
 const ENGINE = "revhs-engine";
 const SETTINGS = "revhs-settings";
 
-/** 輪郭のならし方。TRAA は前のコマと重ねる */
-export type Smoothing = "none" | "fxaa" | "msaa" | "traa";
+/** 輪郭のならし方 */
+export type Smoothing = "none" | "fxaa" | "msaa";
 
 /** 1 つずつ変えられる項目 */
 export interface Settings {
@@ -21,7 +21,7 @@ export interface Settings {
   shadow: number;
   smoothing: Smoothing;
   bloom: boolean;
-  /** 画面に見えている面どうしの照り返し (SSGI)。WebGPU のときだけ効き、粗い粒を TRAA で消す */
+  /** 画面に見えている面どうしの照り返し (SSGI)。WebGPU のときだけ効く */
   bounce: boolean;
   /** モーションブラー */
   blur: boolean;
@@ -38,12 +38,12 @@ const share = (most: number, scale = 1): number => Math.round((Math.min(devicePi
 export const PRESETS: Record<Quality, Settings> = {
   low: { scale: share(1, 0.67), adapt: true, shadow: 0, smoothing: "fxaa", bloom: false, bounce: false, blur: false, light: true },
   standard: { scale: share(1.25), adapt: true, shadow: 1024, smoothing: "msaa", bloom: true, bounce: false, blur: false, light: false },
-  high: { scale: share(1.5), adapt: true, shadow: 2048, smoothing: "traa", bloom: true, bounce: true, blur: true, light: false },
+  high: { scale: share(1.5), adapt: true, shadow: 2048, smoothing: "msaa", bloom: true, bounce: true, blur: true, light: false },
 };
 
 export const SCALE = { least: 0.25, most: 1 };
 export const SHADOWS = [0, 512, 1024, 2048];
-export const SMOOTHINGS: Smoothing[] = ["none", "fxaa", "msaa", "traa"];
+export const SMOOTHINGS: Smoothing[] = ["none", "fxaa", "msaa"];
 
 const stored = localStorage.getItem(QUALITY);
 export const quality: Quality = stored === "low" || stored === "high" ? stored : "standard";

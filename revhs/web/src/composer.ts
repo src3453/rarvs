@@ -1,15 +1,15 @@
 // 部屋を描いてから画面に出すまで。何を通すかは画質 (`quality.ts`) で決まる。
 import * as THREE from "three/webgpu";
 import {
-  builtinIndirectDiffuseContext, convertToTexture, fract, mrt, normalView, packNormalToRGB, pass, renderOutput, rtt, sample, screenCoordinate, screenUV,
+  builtinIndirectDiffuseContext, fract, mrt, normalView, packNormalToRGB, pass, renderOutput, rtt, sample, screenCoordinate, screenUV,
   sin, uniform, unpackRGBToNormal, uv, vec2, vec3, vec4, velocity, velocityViewZ,
 } from "three/tsl";
 import { bloom } from "three/examples/jsm/tsl/display/BloomNode.js";
+import { temporalDenoise } from "three/examples/jsm/tsl/display/DenoiseNode.js";
 import { fxaa } from "three/examples/jsm/tsl/display/FXAANode.js";
 import { motionBlur } from "three/examples/jsm/tsl/display/MotionBlur.js";
 import { reprojectedBeauty } from "three/examples/jsm/tsl/display/ReprojectedBeautyNode.js";
 import { ssgi } from "three/examples/jsm/tsl/display/SSGINode.js";
-import { traa } from "three/examples/jsm/tsl/display/TRAANode.js";
 import { Eye } from "./eye.ts";
 import { running, settings } from "./quality.ts";
 
@@ -29,16 +29,14 @@ export class Composer {
   constructor(private renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
     // WebGL 2 では照り返しの計算が粒だらけになるので、使わない
     const bounce = settings.bounce && running(renderer) === "webgpu" && renderer.hasFeature("rg11b10ufloat-renderable");
-    // 照り返しの粗い粒は、前のコマと重ねて消す
-    const smoothing = bounce ? "traa" : settings.smoothing;
-    this.scenePass = pass(scene, camera, { samples: smoothing === "msaa" ? 4 : 0 });
-    const seen = smoothing === "traa" || settings.blur ? this.rich(scene, camera, bounce, smoothing === "traa") : this.scenePass.getTextureNode();
+    this.scenePass = pass(scene, camera, { samples: settings.smoothing === "msaa" ? 4 : 0 });
+    const seen = bounce || settings.blur ? this.rich(scene, camera, bounce) : this.scenePass.getTextureNode();
 
     // 慣れた目で見た明るさにしてから、にじませる
     let light = seen.rgb.mul(this.eye.exposure);
     if (settings.bloom) light = light.add(bloom(vec4(light, 1), 0.15, 0.42, 0.95).rgb);
     let shown = renderOutput(vec4(light, 1));
-    if (smoothing === "fxaa") shown = fxaa(shown) as unknown as typeof shown;
+    if (settings.smoothing === "fxaa") shown = fxaa(shown) as unknown as typeof shown;
 
     // 周辺の減光と、フィルムの粒
     const off = uv().sub(0.5);
@@ -48,32 +46,32 @@ export class Composer {
     this.pipeline.outputColorTransform = false;
   }
 
-  /** 先に向きと動きだけを描き、それを使って照り返し、TRAA、モーションブラーを加える */
-  private rich(scene: THREE.Scene, camera: THREE.PerspectiveCamera, bounce: boolean, blend: boolean) {
+  /** 先に向きと動きだけを描き、それを使って照り返しとモーションブラーを加える */
+  private rich(scene: THREE.Scene, camera: THREE.PerspectiveCamera, bounce: boolean) {
     const first = pass(scene, camera, { type: THREE.UnsignedByteType });
     first.transparent = false;
     first.setMRT(mrt({ output: packNormalToRGB(normalView), velocity: vec3(velocity, velocityViewZ) }));
-    const depth = first.getTextureNode("depth"), motion = first.getTextureNode("velocity");
     first.getTexture("velocity").type = THREE.HalfFloatType;
     if (bounce) this.bounce(first, camera);
     const drawn = this.scenePass.getTextureNode();
-    const steady = blend ? convertToTexture(traa(drawn, depth, motion, camera)) : drawn;
-    if (!settings.blur) return steady;
+    if (!settings.blur) return drawn;
     // 動きは画面の端から端までが 2 で、上が正
-    return motionBlur(steady, motion.xy.mul(vec2(0.5, -0.5)).mul(this.shutter));
+    return motionBlur(drawn, first.getTextureNode("velocity").xy.mul(vec2(0.5, -0.5)).mul(this.shutter));
   }
 
   /** 前のコマの明るさから照り返しを求めて、部屋の間接光として使う */
   private bounce(first: THREE.PassNode, camera: THREE.PerspectiveCamera): void {
     const depth = first.getTextureNode("depth"), packed = first.getTextureNode();
-    const normal = sample((at) => unpackRGBToNormal(packed.sample(at)));
+    const normal: any = sample((at) => unpackRGBToNormal(packed.sample(at)));
     const gi = ssgi(rtt(reprojectedBeauty(this.scenePass, first)), depth, normal, camera);
     gi.stepCount.value = 8;
     gi.radius.value = GI.radius;
     gi.giIntensity.value = GI.strength;
-    this.scenePass.contextNode = builtinIndirectDiffuseContext(
-      vec4(gi.getGINode().sample(screenUV).rgb.mul(Math.PI), gi.getAONode().sample(screenUV).r.oneMinus()),
-    );
+    // 粗い粒は、照り返しだけを前のコマと重ねて消す (SVGF)。画面ごと重ねる TRAA では、動きの向きが分からない
+    // テレビの映像が尾を引き、走査線もぼける
+    const clean = temporalDenoise(vec4(gi.getGINode().rgb, gi.getAONode().r), { depth, normal, camera, velocity: first.getTextureNode("velocity"), alpha: true });
+    const light = clean.getTextureNode().sample(screenUV);
+    this.scenePass.contextNode = builtinIndirectDiffuseContext(vec4(light.rgb.mul(Math.PI), light.a.oneMinus()));
   }
 
   render(dt: number): void {

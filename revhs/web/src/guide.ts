@@ -240,19 +240,11 @@ export class Guide {
 
     const smoothing = select<Smoothing>(
       say("輪郭のならし方", "Anti-aliasing"), next.smoothing,
-      [["none", say("なし", "None")], ["fxaa", "FXAA"], ["msaa", "MSAA 4x"], ["traa", "TRAA"]], (to) => (next.smoothing = to),
+      [["none", say("なし", "None")], ["fxaa", "FXAA"], ["msaa", "MSAA 4x"]], (to) => (next.smoothing = to),
     );
     const bounce = check("bounce", say("光の照り返し (SSGI)", "Bounced light (SSGI)"));
     bounce.querySelector("input")!.disabled = engine !== "webgpu";
-    // 照り返しは TRAA と組で使う
-    const tie = () => {
-      const list = smoothing.querySelector("select")!;
-      list.disabled = engine === "webgpu" && next.bounce;
-      if (list.disabled) list.value = next.smoothing = "traa";
-      touched();
-    };
-    bounce.addEventListener("change", tie);
-    tie();
+    touched();
 
     const items = el(
       "div",
