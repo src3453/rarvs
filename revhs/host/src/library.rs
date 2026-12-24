@@ -6,6 +6,7 @@ use crate::media::{Reel, probe_seconds};
 use crate::osd::Settings;
 use crate::tv::TvSettings;
 use crate::words::say;
+use rarvs_tape::deck::TapeSpeed;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -47,6 +48,8 @@ pub struct Memory {
     pub label: Option<String>,
     /// 書き換えた録画の年。None なら元の年 (ファイルの更新年)
     pub year: Option<i32>,
+    /// 書き換えた録画の速さ。None なら長さから決めた速さ
+    pub speed: Option<TapeSpeed>,
     /// 段ボール箱で取り寄せた動画か。古くなったら消してよい
     pub fetched: bool,
     /// 最後にデッキに入っていた (取り寄せた) 時刻 [Unix 秒]
@@ -83,6 +86,8 @@ pub struct TapeCard {
     pub note: String,
     /// 録画した年。ラベルの焼け具合にも使う
     pub year: i32,
+    /// 録画の速さ。長さを調べ終わるまでは、書き換えていなければ標準
+    pub speed: TapeSpeed,
     /// 調べ終わるまでは None
     pub seconds: Option<f64>,
     /// 巻き位置 (0 = 巻き戻してある、1 = 終わりまで巻いてある)
@@ -132,11 +137,9 @@ struct Saved {
     tv: TvSettings,
 }
 
-/// テープに録画された速さ
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Speed {
-    Sp,
-    Ep,
+/// はじめの録画の速さ。T-120 に標準で入りきらない長さは 3 倍で録ってある
+fn usual_speed(seconds: f64) -> TapeSpeed {
+    if seconds > 7500.0 { TapeSpeed::Ep } else { TapeSpeed::Sp }
 }
 
 pub struct Loaded {
@@ -146,7 +149,9 @@ pub struct Loaded {
     /// 録画した年と、書き換える前の年
     pub year: i32,
     pub original_year: i32,
-    pub speed: Speed,
+    /// 録画の速さと、書き換える前の速さ
+    pub speed: TapeSpeed,
+    pub original_speed: TapeSpeed,
     pub seed: i32,
     /// つめが折ってある (入れると自動で再生が始まる)
     pub protected: bool,
@@ -343,6 +348,7 @@ impl Library {
             title: m.label.clone().unwrap_or_else(|| say(&t.title[0], &t.title[1]).clone()),
             note: say(&t.note[0], &t.note[1]).clone(),
             year: m.year.unwrap_or(t.year),
+            speed: m.speed.unwrap_or_else(|| usual_speed(seconds.unwrap_or(0.0))),
             seconds,
             wound: seconds.map_or(0.0, |s| (m.pos / (s * crate::media::FIELD_RATE)).clamp(0.0, 1.0) as f32),
             wear: m.wear,
@@ -543,9 +549,9 @@ impl Library {
             reel: reel(seconds),
             year: memory.year.unwrap_or(tape.year),
             original_year: tape.year,
+            speed: memory.speed.unwrap_or(usual_speed(seconds)),
+            original_speed: usual_speed(seconds),
             memory,
-            // T-120 に標準で入りきらない長さは 3 倍で録ってある
-            speed: if seconds > 7500.0 { Speed::Ep } else { Speed::Sp },
             seed: (fnv(id) & 0x7FFF_FFFF) as i32,
             protected: id != "demo-blank",
         })
@@ -616,8 +622,16 @@ mod tests {
         assert_eq!((card.title.as_str(), card.seconds), ("最終回", Some(100.0)));
         assert!((card.wound - 0.1).abs() < 0.01);
         assert_eq!(card.year, 1988);
+        // 録画の速さは、書き換えるまでは長さで決まる
+        assert_eq!(card.speed, TapeSpeed::Sp);
+        l.set_seconds(&id, 7600.0);
+        assert_eq!(l.card(&id).unwrap().speed, TapeSpeed::Ep);
+        l.update(&id, |m| m.speed = Some(TapeSpeed::Lp));
+        l.save();
+        assert_eq!(l.card(&id).unwrap().speed, TapeSpeed::Lp);
         let again = Library::open_at(&dir);
         assert_eq!((again.memory[&id].year, again.settings().color), (Some(1988), 3));
+        assert_eq!(again.memory[&id].speed, Some(TapeSpeed::Lp));
         assert_eq!(std::fs::read(dir.join("第2話.mkv")).unwrap(), b"x");
         assert!(dir.join("tapes.json").is_file());
         // すべて戻しても、ファイルは残る

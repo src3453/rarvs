@@ -173,7 +173,7 @@ export class VideoDeck {
     this.door.rotation.x += (push * 1.42 - this.door.rotation.x) * ease(0.04);
 
     // 通常再生のテープは毎秒 33.35 mm (1 単位 = 100 mm)。早い動きは、止まって見えない速さに抑える
-    const speed = s.speed * 0.3335 * dt * (s.ep ? 1 / 3 : 1);
+    const speed = s.speed * 0.3335 * dt * { sp: 1, lp: 1 / 2, ep: 1 / 3 }[s.tape_speed];
     if (loaded) this.cassette.turn(speed);
     const turning = s.drum ? Math.min(1, 1) : 0;
     this.drumSpeed += (turning - this.drumSpeed) * ease(0.35);
@@ -191,7 +191,7 @@ export class VideoDeck {
     const at = Math.floor(performance.now() / 110) % 4;
     const moving = ["ff", "rew", "cue", "review", "thread", "unthread", "insert", "eject", "loading"].includes(s.mode);
     const time = `${now.getHours()}:${String(now.getMinutes()).padStart(2, "0")}`;
-    const key = [s.power, s.mode, s.counter, s.remain, s.display, s.tape, s.ep, s.hifi, s.searching, bars, moving && at, time, blink].join();
+    const key = [s.power, s.mode, s.counter, s.remain, s.display, s.tape, s.tape_speed, s.hifi, s.searching, bars, moving && at, time, blink].join();
     if (key === this.vfdKey) return;
     this.vfdKey = key;
 
@@ -281,8 +281,7 @@ export class VideoDeck {
         g.stroke();
       }
     }
-    text("SP", 858, 40, 28, !!s.tape && !s.ep);
-    text("EP", 926, 40, 28, !!s.tape && s.ep);
+    for (const [i, v] of (["sp", "lp", "ep"] as const).entries()) text(v.toUpperCase(), 846 + i * 50, 40, 28, !!s.tape && s.tape_speed === v);
     text("Hi-Fi", 40, 40, 30, s.hifi);
     text("AUTO TRACKING", 130, 32, 20, s.searching && blink);
 

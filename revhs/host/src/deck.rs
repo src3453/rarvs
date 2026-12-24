@@ -3,9 +3,9 @@
 //! 走行・ヘッドの軌跡・トラッキングは `rarvs-tape` のモデルがそのまま動く。ここにあるのは、その外側の
 //! カセットの出し入れ、テープの装填、早巻き、カウンタ、画面表示。
 
-use crate::library::{Library, Loaded, Speed, fade, now, this_year};
+use crate::library::{Library, Loaded, fade, now, this_year};
 use crate::media::{FIELD_RATE, HEIGHT, Reel, WIDTH, sample_at};
-use crate::osd::{Action, Item, Key, Menu, Settings, Values, tracking_bar};
+use crate::osd::{Action, Item, Key, Menu, Settings, Values, speed_name, tracking_bar};
 use crate::sound::MechanismSound;
 use rarvs_decksound::assets::Shot;
 use rarvs_decksound::layers::Motion;
@@ -29,6 +29,8 @@ const OSD_FIELDS: u32 = 240;
 /// メニューで書き換えられる録画の年の下限 (VHS が発売された年) と、傷みの刻み
 const FIRST_YEAR: i32 = 1976;
 const WEAR_STEP: f32 = 5.0;
+/// スチルは同じ所をこするので、再生よりこれだけ早く傷む [倍]
+const STILL_WEAR: f64 = 5.5;
 const BLUE: [u8; 3] = [16, 24, 192];
 /// 録画されていない部分の RF レベル
 const NO_RF: f32 = 0.02;
@@ -134,7 +136,8 @@ pub struct DeckStatus {
     pub display: u8,
     pub tracking: f32,
     pub searching: bool,
-    pub ep: bool,
+    /// 録画の速さ (`speed` はいまの送りの速さ)
+    pub tape_speed: TapeSpeed,
     pub hifi: bool,
     /// 設定のメニューを開いている
     pub menu: bool,
@@ -159,12 +162,16 @@ struct Tape {
     id: String,
     reel: Reel,
     wear: f32,
+    /// まだ `wear` に足していない傷み。1 フィールドぶんは小さすぎて、f32 に足すと丸めで消える
+    rub: f64,
     /// 録画した年と、書き換える前の年
     year: i32,
     original_year: i32,
     seed: i32,
     protected: bool,
-    speed: Speed,
+    /// 録画の速さと、書き換える前の速さ
+    speed: TapeSpeed,
+    original_speed: TapeSpeed,
     counter_zero: f64,
 }
 
@@ -202,18 +209,28 @@ fn fields(shot: Shot) -> u32 {
     (shot.seconds() as f64 * FIELD_RATE) as u32
 }
 
+/// 再生 1 フィールドで増える傷み。`life` 分で 0 から 100 になる
+fn wear_per_field(life: u32) -> f64 {
+    100.0 / (life.max(1) as f64 * 60.0 * FIELD_RATE)
+}
+
 fn clock(seconds: i32) -> String {
     let s = seconds.unsigned_abs();
     format!("{}{}:{:02}:{:02}", if seconds < 0 { "-" } else { " " }, s / 3600, s / 60 % 60, s % 60)
 }
 
 /// テープの状態から、録画・再生の経路の設定を作る
-fn tape_params(wear: f32, fade: f32, speed: Speed, seed: i32) -> Params {
-    let ep = speed == Speed::Ep;
+fn tape_params(wear: f32, fade: f32, speed: TapeSpeed, seed: i32) -> Params {
+    // 遅いほどトラックが細く、雑音と揺れが増えて輪郭がぼける
+    let (noise, shake, luma) = match speed {
+        TapeSpeed::Sp => (0.0, 0.0, 1.0),
+        TapeSpeed::Lp => (8.0, 4.0, 0.92),
+        TapeSpeed::Ep => (14.0, 8.0, 0.85),
+    };
     let knobs = rarvs_ffi::knobs::Knobs {
         wear: (wear * 0.8) as f64,
-        noise: (4.0 + wear * 0.4 + if ep { 14.0 } else { 0.0 }) as f64,
-        shake: (5.0 + wear * 0.32 + if ep { 8.0 } else { 0.0 }) as f64,
+        noise: (4.0 + wear * 0.4 + noise) as f64,
+        shake: (5.0 + wear * 0.32 + shake) as f64,
         fade: fade as f64,
         seed,
         ..Default::default()
@@ -221,10 +238,8 @@ fn tape_params(wear: f32, fade: f32, speed: Speed, seed: i32) -> Params {
     let mut p = rarvs_ffi::knobs::build(&knobs).expect("上書きのない設定");
     p.deck.tracking_shift = 0.75;
     p.deck.auto_tracking_s = 3.0;
-    if ep {
-        p.deck.tape_speed = TapeSpeed::Ep;
-        p.tape.luma_bw_mhz *= 0.85;
-    }
+    p.deck.tape_speed = speed;
+    p.tape.luma_bw_mhz *= luma;
     p.audio.mode = AudioMode::Hifi;
     p.audio.hiss_db = -50.0;
     p
@@ -248,7 +263,7 @@ impl Deck {
             unrecorded: 0,
             still: 0,
             fields: 0,
-            pipeline: Pipeline::new(tape_params(0.0, 0.0, Speed::Sp, 0)),
+            pipeline: Pipeline::new(tape_params(0.0, 0.0, TapeSpeed::Sp, 0)),
             audio: None,
             cursor: 0,
             sound: MechanismSound::new(),
@@ -267,7 +282,7 @@ impl Deck {
     fn retune(&mut self) {
         let mut p = match &self.tape {
             Some(t) => tape_params(t.wear, fade(t.year), t.speed, t.seed),
-            None => tape_params(0.0, 0.0, Speed::Sp, 0),
+            None => tape_params(0.0, 0.0, TapeSpeed::Sp, 0),
         };
         self.settings.apply(&mut p);
         p.output.connection = self.pipeline.params().output.connection;
@@ -327,7 +342,7 @@ impl Deck {
                 self.remember();
                 // 同じテープの入れ直しなら、読んでいるあいだに進んだぶんも引き継ぐ
                 if let Some(t) = self.tape.as_ref().filter(|t| t.id == l.id) {
-                    (l.memory.pos, l.memory.wear, l.year) = (self.transport.position(), t.wear, t.year);
+                    (l.memory.pos, l.memory.wear, l.year, l.speed) = (self.transport.position(), t.wear, t.year, t.speed);
                 }
                 (self.wind, self.osd) = (0.0, None);
                 let pos = l.memory.pos.clamp(0.0, l.reel.end() - 2.0);
@@ -337,11 +352,13 @@ impl Deck {
                     id: l.id,
                     reel: l.reel,
                     wear: l.memory.wear,
+                    rub: 0.0,
                     year: l.year,
                     original_year: l.original_year,
                     seed: l.seed,
                     protected: l.protected,
                     speed: l.speed,
+                    original_speed: l.original_speed,
                     counter_zero: pos,
                 });
                 self.retune();
@@ -461,7 +478,7 @@ impl Deck {
     fn change(&mut self, item: Item, dir: i32) {
         match item {
             Item::Tracking => self.manual = if dir == 0 { 0.0 } else { (self.manual + dir as f32 * 0.05).clamp(-1.0, 1.0) },
-            Item::Wear | Item::Year => self.rewrite(item, dir),
+            Item::Wear | Item::Year | Item::Speed => self.rewrite(item, dir),
             Item::AutoPlay => {
                 self.settings.auto_play = !self.settings.auto_play;
                 self.library.lock().unwrap().set_settings(self.settings);
@@ -488,14 +505,23 @@ impl Deck {
         }
     }
 
-    /// 入っているテープの傷みか、録画した年を書き換える
+    /// 入っているテープの傷みか、録画した年か速さを書き換える
     fn rewrite(&mut self, item: Item, dir: i32) {
-        let Some(t) = self.tape.as_mut().filter(|_| dir != 0) else { return };
+        let Some(t) = self.tape.as_mut().filter(|_| dir != 0 || item == Item::Speed) else { return };
         if item == Item::Wear {
             // 半端な値からは、まず隣の刻みに合わせる
             let at = t.wear.round() / WEAR_STEP;
             let next = if dir > 0 { at.floor() + 1.0 } else { at.ceil() - 1.0 };
             t.wear = (next * WEAR_STEP).clamp(0.0, 100.0);
+        } else if item == Item::Speed {
+            // 端まで行ったら、反対の端に回る。決定ボタンは右と同じ
+            t.speed = match (t.speed, dir < 0) {
+                (TapeSpeed::Sp, false) | (TapeSpeed::Ep, true) => TapeSpeed::Lp,
+                (TapeSpeed::Lp, false) | (TapeSpeed::Sp, true) => TapeSpeed::Ep,
+                (TapeSpeed::Ep, false) | (TapeSpeed::Lp, true) => TapeSpeed::Sp,
+            };
+            let speed = (t.speed != t.original_speed).then_some(t.speed);
+            self.library.lock().unwrap().update(&t.id, |m| m.speed = speed);
         } else {
             t.year = (t.year + dir).clamp(FIRST_YEAR, this_year());
             let year = (t.year != t.original_year).then_some(t.year);
@@ -504,8 +530,8 @@ impl Deck {
         self.edited = Some(t.id.clone());
         self.remember();
         self.retune();
-        // 音の途切れ方も傷みで決まる
-        if item == Item::Wear && self.audio.is_some() {
+        // 音の途切れ方も、傷みと録画の速さで決まる
+        if item != Item::Year && self.audio.is_some() {
             self.open_audio();
         }
     }
@@ -719,8 +745,11 @@ impl Deck {
             self.unrecorded += 1;
             self.scan.rf.fill(NO_RF);
         }
-        // 再生するたびに少しずつ傷む。スチルは同じ所をこするので早い
-        t.wear = (t.wear + if mode == TapeMode::Still { 1.2e-4 } else { 2.2e-5 }).min(100.0);
+        // 再生するたびに少しずつ傷む
+        t.rub += wear_per_field(self.settings.tape_life) * if mode == TapeMode::Still { STILL_WEAR } else { 1.0 };
+        if t.rub >= 0.001 {
+            t.wear = (t.wear + std::mem::take(&mut t.rub) as f32).min(100.0);
+        }
     }
 
     /// この走査の映像出力。`composite` が偽なら (テレビに出ていなければ) 絵は作らない
@@ -780,7 +809,7 @@ impl Deck {
             return None;
         }
         if let Some(m) = &self.menu {
-            let tape = self.tape.as_ref().map(|t| (t.wear, t.year));
+            let tape = self.tape.as_ref().map(|t| (t.wear, t.year, t.speed));
             return Some(m.draw(&Values { settings: self.settings, tracking: self.manual, tape }));
         }
         let shadow = |s: &str| format!("<edge=black>{s}</edge>");
@@ -794,7 +823,7 @@ impl Deck {
             out += &format!("<pos=64,52>{}\n", shadow("NO TAPE"));
         }
         if self.tape.is_some() && (standby || self.osd.is_some()) {
-            out += &format!("<pos=64,404>{}\n", shadow(&format!("{}  {}", if self.ep() { "EP" } else { "SP" }, clock(self.counter()))));
+            out += &format!("<pos=64,404>{}\n", shadow(&format!("{}  {}", speed_name(self.tape_speed()), clock(self.counter()))));
         }
         (!out.is_empty()).then_some(out)
     }
@@ -844,8 +873,8 @@ impl Deck {
         }
     }
 
-    fn ep(&self) -> bool {
-        self.tape.as_ref().is_some_and(|t| t.speed == Speed::Ep)
+    fn tape_speed(&self) -> TapeSpeed {
+        self.tape.as_ref().map_or(TapeSpeed::Sp, |t| t.speed)
     }
 
     fn counter(&self) -> i32 {
@@ -907,7 +936,7 @@ impl Deck {
             display: self.display,
             tracking: self.manual,
             searching: self.phase == Phase::Run && self.tracking.searching(),
-            ep: self.ep(),
+            tape_speed: self.tape_speed(),
             hifi: self.phase == Phase::Run && self.transport.locked() && self.unrecorded == 0,
             menu: self.menu.is_some(),
         }
@@ -1053,6 +1082,64 @@ mod tests {
         assert!(d.manual == 0.0 && d.status().searching);
         keys(&mut d, &[Back, Back]);
         assert!(!d.status().menu && d.status().mode == "play");
+    }
+
+    #[test]
+    fn the_menu_switches_the_tape_speed() {
+        let mut d = deck();
+        d.insert("demo-bars");
+        until(&mut d, "play", 4000);
+        let sp = d.pipeline.params().tape.clone();
+        use Button::*;
+        // TAPE: SPEED
+        [Enter, Up, Enter, Up].into_iter().for_each(|b| d.press(b));
+        let mut last = sp.luma_bw_mhz;
+        for (speed, name) in [(TapeSpeed::Lp, "LP"), (TapeSpeed::Ep, "EP")] {
+            d.press(Right);
+            let p = d.pipeline.params();
+            assert_eq!(p.deck.tape_speed, speed);
+            assert!(p.tape.luma_bw_mhz < last && p.tape.luma_noise_ire > sp.luma_noise_ire, "遅いほど画質が落ちる");
+            last = p.tape.luma_bw_mhz;
+            assert_eq!((d.status().tape_speed, d.edited.take().as_deref()), (speed, Some("demo-bars")));
+            assert_eq!(d.library.lock().unwrap().card("demo-bars").unwrap().speed, speed);
+            assert!(d.menu().unwrap().contains(&format!("SPEED      {name}")));
+        }
+        // 閉じた後の、再生中の表示
+        [Back, Back].into_iter().for_each(|b| d.press(b));
+        [Pause, Play].into_iter().for_each(|b| d.press(b));
+        assert!(d.status().mode == "play" && d.menu().unwrap().contains("EP  "), "{:?}", d.menu());
+        // 決定で標準に回り、左で 3 倍に回る
+        [Enter, Up, Enter, Up, Enter].into_iter().for_each(|b| d.press(b));
+        assert_eq!(d.status().tape_speed, TapeSpeed::Sp);
+        // 再生したぶん、ごくわずかに傷んでいる
+        assert!((d.pipeline.params().tape.luma_bw_mhz - sp.luma_bw_mhz).abs() < 0.01);
+        d.press(Left);
+        assert_eq!(d.status().tape_speed, TapeSpeed::Ep);
+        // 入れ直しても残る
+        d.swap("demo-bars");
+        until(&mut d, "insert", 4000);
+        assert_eq!(d.pipeline.params().deck.tape_speed, TapeSpeed::Ep);
+    }
+
+    #[test]
+    fn tapes_wear_out_in_the_chosen_time() {
+        for (life, still) in [(5, false), (6000, false), (6000, true)] {
+            let mut d = deck();
+            d.settings.tape_life = life;
+            d.insert("demo-bars");
+            until(&mut d, "play", 4000);
+            if still {
+                d.press(Button::Pause);
+            }
+            // 傷んだテープでも、丸めで止まらずに増える
+            let t = d.tape.as_mut().unwrap();
+            (t.wear, t.rub) = (70.0, 0.0);
+            (0..1800).for_each(|_| d.step());
+            let t = d.tape.as_ref().unwrap();
+            let gained = t.wear as f64 - 70.0 + t.rub;
+            let want = 100.0 * 1800.0 / FIELD_RATE / 60.0 / life as f64 * if still { STILL_WEAR } else { 1.0 };
+            assert!((gained / want - 1.0).abs() < 0.02, "{life} 分: {gained} / {want}");
+        }
     }
 
     #[test]

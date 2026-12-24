@@ -5,6 +5,9 @@ export type Mode =
   | "empty" | "loading" | "insert" | "stop" | "thread" | "unthread" | "play" | "cue" | "review" | "still"
   | "ff" | "rew" | "eject" | "out";
 
+/** テープに録画した速さ */
+export type TapeSpeed = "sp" | "lp" | "ep";
+
 export interface DeckState {
   power: boolean;
   tape: string | null;
@@ -20,7 +23,8 @@ export interface DeckState {
   display: number;
   tracking: number;
   searching: boolean;
-  ep: boolean;
+  /** 録画の速さ (`speed` はいまの送りの速さ) */
+  tape_speed: TapeSpeed;
   hifi: boolean;
   /** 設定のメニューを開いている */
   menu: boolean;
@@ -84,6 +88,7 @@ export interface Card {
   title: string;
   note: string;
   year: number;
+  speed: TapeSpeed;
   seconds: number | null;
   wound: number;
   wear: number;

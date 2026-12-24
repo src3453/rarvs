@@ -489,7 +489,7 @@ addEventListener("drop", (e) => {
 
 // ---- デッキ本体からの知らせ ----
 
-const PRINTED = say("年回本時間分秒…無題", "tapes plays h min") + "EPSP'…0123456789";
+const PRINTED = say("年回本時間分秒…無題", "tapes plays h min") + "SPLPEP'…0123456789";
 
 let asked = 0;
 async function onShelf(s: Shelf): Promise<void> {

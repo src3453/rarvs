@@ -1,12 +1,15 @@
 //! デッキの画面設定メニュー。どの項目を選んでいるかと、描く文字だけを持つ。値を変えるのは [`crate::deck`]。
 
 use rarvs_ntsc::params::Params;
+use rarvs_tape::deck::TapeSpeed;
 use serde::{Deserialize, Serialize};
 
 /// 触らないまま放っておくと閉じる [フィールド]
 const LIMIT: u32 = 60 * 60;
 /// 画質の値の幅 (-10..10)
 const RANGE: i32 = 10;
+/// 新品のテープの傷みが最大になるまでの再生時間の選択肢 [分]
+const LIFE: [u32; 11] = [5, 10, 30, 60, 120, 180, 300, 600, 1200, 3000, 6000];
 const NOISE: [&str; 4] = ["OFF", "LOW", "MID", "HIGH"];
 
 /// テープを替えても変わらない設定。`settings.json` に置く
@@ -23,11 +26,13 @@ pub struct Settings {
     pub auto_tracking: bool,
     /// カセットを入れたら、そのまま再生を始める (つめの折れたテープだけ)
     pub auto_play: bool,
+    /// 新品のテープの傷みが最大になるまでの再生時間 [分]
+    pub tape_life: u32,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { brightness: 0, contrast: 0, color: 0, tint: 0, sharpness: 0, noise: 0, auto_tracking: true, auto_play: true }
+        Self { brightness: 0, contrast: 0, color: 0, tint: 0, sharpness: 0, noise: 0, auto_tracking: true, auto_play: true, tape_life: 1200 }
     }
 }
 
@@ -49,8 +54,17 @@ impl Settings {
         p.deck.auto_tracking = self.auto_tracking;
     }
 
-    /// 項目の値を `dir` だけ動かす。メニューの画質の項目でなければ何もしない
+    /// 項目の値を `dir` だけ動かす。画質とテープの寿命の項目でなければ何もしない
     pub fn change(&mut self, item: Item, dir: i32) {
+        if item == Item::TapeLife {
+            let next = match dir {
+                0 => None,
+                1.. => LIFE.iter().find(|m| **m > self.tape_life),
+                _ => LIFE.iter().rev().find(|m| **m < self.tape_life),
+            };
+            self.tape_life = next.copied().unwrap_or(self.tape_life);
+            return;
+        }
         let (value, low, high) = match item {
             Item::Brightness => (&mut self.brightness, -RANGE, RANGE),
             Item::Contrast => (&mut self.contrast, -RANGE, RANGE),
@@ -58,7 +72,7 @@ impl Settings {
             Item::Tint => (&mut self.tint, -RANGE, RANGE),
             Item::Sharpness => (&mut self.sharpness, -RANGE, RANGE),
             Item::Noise => (&mut self.noise, 0, NOISE.len() as i32 - 1),
-            Item::Standard => return *self = Self { auto_tracking: self.auto_tracking, auto_play: self.auto_play, ..Self::default() },
+            Item::Standard => return *self = Self { auto_tracking: self.auto_tracking, auto_play: self.auto_play, tape_life: self.tape_life, ..Self::default() },
             _ => return,
         };
         *value = (*value + dir).clamp(low, high);
@@ -79,8 +93,10 @@ pub enum Item {
     AutoTracking,
     Tracking,
     AutoPlay,
+    TapeLife,
     Wear,
     Year,
+    Speed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,8 +126,8 @@ impl Page {
                 &[Item::Brightness, Item::Contrast, Item::Color, Item::Tint, Item::Sharpness, Item::Noise, Item::Standard]
             }
             Page::Tracking => &[Item::AutoTracking, Item::Tracking],
-            Page::Deck => &[Item::AutoPlay],
-            Page::Tape => &[Item::Wear, Item::Year],
+            Page::Deck => &[Item::AutoPlay, Item::TapeLife],
+            Page::Tape => &[Item::Wear, Item::Year, Item::Speed],
         }
     }
 }
@@ -140,8 +156,17 @@ pub struct Values {
     pub settings: Settings,
     /// 手動のトラッキング (-1..1)
     pub tracking: f32,
-    /// 入っているテープの傷みと、録画した年
-    pub tape: Option<(f32, i32)>,
+    /// 入っているテープの傷みと、録画した年と速さ
+    pub tape: Option<(f32, i32, TapeSpeed)>,
+}
+
+/// 録画の速さの表示
+pub fn speed_name(speed: TapeSpeed) -> &'static str {
+    match speed {
+        TapeSpeed::Sp => "SP",
+        TapeSpeed::Lp => "LP",
+        TapeSpeed::Ep => "EP",
+    }
 }
 
 pub struct Menu {
@@ -224,8 +249,10 @@ fn row(item: Item, v: &Values) -> (&'static str, String) {
         Item::AutoTracking => ("MODE", if s.auto_tracking { "AUTO" } else { "MANUAL" }.to_owned()),
         Item::Tracking => ("ADJUST", level((v.tracking * 20.0).round() as i32)),
         Item::AutoPlay => ("AUTO PLAY", if s.auto_play { "ON" } else { "OFF" }.to_owned()),
+        Item::TapeLife => ("TAPE LIFE", format!("{} MIN", s.tape_life)),
         Item::Wear => ("DAMAGE", v.tape.map_or("--".to_owned(), |t| format!("{:.0}%", t.0))),
         Item::Year => ("YEAR", v.tape.map_or("----".to_owned(), |t| t.1.to_string())),
+        Item::Speed => ("SPEED", v.tape.map_or("--", |t| speed_name(t.2)).to_owned()),
     }
 }
 
@@ -254,6 +281,10 @@ mod tests {
     #[test]
     fn values_stay_in_range_and_reset() {
         let mut s = Settings { auto_tracking: false, ..Settings::default() };
+        (0..20).for_each(|_| s.change(Item::TapeLife, 1));
+        assert_eq!(s.tape_life, 6000);
+        (0..20).for_each(|_| s.change(Item::TapeLife, -1));
+        assert_eq!(s.tape_life, 5);
         (0..30).for_each(|_| s.change(Item::Color, -1));
         (0..30).for_each(|_| s.change(Item::Noise, 1));
         assert_eq!((s.color, s.noise), (-10, 3));
@@ -261,13 +292,13 @@ mod tests {
         s.apply(&mut p);
         assert!(p.decoder.saturation.abs() < 1e-6 && !p.deck.auto_tracking);
         s.change(Item::Standard, 0);
-        assert_eq!(s, Settings { auto_tracking: false, ..Settings::default() });
+        assert_eq!(s, Settings { auto_tracking: false, tape_life: 5, ..Settings::default() });
     }
 
     /// 一番長い行も、画面 (754 画素。1 文字 28 画素) に収まる
     #[test]
     fn rows_fit_the_screen() {
-        let v = Values { settings: Settings { contrast: -10, ..Settings::default() }, tracking: -1.0, tape: Some((100.0, 1999)) };
+        let v = Values { settings: Settings { contrast: -10, tape_life: 6000, ..Settings::default() }, tracking: -1.0, tape: Some((100.0, 1999, TapeSpeed::Ep)) };
         for page in [Page::Main, Page::Picture, Page::Tracking, Page::Deck, Page::Tape] {
             let text = Menu { page, row: 0, left: 1 }.draw(&v);
             for line in text.lines() {

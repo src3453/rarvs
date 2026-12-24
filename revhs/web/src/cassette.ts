@@ -48,7 +48,7 @@ function drawSpine(card: Card): THREE.CanvasTexture {
     g.textBaseline = "middle";
     g.font = `bold 40px ${PRINT}`;
     g.rotate(-Math.PI / 2);
-    g.fillText(card.seconds && card.seconds > 7500 ? "EP" : "SP", 0, 2);
+    g.fillText(card.speed.toUpperCase(), 0, 2);
     g.restore();
 
     g.fillStyle = l.ink;
