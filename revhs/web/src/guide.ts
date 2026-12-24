@@ -239,7 +239,7 @@ export class Guide {
     });
 
     const smoothing = select<Smoothing>(
-      say("輪郭のならし方", "Anti-aliasing"), next.smoothing,
+      say("アンチエイリアス", "Anti-aliasing"), next.smoothing,
       [["none", say("なし", "None")], ["fxaa", "FXAA"], ["msaa", "MSAA 4x"]], (to) => (next.smoothing = to),
     );
     const bounce = check("bounce", say("光の照り返し (SSGI)", "Bounced light (SSGI)"));
@@ -255,10 +255,10 @@ export class Guide {
         say("影", "Shadows"), `${next.shadow}`,
         [["0", say("なし", "None")], ["512", say("粗い", "Coarse")], ["1024", say("標準", "Standard")], ["2048", say("細かい", "Fine")]], (to) => (next.shadow = +to),
       ),
-      check("bloom", say("光のにじみ", "Bloom")),
+      check("bloom", say("ブルーム", "Bloom")),
       smoothing,
       check("blur", say("モーションブラー", "Motion blur")),
-      check("light", say("ビデオの信号を簡単な計算で済ませる", "Simpler video signal model")),
+      check("light", say("ビデオ信号の簡易モデル", "Simpler video signal model")),
       bounce,
     );
     const box = el("details", "", el("summary", say("詳しい設定", "Advanced settings")), items, apply);

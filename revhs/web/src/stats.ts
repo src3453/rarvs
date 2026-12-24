@@ -67,9 +67,9 @@ export class Stats {
       ["cpu", "CPU"],
       ["gpu", "GPU"],
       ["size", say("解像度", "Resolution")],
-      ["calls", say("描画命令", "Draw calls")],
+      ["calls", say("ドローコール", "Draw calls")],
       ["triangles", say("三角形", "Triangles")],
-      ["textures", say("テクスチャ / 形状", "Textures / geometries")],
+      ["textures", say("テクスチャ / ジオメトリ", "Textures / geometries")],
       ["heap", say("JS のメモリ", "JS heap")],
     ]);
     this.root.children[0].after(this.graph);
@@ -77,13 +77,13 @@ export class Stats {
       ["rate", say("フィールド", "Field rate")],
       ["field", say("処理 平均 / 最大", "Work avg / max")],
       ["parts", say("機構 / 音 / 映像 / 送信", "Deck / sound / picture / send")],
-      ["late", say("時間切れ / 仕切り直し", "Over budget / resyncs")],
+      ["late", say("時間切れ / 再同期", "Over budget / resyncs")],
     ]);
     this.section(say("通信", "Link"), [
       ["video", say("映像", "Video")],
-      ["dropped", say("捨てた映像 本体 / 画面", "Dropped host / page")],
+      ["dropped", say("捨てた映像 ホスト側 / ページ側", "Dropped host / page")],
       ["bytes", say("転送量", "Throughput")],
-      ["buffer", say("音のため", "Audio buffer")],
+      ["buffer", say("音声バッファ", "Audio buffer")],
       ["gaps", say("音の途切れ", "Audio gaps")],
     ]);
     this.section(say("テープ", "Tape"), [
