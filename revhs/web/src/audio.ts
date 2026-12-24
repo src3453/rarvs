@@ -46,6 +46,10 @@ class Tape extends AudioWorkletProcessor {
 registerProcessor("revhs-tape", Tape);
 `;
 
+/** デッキの機構の音の大きさ。テレビを見ているあいだは、番組の音の邪魔をしないように絞る */
+const DECK_GAIN = 0.75;
+const DECK_GAIN_WATCHING = 0.26;
+
 export interface SoundStats {
   /** 流す前にためてある長さ [秒] */
   buffered: number;
@@ -91,11 +95,13 @@ export class RoomAudio {
   private ctx: AudioContext | null = null;
   private tape: AudioWorkletNode | null = null;
   private tvGain: GainNode | null = null;
+  private deckGain: GainNode | null = null;
   private whine: GainNode | null = null;
   private room: ConvolverNode | null = null;
   private noise: AudioBuffer | null = null;
   private crtOn: AudioBuffer | null = null;
   private volume = 0;
+  private deckVolume = DECK_GAIN;
   /** 音を出し始めるまでは null */
   stats: SoundStats | null = null;
 
@@ -152,9 +158,9 @@ export class RoomAudio {
     split.connect(this.place(this.tvLeft), 0);
     split.connect(this.place(this.tvRight), 1);
 
-    const deck = ctx.createGain();
-    deck.gain.value = 0.75;
-    this.tape.connect(deck, 1).connect(this.place(this.deckAt));
+    this.deckGain = ctx.createGain();
+    this.deckGain.gain.value = this.deckVolume;
+    this.tape.connect(this.deckGain, 1).connect(this.place(this.deckAt));
 
     // 水平偏向 (15.734 kHz) のごく小さな鳴き
     const osc = ctx.createOscillator();
@@ -190,6 +196,12 @@ export class RoomAudio {
     if (!this.ctx) return;
     this.tvGain?.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.03);
     this.whine?.gain.setTargetAtTime(on ? 0.0012 : 0, this.ctx.currentTime, on ? 0.5 : 0.05);
+  }
+
+  /** テレビに近づいた・離れた。視点の動きに合わせてなめらかに変える */
+  watch(on: boolean): void {
+    this.deckVolume = on ? DECK_GAIN_WATCHING : DECK_GAIN;
+    if (this.ctx) this.deckGain?.gain.setTargetAtTime(this.deckVolume, this.ctx.currentTime, 0.22);
   }
 
   listen(camera: Camera): void {

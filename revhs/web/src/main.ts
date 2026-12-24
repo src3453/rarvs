@@ -166,6 +166,7 @@ function go(to: ViewName): void {
   if (to === "inside") openLid(true);
   else if (to !== "deck") openLid(false);
   where = to;
+  audio.watch(to === "tv");
   turn.set(0, 0);
   zoom = 1;
 }
