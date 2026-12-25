@@ -149,6 +149,8 @@ export type Params = {
     dropout_compensation: boolean;
     crease_rate: number;
     crease_fields: number;
+    scratch_rate: number;
+    scratch_fields: number;
     head_clog_rate: number;
   };
   betacam: {
@@ -1118,8 +1120,8 @@ export const groups: Group[] = [
   {
     title: "テープ: ドロップアウト",
     controls: [
-      r("tape.dropout_rate", "発生率 (/ライン)", 0, 0.1, 0.0005),
-      r("tape.dropout_length", "平均長", 1, 400, 1, "smp"),
+      r("tape.dropout_rate", "発生率 (/ライン)", 0, 0.02, 0.00001),
+      r("tape.dropout_length", "平均長", 1, 1500, 1, "smp"),
       r("tape.dropout_depth_um", "テープの浮き", 0, 3, 0.05, "µm"),
       b("tape.dropout_compensation", "ドロップアウト補償 (DOC)"),
       r("tape.doc_threshold_db", "DOC の検出レベル", 3, 40, 1, "dB"),
@@ -1127,10 +1129,12 @@ export const groups: Group[] = [
   },
   {
     title: "テープ: 傷み",
-    note: "しわは画面を流れる帯状のノイズ、目詰まりは画面全体が一瞬砂嵐になる。",
+    note: "しわは画面を流れる帯状のノイズ、縦傷は同じ高さに出続ける短い横筋、目詰まりは画面全体が一瞬砂嵐になる。",
     controls: [
       r("tape.crease_rate", "しわ (回/分)", 0, 30, 0.5),
       r("tape.crease_fields", "しわの長さ", 2, 120, 1, "field"),
+      r("tape.scratch_rate", "縦傷 (回/分)", 0, 60, 0.5),
+      r("tape.scratch_fields", "縦傷の長さ", 2, 1200, 1, "field"),
       r("tape.head_clog_rate", "ヘッド目詰まり (回/分)", 0, 30, 0.5),
     ],
   },
@@ -1933,7 +1937,9 @@ export const help: Record<string, string> = {
 
   // テープ: ドロップアウト
   "tape.dropout_rate": "1 ラインあたりのドロップアウト (磁性体の欠落による白や黒の横筋) の発生確率。",
-  "tape.dropout_length": "ドロップアウト 1 回の平均の長さ。",
+  "tape.dropout_length":
+    "ドロップアウト 1 回の平均の長さ (NTSC の 1 ラインは 910)。テープ上の傷の大きさなので、長くするとトラックの幅を超え、" +
+    "次のフィールドでも少し下に同じ傷が出る。ラインの終わりを超えたぶんは次のラインの頭へ続く。",
   "tape.dropout_depth_um":
     "ドロップアウトでテープがヘッドから浮く量の目安 (傷・ゴミ・磁性体の欠け)。損失は搬送波の高い白ほど大きいので、" +
     "浅いものは白い部分だけがざらつき・黒い筋になり、深いものは RF が消えて DOC か砂嵐になる。色も浮きのぶん薄くなる。",
@@ -1943,6 +1949,8 @@ export const help: Record<string, string> = {
   // テープ: 傷み
   "tape.crease_rate": "テープのしわ・折れ目が現れる頻度。画面を帯状のノイズが流れる。しわの山でテープがヘッドから浮く (スペーシング) ので、搬送波の高い白い部分から崩れる。",
   "tape.crease_fields": "しわ 1 回が画面に現れ続ける長さ (フィールド数、60 で約 1 秒)。",
+  "tape.scratch_rate": "テープの走行方向に走る縦傷が現れる頻度。どのトラックでも同じ高さを横切るので、画面の同じ高さに短い横筋がちらつきながら出続ける。深さは「テープの浮き」に従う。",
+  "tape.scratch_fields": "縦傷 1 本が画面に現れ続ける長さ (フィールド数、60 で約 1 秒)。",
   "tape.head_clog_rate": "ヘッドの目詰まりが起きる頻度。画面全体が一瞬砂嵐に埋もれる。ギャップに付いた汚れの厚みがスペーシングになり、搬送波の高いフォーマット・書き込み速度の遅いフォーマットほどひどい。",
 
   // 走行系
@@ -2755,6 +2763,8 @@ const digitalSpecs: Record<DigitalFormat, DeepPartial<Params>> = {
   digital8: { dv: { burst_rate: 0.3, noise_rate: 0.5 } },
 };
 
+// 欠落 (dropout_*) の長さは、テープ上でトラックの幅の約 3 倍 (VHS の SP・EP の実測の比、docs/artifact-realism.md) を
+// サンプルに直したもの。発生率は、欠ける量が方式どうしで釣り合うように決めた
 const formatSpecs: Record<Exclude<TapeFormat, "custom" | DigitalFormat>, FormatSpec> = {
   vhs: {
     fm: { ntsc: [3.4, 4.4], pal: [3.8, 4.8] }, colorUnder: { ntsc: 629, pal: 627 },
@@ -2767,51 +2777,53 @@ const formatSpecs: Record<Exclude<TapeFormat, "custom" | DigitalFormat>, FormatS
   beta: {
     fm: { ntsc: [3.6, 4.8], pal: [3.8, 5.2] }, colorUnder: { ntsc: 688, pal: 685 },
     lumaBw: 3.2, channel: 6.0, noise: 0.05, connection: "composite", speed: { ntsc: 6.9, pal: 5.83 }, media: "cobalt",
+    extra: { tape: { dropout_rate: 0.00054, dropout_length: 200 } },
   },
   super_beta: {
     fm: { ntsc: [4.4, 5.6], pal: [4.4, 5.6] }, colorUnder: { ntsc: 688, pal: 685 },
     lumaBw: 3.8, channel: 7.0, noise: 0.045, connection: "composite", speed: { ntsc: 6.9, pal: 5.83 }, media: "cobalt",
+    extra: { tape: { dropout_rate: 0.00054, dropout_length: 200 } },
   },
   video8: {
     fm: { ntsc: [4.2, 5.4], pal: [4.2, 5.4] }, colorUnder: { ntsc: 743, pal: 732 },
     lumaBw: 3.0, channel: 6.5, noise: 0.05, connection: "composite", speed: { ntsc: 3.75, pal: 3.12 }, media: "metal_particle",
     // 薄いメタル (蒸着) テープはドロップアウトが多い
-    extra: { tape: { dropout_rate: 0.004 } },
+    extra: { tape: { dropout_rate: 0.00095, dropout_length: 200 } },
   },
   hi8: {
     fm: { ntsc: [5.7, 7.7], pal: [5.7, 7.7] }, colorUnder: { ntsc: 743, pal: 732 },
     lumaBw: 4.8, channel: 9.5, noise: 0.04, connection: "s_video", speed: { ntsc: 3.75, pal: 3.12 }, media: "metal_particle",
-    extra: { tape: { dropout_rate: 0.004 } },
+    extra: { tape: { dropout_rate: 0.00095, dropout_length: 200 } },
   },
   // 輝度と色差が別のトラックなので低域変換はない (colorUnder はベータの値のまま使わない)。
   // 帯域と雑音は EBU I18-1992 の受け渡し時の性能に合わせた値 (docs/betacam.md)
   betacam: {
     fm: { ntsc: [4.4, 6.4], pal: [4.4, 6.4] }, colorUnder: { ntsc: 688, pal: 685 },
     lumaBw: 4.1, channel: 10.5, noise: 0.0075, connection: "component", speed: { ntsc: 6.9, pal: 5.75 }, media: "cobalt",
-    extra: { tape: { chroma_bw_khz: 1500, dropout_rate: 0.001 }, betacam: { c_fm_low_mhz: 4.0, c_fm_high_mhz: 5.7 } },
+    extra: { tape: { chroma_bw_khz: 1500, dropout_rate: 0.00011, dropout_length: 500 }, betacam: { c_fm_low_mhz: 4.0, c_fm_high_mhz: 5.7 } },
   },
   betacam_sp: {
     fm: { ntsc: [6.8, 8.8], pal: [6.8, 8.8] }, colorUnder: { ntsc: 688, pal: 685 },
     lumaBw: 5.5, channel: 14, noise: 0.0045, connection: "component", speed: { ntsc: 6.9, pal: 5.75 }, media: "metal_particle",
-    extra: { tape: { chroma_bw_khz: 2000, dropout_rate: 0.0005 }, betacam: { c_fm_low_mhz: 5.6, c_fm_high_mhz: 7.3 } },
+    extra: { tape: { chroma_bw_khz: 2000, dropout_rate: 0.00005, dropout_length: 500 }, betacam: { c_fm_low_mhz: 5.6, c_fm_high_mhz: 7.3 } },
   },
   // 帯域と雑音は、水平解像度 250 / 330 本・S/N 46 dB の公称値に合わせた (docs/umatic.md)
   umatic: {
     fm: { ntsc: [3.8, 5.4], pal: [3.8, 5.4] }, colorUnder: { ntsc: 688, pal: 686 },
     lumaBw: 3.1, channel: 8, noise: 0.01, connection: "composite", speed: { ntsc: 10.26, pal: 8.54 }, media: "cobalt",
-    extra: { tape: { chroma_noise_ire: 0.4, chroma_phase_noise_deg: 1, dropout_rate: 0.0015 } },
+    extra: { tape: { chroma_noise_ire: 0.4, chroma_phase_noise_deg: 1, dropout_rate: 0.00022 } },
   },
   umatic_sp: {
     fm: { ntsc: [5.4, 7.0], pal: [5.6, 7.2] }, colorUnder: { ntsc: 688, pal: 984 },
     lumaBw: 4.1, channel: 11, noise: 0.009, connection: "composite", speed: { ntsc: 10.26, pal: 8.54 }, media: "high_cobalt",
     // 搬送波が高いと飽和の高調波が標本化で折り返すので、飽和を弱くする
-    extra: { tape: { chroma_noise_ire: 0.4, chroma_phase_noise_deg: 1, rf_saturation: 3, dropout_rate: 0.001 } },
+    extra: { tape: { chroma_noise_ire: 0.4, chroma_phase_noise_deg: 1, rf_saturation: 3, dropout_rate: 0.00014 } },
   },
   // コンポジット信号ごと記録するので低域変換はない。lumaBw は副搬送波を含む信号全体の帯域 (docs/type-c.md)
   type_c: {
     fm: { ntsc: [7.06, 10.0], pal: [7.16, 8.9] }, colorUnder: { ntsc: 688, pal: 685 },
     lumaBw: 5.5, channel: 16, noise: 0.007, connection: "composite", speed: { ntsc: 25.59, pal: 21.39 }, media: "cobalt",
-    extra: { tape: { emphasis_db: 8, emphasis_mhz: 0.42, white_clip_ire: 250, dropout_rate: 0.0003 } },
+    extra: { tape: { emphasis_db: 8, emphasis_mhz: 0.42, white_clip_ire: 250, dropout_rate: 0.00008, dropout_length: 200 } },
   },
 };
 
@@ -2833,7 +2845,7 @@ export function formatDiff(format: TapeFormat, standard: Standard, full = true):
         format, luma_model: "fm", fm_sync_mhz: sync, fm_white_mhz: white, fm_channel_mhz: f.channel,
         fm_noise: f.noise, color_under_khz: f.colorUnder[standard], luma_bw_mhz: f.lumaBw,
         writing_speed_mps: f.speed[standard], magnetic_media: f.media,
-        chroma_bw_khz: 500, dropout_rate: 0.002,
+        chroma_bw_khz: 500, dropout_rate: 0.00028, dropout_length: 400,
         // 一部のフォーマットだけが変える値 (選び直したときに残らないよう、ここで家庭用の値に戻す)
         emphasis_db: 10, emphasis_mhz: 0.6, white_clip_ire: 150, chroma_noise_ire: 1, chroma_phase_noise_deg: 3, rf_saturation: 1.5,
       },

@@ -65,6 +65,7 @@ struct FormatSpec {
     noise: f32,
     connection: Connection,
     dropout_rate: f32,
+    dropout_length: f32,
 }
 
 fn format_spec(format: TapeFormat) -> Option<FormatSpec> {
@@ -81,7 +82,8 @@ fn format_spec(format: TapeFormat) -> Option<FormatSpec> {
             media: MagneticMedia::Cobalt,
             noise: 0.05,
             connection: Connection::Composite,
-            dropout_rate: 0.002,
+            dropout_rate: 0.00028,
+            dropout_length: 400.0,
         },
         TapeFormat::Svhs => FormatSpec {
             fm_ntsc: [5.4, 7.0],
@@ -95,7 +97,8 @@ fn format_spec(format: TapeFormat) -> Option<FormatSpec> {
             media: MagneticMedia::HighCobalt,
             noise: 0.04,
             connection: Connection::SVideo,
-            dropout_rate: 0.002,
+            dropout_rate: 0.00028,
+            dropout_length: 400.0,
         },
         TapeFormat::Beta => FormatSpec {
             fm_ntsc: [3.6, 4.8],
@@ -109,7 +112,8 @@ fn format_spec(format: TapeFormat) -> Option<FormatSpec> {
             media: MagneticMedia::Cobalt,
             noise: 0.05,
             connection: Connection::Composite,
-            dropout_rate: 0.002,
+            dropout_rate: 0.00054,
+            dropout_length: 200.0,
         },
         TapeFormat::SuperBeta => FormatSpec {
             fm_ntsc: [4.4, 5.6],
@@ -123,7 +127,8 @@ fn format_spec(format: TapeFormat) -> Option<FormatSpec> {
             media: MagneticMedia::Cobalt,
             noise: 0.045,
             connection: Connection::Composite,
-            dropout_rate: 0.002,
+            dropout_rate: 0.00054,
+            dropout_length: 200.0,
         },
         TapeFormat::Video8 => FormatSpec {
             fm_ntsc: [4.2, 5.4],
@@ -138,7 +143,8 @@ fn format_spec(format: TapeFormat) -> Option<FormatSpec> {
             noise: 0.05,
             connection: Connection::Composite,
             // Thin evaporated tape drops out more often.
-            dropout_rate: 0.004,
+            dropout_rate: 0.00095,
+            dropout_length: 200.0,
         },
         TapeFormat::Hi8 => FormatSpec {
             fm_ntsc: [5.7, 7.7],
@@ -152,7 +158,8 @@ fn format_spec(format: TapeFormat) -> Option<FormatSpec> {
             media: MagneticMedia::MetalParticle,
             noise: 0.04,
             connection: Connection::SVideo,
-            dropout_rate: 0.004,
+            dropout_rate: 0.00095,
+            dropout_length: 200.0,
         },
         TapeFormat::Betacam => FormatSpec {
             fm_ntsc: [4.4, 6.4],
@@ -167,7 +174,8 @@ fn format_spec(format: TapeFormat) -> Option<FormatSpec> {
             media: MagneticMedia::Cobalt,
             noise: 0.0075,
             connection: Connection::Component,
-            dropout_rate: 0.001,
+            dropout_rate: 0.00011,
+            dropout_length: 500.0,
         },
         TapeFormat::BetacamSp => FormatSpec {
             fm_ntsc: [6.8, 8.8],
@@ -182,7 +190,8 @@ fn format_spec(format: TapeFormat) -> Option<FormatSpec> {
             media: MagneticMedia::MetalParticle,
             noise: 0.0045,
             connection: Connection::Component,
-            dropout_rate: 0.0005,
+            dropout_rate: 0.00005,
+            dropout_length: 500.0,
         },
         TapeFormat::Umatic => FormatSpec {
             fm_ntsc: [3.8, 5.4],
@@ -196,7 +205,8 @@ fn format_spec(format: TapeFormat) -> Option<FormatSpec> {
             media: MagneticMedia::Cobalt,
             noise: 0.01,
             connection: Connection::Composite,
-            dropout_rate: 0.0015,
+            dropout_rate: 0.00022,
+            dropout_length: 400.0,
         },
         TapeFormat::UmaticSp => FormatSpec {
             fm_ntsc: [5.4, 7.0],
@@ -210,7 +220,8 @@ fn format_spec(format: TapeFormat) -> Option<FormatSpec> {
             media: MagneticMedia::HighCobalt,
             noise: 0.009,
             connection: Connection::Composite,
-            dropout_rate: 0.001,
+            dropout_rate: 0.00014,
+            dropout_length: 400.0,
         },
         // Records the composite signal itself; `luma_bw_mhz` covers the subcarrier too.
         TapeFormat::TypeC => FormatSpec {
@@ -225,7 +236,8 @@ fn format_spec(format: TapeFormat) -> Option<FormatSpec> {
             media: MagneticMedia::Cobalt,
             noise: 0.007,
             connection: Connection::Composite,
-            dropout_rate: 0.0003,
+            dropout_rate: 0.00008,
+            dropout_length: 200.0,
         },
         TapeFormat::Custom | TapeFormat::Dv | TapeFormat::Digital8 => return None,
     };
@@ -280,6 +292,7 @@ fn retarget(params: &mut Params, tv: TvStandard, format: TapeFormat) {
     params.tape.luma_bw_mhz = spec.luma_bw_mhz;
     params.tape.magnetic_media = spec.media;
     params.tape.dropout_rate = spec.dropout_rate;
+    params.tape.dropout_length = spec.dropout_length;
     params.output.connection = spec.connection;
     if format.is_betacam() {
         // Colour-difference bandwidth and the FM range of the chroma track.
@@ -315,8 +328,8 @@ fn apply_macro(params: &mut Params, base: &Params, macro_name: &str, value: f64)
             params.tape.luma_bw_mhz = base.tape.luma_bw_mhz * (1.0 - 0.45 * v);
             params.tape.chroma_bw_khz = base.tape.chroma_bw_khz * (1.0 - 0.5 * v);
             params.tape.fm_channel_mhz = base.tape.fm_channel_mhz * (1.0 - 0.3 * v);
-            params.tape.dropout_rate = base.tape.dropout_rate + 0.03 * v2;
-            params.tape.dropout_length = base.tape.dropout_length + 60.0 * v;
+            params.tape.dropout_rate = base.tape.dropout_rate + 2.5 / base.tape.dropout_length.max(1.0) * v2;
+            params.tape.dropout_length = base.tape.dropout_length * (1.0 + 0.75 * v);
             params.tape.crease_rate = base.tape.crease_rate + 2.0 * v2;
             params.tape.head_clog_rate = base.tape.head_clog_rate + 0.5 * v2;
         }

@@ -43,7 +43,7 @@ fn run(name: &str, mut p: Params) {
 fn full() -> Params {
     let mut p = Params::default();
     p.tape.enabled = true;
-    p.tape.dropout_rate = p.tape.dropout_rate.max(0.01);
+    p.tape.dropout_rate = p.tape.dropout_rate.max(0.001);
     p.transport.tracking_error = 0.2;
     p.rf.enabled = true;
     p.rf.snow_ire = 3.0;

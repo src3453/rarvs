@@ -95,7 +95,7 @@ const notes: Record<string, string> = {
     "A broadcast system that FM-records luma and color difference on two separate tracks. R-Y and B-Y are each compressed to half their duration and placed in the first and second half of a line, time-multiplexed onto one track (CTDM). There is no color-under carrier, so color bandwidth is wide and there is no chroma moiré in luma. The luma track's carrier, bandwidth, noise and dropouts use the “Tape” settings.",
   "テープ: 磁性体":
     "Jiles–Atherton uses coefficients fitted to each tape type's coercivity and squareness, with the recording field given as a multiple of Hc. FM luma RF is solved line by line with state (8× oversampling by default); chroma and audio use a curve built from J-A driven by bias (FM carrier for chroma, AC bias for audio). The coefficients are estimates from nominal coercivity and squareness, not measurements of real tape.",
-  "テープ: 傷み": "Creases are band-shaped noise streaming down the picture; head clogs briefly fill the whole screen with snow.",
+  "テープ: 傷み": "Creases are band-shaped noise streaming down the picture; scratches are short streaks that stay at the same height; head clogs briefly fill the whole screen with snow.",
   "TBC (タイムベースコレクタ)":
     "Captures the playback signal into a line memory, detects sync and removes time-base wobble. Losing sync or false detection shifts lines sideways (TBC error).",
   "RF 接続 (アンテナ端子)":
@@ -360,6 +360,8 @@ const labels: Record<string, string> = {
   "tape.doc_threshold_db": "DOC detection level",
   "tape.crease_rate": "Creases (per minute)",
   "tape.crease_fields": "Crease length",
+  "tape.scratch_rate": "Scratches (per minute)",
+  "tape.scratch_fields": "Scratch length",
   "tape.head_clog_rate": "Head clogs (per minute)",
   "transport.jitter_samples": "Time-base jitter",
   "transport.jitter_correlation": "Jitter correlation",

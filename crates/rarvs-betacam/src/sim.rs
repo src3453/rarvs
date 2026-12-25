@@ -132,6 +132,14 @@ impl BetacamSim {
         self.y_defects.scan_rf.extend_from_slice(rf);
     }
 
+    /// 特殊再生で各ラインに読むトラックと、その何ライン目か (空 = 通常再生)。次の [`Self::process`] で使う
+    pub fn set_tracks(&mut self, tracks: &[Option<(i64, usize)>]) {
+        for d in [&mut self.y_defects, &mut self.c_defects] {
+            d.scan_tracks.clear();
+            d.scan_tracks.extend_from_slice(tracks);
+        }
+    }
+
     /// `input` のフィールド `index` の行 (偶奇 = `index & 1`) を記録・再生する。返す画像も同じ行だけが新しい。
     /// `extra_time` はラスタのラインごとの追加の時間軸のずれ [サンプル] (特殊再生のスキュー。空ならなし)
     pub fn process(&mut self, input: &VideoFrame, index: u64, c: &TapeConfig, p: &BetacamParams, extra_time: &[f32], seed: u64) -> &VideoFrame {
@@ -142,8 +150,10 @@ impl BetacamSim {
         // 欠陥: Y の側は音声と共有するタイムラインと同じ。C は別のヘッドなのでドロップアウトと目詰まりだけ別に引く
         self.y_defects.step(&c.defects, seed, index, parity);
         let c_center = 0.5e6 * (p.c_fm_low_mhz + p.c_fm_high_mhz);
-        let c_cfg = DefectConfig { tracking_error: 0.0, crease_rate: 0.0, f_mid_hz: c_center, ..c.defects };
+        let c_cfg = DefectConfig { tracking_error: 0.0, crease_rate: 0.0, scratch_rate: 0.0, f_mid_hz: c_center, ..c.defects };
         self.c_defects.step(&c_cfg, seed ^ C_DEFECT_SEED, index, parity);
+        // 縦傷は隣り合う Y と C のトラックを続けて横切る
+        self.c_defects.add_scratches(&c.defects, seed, index);
 
         self.record(input, parity, c, p);
         let first = s.active_raster_index(parity);

@@ -292,10 +292,11 @@ fn clock(seconds: i32) -> String {
 /// テープの状態から、録画・再生の経路の設定を作る
 fn tape_params(wear: f32, fade: f32, speed: TapeSpeed, seed: i32) -> Params {
     // 遅いほどトラックが細く、雑音と揺れが増えて輪郭がぼける
-    let (noise, shake, luma) = match speed {
-        TapeSpeed::Sp => (0.0, 0.0, 1.0),
-        TapeSpeed::Lp => (8.0, 4.0, 0.92),
-        TapeSpeed::Ep => (14.0, 8.0, 0.85),
+    // 細いトラックは小さい傷でも欠けるので、1 個の欠落は短く、数は多い (欠ける量は同じ)
+    let (noise, shake, luma, dropout) = match speed {
+        TapeSpeed::Sp => (0.0, 0.0, 1.0, 1.0),
+        TapeSpeed::Lp => (8.0, 4.0, 0.92, 0.6),
+        TapeSpeed::Ep => (14.0, 8.0, 0.85, 0.4),
     };
     let knobs = rarvs_ffi::knobs::Knobs {
         wear: (wear * 0.8) as f64,
@@ -311,6 +312,8 @@ fn tape_params(wear: f32, fade: f32, speed: TapeSpeed, seed: i32) -> Params {
     p.deck.accel_ms = SEARCH_RAMP_MS;
     p.deck.tape_speed = speed;
     p.tape.luma_bw_mhz *= luma;
+    p.tape.dropout_length *= dropout;
+    p.tape.dropout_rate /= dropout;
     p.audio.mode = AudioMode::Hifi;
     p.audio.hiss_db = -50.0;
     p

@@ -142,14 +142,15 @@ fn carrier_freq_amp(
     if line_spacing > 0.0 || !drop.is_empty() {
         for (m, am) in a.iter_mut().enumerate() {
             let src = (m / os).saturating_sub(PRE_ROLL);
-            let mut spacing = line_spacing;
+            let (mut spacing, mut lift) = (line_spacing, 0f32);
             if m >= pre {
                 for &(s, e, depth) in drop {
                     let d = if src < s { s - src } else if src >= e { src + 1 - e } else { 0 };
                     if d < super::DROPOUT_EDGE {
-                        spacing += depth * (1.0 - d as f32 / super::DROPOUT_EDGE as f32);
+                        lift = lift.max(depth * (1.0 - d as f32 / super::DROPOUT_EDGE as f32));
                     }
                 }
+                spacing += lift;
             }
             if spacing > 0.0 {
                 *am *= (-ch.spacing_k * f[m].max(0.0) * spacing).exp();
@@ -709,14 +710,15 @@ impl FmChannel {
             }
             // 搬送波の振幅: しわ・目詰まり・ドロップアウトのスペーシング損失 (ドロップアウトは縁をなだらかに)
             let src = (m / os).saturating_sub(PRE_ROLL);
-            let mut spacing = line_spacing;
+            let (mut spacing, mut lift) = (line_spacing, 0f32);
             if m >= PRE_ROLL * os {
                 for &(s, e, depth) in drop {
                     let d = if src < s { s - src } else if src >= e { src + 1 - e } else { 0 };
                     if d < super::DROPOUT_EDGE {
-                        spacing += depth * (1.0 - d as f32 / super::DROPOUT_EDGE as f32);
+                        lift = lift.max(depth * (1.0 - d as f32 / super::DROPOUT_EDGE as f32));
                     }
                 }
+                spacing += lift;
             }
             let mut a = amp;
             if spacing > 0.0 {

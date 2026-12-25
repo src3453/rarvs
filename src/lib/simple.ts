@@ -129,8 +129,9 @@ export function applyMacro(p: Params, b: Params, id: MacroId, value: number): vo
       p.tape.luma_bw_mhz = b.tape.luma_bw_mhz * (1 - 0.45 * v);
       p.tape.chroma_bw_khz = b.tape.chroma_bw_khz * (1 - 0.5 * v);
       p.tape.fm_channel_mhz = b.tape.fm_channel_mhz * (1 - 0.3 * v);
-      p.tape.dropout_rate = b.tape.dropout_rate + 0.03 * v2;
-      p.tape.dropout_length = b.tape.dropout_length + 60 * v;
+      // 増やす量は 発生率 × 長さ で決める (基準の長さが方式で違っても、欠ける量は同じだけ増える)
+      p.tape.dropout_rate = b.tape.dropout_rate + (2.5 / Math.max(1, b.tape.dropout_length)) * v2;
+      p.tape.dropout_length = b.tape.dropout_length * (1 + 0.75 * v);
       p.tape.crease_rate = b.tape.crease_rate + 2 * v2;
       p.tape.head_clog_rate = b.tape.head_clog_rate + 0.5 * v2;
       break;

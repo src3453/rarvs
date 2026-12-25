@@ -120,7 +120,7 @@ impl Params {
         let hs_lines = self.transport.head_switch_lines as f32;
         let active_end = (s.active_raster_index(0) + s.field_lines) as f32;
         Some(rarvs_fx::audio::VideoLink {
-            defects: crate::tape::defect_config(&self.tape, &self.transport, s),
+            defects: crate::tape::defect_config(&self.tape, &self.transport, self.deck.tape_speed, s),
             // 映像の wow_samples は NTSC/PAL の標本化周波数での遅れ [サンプル]
             wow_s: self.transport.wow_samples / s.fs,
             wow_hz: self.transport.wow_hz,
@@ -439,6 +439,11 @@ pub struct TapeParams {
     pub crease_rate: f32,
     /// 1 回のしわが画面に現れる長さ [フィールド]
     pub crease_fields: f32,
+    /// 縦傷 (テープの走行方向に走る傷) の発生頻度 [回/分]。画面の同じ高さに短い横筋が出続ける。
+    /// 深さは `dropout_depth_um` に従う
+    pub scratch_rate: f32,
+    /// 1 本の縦傷が続く長さ [フィールド]
+    pub scratch_fields: f32,
     /// ヘッドの目詰まり (画面全体が一瞬ノイズに埋もれる) の発生頻度 [回/分]
     pub head_clog_rate: f32,
 }
@@ -477,13 +482,15 @@ impl Default for TapeParams {
             rf_drive_hc: 2.0,
             saturation_ire: 50.0,
             rf_saturation: 1.5,
-            dropout_rate: 0.002,
-            dropout_length: 40.0,
+            dropout_rate: 0.00028,
+            dropout_length: 400.0,
             dropout_depth_um: 0.8,
             doc_threshold_db: 20.0,
             dropout_compensation: true,
             crease_rate: 0.0,
             crease_fields: 20.0,
+            scratch_rate: 0.0,
+            scratch_fields: 60.0,
             head_clog_rate: 0.0,
         }
     }

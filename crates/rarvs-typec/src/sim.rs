@@ -92,6 +92,12 @@ impl TypeCSim {
         self.defects.scan_rf.extend_from_slice(rf);
     }
 
+    /// 特殊再生で各ラインに読むトラックと、その何ライン目か (空 = 通常再生)。次の [`Self::process`] で使う
+    pub fn set_tracks(&mut self, tracks: &[Option<(i64, usize)>]) {
+        self.defects.scan_tracks.clear();
+        self.defects.scan_tracks.extend_from_slice(tracks);
+    }
+
     /// コンポジット信号 1 フィールドを記録・再生する。
     /// `extra_time` はラスタのラインごとの追加の時間軸のずれ [サンプル] (特殊再生のスキュー。空ならなし)
     pub fn process(&mut self, field: &mut Field, c: &TapeConfig, p: &TypeCParams, extra_time: &[f32], seed: u64) {

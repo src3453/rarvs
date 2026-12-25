@@ -213,7 +213,7 @@ impl GpuTape {
         let parity = (index & 1) as u8;
         let sm = SpacingModel::new(tp, s);
         let sim = &mut self.sim;
-        sim.defects.step(&defect_config(tp, tr, s), seed, index, parity);
+        sim.defects.step(&defect_config(tp, tr, sim.tape_speed, s), seed, index, parity);
         let path = SimplePath::new(tp, s, sm);
 
         // ---- ドロップアウト (apply_dropouts と同じ判定。乱数はドロップアウトごとの開始状態を数えて渡す) ----
@@ -324,6 +324,11 @@ impl GpuTape {
             pad0: 0,
         };
         FieldPlan { params, lines, drops, hs_noise }
+    }
+
+    /// 録画時のテープ速度
+    pub fn set_tape_speed(&mut self, speed: TapeSpeed) {
+        self.sim.set_tape_speed(speed);
     }
 
     /// フィールド `index` の記録・再生を `cmd` に積む (エンコーダの後、受像機の前に呼ぶ)。

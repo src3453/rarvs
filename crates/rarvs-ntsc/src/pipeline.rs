@@ -455,6 +455,7 @@ impl Pipeline {
                     } else {
                         (&mut self.dub_tapes[g - 1], &mut self.dub_tbcs[g - 1])
                     };
+                    tape.set_tape_speed(p.deck.tape_speed);
                     tape.set_scan(if last { self.scan.clone() } else { None });
                     tape.set_tracking(if last { &self.tracking } else { &[] });
                     tape.process(&mut self.field, &p.tape, &p.transport, seed);

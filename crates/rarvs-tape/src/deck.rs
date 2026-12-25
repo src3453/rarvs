@@ -180,6 +180,25 @@ pub struct TapeScan {
     pub head_switch: usize,
     /// 画像の各行の内容 (None = 映像なし)。録画した画像に焼き込んだ文字を並べ直すのに使う
     pub lines: Vec<Option<LineSource>>,
+    /// 通常再生の速さと位相に入っている
+    pub locked: bool,
+}
+
+impl TapeScan {
+    /// フィールドバッファの各ラインが、どのトラックの何ライン目か ([`crate::defects::DefectTimeline::scan_tracks`])。
+    /// 通常再生に入っていれば空: テープの傷は、音声と同じくフィールド番号のトラックから読む
+    pub fn tracks(&self, s: &Standard, parity: u8) -> Vec<Option<(i64, usize)>> {
+        if self.locked || self.lines.is_empty() {
+            return Vec::new();
+        }
+        let first = s.active_raster_index(parity);
+        let mut out = vec![None; s.raster_lines];
+        for (j, o) in out[first..].iter_mut().enumerate().take(s.field_lines) {
+            let line = self.lines.get(2 * j + (parity as usize & 1)).copied().flatten();
+            *o = line.map(|q| (q.track, s.active_raster_index((q.track & 1) as u8) + q.line / 2));
+        }
+        out
+    }
 }
 
 /// 1 走査の結果
@@ -395,7 +414,7 @@ impl Deck {
 
         let u0 = self.pos;
         let mut out = DeckScan {
-            tape: TapeScan { rf: vec![1.0; s.raster_lines], skew: vec![0.0; s.raster_lines], head_switch, lines: Vec::new() },
+            tape: TapeScan { rf: vec![1.0; s.raster_lines], skew: vec![0.0; s.raster_lines], head_switch, lines: Vec::new(), locked: self.locked() },
             rows: vec![None; s.field_lines],
         };
         for l in 0..s.raster_lines {
@@ -443,6 +462,22 @@ impl Deck {
 mod tests {
     use super::*;
     use rarvs_core::timing::{NTSC, PAL};
+
+    /// テープの傷を引くトラック: 通常再生はフィールド番号に任せ、4 ヘッドのスチルは同じトラックの同じ行を読み続ける
+    #[test]
+    fn tracks_for_the_flaws() {
+        let p = DeckParams { enabled: true, ..Default::default() };
+        let (_, play) = settle(&p, TapeMode::Play, 2);
+        assert!(play.iter().all(|s| s.tape.tracks(&NTSC, 0).is_empty()));
+        let (_, still) = settle(&p, TapeMode::Still, 2);
+        let picture = |i: usize| {
+            let a = NTSC.active_raster_index(i as u8);
+            still[i].tape.tracks(&NTSC, i as u8)[a + 20..a + 200].to_vec()
+        };
+        let (a, b) = (picture(0), picture(1));
+        assert!(a.iter().all(Option::is_some));
+        assert_eq!(a, b);
+    }
 
     /// `mode` に落ち着くまで回してから n 走査を返す
     fn settle(p: &DeckParams, mode: TapeMode, n: usize) -> (Deck, Vec<DeckScan>) {

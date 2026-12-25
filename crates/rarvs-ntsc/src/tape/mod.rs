@@ -25,7 +25,7 @@ pub use rarvs_magnetic_core::magnetic;
 
 use crate::filter::{Biquad, Cascade, fractional_shift};
 use rarvs_composite::frame::Field;
-use crate::params::{LumaModel, TapeParams, TransportParams};
+use crate::params::{LumaModel, TapeFormat, TapeParams, TransportParams};
 use fm::{FmChannel, FmConfig};
 use crate::rng::Rng;
 use crate::simd::LANES;
@@ -57,12 +57,37 @@ pub use rarvs_tape::tape::DROPOUT_EDGE;
 
 /// ドロップアウト: [開始, 終了) [サンプル] と、その間のスペーシング [m]
 pub use rarvs_tape::Dropout;
-pub use rarvs_tape::deck::{self, TapeScan};
+pub use rarvs_tape::deck::{self, TapeScan, TapeSpeed};
 pub use rarvs_tape::tracking;
 pub use rarvs_tape::defects::{DefectConfig, DefectReader, DefectTimeline};
 
+/// トラックの並び: 隣り合うトラックの長手方向のずれ α [H] と、トラックピッチ [µm]。
+/// α = 1 フィールドのテープ送り / 1H の記録長で、各方式とも水平同期が揃う値になっている。`speed` は VHS だけに効く
+fn track_layout(format: TapeFormat, speed: TapeSpeed, pal: bool) -> (f32, f32) {
+    match (format, pal) {
+        // βII / PAL の標準
+        (TapeFormat::Beta | TapeFormat::SuperBeta, false) => (0.75, 29.2),
+        (TapeFormat::Beta | TapeFormat::SuperBeta, true) => (1.0, 32.8),
+        (TapeFormat::Video8 | TapeFormat::Hi8, false) => (1.0, 20.5),
+        (TapeFormat::Video8 | TapeFormat::Hi8, true) => (2.0, 34.4),
+        // 輝度と色差の 1 組で 1 ピッチ
+        (TapeFormat::Betacam | TapeFormat::BetacamSp, false) => (4.5, 161.0),
+        (TapeFormat::Betacam | TapeFormat::BetacamSp, true) => (5.5, 166.0),
+        (TapeFormat::Umatic | TapeFormat::UmaticSp, false) => (2.5, 137.0),
+        (TapeFormat::Umatic | TapeFormat::UmaticSp, true) => (3.5, 165.0),
+        (TapeFormat::TypeC, false) => (2.5, 182.0),
+        (TapeFormat::TypeC, true) => (3.5, 215.0),
+        // デジタル記録はこの欠陥を使わない
+        (TapeFormat::Vhs | TapeFormat::Svhs | TapeFormat::Dv | TapeFormat::Digital8 | TapeFormat::Custom, _) => {
+            let alpha = speed.alignment();
+            (alpha, if pal { 49.0 } else { 58.0 } * alpha / 1.5)
+        }
+    }
+}
+
 /// 映像のテープ設定から、音声と共有する欠陥タイムラインの設定を作る
-pub fn defect_config(tp: &TapeParams, tr: &TransportParams, s: &Standard) -> DefectConfig {
+pub fn defect_config(tp: &TapeParams, tr: &TransportParams, speed: TapeSpeed, s: &Standard) -> DefectConfig {
+    let (track_shift, track_pitch_um) = track_layout(tp.format, speed, s.is_pal());
     DefectConfig {
         raster_lines: s.raster_lines,
         line_samples: s.line_samples,
@@ -72,11 +97,15 @@ pub fn defect_config(tp: &TapeParams, tr: &TransportParams, s: &Standard) -> Def
         crease_rate: tp.crease_rate,
         crease_fields: tp.crease_fields,
         head_clog_rate: tp.head_clog_rate,
+        scratch_rate: tp.scratch_rate,
+        scratch_fields: tp.scratch_fields,
         dropout_rate: tp.dropout_rate,
         dropout_length: tp.dropout_length,
         dropout_depth_um: tp.dropout_depth_um,
         writing_speed_mps: tp.writing_speed_mps.max(0.1),
         f_mid_hz: 0.5 * (tp.fm_sync_mhz + tp.fm_white_mhz) * 1e6,
+        track_shift,
+        track_pitch_um,
     }
 }
 
@@ -201,6 +230,8 @@ pub struct TapeSim {
     scan: Option<TapeScan>,
     /// トラッキングのずれによるラインごとの RF レベル (空 = ずれなし)
     tracking: Vec<f32>,
+    /// 録画時のテープ速度 (トラックの並びと幅が変わり、傷の出方に効く)
+    tape_speed: TapeSpeed,
 }
 
 /// 色の低域変換記録 → 再生 (複素包絡線で等価的に扱う)
@@ -592,6 +623,7 @@ impl TapeSim {
             prev_parity: None,
             scan: None,
             tracking: Vec::new(),
+            tape_speed: TapeSpeed::default(),
         }
     }
 }
@@ -608,8 +640,14 @@ impl TapeSim {
         self.tracking.extend_from_slice(rf);
     }
 
-    /// 走査とトラッキングによる RF レベルを、欠陥のタイムラインに渡す
-    fn plan_rf(&mut self) {
+    /// 録画時のテープ速度
+    pub fn set_tape_speed(&mut self, speed: TapeSpeed) {
+        self.tape_speed = speed;
+    }
+
+    /// 走査とトラッキングによる RF レベルと、走査が踏むトラックを、欠陥のタイムラインに渡す
+    fn plan_rf(&mut self, s: &Standard, parity: u8) {
+        self.defects.scan_tracks = self.scan.as_ref().map_or_else(Vec::new, |q| q.tracks(s, parity));
         let out = &mut self.defects.scan_rf;
         out.clear();
         match &self.scan {
@@ -625,13 +663,13 @@ impl TapeSim {
     pub fn process(&mut self, field: &mut Field, tp: &TapeParams, tr: &TransportParams, seed: u64) {
         if self.y_buf.len() != field.data.len() {
             let (scan, tracking) = (self.scan.take(), std::mem::take(&mut self.tracking));
-            *self = Self { scan, tracking, ..Self::new(field.std) };
+            *self = Self { scan, tracking, tape_speed: self.tape_speed, ..Self::new(field.std) };
         }
-        self.plan_rf();
+        self.plan_rf(field.std, field.parity);
         let sm = SpacingModel::new(tp, field.std);
         // 欠陥のタイムラインを進める (音声も同じ設定・シードで同じ欠陥を再生する)。
         // ドロップアウトはスペーシングの急な広がり。Fm モデルでは RF の損失として FM 復調に通す
-        self.defects.step(&defect_config(tp, tr, field.std), seed, field.index, field.parity);
+        self.defects.step(&defect_config(tp, tr, self.tape_speed, field.std), seed, field.index, field.parity);
         self.signal_path(field, tp, seed, &sm);
         self.apply_dropouts(field, tp, seed, &sm);
         self.transport(field, tp, tr, seed);
@@ -1044,7 +1082,7 @@ mod tests {
         tr.tracking_error = 0.6;
         let seed = 42;
         let std: &'static Standard = &NTSC;
-        let cfg = defect_config(&tp, &tr, std);
+        let cfg = defect_config(&tp, &tr, TapeSpeed::Sp, std);
         let mut sim = TapeSim::new(std);
         let mut field = Field::new(std);
         let mut reader = DefectReader::new(cfg, seed, 0, 1.0);

@@ -19,7 +19,7 @@ fn tape_config(p: &Params, s: &Standard) -> TapeConfig {
         writing_speed: t.writing_speed_mps,
         extra_spacing: t.head_spacing_um * 1e-6,
         rf_gain: rf_transfer(t).carrier_fundamental(0.0),
-        defects: defect_config(t, tr, s),
+        defects: defect_config(t, tr, p.deck.tape_speed, s),
         doc: t.dropout_compensation,
         doc_threshold_db: t.doc_threshold_db,
         jitter: tr.jitter_samples,
@@ -39,13 +39,16 @@ pub fn process(decks: &mut Vec<TypeCSim>, gens: usize, field: &mut Field, p: &Pa
         let last = g + 1 == gens;
         let mut rf = if last { tracking.to_vec() } else { Vec::new() };
         let mut skew: &[f32] = &[];
+        let mut tracks = Vec::new();
         if let Some(scan) = scan.filter(|_| last) {
             let track = std::mem::take(&mut rf);
             rf = scan.rf.clone();
             rf.iter_mut().zip(&track).for_each(|(o, t)| *o *= t);
             skew = &scan.skew;
+            tracks = scan.tracks(std, field.parity);
         }
         deck.set_rf(&rf);
+        deck.set_tracks(&tracks);
         deck.process(field, &c, &p.type_c, skew, p.seed ^ (g as u64).wrapping_mul(dub_seed_step));
     }
 }

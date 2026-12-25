@@ -456,6 +456,7 @@ impl GpuSession {
         let (tp, tr, seed) = (&self.params.tape, &self.params.transport, self.params.seed);
         match self.tape.as_mut().filter(|_| tp.enabled) {
             Some(tape) => {
+                tape.set_tape_speed(self.params.deck.tape_speed);
                 let disturbance = &mut self.disturbance;
                 let mut hook = |gpu: &GpuContext, cmd: &mut wgpu::CommandEncoder, index: u64| {
                     let mut transport = tr.clone();

@@ -136,7 +136,9 @@ mod tests {
         values.wear = 100.0;
         let params = build(&values).unwrap();
         assert!((params.tape.luma_bw_mhz - 3.0 * 0.55).abs() < 1e-6);
-        assert!(params.tape.dropout_rate > 0.03);
+        // The lost amount is rate times length: about 40 times that of a good tape.
+        let lost = |p: &Params| p.tape.dropout_rate * p.tape.dropout_length;
+        assert!(lost(&params) > 30.0 * lost(&build(&Values::default()).unwrap()));
         assert!(params.tape.crease_rate > 0.0);
     }
 

@@ -145,7 +145,7 @@ local INACTIVE = 70
 
 local function Decimals(step)
     if step >= 1 then return 0 end
-    return math.Clamp(math.ceil(-math.log10(step) - 1e-6), 1, 4)
+    return math.Clamp(math.ceil(-math.log10(step) - 1e-6), 1, 5)
 end
 
 local Row = {}
@@ -223,7 +223,7 @@ function Row:SetControl(control, window)
         slider:SetMinMax(control.min, control.max)
         slider:SetDecimals(Decimals(control.step))
         slider.OnValueChanged = function(_, value)
-            value = math.Round(math.Round(value / control.step) * control.step, 4)
+            value = math.Round(math.Round(value / control.step) * control.step, 5)
             if value ~= self.sent then
                 self.sent = value
                 self:Send(value)

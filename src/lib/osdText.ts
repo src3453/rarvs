@@ -283,6 +283,8 @@ export const controlLabels: Record<string, string> = {
 
   "tape.crease_rate": "ｼﾜ",
   "tape.crease_fields": "ｼﾜ ﾉ ﾅｶﾞｻ",
+  "tape.scratch_rate": "ﾀﾃｷｽﾞ",
+  "tape.scratch_fields": "ﾀﾃｷｽﾞ ﾉ ﾅｶﾞｻ",
   "tape.head_clog_rate": "ﾍｯﾄﾞ ﾒﾂﾞﾏﾘ",
 
   "transport.jitter_samples": "ｼﾞｯﾀ",

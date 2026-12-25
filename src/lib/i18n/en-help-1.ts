@@ -239,13 +239,16 @@ export const help1: Record<string, string> = {
   "tape.ja_oversample":
     "Rate multiplier for computing FM luma recording (modulation and J-A). Low values alias harmonics of the saturated carrier, making luma shimmer (on a flat picture, 4× gives 1–2 IRE and 8× gives 0.2–0.4 IRE; small against the default 7 IRE RF noise, but visible with noise reduced). Higher is slower (8× about 1.6× the time of 4×, 16× about 3×).",
   "tape.dropout_rate": "Probability per line of a dropout (white or black horizontal streaks from missing magnetic material).",
-  "tape.dropout_length": "Mean length of one dropout.",
+  "tape.dropout_length":
+    "Mean length of one dropout (an NTSC line is 910). It is the size of the flaw on the tape: long ones are wider than a track, so the same flaw returns slightly lower in the next field, and what runs past the end of a line continues on the next.",
   "tape.dropout_depth_um":
     "Approximate tape lift off the head during a dropout (scratch, dirt, missing coating). Loss is larger for the higher-frequency white carrier, so shallow dropouts make only whites grainy/black-streaked while deep ones lose RF and become DOC or snow. Color also thins with lift.",
   "tape.dropout_compensation": "Fills spans where RF falls below the detection level with the previous line (DOC). Off shows white streaks and snow.",
   "tape.doc_threshold_db": "RF level drop (at the center carrier) that DOC treats as a dropout. Higher leaves shallow dropouts uncompensated and visible.",
   "tape.crease_rate": "Frequency of tape creases and folds; band-shaped noise streams down the picture. The tape lifts off the head at crease ridges (spacing), so high-carrier whites break up first.",
   "tape.crease_fields": "How long one crease stays on screen (fields; 60 ≈ 1 second).",
+  "tape.scratch_rate": "Frequency of scratches running along the tape. They cross every track at the same height, so a short horizontal streak keeps flickering at the same height of the picture. Depth follows Tape lift.",
+  "tape.scratch_fields": "How long one scratch stays on screen (fields; 60 ≈ 1 second).",
   "tape.head_clog_rate": "Frequency of head clogs; the whole picture briefly fills with snow. Dirt thickness in the gap acts as spacing, worse for high-carrier and slow-writing formats.",
   "transport.jitter_samples": "Line-by-line time-base wobble (rms). Vertical lines zigzag.",
   "transport.jitter_correlation": "Correlation of jitter between adjacent lines. Near 1 gives slow, undulating wobble.",

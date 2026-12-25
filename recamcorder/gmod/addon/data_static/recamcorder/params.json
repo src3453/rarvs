@@ -3943,8 +3943,8 @@
     ],
     "k": "range",
     "min": 0,
-    "max": 0.1,
-    "step": 0.0005
+    "max": 0.02,
+    "step": 0.00001
    },
    {
     "p": "tape.dropout_length",
@@ -3953,12 +3953,12 @@
      "Mean length"
     ],
     "h": [
-     "ドロップアウト 1 回の平均の長さ。",
-     "Mean length of one dropout."
+     "ドロップアウト 1 回の平均の長さ (NTSC の 1 ラインは 910)。テープ上の傷の大きさなので、長くするとトラックの幅を超え、次のフィールドでも少し下に同じ傷が出る。ラインの終わりを超えたぶんは次のラインの頭へ続く。",
+     "Mean length of one dropout (an NTSC line is 910). It is the size of the flaw on the tape: long ones are wider than a track, so the same flaw returns slightly lower in the next field, and what runs past the end of a line continues on the next."
     ],
     "k": "range",
     "min": 1,
-    "max": 400,
+    "max": 1500,
     "step": 1,
     "u": [
      "smp"
@@ -4054,6 +4054,39 @@
     ]
    },
    {
+    "p": "tape.scratch_rate",
+    "l": [
+     "縦傷 (回/分)",
+     "Scratches (per minute)"
+    ],
+    "h": [
+     "テープの走行方向に走る縦傷が現れる頻度。どのトラックでも同じ高さを横切るので、画面の同じ高さに短い横筋がちらつきながら出続ける。深さは「テープの浮き」に従う。",
+     "Frequency of scratches running along the tape. They cross every track at the same height, so a short horizontal streak keeps flickering at the same height of the picture. Depth follows Tape lift."
+    ],
+    "k": "range",
+    "min": 0,
+    "max": 60,
+    "step": 0.5
+   },
+   {
+    "p": "tape.scratch_fields",
+    "l": [
+     "縦傷の長さ",
+     "Scratch length"
+    ],
+    "h": [
+     "縦傷 1 本が画面に現れ続ける長さ (フィールド数、60 で約 1 秒)。",
+     "How long one scratch stays on screen (fields; 60 ≈ 1 second)."
+    ],
+    "k": "range",
+    "min": 2,
+    "max": 1200,
+    "step": 1,
+    "u": [
+     "field"
+    ]
+   },
+   {
     "p": "tape.head_clog_rate",
     "l": [
      "ヘッド目詰まり (回/分)",
@@ -4070,8 +4103,8 @@
    }
   ],
   "n": [
-   "しわは画面を流れる帯状のノイズ、目詰まりは画面全体が一瞬砂嵐になる。",
-   "Creases are band-shaped noise streaming down the picture; head clogs briefly fill the whole screen with snow."
+   "しわは画面を流れる帯状のノイズ、縦傷は同じ高さに出続ける短い横筋、目詰まりは画面全体が一瞬砂嵐になる。",
+   "Creases are band-shaped noise streaming down the picture; scratches are short streaks that stay at the same height; head clogs briefly fill the whole screen with snow."
   ]
  },
  {

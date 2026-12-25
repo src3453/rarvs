@@ -127,15 +127,16 @@ impl Channel {
             if phase.abs() > PI {
                 phase -= TAU * (phase / TAU).round();
             }
-            let mut d = base;
+            let mut lift = 0f32;
             for &(a, b, depth) in drops {
                 let x = i as isize - PAD as isize;
                 let (a, b) = (a as isize, b as isize);
                 let out = if x < a { a - x } else { (x + 1 - b).max(0) };
                 if (out as usize) < DROPOUT_EDGE {
-                    d += depth * (1.0 - out as f32 / DROPOUT_EDGE as f32);
+                    lift = lift.max(depth * (1.0 - out as f32 / DROPOUT_EDGE as f32));
                 }
             }
+            let d = base + lift;
             let a = if d > 0.0 { level * (-k_spacing * f.max(0.0) * d).exp() } else { level };
             let (s, c) = phase.sin_cos();
             (zr[CH_HALF + j], zi[CH_HALF + j]) = (a * c, a * s);

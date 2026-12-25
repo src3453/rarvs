@@ -1587,11 +1587,15 @@ mod tests {
             crease_rate: 0.0,
             crease_fields: 8.0,
             head_clog_rate: 0.0,
+            scratch_rate: 0.0,
+            scratch_fields: 60.0,
             dropout_rate: 0.0,
             dropout_length: 40.0,
             dropout_depth_um: 0.8,
             writing_speed_mps: 5.8,
             f_mid_hz: 3.9e6,
+            track_shift: 1.5,
+            track_pitch_um: 58.0,
         }
     }
 

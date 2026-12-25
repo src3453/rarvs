@@ -45,7 +45,7 @@ export const presetCategories: PresetCategory[] = [
         osd: { ja: "ｶﾞｸｾｲ ﾉ Hi8", en: "HI8 STUDENT" },
         diff: {
           input: { ...camcorderLook, contrast: 1.15, saturation: 0.8, color_temp: 0.05 },
-          tape: { format: "hi8", fm_noise: 0.08, dropout_rate: 0.01, dropout_length: 60, crease_rate: 1 },
+          tape: { format: "hi8", fm_noise: 0.08, dropout_rate: 0.0025, dropout_length: 300, crease_rate: 1 },
           transport: { jitter_samples: 0.7, vertical_jitter: 0.15 },
           audio: { ...camcorderAudio, hiss_db: -46, dropout_rate: 0.2 },
         },
@@ -56,7 +56,7 @@ export const presetCategories: PresetCategory[] = [
         osd: { ja: "ｼﾝﾚｲ ﾋﾞﾃﾞｵ", en: "GHOST VIDEO" },
         diff: {
           input: { ...camcorderLook, saturation: 0.9, color_temp: 0 },
-          tape: { luma_bw_mhz: 2.5, luma_noise_ire: 3.5, chroma_bw_khz: 380, chroma_noise_ire: 2.5, chroma_phase_noise_deg: 6, dropout_rate: 0.005, crease_rate: 1 },
+          tape: { luma_bw_mhz: 2.5, luma_noise_ire: 3.5, chroma_bw_khz: 380, chroma_noise_ire: 2.5, chroma_phase_noise_deg: 6, dropout_rate: 0.0007, crease_rate: 1 },
           transport: { jitter_samples: 0.7, head_switch_lines: 7, head_switch_offset: 14 },
           audio: { ...camcorderAudio, hiss_db: -45, high_cut_hz: 7500 },
           dubs: 1,
@@ -68,7 +68,7 @@ export const presetCategories: PresetCategory[] = [
         osd: { ja: "ﾉﾛｲ ﾉ ﾋﾞﾃﾞｵ", en: "CURSED TAPE" },
         diff: {
           input: { enabled: true, saturation: 0.25, contrast: 1.2, brightness: -0.03 },
-          tape: { luma_bw_mhz: 2.4, luma_noise_ire: 4, chroma_bw_khz: 300, chroma_noise_ire: 2, chroma_phase_noise_deg: 8, dropout_rate: 0.008, dropout_length: 70, crease_rate: 3, head_clog_rate: 1 },
+          tape: { luma_bw_mhz: 2.4, luma_noise_ire: 4, chroma_bw_khz: 300, chroma_noise_ire: 2, chroma_phase_noise_deg: 8, dropout_rate: 0.00155, dropout_length: 500, crease_rate: 3, head_clog_rate: 1 },
           transport: { jitter_samples: 0.9, wow_samples: 1, head_switch_lines: 8, head_switch_offset: 18, skew_samples: 5, tracking_error: 0.15, vertical_jitter: 0.3 },
           audio: { mono: true, high_cut_hz: 5500, hiss_db: -40, wow_pct: 0.4, flutter_pct: 0.2, dropout_rate: 0.5, drive_db: 4, hum_db: -56 },
           dubs: 3,
@@ -79,7 +79,7 @@ export const presetCategories: PresetCategory[] = [
         note: "湿気と汚れで傷み、ノイズバー・しわ・目詰まりで映像が途切れる",
         osd: { ja: "ﾊｲｵｸ ﾉ ﾃｰﾌﾟ", en: "ROTTEN TAPE" },
         diff: {
-          tape: { luma_bw_mhz: 1.8, luma_noise_ire: 8, chroma_bw_khz: 260, chroma_noise_ire: 6, chroma_phase_noise_deg: 14, saturation_ire: 20, dropout_rate: 0.035, dropout_length: 110, crease_rate: 8, crease_fields: 30, head_clog_rate: 4 },
+          tape: { luma_bw_mhz: 1.8, luma_noise_ire: 8, chroma_bw_khz: 260, chroma_noise_ire: 6, chroma_phase_noise_deg: 14, saturation_ire: 20, dropout_rate: 0.008, dropout_length: 700, crease_rate: 8, crease_fields: 30, head_clog_rate: 4 },
           transport: { jitter_samples: 2, wow_samples: 3, head_switch_lines: 10, head_switch_offset: 24, skew_samples: 10, tracking_error: 0.5, vertical_jitter: 0.8 },
           audio: { high_cut_hz: 5000, hiss_db: -38, wow_pct: 0.6, flutter_pct: 0.3, dropout_rate: 1, drive_db: 5 },
         },
@@ -91,7 +91,7 @@ export const presetCategories: PresetCategory[] = [
         diff: {
           input: { enabled: true, blur_px: 1.2, saturation: 0, contrast: 1.2, sharpness: 0.8, sharpness_radius_px: 1.5 },
           encoder: { chroma_gain: 0, burst_level_pct: 0 },
-          tape: { luma_bw_mhz: 2.0, luma_noise_ire: 5, dropout_rate: 0.01, dropout_length: 70, crease_rate: 2 },
+          tape: { luma_bw_mhz: 2.0, luma_noise_ire: 5, dropout_rate: 0.00195, dropout_length: 500, crease_rate: 2 },
           transport: { jitter_samples: 1, head_switch_lines: 8, head_switch_offset: 18, tracking_error: 0.12 },
           audio: { enabled: false },
           timecode: { enabled: true, burn: true, format: "CAM 01  {hh}:{mm}:{ss}", position: "top_left" },
@@ -116,7 +116,7 @@ export const presetCategories: PresetCategory[] = [
         osd: { ja: "ﾅｿﾞ ﾉ ﾄﾞｳｶﾞ", en: "LEAKED CLIP" },
         diff: {
           input: { enabled: true, saturation: 0.7 },
-          tape: { luma_bw_mhz: 2.3, luma_noise_ire: 4, chroma_bw_khz: 350, chroma_noise_ire: 3, dropout_rate: 0.008 },
+          tape: { luma_bw_mhz: 2.3, luma_noise_ire: 4, chroma_bw_khz: 350, chroma_noise_ire: 3, dropout_rate: 0.00115 },
           transport: { jitter_samples: 1, head_switch_lines: 8, head_switch_offset: 18, tracking_error: 0.15, vertical_jitter: 0.3 },
           capture: { enabled: true, levels: "washed_out", bitrate_kbps: 500, gop: 60, rate_control: 0.8, frame_drop_rate: 0.03 },
           audio: { agc: 0.8, sample_rate_hz: 22000, mono: true, codec_kbps: 32, hum_db: -56 },
@@ -160,7 +160,7 @@ export const presetCategories: PresetCategory[] = [
         osd: { ja: "80s 8mm", en: "80S VIDEO8" },
         diff: {
           input: { ...camcorderLook, blur_px: 1.1, saturation: 1.2, color_temp: 0.18 },
-          tape: { format: "video8", fm_noise: 0.06, dropout_rate: 0.006 },
+          tape: { format: "video8", fm_noise: 0.06, dropout_rate: 0.0015 },
           audio: { ...camcorderAudio, mode: "hifi", high_cut_hz: 15000 },
         },
       },
@@ -309,7 +309,7 @@ export const presetCategories: PresetCategory[] = [
         note: "長時間録画。輪郭がぼけ、色ノイズが増え、音もこもる",
         osd: { ja: "VHS 3ﾊﾞｲ", en: "VHS EP" },
         diff: {
-          tape: { luma_bw_mhz: 2.2, luma_noise_ire: 4, chroma_bw_khz: 350, chroma_noise_ire: 2.5, chroma_phase_noise_deg: 6, dropout_rate: 0.004 },
+          tape: { luma_bw_mhz: 2.2, luma_noise_ire: 4, chroma_bw_khz: 350, chroma_noise_ire: 2.5, chroma_phase_noise_deg: 6, dropout_rate: 0.00125, dropout_length: 160 },
           transport: { jitter_samples: 0.8, head_switch_offset: 16 },
           audio: { tape_speed: 0.333, hiss_db: -46, wow_pct: 0.2, flutter_pct: 0.12 },
           deck: { tape_speed: "ep" },
@@ -320,7 +320,7 @@ export const presetCategories: PresetCategory[] = [
         note: "すり切れた市販テープ。画面下の乱れとドロップアウトが目立つ",
         osd: { ja: "ﾚﾝﾀﾙ ﾋﾞﾃﾞｵ", en: "RENTAL TAPE" },
         diff: {
-          tape: { luma_bw_mhz: 2.6, luma_noise_ire: 3.5, chroma_noise_ire: 2, chroma_phase_noise_deg: 5, dropout_rate: 0.01, dropout_length: 60, crease_rate: 1 },
+          tape: { luma_bw_mhz: 2.6, luma_noise_ire: 3.5, chroma_noise_ire: 2, chroma_phase_noise_deg: 5, dropout_rate: 0.0017, dropout_length: 500, crease_rate: 1 },
           transport: { jitter_samples: 0.8, head_switch_lines: 7, head_switch_offset: 14, skew_samples: 4, tracking_error: 0.1 },
           audio: { mode: "hifi", hifi_buzz: 0.25, dropout_rate: 0.2 },
         },
@@ -336,7 +336,7 @@ export const presetCategories: PresetCategory[] = [
         note: "長く放置したテープ。色が褪せ、ノイズバーと画面の揺れが出る",
         osd: { ja: "ﾚｯｶ VHS", en: "VHS WORN" },
         diff: {
-          tape: { luma_bw_mhz: 2.0, luma_noise_ire: 6, chroma_bw_khz: 300, chroma_noise_ire: 4, chroma_phase_noise_deg: 10, saturation_ire: 25, dropout_rate: 0.02, dropout_length: 80, crease_rate: 2, head_clog_rate: 0.5 },
+          tape: { luma_bw_mhz: 2.0, luma_noise_ire: 6, chroma_bw_khz: 300, chroma_noise_ire: 4, chroma_phase_noise_deg: 10, saturation_ire: 25, dropout_rate: 0.0045, dropout_length: 500, crease_rate: 2, head_clog_rate: 0.5 },
           transport: { jitter_samples: 1.5, wow_samples: 2, head_switch_lines: 8, head_switch_offset: 20, tracking_error: 0.35, vertical_jitter: 0.6 },
           audio: { high_cut_hz: 7000, hiss_db: -44, wow_pct: 0.35, flutter_pct: 0.2, dropout_rate: 0.4, drive_db: 4 },
         },
@@ -346,7 +346,7 @@ export const presetCategories: PresetCategory[] = [
         note: "時間軸補正が同期を見失い、ラインの束が横に飛ぶ",
         osd: { ja: "TBC ｴﾗｰ", en: "TBC ERROR" },
         diff: {
-          tape: { luma_noise_ire: 5, dropout_rate: 0.015, dropout_length: 80 },
+          tape: { luma_noise_ire: 5, dropout_rate: 0.0033, dropout_length: 500 },
           transport: { jitter_samples: 2.5, head_switch_offset: 24, tracking_error: 0.45, skew_samples: 12 },
           tbc: { enabled: true, window_samples: 20, gate_samples: 4, reacquire_lines: 6, error_rate: 0.004 },
         },

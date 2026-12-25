@@ -128,7 +128,7 @@ fn tape_luma_eq() {
 #[test]
 fn tape_defects() {
     let mut tp = TapeParams::default();
-    tp.dropout_rate = 0.05;
+    tp.dropout_rate = 0.01;
     tp.crease_rate = 600.0;
     tp.head_clog_rate = 300.0;
     let mut tr = TransportParams::default();
