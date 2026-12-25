@@ -140,6 +140,9 @@
     { value: "hi8", ja: "Hi8" },
     { value: "betacam", ja: "ベータカム" },
     { value: "betacam_sp", ja: "ベータカム SP" },
+    { value: "umatic", ja: "U マチック" },
+    { value: "umatic_sp", ja: "U マチック SP" },
+    { value: "type_c", ja: "1 インチ (Type C)" },
   ];
   const CONNECTIONS: { value: Connection; ja: string }[] = [
     { value: "composite", ja: CONNECTION_JA.composite },

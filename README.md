@@ -21,6 +21,7 @@ crates/rarvs-fx            RF / TBC / キャプチャ / インターレース解
 crates/rarvs-cc            EIA/CEA-608 字幕の符号化・受信・表示
 crates/rarvs-dv            DV / Digital8 の 25 Mbps 記録・再生モデル
 crates/rarvs-betacam       ベータカム / ベータカム SP (輝度と色差の 2 トラック、CTDM)
+crates/rarvs-typec         1 インチ VTR (Type C、コンポジットのダイレクト FM 記録)
 crates/rarvs-dvdvideo      DVD-Video の MPEG-2 記録・再生とプレイヤー接続
 crates/rarvs-ld           LaserDisc (CAV/CLV・ビデオ FM・VBI・ディスク欠陥)
 crates/rarvs-tubecam       撮像管カメラ CPU/GPU 経路
@@ -99,6 +100,12 @@ NTSC の忠実さだけでなく「実際に再生して取り込んだらどう
 輝度と色差を 2 本のトラックに別々に FM 記録する放送用の方式。`crates/rarvs-betacam` が、R-Y / B-Y の 1/2 時間軸圧縮と
 時分割多重 (CTDM)、トラックごとの FM・ドロップアウト・時間軸のずれ、内蔵 TBC、伸張までを計算する。
 既定値は EBU I18-1992 の周波数特性と S/N に合わせてある。出典と仮定は [docs/betacam.md](docs/betacam.md)。
+
+### U マチック / 1 インチ (Type C)
+
+U マチック (標準と SP) は業務用の 3/4 インチ。VHS と同じ低域変換方式なので同じテープモデルを使い、搬送波・書き込み速度・雑音を変える
+([docs/umatic.md](docs/umatic.md))。1 インチ Type C は放送局の編集用で、`crates/rarvs-typec` がコンポジット信号を副搬送波ごと FM 記録する。
+TBC とベロシティ補正、副搬送波の位相が合うドロップアウト補償、垂直帰線区間の記録できないラインまでを計算する ([docs/type-c.md](docs/type-c.md))。
 
 ### DVD-Video
 

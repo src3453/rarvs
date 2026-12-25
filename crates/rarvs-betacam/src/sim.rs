@@ -1,7 +1,7 @@
 //! 1 フィールドの記録 → テープ → 再生。
 //!
 //! 1. 記録: R'G'B' → Y, R-Y, B-Y (BT.601 の係数)。帯域制限し、Y には同期を付け、色差は CTDM にする ([`crate::ctdm`])
-//! 2. テープ: Y・C それぞれをエンファシス → FM 記録 → 再生 → ディエンファシス ([`crate::fm`])。
+//! 2. テープ: Y・C それぞれをエンファシス → FM 記録 → 再生 → ディエンファシス ([`rarvs_tape::envelope`])。
 //!    2 本のトラックは別のヘッドで読むので、時間軸の揺れ・ドロップアウト・目詰まりは別々に起きる。
 //!    しわとトラッキングずれは 2 本に共通
 //! 3. 再生: トラックごとに水平同期の後縁を測って時間軸を直し (TBC)、ドロップアウトを 1H 前のラインで補い、
@@ -13,14 +13,14 @@
 //! C トラックの時間軸が δ ずれると、伸張で 2δ になる。TBC を切ると色は輝度の 2 倍揺れる。
 
 use crate::ctdm::{CtdmLayout, level};
-use crate::fm::{Channel, TrackFm};
 use crate::params::BetacamParams;
 use rarvs_core::filter::{Biquad, fractional_shift};
 use rarvs_core::rng::Rng;
 use rarvs_core::timing::{MAX_LINE_SAMPLES, Standard};
 use rarvs_core::video::VideoFrame;
 use rarvs_tape::defects::{DefectConfig, DefectTimeline};
-use rarvs_tape::{Dropout, design_fir, spacing_loss};
+use rarvs_tape::envelope::{Channel, TrackFm, convolve, lowpass, settled};
+use rarvs_tape::{Dropout, spacing_loss};
 use rayon::prelude::*;
 
 const STREAM_Y: u64 = 0x4243_0001;
@@ -395,14 +395,6 @@ fn channel(c: &TapeConfig, s: &Standard, fm_hz: (f32, f32), level: (f32, f32), p
     })
 }
 
-/// 一定の値 `x` を流し続けて落ち着いた状態のフィルタ (ラインの頭は同期の先端)
-fn settled(mut f: Biquad, x: f32) -> Biquad {
-    for _ in 0..200 {
-        f.process(x);
-    }
-    f
-}
-
 /// 水平同期の後縁の、公称位置からのずれ [サンプル]。前後が同期の先端・ブランキングにはっきり分かれていなければ None
 fn sync_edge(line: &[f32], sync_end: usize, (tip, blank): (f32, f32)) -> Option<f32> {
     let thr = 0.5 * (tip + blank);
@@ -415,26 +407,4 @@ fn sync_edge(line: &[f32], sync_end: usize, (tip, blank): (f32, f32)) -> Option<
     let pos = n as f32 - 1.0 + (thr - line[n - 1]) / (line[n] - line[n - 1]);
     // 記録側の後縁は sync_end - 1 と sync_end の中間
     Some(pos - (sync_end as f32 - 0.5))
-}
-
-/// 直線位相のローパス。`bw` は -3 dB の周波数
-pub(crate) fn lowpass(taps: usize, bw: f32, fs: f32) -> Vec<f32> {
-    let bw = bw.clamp(0.1e6, 0.45 * fs);
-    let mut h = design_fir(taps, fs, |f| 1.0 / (1.0 + (f / bw).powi(12)).sqrt());
-    let sum: f32 = h.iter().sum();
-    h.iter_mut().for_each(|v| *v /= sum);
-    h
-}
-
-/// 遅れのない FIR (端は端の値で延ばす)
-fn convolve(taps: &[f32], src: &[f32], out: &mut [f32]) {
-    let half = taps.len() / 2;
-    let n = src.len();
-    let mut pad = vec![0f32; n + 2 * half];
-    pad[..half].fill(src[0]);
-    pad[half..half + n].copy_from_slice(src);
-    pad[half + n..].fill(src[n - 1]);
-    for (o, w) in out.iter_mut().zip(pad.windows(taps.len())) {
-        *o = w.iter().zip(taps).map(|(a, b)| a * b).sum();
-    }
 }

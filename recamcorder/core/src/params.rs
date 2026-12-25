@@ -47,6 +47,9 @@ fn audio(knobs: &Knobs) -> AudioParams {
         6 | 7 => (p.mode, p.sample_rate_hz, p.bits) = (AudioMode::Digital, 32000.0, 12),
         // Betacam runs its tape three times as fast as VHS.
         8 | 9 => (p.tape_speed, p.high_cut_hz, p.low_cut_hz) = (3.0, 15000.0, 40.0),
+        // U-matic runs at 95.3 mm/s, 1-inch Type C at 244 mm/s (VHS: 33.35).
+        10 | 11 => (p.tape_speed, p.high_cut_hz, p.low_cut_hz) = (2.9, 15000.0, 50.0),
+        12 => (p.tape_speed, p.high_cut_hz, p.low_cut_hz) = (7.3, 15000.0, 40.0),
         _ => {}
     }
     p

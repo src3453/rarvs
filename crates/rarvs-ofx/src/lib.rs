@@ -91,6 +91,9 @@ const FORMAT_LABELS: &[&str] = &[
     "Digital8",
     "Betacam",
     "Betacam SP",
+    "U-matic",
+    "U-matic SP",
+    "1-inch Type C",
 ];
 const TRANSFER_LABELS: &[&str] = &["Video (sRGB)", "Linear"];
 

@@ -258,6 +258,22 @@ export const presetCategories: PresetCategory[] = [
         diff: { tape: { format: "betacam_sp" }, audio: { mode: "hifi" } },
       },
       {
+        name: "70 年代の U マチック取材",
+        note: "撮像管カメラと 3/4 インチのポータブルデッキ。家庭用より雑音が少ないが、色の輪郭は低域変換らしくにじむ",
+        osd: { ja: "70s U-MATIC", en: "70S U-MATIC" },
+        diff: {
+          camera: { enabled: true, target_gamma: 1.0, camera_gamma: 0.43, capacitive_lag: 0.08, photo_lag: 0.05, burn_rate: 0.05 },
+          tape: { format: "umatic" },
+          audio: { mode: "linear" },
+        },
+      },
+      {
+        name: "80 年代の 1 インチ完パケ",
+        note: "放送局の編集室のマスターテープ。画質はほぼ放送のままで、コンポジット特有のドットの動きが残る",
+        osd: { ja: "80s 1 INCH", en: "80S 1 INCH" },
+        diff: { tape: { format: "type_c" }, audio: { mode: "linear" } },
+      },
+      {
         name: "使い古した撮像管カメラ",
         note: "色ずれ、焼き付き、しみが出た寿命間近のカメラ",
         osd: { ja: "ﾚｯｶ ｻﾂｿﾞｳｶﾝ", en: "WORN TUBES" },

@@ -11,6 +11,7 @@
 
 pub mod adjust;
 mod betacam;
+mod typec;
 pub mod params;
 pub mod pipeline;
 #[cfg(test)]

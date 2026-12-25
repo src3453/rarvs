@@ -5,12 +5,14 @@ import type { EqBand } from "#lib/lumaEq.ts";
 import type { OsdParams } from "#lib/osd.ts";
 
 export type Standard = "ntsc" | "pal";
-export type TapeFormat = "vhs" | "svhs" | "beta" | "super_beta" | "video8" | "hi8" | "dv" | "digital8" | "betacam" | "betacam_sp" | "custom";
+export type TapeFormat = "vhs" | "svhs" | "beta" | "super_beta" | "video8" | "hi8" | "dv" | "digital8" | "betacam" | "betacam_sp" | "umatic" | "umatic_sp" | "type_c" | "custom";
 /** DV 方式 (デジタル記録) のフォーマット */
 type DigitalFormat = "dv" | "digital8";
 export const isDigitalFormat = (f: TapeFormat): f is DigitalFormat => f === "dv" || f === "digital8";
 /** 輝度と色差を別のトラックに記録するフォーマット */
 export const isBetacamFormat = (f: TapeFormat) => f === "betacam" || f === "betacam_sp";
+/** コンポジット信号をそのまま FM 記録するフォーマット (1 インチ Type C) */
+export const isDirectCompositeFormat = (f: TapeFormat) => f === "type_c";
 
 export type ClockParams = {
   offset_ppm: number;
@@ -158,6 +160,13 @@ export type Params = {
     tbc: boolean;
     tbc_range_us: number;
     show_ctdm: boolean;
+  };
+  type_c: {
+    tbc: boolean;
+    tbc_range_us: number;
+    velocity_comp: boolean;
+    residual_ns: number;
+    sync_head: boolean;
   };
   dv: {
     dct_248: boolean;
@@ -946,6 +955,9 @@ export const groups: Group[] = [
           { value: "digital8", label: "Digital8" },
           { value: "betacam", label: "ベータカム" },
           { value: "betacam_sp", label: "ベータカム SP" },
+          { value: "umatic", label: "U マチック" },
+          { value: "umatic_sp", label: "U マチック SP" },
+          { value: "type_c", label: "1 インチ (Type C)" },
           { value: "custom", label: "カスタム" },
         ],
       },
@@ -957,10 +969,10 @@ export const groups: Group[] = [
         ],
       },
       r("tape.fm_sync_mhz", "シンクチップ周波数", 2, 8, 0.05, "MHz"),
-      r("tape.fm_white_mhz", "ホワイトピーク周波数", 2.5, 10, 0.05, "MHz"),
-      r("tape.fm_channel_mhz", "再生伝送路の帯域", 2.5, 15, 0.1, "MHz"),
+      r("tape.fm_white_mhz", "ホワイトピーク周波数", 2.5, 12, 0.05, "MHz"),
+      r("tape.fm_channel_mhz", "再生伝送路の帯域", 2.5, 20, 0.1, "MHz"),
       r("tape.fm_noise", "RF ノイズ", 0, 0.5, 0.0005),
-      r("tape.writing_speed_mps", "ヘッドの書き込み速度", 2, 10, 0.01, "m/s"),
+      r("tape.writing_speed_mps", "ヘッドの書き込み速度", 2, 30, 0.01, "m/s"),
       r("tape.head_spacing_um", "ヘッドの汚れ (スペーシング)", 0, 1, 0.01, "µm"),
       r("tape.color_under_khz", "低域変換周波数", 400, 1200, 1, "kHz"),
       r("tape.color_under_level", "低域変換の記録レベル", 0, 0.6, 0.01),
@@ -1020,6 +1032,20 @@ export const groups: Group[] = [
       r("betacam.track_skew_ns", "輝度と色差のトラックのずれ", -2000, 2000, 10, "ns"),
       r("betacam.gain_mismatch_pct", "B-Y の利得の狂い", -50, 50, 1, "%"),
       b("betacam.show_ctdm", "色差トラックの波形を画面に出す"),
+    ],
+  },
+  {
+    title: "1 インチ (Type C)",
+    note:
+      "放送局の編集室で使われたオープンリールの VTR。コンポジット信号を Y/C に分けず、色の副搬送波ごと 1 本の搬送波で FM 記録する。" +
+      "色の帯域が広く、細部もほぼそのまま残る。1 フィールドを 1 本のトラックに記録するので、画面の下端にヘッド切替は出ない。" +
+      "時間軸のずれがそのまま色相のずれになるため、TBC を通すのが前提。搬送波・帯域・雑音・ドロップアウトは「テープ」の設定を使う。",
+    controls: [
+      b("type_c.tbc", "TBC"),
+      r("type_c.tbc_range_us", "TBC の補正範囲", 0, 30, 0.1, "µs"),
+      b("type_c.velocity_comp", "ベロシティ補正"),
+      r("type_c.residual_ns", "TBC の後に残る揺れ", 0, 50, 0.1, "ns"),
+      b("type_c.sync_head", "シンクヘッド (帰線区間も記録)"),
     ],
   },
   {
@@ -2134,7 +2160,9 @@ export const help: Record<string, string> = {
     "テープのフォーマット。VHS / ベータ / Video8 は同じ方式 (FM 輝度 + 低域変換クロマ) で、搬送波周波数と帯域が違う。" +
     "S-VHS / Hi8 は搬送波を上げて輝度帯域を広げた高画質版で、S 映像でつなぐのが普通。" +
     "DV (MiniDV) / Digital8 はデジタル記録で、アナログのテープ処理の代わりに「DV」の設定で処理する。" +
-    "ベータカム (酸化鉄テープ) / ベータカム SP (メタルテープ) は放送用で、輝度と色差を別のトラックに記録する。カセットの形は近いがベータとは互換性がない。",
+    "ベータカム (酸化鉄テープ) / ベータカム SP (メタルテープ) は放送用で、輝度と色差を別のトラックに記録する。カセットの形は近いがベータとは互換性がない。" +
+    "U マチック (3/4 インチ) は業務用の低域変換方式で、家庭用より書き込み速度が速く雑音が少ない。SP は搬送波を上げた高画質版。" +
+    "1 インチ (Type C) は放送局の編集用で、コンポジット信号をそのまま記録する。",
   "tape.luma_model":
     "FM を計算: 輝度で搬送波を周波数変調し、ヘッド・テープの伝送路とノイズを通して、ゼロ交差の間隔から復調する。" +
     "ベアディング・砂嵐・RF レベルの低下が自然に出る (重い)。簡易: 帯域制限と加算ノイズで近似する (軽い)。",
@@ -2225,6 +2253,15 @@ export const help: Record<string, string> = {
   "betacam.track_skew_ns": "2 本のトラックの読み出しの時間差。TBC を切ると、色が輝度に対してこの 2 倍ずれる。",
   "betacam.gain_mismatch_pct": "記録側で B-Y のレベルが R-Y に対して狂う量。0 以外では色相と彩度が変わる。",
   "betacam.show_ctdm": "伸張する前の色差トラックの信号を白黒で出す。左から同期、R-Y (前半)、B-Y (後半) の順に、横に半分に縮んだ画が並ぶ。",
+  "type_c.tbc": "再生機の TBC。水平同期とカラーバーストで時間軸を直す。切ると画が横に揺れ、色相もラインごとに乱れる。",
+  "type_c.tbc_range_us": "TBC が直せるずれの大きさ。走行系の揺れやサーチのスキューがこれを超えると、超えたぶんが残る。",
+  "type_c.velocity_comp":
+    "ラインの途中で変わる時間軸のずれも直す。切ると TBC はラインの頭しか合わせないので、画面の右へ行くほど色相がラインごとにばらつき、横縞の色むらになる。" +
+    "ずれの大きさは走行系のジッタで決まる。",
+  "type_c.residual_ns": "TBC で直しきれずに残る揺れ (rms)。1 ns で色相が約 1.3° (PAL は 1.6°) ずれる。",
+  "type_c.sync_head":
+    "テープはドラムに 346° しか巻かれず、映像ヘッドは垂直帰線区間の約 10 ラインを記録できない。オンならその区間を別のヘッドで記録する。" +
+    "オフでは同期だけを作り直し、そこにある VBI のデータは消える。",
 
   "dv.bitrate_scale":
     "1 セグメント (5 マクロブロック) に割り当てる符号量の倍率。1 が規格どおり (25 Mbps)。" +
@@ -2328,17 +2365,19 @@ export const help: Record<string, string> = {
 const composite = (p: Params) => p.encoder.enabled;
 /** ベータカムの記録・再生を通すか (コンポジットを通さなくても効く) */
 const betacamTape = (p: Params) => p.tape.enabled && isBetacamFormat(p.tape.format);
+/** 1 インチ Type C の記録・再生を通すか (コンポジット信号を通すときだけ) */
+const typeC = (p: Params) => composite(p) && p.tape.enabled && isDirectCompositeFormat(p.tape.format);
 /** アナログのテープ処理 (FM 記録・走行系) を通すか */
 const analogTape = (p: Params) => (composite(p) || betacamTape(p)) && p.tape.enabled && !isDigitalFormat(p.tape.format);
 /** 低域変換クロマのテープ処理 (外付けの TBC を含む) を通すか */
-const colorUnder = (p: Params) => analogTape(p) && !betacamTape(p);
+const colorUnder = (p: Params) => analogTape(p) && !betacamTape(p) && !typeC(p);
 /** DV の記録・再生を通すか (コンポジットを通さなくても FireWire 取り込みとして効く) */
 const dvTape = (p: Params) => p.tape.enabled && isDigitalFormat(p.tape.format);
-const fmModel = (p: Params) => p.tape.luma_model === "fm" || betacamTape(p);
+const fmModel = (p: Params) => p.tape.luma_model === "fm" || betacamTape(p) || typeC(p);
 const nonlinearMag = (p: Params) => p.tape.magnetic_model !== "linear";
 /** 実際に使われる接続 (コンポジット以外はテープの再生出力を受像機へ直接つなぐときだけ) */
 const connection = (p: Params): Connection =>
-  p.tape.enabled && !(p.rf.enabled && (p.rf.placement === "after_tape" || p.rf.placement === "both"))
+  p.tape.enabled && !isDirectCompositeFormat(p.tape.format) && !(p.rf.enabled && (p.rf.placement === "after_tape" || p.rf.placement === "both"))
     ? p.output.connection
     : "composite";
 const ycSeparated = (p: Params) => composite(p) && connection(p) === "composite";
@@ -2445,12 +2484,20 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
   "tape.ja_solver": (p) => colorUnder(p) && p.tape.magnetic_model === "jiles_atherton" && p.tape.luma_model === "fm",
   "tape.ja_oversample": (p) => colorUnder(p) && p.tape.magnetic_model === "jiles_atherton" && p.tape.luma_model === "fm",
   "audio.bias_level": (p) => p.audio.mode === "linear" && p.tape.magnetic_model === "jiles_atherton",
-  "output.connection": (p) => composite(p) && p.tape.enabled && !(p.rf.enabled && p.rf.placement !== "before_tape"),
+  "output.connection": (p) => composite(p) && p.tape.enabled && !typeC(p) && !(p.rf.enabled && p.rf.placement !== "before_tape"),
   "output.direct_sampling": directIn,
 
   // ベータカム
   "betacam.": betacamTape,
   "betacam.tbc_range_us": (p) => p.betacam.tbc,
+
+  // 1 インチ Type C
+  "type_c.": typeC,
+  "type_c.tbc_range_us": (p) => p.type_c.tbc,
+  "type_c.velocity_comp": (p) => p.type_c.tbc,
+  "type_c.residual_ns": (p) => p.type_c.tbc,
+  // 色も同じ搬送波に乗るので、色だけの帯域はない
+  "tape.chroma_bw_khz": (p) => !typeC(p),
 
   // DV
   "dv.": dvTape,
@@ -2747,6 +2794,24 @@ const formatSpecs: Record<Exclude<TapeFormat, "custom" | DigitalFormat>, FormatS
     lumaBw: 5.5, channel: 14, noise: 0.0045, connection: "component", speed: { ntsc: 6.9, pal: 5.75 }, media: "metal_particle",
     extra: { tape: { chroma_bw_khz: 2000, dropout_rate: 0.0005 }, betacam: { c_fm_low_mhz: 5.6, c_fm_high_mhz: 7.3 } },
   },
+  // 帯域と雑音は、水平解像度 250 / 330 本・S/N 46 dB の公称値に合わせた (docs/umatic.md)
+  umatic: {
+    fm: { ntsc: [3.8, 5.4], pal: [3.8, 5.4] }, colorUnder: { ntsc: 688, pal: 686 },
+    lumaBw: 3.1, channel: 8, noise: 0.01, connection: "composite", speed: { ntsc: 10.26, pal: 8.54 }, media: "cobalt",
+    extra: { tape: { chroma_noise_ire: 0.4, chroma_phase_noise_deg: 1, dropout_rate: 0.0015 } },
+  },
+  umatic_sp: {
+    fm: { ntsc: [5.4, 7.0], pal: [5.6, 7.2] }, colorUnder: { ntsc: 688, pal: 984 },
+    lumaBw: 4.1, channel: 11, noise: 0.009, connection: "composite", speed: { ntsc: 10.26, pal: 8.54 }, media: "high_cobalt",
+    // 搬送波が高いと飽和の高調波が標本化で折り返すので、飽和を弱くする
+    extra: { tape: { chroma_noise_ire: 0.4, chroma_phase_noise_deg: 1, rf_saturation: 3, dropout_rate: 0.001 } },
+  },
+  // コンポジット信号ごと記録するので低域変換はない。lumaBw は副搬送波を含む信号全体の帯域 (docs/type-c.md)
+  type_c: {
+    fm: { ntsc: [7.06, 10.0], pal: [7.16, 8.9] }, colorUnder: { ntsc: 688, pal: 685 },
+    lumaBw: 5.5, channel: 16, noise: 0.007, connection: "composite", speed: { ntsc: 25.59, pal: 21.39 }, media: "cobalt",
+    extra: { tape: { emphasis_db: 8, emphasis_mhz: 0.42, white_clip_ire: 250, dropout_rate: 0.0003 } },
+  },
 };
 
 /// フォーマットに合わせる値 (カスタムは何も変えない)。
@@ -2768,6 +2833,8 @@ export function formatDiff(format: TapeFormat, standard: Standard, full = true):
         fm_noise: f.noise, color_under_khz: f.colorUnder[standard], luma_bw_mhz: f.lumaBw,
         writing_speed_mps: f.speed[standard], magnetic_media: f.media,
         chroma_bw_khz: 500, dropout_rate: 0.002,
+        // 一部のフォーマットだけが変える値 (選び直したときに残らないよう、ここで家庭用の値に戻す)
+        emphasis_db: 10, emphasis_mhz: 0.6, white_clip_ire: 150, chroma_noise_ire: 1, chroma_phase_noise_deg: 3, rf_saturation: 1.5,
       },
       output: { connection: f.connection },
     },

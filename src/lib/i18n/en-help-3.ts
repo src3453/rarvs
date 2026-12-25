@@ -29,7 +29,7 @@ export const help3: Record<string, string> = {
   "decoder.clocks.vertical.drift_time_s": "Drift correlation time; over longer times it moves to another frequency.",
   "decoder.pal_delay_line": "PAL's 1H delay line (PAL-D). Off gives simple PAL, where phase error appears as alternating-line hue shift (Hanover bars).",
   "tape.format":
-    "Tape format. VHS / Beta / Video8 share the same scheme (FM luma + color-under chroma) with different carrier frequencies and bandwidths. S-VHS / Hi8 raise the carrier and widen luma bandwidth for higher quality, usually connected over S-Video. DV (MiniDV) / Digital8 are digital and use the “DV” settings instead of analog tape processing. Betacam (oxide tape) / Betacam SP (metal tape) are broadcast formats that record luma and color difference on separate tracks; the cassette looks similar but is not compatible with Beta.",
+    "Tape format. VHS / Beta / Video8 share the same scheme (FM luma + color-under chroma) with different carrier frequencies and bandwidths. S-VHS / Hi8 raise the carrier and widen luma bandwidth for higher quality, usually connected over S-Video. DV (MiniDV) / Digital8 are digital and use the “DV” settings instead of analog tape processing. Betacam (oxide tape) / Betacam SP (metal tape) are broadcast formats that record luma and color difference on separate tracks; the cassette looks similar but is not compatible with Beta. U-matic (3/4 inch) is a professional color-under format with a faster head and less noise than home formats; SP raises the carrier for higher quality. 1-inch (Type C) is the broadcast editing format and records the composite signal as it is.",
   "tape.luma_model":
     "Compute FM: frequency-modulates luma, passes the head/tape channel and noise, and demodulates from zero-crossing intervals. Bearding, snow and RF-level drops emerge naturally (heavy). Simple: approximates with bandwidth limiting and added noise (light).",
   "tape.fm_sync_mhz": "Carrier frequency recording the sync tip. VHS 3.4 MHz, Hi8 5.7 MHz and so on.",
@@ -54,6 +54,11 @@ export const help3: Record<string, string> = {
   "betacam.track_skew_ns": "Time difference between reading the two tracks. With the TBC off, color shifts from luma by twice this amount.",
   "betacam.gain_mismatch_pct": "Record-side level error of B-Y relative to R-Y. Anything but 0 changes hue and saturation.",
   "betacam.show_ctdm": "Shows the chroma track before expansion, in black and white. From the left: sync, R-Y (first half), B-Y (second half), each a picture squeezed to half width.",
+  "type_c.tbc": "The player's TBC. Corrects timing from horizontal sync and the color burst. With it off, the picture wobbles sideways and hue breaks up line by line.",
+  "type_c.tbc_range_us": "Largest timing error the TBC can correct. Transport wobble or search skew beyond this remains.",
+  "type_c.velocity_comp": "Also corrects timing that changes within a line. With it off, the TBC only aligns the start of each line, so hue scatters more and more toward the right and shows as horizontal color banding. The size of the error follows the transport jitter.",
+  "type_c.residual_ns": "Wobble the TBC leaves behind (rms). 1 ns shifts hue by about 1.3° (1.6° in PAL).",
+  "type_c.sync_head": "The tape wraps only 346° of the drum, so the video head cannot record about 10 lines of the vertical interval. When on, a separate head records them. When off, only sync is rebuilt and any VBI data there is lost.",
   "output.direct_sampling": "Direct-connection chroma sampling. 4:2:2 halves horizontal chroma resolution, smearing fine vertical color stripes.",
   "output.screen_aspect":
     "Final display aspect. Native path uses 4:3 for VHS / NTSC, VCD and LD, 16:9 for MUSE / W-VHS, and the DVD disc aspect (4:3 / 16:9) for DVD-Video. Choosing 4:3 or 16:9 converts to a square-pixel frame of that aspect. 16:9 stretches a 4:3 picture horizontally (anamorphic); 4:3 narrows a 16:9 picture back to 4:3.",

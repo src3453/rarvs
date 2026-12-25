@@ -26,7 +26,7 @@ powershell -ExecutionPolicy Bypass -File recamcorder\gmod\install.ps1
 | `recam_tape_toggle` | 入 / 切 (`bind v recam_tape_toggle` のように割り当てられる) |
 | `recam_stats` | 処理時間と枚数を表示 |
 | `recam_tape_standard` | 0 NTSC、1 PAL |
-| `recam_tape_format` | 0 VHS、1 S-VHS、2 Beta、3 Super Beta、4 Video8、5 Hi8、6 DV、7 Digital8、8 Betacam、9 Betacam SP |
+| `recam_tape_format` | 0 VHS、1 S-VHS、2 Beta、3 Super Beta、4 Video8、5 Hi8、6 DV、7 Digital8、8 Betacam、9 Betacam SP、10 U-matic、11 U-matic SP、12 1-inch Type C |
 | `recam_tape_wear` / `noise` / `shake` / `fade` | 劣化の強さ 0〜100 |
 | `recam_tape_full` | 0 中央の 4:3 だけを記録 (既定)、1 画面全体を詰めて記録 |
 | `recam_tape_hud` | 1 で HUD もテープに記録 |

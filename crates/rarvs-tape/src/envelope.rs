@@ -1,10 +1,10 @@
-//! 1 トラックの FM 記録・再生を、搬送波の複素包絡線で計算する。
+//! 1 トラックの FM 記録・再生を、搬送波の複素包絡線で計算する (ベータカムと 1 インチ Type C が使う)。
 //!
-//! 家庭用フォーマットの [`rarvs_tape::FmChannel`] は RF の波形そのものを 2 倍オーバーサンプリングで作る。
+//! 家庭用フォーマットの [`crate::FmChannel`] は RF の波形そのものを 2 倍オーバーサンプリングで作る。
 //! 低域変換クロマとの相互変調を解くには波形が要るが、ベータカム SP の搬送波 (白 8.8 MHz) と帯域 (5.5 MHz) では、
 //! 飽和で出る 3 次高調波が折り返し、ゼロ交差の間隔の平均化で高域も落ちる。
 //!
-//! ベータカムのトラックには FM 信号しか乗らないので、包絡線で足りる。振幅が一定の FM を磁性体の (周波数に
+//! これらのトラックには FM 信号しか乗らないので、包絡線で足りる。振幅が一定の FM を磁性体の (周波数に
 //! よらない) 非線形に通すと、基本波の帯域では振幅が一定の倍率になるだけで、高調波は再生の帯域の外に出る。
 //!
 //! 1. 2 倍に補間して周波数変調する: z = A e^{jφ}、φ は中心搬送波からのずれの積分
@@ -14,9 +14,10 @@
 //!    黒い筋や砂嵐になる
 //! 5. 復調後のローパスを掛けて元のレートに戻す
 
+use crate::tape::DROPOUT_EDGE;
+use crate::{Dropout, design_fir};
+use rarvs_core::filter::Biquad;
 use rarvs_core::rng::Rng;
-use rarvs_tape::Dropout;
-use rarvs_tape::tape::DROPOUT_EDGE;
 use std::f32::consts::{PI, TAU};
 
 /// ラインの前後に端の値を流す長さ [元のレートのサンプル]
@@ -96,7 +97,7 @@ impl Channel {
             interp: (0..2 * HALF).map(|i| i as f32 - HALF as f32 + 0.5).map(|x| (PI * x).sin() / (PI * x) * window(x, HALF)).collect(),
             taps_re,
             taps_im,
-            post: crate::sim::lowpass(2 * HALF + 1, bw_n, fs2),
+            post: lowpass(2 * HALF + 1, bw_n, fs2),
             // 実の雑音の帯域内 rms σ は、包絡線では実部・虚部それぞれ σ になる。帯域 bw / fs2 に制限するぶん戻しておく
             sigma: c.noise.max(0.0) * (fs2 / bw.min(fs2)).sqrt(),
             c,
@@ -184,4 +185,34 @@ fn dot(a: &[f32], b: &[f32]) -> f32 {
         }
     }
     acc.iter().sum::<f32>() + tail
+}
+
+/// 一定の値 `x` を流し続けて落ち着いた状態のフィルタ (ラインの頭は同期の先端)
+pub fn settled(mut f: Biquad, x: f32) -> Biquad {
+    for _ in 0..200 {
+        f.process(x);
+    }
+    f
+}
+
+/// 直線位相のローパス。`bw` は -3 dB の周波数
+pub fn lowpass(taps: usize, bw: f32, fs: f32) -> Vec<f32> {
+    let bw = bw.clamp(0.1e6, 0.45 * fs);
+    let mut h = design_fir(taps, fs, |f| 1.0 / (1.0 + (f / bw).powi(12)).sqrt());
+    let sum: f32 = h.iter().sum();
+    h.iter_mut().for_each(|v| *v /= sum);
+    h
+}
+
+/// 遅れのない FIR (端は端の値で延ばす)
+pub fn convolve(taps: &[f32], src: &[f32], out: &mut [f32]) {
+    let half = taps.len() / 2;
+    let n = src.len();
+    let mut pad = vec![0f32; n + 2 * half];
+    pad[..half].fill(src[0]);
+    pad[half..half + n].copy_from_slice(src);
+    pad[half + n..].fill(src[n - 1]);
+    for (o, w) in out.iter_mut().zip(pad.windows(taps.len())) {
+        *o = w.iter().zip(taps).map(|(a, b)| a * b).sum();
+    }
 }

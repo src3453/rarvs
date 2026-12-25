@@ -48,6 +48,8 @@ pub struct Params {
     pub dv: DvParams,
     /// ベータカムの C トラックと内蔵 TBC (tape.format がベータカム / ベータカム SP のとき)
     pub betacam: BetacamParams,
+    /// 1 インチ Type C の再生機の TBC とシンクヘッド (tape.format が Type C のとき)
+    pub type_c: TypeCParams,
     /// DVD-Video の MPEG-2/MPEG-1 記録・再生とプレイヤー接続
     pub dvd: DvdVideoParams,
     /// Video CD 2.0 の MPEG-1 記録・再生 (MPEG-1 System / CD-ROM XA)
@@ -226,6 +228,12 @@ pub enum TapeFormat {
     Betacam,
     /// ベータカム SP (メタルテープ、Mode II)
     BetacamSp,
+    /// U マチック (3/4 インチ、標準 = Lo-band)。低域変換方式で、VHS より書き込み速度が速くトラックが広い
+    Umatic,
+    /// U マチック SP (搬送波を上げた高画質版)
+    UmaticSp,
+    /// 1 インチ Type C。コンポジット信号をそのまま FM 記録する ([`rarvs_typec`])
+    TypeC,
     /// 数値を個別に調整したもの
     Custom,
 }
@@ -240,9 +248,15 @@ impl TapeFormat {
     pub fn is_betacam(self) -> bool {
         matches!(self, TapeFormat::Betacam | TapeFormat::BetacamSp)
     }
+
+    /// コンポジット信号を Y/C に分けずに FM 記録する (1 インチ Type C) フォーマットか。低域変換クロマのテープ処理は通らない
+    pub fn is_direct_composite(self) -> bool {
+        self == TapeFormat::TypeC
+    }
 }
 
 pub use rarvs_betacam::BetacamParams;
+pub use rarvs_typec::TypeCParams;
 /// DV の記録・再生。符号化 (25 Mbps 固定長) とテープのエラーの出方を決める
 pub use rarvs_dv::DvParams;
 pub use rarvs_dvdvideo::DvdVideoParams;

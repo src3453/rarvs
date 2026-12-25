@@ -278,7 +278,7 @@ class RARVS_Settings(bpy.types.PropertyGroup):
             (str(index), name, "")
             for index, name in enumerate(
                 ("VHS", "S-VHS", "Beta", "Super Beta", "Video8", "Hi8", "DV", "Digital8",
-                 "Betacam", "Betacam SP")
+                 "Betacam", "Betacam SP", "U-matic", "U-matic SP", "1-inch Type C")
             )
         ),
     )

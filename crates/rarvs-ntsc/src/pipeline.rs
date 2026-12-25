@@ -4,6 +4,7 @@ use crate::adjust::InputAdjust;
 use rarvs_tubecam::camera::{CameraInput, CameraSim};
 use rarvs_fx::capture::{CaptureSim, CodecStats};
 use rarvs_betacam::BetacamSim;
+use rarvs_typec::TypeCSim;
 use rarvs_composite::component::ComponentOut;
 use rarvs_composite::decoder::Decoder;
 use rarvs_fx::deinterlace::Deinterlacer;
@@ -60,6 +61,8 @@ pub struct Pipeline {
     dv: DvSim,
     /// ベータカムのデッキ (ダビングの世代の順。アナログのテープの代わり)
     betacam: Vec<BetacamSim>,
+    /// 1 インチ Type C のデッキ (ダビングの世代の順。アナログのテープの代わり)
+    type_c: Vec<TypeCSim>,
     tbc: Tbc,
     /// デッキの色復調器 (コンポーネント・ダイレクト出力)
     component: ComponentOut,
@@ -118,6 +121,7 @@ impl Pipeline {
                 pal: std.is_pal(),
             }),
             betacam: Vec::new(),
+            type_c: Vec::new(),
             tbc: Tbc::new(std),
             component: ComponentOut::default(),
             rf_broadcast: RfSim::default(),
@@ -371,6 +375,7 @@ impl Pipeline {
         };
         // DV: カメラの映像をデジタルのまま記録・再生する (アナログのテープ処理の代わり)
         let digital = p.tape.enabled && p.tape.format.is_digital();
+        let type_c = p.tape.enabled && p.tape.format.is_direct_composite();
         let t0 = Instant::now();
         // ベータカム: 輝度と色差をコンポーネントのまま別のトラックに記録・再生する。コンポジットは再生後に作る
         let input = if digital && standby.is_none() {
@@ -387,8 +392,8 @@ impl Pipeline {
         // 画面に描いた行の偶奇 (受像機が垂直同期から決める。画面が流れているとフィールドの偶奇と一致しない)
         let mut shown_parity = self.field.parity;
         // デッキ → 受像機の接続。コンポジット以外はテープの再生出力を受像機へ直接つなぐときだけ
-        // (テープなし・テープ後の RF 接続はコンポジット)
-        let connection = if p.tape.enabled && !(p.rf.enabled && p.rf.placement.after_tape()) {
+        // (テープなし・テープ後の RF 接続・コンポジットを記録する Type C はコンポジット)
+        let connection = if p.tape.enabled && !type_c && !(p.rf.enabled && p.rf.placement.after_tape()) {
             p.output.connection
         } else {
             Connection::Composite
@@ -428,7 +433,11 @@ impl Pipeline {
             t1r = Instant::now();
             // アナログのテープは再生時に Y/C を分けて出す
             self.field.set_separate(svideo);
-            if p.tape.enabled && !digital && !betacam && standby.is_none() {
+            if type_c && standby.is_none() {
+                // コンポジット信号のまま FM 記録する。TBC は再生機に内蔵
+                let gens = 1 + p.dubs.min(MAX_DUBS) as usize;
+                crate::typec::process(&mut self.type_c, gens, &mut self.field, p, self.scan.as_ref(), &self.tracking, DUB_SEED_STEP);
+            } else if p.tape.enabled && !digital && !betacam && standby.is_none() {
                 // 多重コピー: 再生したコンポジット信号をデコードせず、そのまま次のデッキで録画・再生する。
                 // 同期信号・バースト・時間軸の乱れが世代ごとに積み重なる。途中の世代はコンポジットで受け渡し、
                 // 最後の世代だけ接続 (S 端子など) に従う
@@ -498,7 +507,7 @@ impl Pipeline {
             shown_parity = self.decoder.decode_field(
                 &self.field,
                 decoder_params,
-                p.tape.enabled && !digital && !betacam && standby.is_none(),
+                p.tape.enabled && !digital && !betacam && !type_c && standby.is_none(),
                 &mut self.output,
             );
             if connection == Connection::Direct {

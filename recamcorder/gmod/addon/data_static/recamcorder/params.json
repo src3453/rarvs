@@ -2406,8 +2406,8 @@
      "Format"
     ],
     "h": [
-     "テープのフォーマット。VHS / ベータ / Video8 は同じ方式 (FM 輝度 + 低域変換クロマ) で、搬送波周波数と帯域が違う。S-VHS / Hi8 は搬送波を上げて輝度帯域を広げた高画質版で、S 映像でつなぐのが普通。DV (MiniDV) / Digital8 はデジタル記録で、アナログのテープ処理の代わりに「DV」の設定で処理する。ベータカム (酸化鉄テープ) / ベータカム SP (メタルテープ) は放送用で、輝度と色差を別のトラックに記録する。カセットの形は近いがベータとは互換性がない。",
-     "Tape format. VHS / Beta / Video8 share the same scheme (FM luma + color-under chroma) with different carrier frequencies and bandwidths. S-VHS / Hi8 raise the carrier and widen luma bandwidth for higher quality, usually connected over S-Video. DV (MiniDV) / Digital8 are digital and use the “DV” settings instead of analog tape processing. Betacam (oxide tape) / Betacam SP (metal tape) are broadcast formats that record luma and color difference on separate tracks; the cassette looks similar but is not compatible with Beta."
+     "テープのフォーマット。VHS / ベータ / Video8 は同じ方式 (FM 輝度 + 低域変換クロマ) で、搬送波周波数と帯域が違う。S-VHS / Hi8 は搬送波を上げて輝度帯域を広げた高画質版で、S 映像でつなぐのが普通。DV (MiniDV) / Digital8 はデジタル記録で、アナログのテープ処理の代わりに「DV」の設定で処理する。ベータカム (酸化鉄テープ) / ベータカム SP (メタルテープ) は放送用で、輝度と色差を別のトラックに記録する。カセットの形は近いがベータとは互換性がない。U マチック (3/4 インチ) は業務用の低域変換方式で、家庭用より書き込み速度が速く雑音が少ない。SP は搬送波を上げた高画質版。1 インチ (Type C) は放送局の編集用で、コンポジット信号をそのまま記録する。",
+     "Tape format. VHS / Beta / Video8 share the same scheme (FM luma + color-under chroma) with different carrier frequencies and bandwidths. S-VHS / Hi8 raise the carrier and widen luma bandwidth for higher quality, usually connected over S-Video. DV (MiniDV) / Digital8 are digital and use the “DV” settings instead of analog tape processing. Betacam (oxide tape) / Betacam SP (metal tape) are broadcast formats that record luma and color difference on separate tracks; the cassette looks similar but is not compatible with Beta. U-matic (3/4 inch) is a professional color-under format with a faster head and less noise than home formats; SP raises the carrier for higher quality. 1-inch (Type C) is the broadcast editing format and records the composite signal as it is."
     ],
     "k": "select",
     "o": [
@@ -2473,6 +2473,27 @@
        "ベータカム SP",
        "Betacam SP"
       ]
+     },
+     {
+      "v": "umatic",
+      "l": [
+       "U マチック",
+       "U-matic"
+      ]
+     },
+     {
+      "v": "umatic_sp",
+      "l": [
+       "U マチック SP",
+       "U-matic SP"
+      ]
+     },
+     {
+      "v": "type_c",
+      "l": [
+       "1 インチ (Type C)",
+       "1-inch (Type C)"
+      ]
      }
     ],
     "cv": "recam_tape_format"
@@ -2535,7 +2556,7 @@
     ],
     "k": "range",
     "min": 2.5,
-    "max": 10,
+    "max": 12,
     "step": 0.05,
     "u": [
      "MHz"
@@ -2553,7 +2574,7 @@
     ],
     "k": "range",
     "min": 2.5,
-    "max": 15,
+    "max": 20,
     "step": 0.1,
     "u": [
      "MHz"
@@ -2586,7 +2607,7 @@
     ],
     "k": "range",
     "min": 2,
-    "max": 10,
+    "max": 30,
     "step": 0.01,
     "u": [
      "m/s"
@@ -3095,6 +3116,88 @@
   "n": [
    "輝度と色差を 2 本のトラックに別々に FM 記録する放送用の方式。R-Y と B-Y は時間軸を 1/2 に圧縮し、1 ラインの前半と後半に並べて 1 本のトラックに時分割多重で記録する (CTDM)。低域変換クロマではないので、色の帯域が広く、輝度へのモアレも出ない。輝度トラックの搬送波・帯域・雑音・ドロップアウトは「テープ」の設定を使う。",
    "A broadcast system that FM-records luma and color difference on two separate tracks. R-Y and B-Y are each compressed to half their duration and placed in the first and second half of a line, time-multiplexed onto one track (CTDM). There is no color-under carrier, so color bandwidth is wide and there is no chroma moiré in luma. The luma track's carrier, bandwidth, noise and dropouts use the “Tape” settings."
+  ]
+ },
+ {
+  "t": [
+   "1 インチ (Type C)",
+   "1-inch (Type C)"
+  ],
+  "c": [
+   {
+    "p": "type_c.tbc",
+    "l": [
+     "TBC"
+    ],
+    "h": [
+     "再生機の TBC。水平同期とカラーバーストで時間軸を直す。切ると画が横に揺れ、色相もラインごとに乱れる。",
+     "The player's TBC. Corrects timing from horizontal sync and the color burst. With it off, the picture wobbles sideways and hue breaks up line by line."
+    ],
+    "k": "bool"
+   },
+   {
+    "p": "type_c.tbc_range_us",
+    "l": [
+     "TBC の補正範囲",
+     "TBC correction range"
+    ],
+    "h": [
+     "TBC が直せるずれの大きさ。走行系の揺れやサーチのスキューがこれを超えると、超えたぶんが残る。",
+     "Largest timing error the TBC can correct. Transport wobble or search skew beyond this remains."
+    ],
+    "k": "range",
+    "min": 0,
+    "max": 30,
+    "step": 0.1,
+    "u": [
+     "µs"
+    ]
+   },
+   {
+    "p": "type_c.velocity_comp",
+    "l": [
+     "ベロシティ補正",
+     "Velocity compensation"
+    ],
+    "h": [
+     "ラインの途中で変わる時間軸のずれも直す。切ると TBC はラインの頭しか合わせないので、画面の右へ行くほど色相がラインごとにばらつき、横縞の色むらになる。ずれの大きさは走行系のジッタで決まる。",
+     "Also corrects timing that changes within a line. With it off, the TBC only aligns the start of each line, so hue scatters more and more toward the right and shows as horizontal color banding. The size of the error follows the transport jitter."
+    ],
+    "k": "bool"
+   },
+   {
+    "p": "type_c.residual_ns",
+    "l": [
+     "TBC の後に残る揺れ",
+     "Jitter left after the TBC"
+    ],
+    "h": [
+     "TBC で直しきれずに残る揺れ (rms)。1 ns で色相が約 1.3° (PAL は 1.6°) ずれる。",
+     "Wobble the TBC leaves behind (rms). 1 ns shifts hue by about 1.3° (1.6° in PAL)."
+    ],
+    "k": "range",
+    "min": 0,
+    "max": 50,
+    "step": 0.1,
+    "u": [
+     "ns"
+    ]
+   },
+   {
+    "p": "type_c.sync_head",
+    "l": [
+     "シンクヘッド (帰線区間も記録)",
+     "Sync head (records the blanking interval too)"
+    ],
+    "h": [
+     "テープはドラムに 346° しか巻かれず、映像ヘッドは垂直帰線区間の約 10 ラインを記録できない。オンならその区間を別のヘッドで記録する。オフでは同期だけを作り直し、そこにある VBI のデータは消える。",
+     "The tape wraps only 346° of the drum, so the video head cannot record about 10 lines of the vertical interval. When on, a separate head records them. When off, only sync is rebuilt and any VBI data there is lost."
+    ],
+    "k": "bool"
+   }
+  ],
+  "n": [
+   "放送局の編集室で使われたオープンリールの VTR。コンポジット信号を Y/C に分けず、色の副搬送波ごと 1 本の搬送波で FM 記録する。色の帯域が広く、細部もほぼそのまま残る。1 フィールドを 1 本のトラックに記録するので、画面の下端にヘッド切替は出ない。時間軸のずれがそのまま色相のずれになるため、TBC を通すのが前提。搬送波・帯域・雑音・ドロップアウトは「テープ」の設定を使う。"
   ]
  },
  {
@@ -4208,8 +4311,8 @@
      "Use the TBC"
     ],
     "h": [
-     "再生機のタイムベースコレクタ。ジッタ・ワウフラッタ・スキュー・ヘッド切替の曲がりを取り除く。",
-     "The player's time-base corrector. Removes jitter, wow/flutter, skew and head-switch bending."
+     "再生機のタイムベースコレクタ。ジッタ・ワウフラッタ・スキュー・ヘッド切替の曲がりを取り除く。ヘッド切替のノイズはほとんど出なくなり、画面の下端に、ずれたラインが動かずに残る。",
+     "The player's time-base corrector. Removes jitter, wow/flutter, skew and head-switch bending. Head-switch noise almost disappears, leaving a shifted line fixed at the bottom of the picture."
     ],
     "k": "bool"
    },
@@ -4238,8 +4341,8 @@
      "Sync gate width"
     ],
     "h": [
-     "前のラインの同期位置からこの範囲だけで次の同期を探す。狭いと急なずれ (ヘッド切替・ノイズバー) で同期を見失い、前のラインの補正量のままになってラインがずれる。",
-     "Searches for the next sync only within this range of the previous line's sync. Narrow loses sync on sudden shifts (head switch, noise bar) and holds the previous correction, shifting lines."
+     "前のラインの同期位置からこの範囲だけで次の同期を探す。狭いと急なずれ (ノイズバーなど) で同期を見失い、前のラインの補正量のままになってラインがずれる。",
+     "Searches for the next sync only within this range of the previous line's sync. Narrow loses sync on sudden shifts (such as a noise bar) and holds the previous correction, shifting lines."
     ],
     "k": "range",
     "min": 0.5,
@@ -4329,6 +4432,57 @@
      "Regenerates and outputs sync and blanking. TBC-induced offsets can no longer be corrected by the receiver's AFC. Off passes the original sync (the receiver's AFC partially cancels TBC errors)."
     ],
     "k": "bool"
+   },
+   {
+    "p": "tbc.switch_lines",
+    "l": [
+     "ヘッド切替後の引き込み",
+     "Relock after head switch"
+    ],
+    "h": [
+     "ヘッドが切り替わってから、次のヘッドの同期に合うまでのライン数。その間のラインは横にずれて画面の下端に見える。0 でずれない。",
+     "Lines after the head switch until it locks to the next head's sync. Those lines appear shifted sideways at the bottom of the picture. 0 means no shift."
+    ],
+    "k": "range",
+    "min": 0,
+    "max": 10,
+    "step": 1,
+    "u": [
+     "line"
+    ]
+   },
+   {
+    "p": "tbc.switch_shift_samples",
+    "l": [
+     "引き込むまでの横ずれ",
+     "Shift until relock"
+    ],
+    "h": [
+     "同期に合うまでのラインのずれの大きさ。負で左、正で右。",
+     "How far lines are shifted until it locks. Negative is left, positive is right."
+    ],
+    "k": "range",
+    "min": -80,
+    "max": 80,
+    "step": 4,
+    "u": [
+     "smp"
+    ]
+   },
+   {
+    "p": "tbc.switch_streaks",
+    "l": [
+     "ヘッド切替の白い筋",
+     "Head-switch white streaks"
+    ],
+    "h": [
+     "ヘッド切替のところに残る短い白い筋の量。「ヘッド切替ノイズ」にも比例する。",
+     "Amount of short white streaks left at the head switch. Also scales with Head-switch noise."
+    ],
+    "k": "range",
+    "min": 0,
+    "max": 3,
+    "step": 0.05
    }
   ],
   "n": [

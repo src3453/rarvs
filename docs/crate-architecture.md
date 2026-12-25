@@ -19,6 +19,7 @@
 | `rarvs-tubecam` | Tube-camera CPU model and matching GPU implementation | Implemented in `crates/rarvs-tubecam` |
 | `rarvs-dv` | DV/Digital8 frame codec model | Implemented in `crates/rarvs-dv`; the `rarvs-ntsc` pipeline calls it |
 | `rarvs-betacam` | Betacam/Betacam SP: separate luma and chroma tracks, CTDM (time-compressed R-Y/B-Y), envelope-domain FM, built-in TBC and DOC | Implemented in `crates/rarvs-betacam`; depends on core and tape. The `rarvs-ntsc` pipeline calls it. See [betacam.md](betacam.md) |
+| `rarvs-typec` | 1-inch Type C: direct composite FM, TBC with velocity compensation, phase-matched DOC, the unrecorded lines of the vertical interval | Implemented in `crates/rarvs-typec`; depends on core, composite and tape (shares `rarvs_tape::envelope` with Betacam). The `rarvs-ntsc` pipeline calls it. See [type-c.md](type-c.md) |
 | `rarvs-mpeg2` | MPEG-2 (ISO/IEC 13818-2) I/P/B video encoder and decoder with frame/field motion compensation | Implemented in `crates/rarvs-mpeg2`; shared by DVD-Video |
 | `rarvs-mpeg1` | MPEG-1 (ISO/IEC 11172-2) I/P/B video encoder and decoder with half-pel frame motion compensation | Implemented in `crates/rarvs-mpeg1`; shared by Video CD and DVD-Video MPEG-1 |
 | `rarvs-dvdvideo` | DVD-Video MPEG-2/MPEG-1 encoder/decoder, disc error model, and player output connection | Implemented in `crates/rarvs-dvdvideo`; depends on `rarvs-mpeg2`/`rarvs-mpeg1` and `rarvs-composite` for the composite/S-Video/component path. Optional GPU path (`gpu` feature) covers RGB→YUV, player output, and MPEG-2 motion search |
@@ -56,9 +57,10 @@ rarvs-core
   │        └──────────── rarvs-jtes
   │     ├── rarvs-ntsc ── rarvs-tape ── rarvs-magnetic-core
   │     ├── rarvs-pal
+  │     ├── rarvs-typec ── rarvs-tape
   │     └── rarvs-fx ── rarvs-tape ── rarvs-magnetic-core
   ├── rarvs-muse
-  └── rarvs-ntsc (also: rarvs-composite, rarvs-fx, rarvs-dv, rarvs-betacam, rarvs-tubecam)
+  └── rarvs-ntsc (also: rarvs-composite, rarvs-fx, rarvs-dv, rarvs-betacam, rarvs-typec, rarvs-tubecam)
 
 rarvs-wvhs ── rarvs-tape ── rarvs-magnetic-core
      └────── rarvs-core

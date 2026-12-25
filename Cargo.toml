@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/rarvs-betacam", "crates/rarvs-cc", "crates/rarvs-composite", "crates/rarvs-core", "crates/rarvs-decksound", "crates/rarvs-dv", "crates/rarvs-dvdvideo", "crates/rarvs-ffi", "crates/rarvs-fx", "crates/rarvs-hdr", "crates/rarvs-jtes", "crates/rarvs-ld", "crates/rarvs-livein", "crates/rarvs-magnetic-core", "crates/rarvs-mobile","crates/rarvs-mpeg1", "crates/rarvs-mpeg2", "crates/rarvs-muse", "crates/rarvs-pal", "crates/rarvs-tape", "crates/rarvs-ntsc", "crates/rarvs-ofx", "crates/rarvs-tubecam", "crates/rarvs-vcd", "crates/rarvs-wvhs", "recamcorder/core", "recamcorder/ffi", "recamcorder/gmod", "revhs/host", "src-tauri"]
+members = ["crates/rarvs-betacam", "crates/rarvs-cc", "crates/rarvs-composite", "crates/rarvs-core", "crates/rarvs-decksound", "crates/rarvs-dv", "crates/rarvs-dvdvideo", "crates/rarvs-ffi", "crates/rarvs-fx", "crates/rarvs-hdr", "crates/rarvs-jtes", "crates/rarvs-ld", "crates/rarvs-livein", "crates/rarvs-magnetic-core", "crates/rarvs-mobile","crates/rarvs-mpeg1", "crates/rarvs-mpeg2", "crates/rarvs-muse", "crates/rarvs-pal", "crates/rarvs-tape", "crates/rarvs-typec", "crates/rarvs-ntsc", "crates/rarvs-ofx", "crates/rarvs-tubecam", "crates/rarvs-vcd", "crates/rarvs-wvhs", "recamcorder/core", "recamcorder/ffi", "recamcorder/gmod", "revhs/host", "src-tauri"]
 
 [workspace.package]
 version = "0.1.0"
@@ -28,6 +28,8 @@ opt-level = 3
 [profile.dev.package.rarvs-pal]
 opt-level = 3
 [profile.dev.package.rarvs-betacam]
+opt-level = 3
+[profile.dev.package.rarvs-typec]
 opt-level = 3
 [profile.dev.package.rarvs-dv]
 opt-level = 3
@@ -86,9 +88,11 @@ opt-level = 3
 [profile.dev.package.librashader-runtime-wgpu]
 opt-level = 3
 
+# fat LTO + codegen-units = 1 は 1 スレッドでしか進まず、1 行の変更でも GUI のビルドに 3 分以上かかる。
+# thin LTO + 並列コード生成なら 1 分以内で、映像処理の速度は数 % しか変わらない
 [profile.release]
-codegen-units = 1
-lto = true
+codegen-units = 16
+lto = "thin"
 opt-level = 3
 panic = "abort"
 strip = true

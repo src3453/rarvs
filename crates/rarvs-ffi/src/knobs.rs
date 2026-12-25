@@ -13,7 +13,8 @@ use rarvs_ntsc::params::{Connection, LumaModel, MagneticMedia, Params, TapeForma
 pub struct Knobs {
     /// 0 = NTSC, 1 = PAL.
     pub standard_index: i32,
-    /// VHS, S-VHS, Beta, Super Beta, Video8, Hi8, DV, Digital8, Betacam, Betacam SP.
+    /// VHS, S-VHS, Beta, Super Beta, Video8, Hi8, DV, Digital8, Betacam, Betacam SP,
+    /// U-matic, U-matic SP, 1-inch Type C.
     pub format_index: i32,
     /// 0..100, as shown in the host UI.
     pub wear: f64,
@@ -44,6 +45,9 @@ pub fn format(index: i32) -> TapeFormat {
         7 => TapeFormat::Digital8,
         8 => TapeFormat::Betacam,
         9 => TapeFormat::BetacamSp,
+        10 => TapeFormat::Umatic,
+        11 => TapeFormat::UmaticSp,
+        12 => TapeFormat::TypeC,
         _ => TapeFormat::Vhs,
     }
 }
@@ -180,6 +184,49 @@ fn format_spec(format: TapeFormat) -> Option<FormatSpec> {
             connection: Connection::Component,
             dropout_rate: 0.0005,
         },
+        TapeFormat::Umatic => FormatSpec {
+            fm_ntsc: [3.8, 5.4],
+            fm_pal: [3.8, 5.4],
+            color_under_ntsc: 688.0,
+            color_under_pal: 686.0,
+            luma_bw_mhz: 3.1,
+            channel_mhz: 8.0,
+            speed_ntsc: 10.26,
+            speed_pal: 8.54,
+            media: MagneticMedia::Cobalt,
+            noise: 0.01,
+            connection: Connection::Composite,
+            dropout_rate: 0.0015,
+        },
+        TapeFormat::UmaticSp => FormatSpec {
+            fm_ntsc: [5.4, 7.0],
+            fm_pal: [5.6, 7.2],
+            color_under_ntsc: 688.0,
+            color_under_pal: 984.0,
+            luma_bw_mhz: 4.1,
+            channel_mhz: 11.0,
+            speed_ntsc: 10.26,
+            speed_pal: 8.54,
+            media: MagneticMedia::HighCobalt,
+            noise: 0.009,
+            connection: Connection::Composite,
+            dropout_rate: 0.001,
+        },
+        // Records the composite signal itself; `luma_bw_mhz` covers the subcarrier too.
+        TapeFormat::TypeC => FormatSpec {
+            fm_ntsc: [7.06, 10.0],
+            fm_pal: [7.16, 8.9],
+            color_under_ntsc: 688.0,
+            color_under_pal: 685.0,
+            luma_bw_mhz: 5.5,
+            channel_mhz: 16.0,
+            speed_ntsc: 25.59,
+            speed_pal: 21.39,
+            media: MagneticMedia::Cobalt,
+            noise: 0.007,
+            connection: Connection::Composite,
+            dropout_rate: 0.0003,
+        },
         TapeFormat::Custom | TapeFormat::Dv | TapeFormat::Digital8 => return None,
     };
     Some(spec)
@@ -240,6 +287,21 @@ fn retarget(params: &mut Params, tv: TvStandard, format: TapeFormat) {
         params.tape.chroma_bw_khz = bw;
         params.betacam.c_fm_low_mhz = low;
         params.betacam.c_fm_high_mhz = high;
+    }
+    match format {
+        TapeFormat::Umatic | TapeFormat::UmaticSp => {
+            params.tape.chroma_noise_ire = 0.4;
+            params.tape.chroma_phase_noise_deg = 1.0;
+            if format == TapeFormat::UmaticSp {
+                params.tape.rf_saturation = 3.0;
+            }
+        }
+        TapeFormat::TypeC => {
+            params.tape.emphasis_db = 8.0;
+            params.tape.emphasis_mhz = 0.42;
+            params.tape.white_clip_ire = 250.0;
+        }
+        _ => {}
     }
 }
 

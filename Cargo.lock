@@ -4121,6 +4121,7 @@ dependencies = [
  "rarvs-magnetic-core",
  "rarvs-tape",
  "rarvs-tubecam",
+ "rarvs-typec",
  "rarvs-vcd",
  "rayon",
  "serde",
@@ -4164,6 +4165,17 @@ dependencies = [
  "rayon",
  "serde",
  "wgpu",
+]
+
+[[package]]
+name = "rarvs-typec"
+version = "0.1.0"
+dependencies = [
+ "rarvs-composite",
+ "rarvs-core",
+ "rarvs-tape",
+ "rayon",
+ "serde",
 ]
 
 [[package]]

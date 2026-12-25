@@ -21,6 +21,7 @@ crates/rarvs-fx            RF / TBC / capture / deinterlacing / audio effects
 crates/rarvs-cc            EIA/CEA-608 caption encoding, reception and display
 crates/rarvs-dv            DV / Digital8 25 Mbps recording and playback model
 crates/rarvs-betacam       Betacam / Betacam SP (separate luma and chroma tracks, CTDM)
+crates/rarvs-typec         1-inch VTR (Type C, direct composite FM recording)
 crates/rarvs-dvdvideo      DVD-Video MPEG-2 recording/playback and player connections
 crates/rarvs-ld           LaserDisc (CAV/CLV, video FM, VBI, disc defects)
 crates/rarvs-tubecam       Camera-tube camera CPU/GPU paths
@@ -97,6 +98,13 @@ Disabling the composite path gives digital output; enabling it passes through th
 A broadcast system that FM-records luma and color difference on two separate tracks. `crates/rarvs-betacam` computes the 2:1 time compression and
 time-division multiplexing of R-Y / B-Y (CTDM), per-track FM, dropouts and timing errors, the built-in TBC, and the expansion on playback.
 Defaults are fitted to the frequency response and S/N in EBU I18-1992. Sources and assumptions are in [docs/betacam.md](docs/betacam.md) (Japanese).
+
+### U-matic / 1-inch (Type C)
+
+U-matic (standard and SP) is the professional 3/4-inch format. It is color-under like VHS, so it uses the same tape model with its own carriers,
+head speed and noise ([docs/umatic.md](docs/umatic.md), Japanese). 1-inch Type C is the broadcast editing format: `crates/rarvs-typec` FM-records the composite
+signal, subcarrier included, and computes the TBC with velocity compensation, dropout compensation that keeps the subcarrier phase, and the lines of the
+vertical interval the video head cannot record ([docs/type-c.md](docs/type-c.md), Japanese).
 
 ### DVD-Video
 

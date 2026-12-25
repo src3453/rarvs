@@ -1,0 +1,13 @@
+[package]
+name = "rarvs-typec"
+description = "1-inch Type C direct-composite FM recording simulator"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rayon.workspace = true
+serde.workspace = true
+rarvs-composite = { path = "../rarvs-composite", default-features = false }
+rarvs-core = { path = "../rarvs-core" }
+rarvs-tape = { path = "../rarvs-tape" }

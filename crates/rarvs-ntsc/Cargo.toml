@@ -50,6 +50,7 @@ rarvs-fx = { path = "../rarvs-fx" }
 rarvs-magnetic-core = { path = "../rarvs-magnetic-core" }
 rarvs-composite = { path = "../rarvs-composite" }
 rarvs-tape = { path = "../rarvs-tape" }
+rarvs-typec = { path = "../rarvs-typec", default-features = false }
 rarvs-tubecam = { path = "../rarvs-tubecam", default-features = false }
 serde.workspace = true
 image = { version = "0.25", default-features = false, features = ["png"] }

@@ -35,6 +35,7 @@ const groups: Record<string, string> = {
   "テープ: フォーマット": "Tape: Format",
   "DV (MiniDV / Digital8)": "DV (MiniDV / Digital8)",
   "ベータカム (色差トラック)": "Betacam (Chroma Track)",
+  "1 インチ (Type C)": "1-inch (Type C)",
   "テープ: 輝度 (FM 記録)": "Tape: Luma (FM Recording)",
   "テープ: 色 (低域変換記録)": "Tape: Chroma (Color-Under)",
   "テープ: 磁性体": "Tape: Magnetic Medium",
@@ -88,6 +89,8 @@ const notes: Record<string, string> = {
     "Selecting a format sets the carrier frequencies, color-under frequency, bandwidth and so on together and switches to the FM model (changing the TV system also re-aligns the values for that system).",
   "DV (MiniDV / Digital8)":
     "Used instead of the analog tape path when the format is DV / Digital8. 25 Mbps, 4:1:1 (4:2:0 for PAL) DCT compression with a constant bit budget per 5 macroblocks, so block noise appears around detailed areas. With “Pass the composite signal” off it behaves like FireWire capture (stays digital); on, like the deck's analog output.",
+  "1 インチ (Type C)":
+    "The open-reel VTR used in broadcast edit suites. The composite signal is not split into Y/C; it is FM-recorded on one carrier, color subcarrier and all. Color bandwidth is wide and fine detail survives almost intact. Each field is one track, so no head switching shows at the bottom of the picture. Timing errors turn directly into hue errors, so it relies on a TBC. Carrier, bandwidth, noise and dropouts use the “Tape” settings.",
   "ベータカム (色差トラック)":
     "A broadcast system that FM-records luma and color difference on two separate tracks. R-Y and B-Y are each compressed to half their duration and placed in the first and second half of a line, time-multiplexed onto one track (CTDM). There is no color-under carrier, so color bandwidth is wide and there is no chroma moiré in luma. The luma track's carrier, bandwidth, noise and dropouts use the “Tape” settings.",
   "テープ: 磁性体":
@@ -314,6 +317,11 @@ const labels: Record<string, string> = {
   "betacam.track_skew_ns": "Luma-to-chroma track skew",
   "betacam.gain_mismatch_pct": "B-Y gain error",
   "betacam.show_ctdm": "Show the chroma track signal on screen",
+  "type_c.tbc": "TBC",
+  "type_c.tbc_range_us": "TBC correction range",
+  "type_c.velocity_comp": "Velocity compensation",
+  "type_c.residual_ns": "Jitter left after the TBC",
+  "type_c.sync_head": "Sync head (records the blanking interval too)",
   "dv.bitrate_scale": "Bit budget (1 = 25 Mbps)",
   "dv.dct_248": "2-4-8 DCT for moving blocks",
   "dv.noise_rate": "Burst noise (data corruption)",
@@ -660,6 +668,9 @@ const options: Record<string, Record<string, string>> = {
     digital8: "Digital8",
     betacam: "Betacam",
     betacam_sp: "Betacam SP",
+    umatic: "U-matic",
+    umatic_sp: "U-matic SP",
+    type_c: "1-inch (Type C)",
     custom: "Custom",
   },
   "tape.luma_model": {
@@ -811,6 +822,8 @@ const presets: Record<string, string> = {
   "80 年代のニュース取材 (サチコン)": "1980s News Gathering (Saticon)",
   "80 年代のベータカム取材": "1980s Betacam News Gathering",
   "90 年代のベータカム SP": "1990s Betacam SP",
+  "70 年代の U マチック取材": "1970s U-matic News Gathering",
+  "80 年代の 1 インチ完パケ": "1980s 1-inch Master Tape",
   "使い古した撮像管カメラ": "Worn-Out Tube Camera",
   "撮像管の効果だけ": "Camera Tube Effect Only",
   "VHS 標準 (SP)": "VHS Standard (SP)",
@@ -903,6 +916,10 @@ const presetNotes: Record<string, string> = {
     "A tape left in storage for years. Faded color, noise bars and an unsteady picture",
   "撮像管カメラと酸化鉄テープの一体型。色がにじまず、家庭用よりはっきり映る。わずかなざらつきが残る":
     "A tube camera and oxide tape in one unit. Color stays in place and the picture is much clearer than home video, with slight grain",
+  "撮像管カメラと 3/4 インチのポータブルデッキ。家庭用より雑音が少ないが、色の輪郭は低域変換らしくにじむ":
+    "A tube camera with a portable 3/4-inch deck. Less noise than home formats, but color edges smear as color-under does",
+  "放送局の編集室のマスターテープ。画質はほぼ放送のままで、コンポジット特有のドットの動きが残る":
+    "A master tape from a broadcast edit suite. Close to the broadcast signal itself, with composite dot crawl still present",
   "メタルテープの放送用デッキ。細部と色の輪郭がほぼそのまま残る":
     "A broadcast deck using metal tape. Fine detail and color edges survive almost intact",
   "時間軸補正が同期を見失い、ラインの束が横に飛ぶ":
