@@ -10,6 +10,7 @@ use rarvs_composite::gpu::reference::test_pattern;
 use rarvs_composite::{CompositeParams, GpuComposite, GpuContext, wgpu};
 use rarvs_composite::decoder::Decoder;
 use rarvs_composite::frame::RgbaFrame;
+use rarvs_ntsc::tape::TapeSpeed;
 use rarvs_ntsc::Field;
 use rarvs_ntsc::TvStandard;
 use rarvs_ntsc::params::{DecoderParams, EncoderParams, EqBand, EqKind, TapeParams, TransportParams, YcSeparation};
@@ -35,7 +36,7 @@ fn read_buffer(gpu: &GpuContext, buffer: &wgpu::Buffer) -> Vec<f32> {
     data
 }
 
-fn compare(standard: TvStandard, tp: &TapeParams, tr: &TransportParams, yc: YcSeparation, fields: u64) -> Option<(f32, f32, f32)> {
+fn compare(standard: TvStandard, tp: &TapeParams, tr: &TransportParams, speed: TapeSpeed, yc: YcSeparation, fields: u64) -> Option<(f32, f32, f32)> {
     let gpu = match GpuContext::new() {
         Ok(g) => g,
         Err(e) => {
@@ -53,6 +54,8 @@ fn compare(standard: TvStandard, tp: &TapeParams, tr: &TransportParams, yc: YcSe
     composite.upload_input(&gpu, &rgba, w as u32, h as u32);
     let mut tape = GpuTape::new(&gpu, &composite, s);
     let mut sim = TapeSim::new(s);
+    tape.set_tape_speed(speed);
+    sim.set_tape_speed(speed);
     let mut receiver = Decoder::new(s);
     let mut screen = RgbaFrame::new(w, h);
     let seed = 7;
@@ -105,8 +108,12 @@ fn compare(standard: TvStandard, tp: &TapeParams, tr: &TransportParams, yc: YcSe
 }
 
 fn check(standard: TvStandard, tp: &TapeParams, tr: &TransportParams) {
+    check_at(TapeSpeed::Sp, standard, tp, tr);
+}
+
+fn check_at(speed: TapeSpeed, standard: TvStandard, tp: &TapeParams, tr: &TransportParams) {
     for yc in [YcSeparation::Notch, YcSeparation::Comb] {
-        if let Some((mean, frac, screen)) = compare(standard, tp, tr, yc, 6) {
+        if let Some((mean, frac, screen)) = compare(standard, tp, tr, speed, yc, 6) {
             assert!(mean < 0.05, "mean {mean}");
             assert!(frac < 0.002, "outliers {frac}");
             assert!(screen < 0.5, "screen {screen}");
@@ -139,7 +146,15 @@ fn tape_luma_eq() {
     check(TvStandard::Pal, &tp, &TransportParams::default());
 }
 
-/// 長時間モードの非線形エンファシス
+/// 長時間モード: 細いトラックの雑音と非線形エンファシス
+#[test]
+fn tape_long_play() {
+    let worn = TapeParams { dropout_rate: 0.01, ..Default::default() };
+    check_at(TapeSpeed::Ep, TvStandard::Ntsc, &worn, &TransportParams::default());
+    check_at(TapeSpeed::Lp, TvStandard::Pal, &worn, &TransportParams::default());
+}
+
+/// 非線形エンファシスを SP でも使う
 #[test]
 fn tape_nonlinear_emphasis() {
     let tp = TapeParams { nonlinear_emphasis: rarvs_ntsc::params::NonlinearEmphasisMode::On, ..Default::default() };

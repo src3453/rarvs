@@ -186,7 +186,7 @@ export const help1: Record<string, string> = {
   "timecode.background": "Puts a black band behind the text. When off, only an outline is drawn.",
   "deck.enabled": "Turns pause into a tape still and enables fast forward and rewind with picture. When off, pause simply freezes the frame.",
   "deck.heads": "Changes the still picture. With standard 2 heads one field runs off its track and shows noise. Wide 2 heads stop at a low-noise position and show both fields. 4 heads read a single track with heads of the same azimuth.",
-  "deck.tape_speed": "Changes the horizontal-sync offset between adjacent tracks (SP 1.5H, LP 0.75H, EP 0.5H), and with it the steps at track boundaries and the drum speed correction.",
+  "deck.tape_speed": "Changes the horizontal-sync offset between adjacent tracks (SP 1.5H, LP 0.75H, EP 0.5H), and with it the steps at track boundaries and the drum speed correction. Slower speeds use narrower tracks, so luma and chroma noise rise (LP 6 dB, EP 9.5 dB).",
   "deck.search_speed": "Multiple of normal speed. At N times, forward search crosses N−1 tracks per field and reverse crosses N+1, giving half as many noise bars. At even multiples the bars alternate between fields.",
   "deck.servo": "The capstan phase-locks to the CTL pulses, so noise bars stand still. The reel motor only regulates speed, so they drift.",
   "deck.tracking": "Shifts the heads relative to the tracks. Moves the noise in search and still; in normal play, noise spreads from one edge of the picture the further it is off.",

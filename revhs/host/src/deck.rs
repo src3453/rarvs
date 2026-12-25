@@ -291,16 +291,16 @@ fn clock(seconds: i32) -> String {
 
 /// テープの状態から、録画・再生の経路の設定を作る
 fn tape_params(wear: f32, fade: f32, speed: TapeSpeed, seed: i32) -> Params {
-    // 遅いほどトラックが細く、雑音と揺れが増えて輪郭がぼける
+    // 遅いほど揺れが増えて輪郭がぼける。細いトラックで増える雑音は、テープの処理が速度から計算する
     // 細いトラックは小さい傷でも欠けるので、1 個の欠落は短く、数は多い (欠ける量は同じ)
-    let (noise, shake, luma, dropout) = match speed {
-        TapeSpeed::Sp => (0.0, 0.0, 1.0, 1.0),
-        TapeSpeed::Lp => (8.0, 4.0, 0.92, 0.6),
-        TapeSpeed::Ep => (14.0, 8.0, 0.85, 0.4),
+    let (shake, luma, dropout) = match speed {
+        TapeSpeed::Sp => (0.0, 1.0, 1.0),
+        TapeSpeed::Lp => (4.0, 0.92, 0.6),
+        TapeSpeed::Ep => (8.0, 0.85, 0.4),
     };
     let knobs = rarvs_ffi::knobs::Knobs {
         wear: (wear * 0.8) as f64,
-        noise: (4.0 + wear * 0.4 + noise) as f64,
+        noise: (4.0 + wear * 0.4) as f64,
         shake: (5.0 + wear * 0.32 + shake) as f64,
         fade: fade as f64,
         seed,
@@ -1476,6 +1476,7 @@ mod tests {
         d.insert("demo-bars");
         until(&mut d, "play", 4000);
         let sp = d.pipeline.params().tape.clone();
+        let jitter = d.pipeline.params().transport.jitter_samples;
         use Button::*;
         // TAPE: SPEED
         [Enter, Up, Enter, Up].into_iter().for_each(|b| d.press(b));
@@ -1484,7 +1485,7 @@ mod tests {
             d.press(Right);
             let p = d.pipeline.params();
             assert_eq!(p.deck.tape_speed, speed);
-            assert!(p.tape.luma_bw_mhz < last && p.tape.luma_noise_ire > sp.luma_noise_ire, "遅いほど画質が落ちる");
+            assert!(p.tape.luma_bw_mhz < last && p.transport.jitter_samples > jitter, "遅いほど画質が落ちる");
             last = p.tape.luma_bw_mhz;
             assert_eq!((d.status().tape_speed, d.edited.take().as_deref()), (speed, Some("demo-bars")));
             assert_eq!(d.library.lock().unwrap().card("demo-bars").unwrap().speed, speed);

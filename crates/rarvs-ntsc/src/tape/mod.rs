@@ -144,6 +144,16 @@ impl Crosstalk {
     }
 }
 
+/// 細いトラックで S/N が落ちるぶんの、搬送波に対する雑音の倍率 (SP = 1)。
+/// 再生する信号はトラックの幅に比例して弱まり、ヘッドアンプの雑音は変わらない (LP で 2 倍、EP で 3 倍 = 9.5 dB)。
+/// 速度を選べない方式は、雑音の値そのものを方式ごとに決めてあるので 1
+fn track_noise(format: TapeFormat, speed: TapeSpeed) -> f32 {
+    match format {
+        TapeFormat::Vhs | TapeFormat::Svhs | TapeFormat::Custom => TapeSpeed::Sp.alignment() / speed.alignment(),
+        _ => 1.0,
+    }
+}
+
 /// デッキのくし形の相手 [ライン前] (0 = 使わない)。副搬送波が 180° ずれるライン (PAL は V の符号も揃う)
 fn comb_lag(tp: &TapeParams, s: &Standard) -> usize {
     match tp.chroma_comb && azimuth_tan(tp.format).is_some() {
@@ -883,7 +893,7 @@ impl SimplePath {
             rf,
             sm,
             luma_noise_norm,
-            luma_noise_ire: tp.luma_noise_ire,
+            luma_noise_ire: tp.luma_noise_ire * track_noise(tp.format, speed),
             luma_noise_diff,
             luma_noise_slope,
             blank: lv.blank,
@@ -897,6 +907,7 @@ impl SimplePath {
             // (再生側の AGC/ACC がレベルを戻すとノイズが持ち上がる)
             base_spacing: tp.head_spacing_um.max(0.0) * 1e-6,
             chroma_noise: tp.chroma_noise_ire
+                * track_noise(tp.format, speed)
                 * (0.5 * fs / (tp.chroma_bw_khz * 1e3)).sqrt()
                 // デッキのくし形の 2 ラインの平均で減るぶんを見込み、出力でパラメータの大きさにする
                 * if comb_lag(tp, s) > 0 { std::f32::consts::SQRT_2 } else { 1.0 },
@@ -1057,7 +1068,7 @@ impl TapeSim {
                 levels: lv,
                 channel_bw_hz: tp.fm_channel_mhz * 1e6,
                 luma_bw_hz: tp.luma_bw_mhz * 1e6,
-                noise: tp.fm_noise.max(0.0),
+                noise: tp.fm_noise.max(0.0) * track_noise(tp.format, self.tape_speed),
                 color_under_hz: tp.color_under_khz * 1e3,
                 color_under_level: tp.color_under_level.max(0.0),
                 mag: rf_transfer(tp),
@@ -1197,6 +1208,7 @@ impl TapeSim {
     fn apply_dropouts(&mut self, field: &Field, tp: &TapeParams, seed: u64, sm: &SpacingModel) {
         let ls = field.std.line_samples;
         let fm = tp.luma_model == LumaModel::Fm;
+        let noise = tp.luma_noise_ire * track_noise(tp.format, self.tape_speed);
         let mut rng = Rng::derive(seed, field.index, 0, STREAM_DROPOUT_NOISE);
         let mut line = 0;
         for d in doc_spans(&self.defects, tp, sm, ls) {
@@ -1222,7 +1234,7 @@ impl TapeSim {
                     for i in range {
                         if !fm {
                             let gain = 1.0 / sm.loss(sm.carrier(self.y_buf[i]), d.depth).max(0.02);
-                            self.y_buf[i] += tp.luma_noise_ire * (gain - 1.0) * rng.normal();
+                            self.y_buf[i] += noise * (gain - 1.0) * rng.normal();
                         }
                         self.c_buf[i] *= cu_loss;
                     }
@@ -1666,17 +1678,24 @@ mod tests {
         assert!((gain - 1.7).abs() < 0.3, "{gain} dB");
     }
 
-    /// 非線形エンファシスは EP で雑音を減らし、SP では何もしない
+    /// 遅いほどトラックが細く、雑音が増える (LP 6 dB、EP 9.5 dB)。非線形エンファシスで減っても SP より荒い。
+    /// 速度を選べない方式では変わらない
     #[test]
-    fn nonlinear_emphasis_lowers_the_noise_in_ep() {
-        use crate::params::NonlinearEmphasisMode;
+    fn slower_tape_is_noisier() {
+        use crate::params::NonlinearEmphasisMode::{Auto, Off};
         for luma_model in [LumaModel::Simple, LumaModel::Fm] {
-            let tp = TapeParams { luma_model, dropout_rate: 0.0, ..Default::default() };
-            let off = TapeParams { nonlinear_emphasis: NonlinearEmphasisMode::Off, ..tp.clone() };
-            let db = |speed| 20.0 * (flat_noise(&tp, speed, 0.5) / flat_noise(&off, speed, 0.5)).log10();
-            assert_eq!(db(TapeSpeed::Sp), 0.0);
-            let ep = db(TapeSpeed::Ep);
-            assert!((-10.0..-4.0).contains(&ep), "{luma_model:?}: {ep} dB");
+            let tp = TapeParams { luma_model, modulation_noise: 0.0, dropout_rate: 0.0, ..Default::default() };
+            let off = TapeParams { nonlinear_emphasis: Off, ..tp.clone() };
+            let sp = flat_noise(&tp, TapeSpeed::Sp, 0.5);
+            assert_eq!(sp, flat_noise(&off, TapeSpeed::Sp, 0.5));
+            let db = |tp: &TapeParams, speed| 20.0 * (flat_noise(tp, speed, 0.5) / sp).log10();
+            let (lp, ep) = (db(&off, TapeSpeed::Lp), db(&off, TapeSpeed::Ep));
+            assert!((lp - 6.0).abs() < 1.0 && (ep - 9.5).abs() < 1.5, "{luma_model:?}: LP {lp} dB, EP {ep} dB");
+            assert_eq!(tp.nonlinear_emphasis, Auto);
+            let (lp, ep_on) = (db(&tp, TapeSpeed::Lp), db(&tp, TapeSpeed::Ep));
+            assert!(ep_on > 1.5 && ep_on < ep - 3.0 && lp < ep_on, "{luma_model:?}: LP {lp} dB, EP {ep_on} dB");
+            let hi8 = TapeParams { format: TapeFormat::Hi8, ..tp };
+            assert_eq!(flat_noise(&hi8, TapeSpeed::Sp, 0.5), flat_noise(&hi8, TapeSpeed::Ep, 0.5));
         }
     }
 

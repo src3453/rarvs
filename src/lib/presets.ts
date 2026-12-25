@@ -309,7 +309,7 @@ export const presetCategories: PresetCategory[] = [
         note: "長時間録画。輪郭がぼけ、色ノイズが増え、音もこもる",
         osd: { ja: "VHS 3ﾊﾞｲ", en: "VHS EP" },
         diff: {
-          tape: { luma_bw_mhz: 2.2, luma_noise_ire: 4, chroma_bw_khz: 350, chroma_noise_ire: 2.5, chroma_phase_noise_deg: 6, dropout_rate: 0.00125, dropout_length: 160 },
+          tape: { luma_bw_mhz: 2.2, chroma_bw_khz: 350, chroma_phase_noise_deg: 6, dropout_rate: 0.00125, dropout_length: 160 },
           transport: { jitter_samples: 0.8, head_switch_offset: 16 },
           audio: { tape_speed: 0.333, hiss_db: -46, wow_pct: 0.2, flutter_pct: 0.12 },
           deck: { tape_speed: "ep" },
