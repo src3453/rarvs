@@ -90,6 +90,8 @@ pub struct Decoder {
     /// コンポーネントの Pr (Pb は `chroma`)。コンポーネントを受けるまでは空
     chroma_r: Ring,
     line_refs: Vec<LineRef>,
+    /// 補正後のラインの色の搬送波が映像と一緒にずれている量 [サンプル] (通算ライン % [`SLIP_LINES`])
+    slip: Vec<f32>,
     /// 色副搬送波 PLL の直前のラインの位相
     pll_prev: Option<f32>,
     /// PAL アイデント (正なら sV = (-1)^通算ライン)
@@ -177,6 +179,7 @@ impl Decoder {
             chroma: Ring::new(ls, cap),
             chroma_r: Ring::new(ls, 0),
             line_refs: vec![LineRef::default(); cap],
+            slip: vec![0.0; SLIP_LINES],
             pll_prev: None,
             pal_ident: Ident::new(f32::INFINITY),
             v_int: 0.0,
@@ -229,6 +232,21 @@ fn vsync_delay(s: &'static Standard, alpha: f32) -> f64 {
         }
     }
     0.0
+}
+
+/// `Decoder::slip` のライン数 (フレームくし形の相手の 1250 ライン前まで残す)
+const SLIP_LINES: usize = 2048;
+
+/// くし形の相手のラインを、色の搬送波の位相が自分のラインと揃うようにずらす。`slip` は 2 本のずれの差 [サンプル]。
+/// 副搬送波の周期 (4 サンプル) の倍数は位相に効かないので、映像がいちばん動かない量にする
+fn comb_partner(line: &[f32], slip: f32, fill: f32) -> std::borrow::Cow<'_, [f32]> {
+    let shift = slip - 4.0 * (slip / 4.0).round();
+    if shift.abs() < 1e-3 {
+        return line.into();
+    }
+    let mut out = vec![0f32; line.len()];
+    fractional_shift(line, &mut out, shift, fill);
+    out.into()
 }
 
 fn push_retrace(retraces: &mut VecDeque<f64>, r: f64) {
@@ -298,6 +316,9 @@ impl Decoder {
             }
             self.h_sync_pos = pos_h;
             self.corrections[i] = pos_h + (clk.jitter_s * s.fs as f64) as f32 - s.sync_end as f32;
+        }
+        for i in 0..n_new {
+            self.slip[(start as usize + i) % SLIP_LINES] = field.chroma_skew.get(i).copied().unwrap_or(0.0) - self.corrections[i];
         }
         let corr = &self.corrections;
         self.chunk_aligned[..n_new * ls].par_chunks_mut(ls).enumerate().for_each(|(i, dst)| {
@@ -382,26 +403,24 @@ impl Decoder {
             };
             let burst_gate = s.burst_start..s.burst_end + 16;
             let shelf = (p.luma_shelf_db.abs() >= 1e-4).then_some(y_shelf);
-            // ラインごとの Y/C 分離の方式
-            let line_sep = |i: usize| -> YcLine<'_> {
-                let sl = start + i as u64;
-                let frame_ref = frame_ok_from
-                    .filter(|&f| use_3d && sl >= f + frame_lag)
-                    .map(|_| frame_mem.line(sl - frame_lag));
-                let prev = (sl >= comb_lag).then(|| aligned_line(sl - comb_lag)).flatten();
-                if separate {
-                    YcLine::Separate(&chunk_aligned_c[i * ls..(i + 1) * ls])
-                } else if let Some(xf) = frame_ref {
-                    // 動き部分を 2 次元適応で分離するなら、下の相手のラインも渡す
-                    let next = fb_adaptive_3d.then(|| aligned_line(sl + comb_lag)).flatten();
-                    YcLine::Frame(xf, prev, next.map(|n| (n, adaptive_full)))
-                } else if let (true, Some(prev), Some(next)) = (use_adaptive, prev, aligned_line(sl + comb_lag)) {
-                    YcLine::Adaptive(prev, next, adaptive_full)
-                } else if let (true, Some(prev)) = (use_comb || use_3d || use_adaptive, prev) {
-                    YcLine::Comb(prev)
-                } else {
-                    YcLine::Notch
+            // くし形の相手 (フレーム・上・下)。色の位相が揃うようにずらしてある
+            let slip = &self.slip;
+            let partners = |i: usize| -> [Option<std::borrow::Cow<'_, [f32]>>; 3] {
+                if separate || !(use_3d || use_comb || use_adaptive) {
+                    return [None, None, None];
                 }
+                let sl = start + i as u64;
+                let at = |sl: u64| slip[sl as usize % SLIP_LINES];
+                let frame = frame_ok_from.filter(|&f| use_3d && sl >= f + frame_lag).map(|_| frame_mem.line(sl - frame_lag));
+                [
+                    frame.map(|x| comb_partner(x, at(sl) - at(sl - frame_lag), lv.blank)),
+                    (sl >= comb_lag)
+                        .then(|| aligned_line(sl - comb_lag).map(|x| comb_partner(x, at(sl) - at(sl - comb_lag), lv.blank)))
+                        .flatten(),
+                    use_adaptive
+                        .then(|| aligned_line(sl + comb_lag).map(|x| comb_partner(x, at(sl) - at(sl + comb_lag), lv.blank)))
+                        .flatten(),
+                ]
             };
             let x8 = rarvs_core::simd::x8();
             self.chunk_luma[..n_new * ls]
@@ -412,7 +431,27 @@ impl Decoder {
                 .for_each(|(g, ((ys, cs), bursts))| {
                     let i0 = g * LANES;
                     let nl = bursts.len();
-                    let seps: Vec<YcLine> = (i0..i0 + nl).map(line_sep).collect();
+                    let partners: Vec<_> = (i0..i0 + nl).map(partners).collect();
+                    let seps: Vec<YcLine> = partners
+                        .iter()
+                        .enumerate()
+                        .map(|(l, p)| {
+                            // ラインごとの Y/C 分離の方式
+                            let [frame_ref, prev, next] = p.each_ref().map(|p| p.as_deref());
+                            if separate {
+                                YcLine::Separate(&chunk_aligned_c[(i0 + l) * ls..(i0 + l + 1) * ls])
+                            } else if let Some(xf) = frame_ref {
+                                // 動き部分を 2 次元適応で分離するなら、下の相手のラインも渡す
+                                YcLine::Frame(xf, prev, next.filter(|_| fb_adaptive_3d).map(|n| (n, adaptive_full)))
+                            } else if let (true, Some(prev), Some(next)) = (use_adaptive, prev, next) {
+                                YcLine::Adaptive(prev, next, adaptive_full)
+                            } else if let (true, Some(prev)) = (use_comb || use_3d || use_adaptive, prev) {
+                                YcLine::Comb(prev)
+                            } else {
+                                YcLine::Notch
+                            }
+                        })
+                        .collect();
                     let xs = &chunk_aligned[i0 * ls..(i0 + nl) * ls];
                     // 8 本そろって同じ方式 (3 次元以外) なら 8 レーンでまとめて回す
                     let uniform = nl == LANES && seps.iter().all(|m| std::mem::discriminant(m) == std::mem::discriminant(&seps[0]));
@@ -817,6 +856,9 @@ impl Decoder {
     ///   バーストとの差に `burst_pll` を掛けて追従する (1 次ループなので周波数ずれは定常位相誤差として残る)。
     ///   バーストが弱い・ない (帰線区間) ラインは予測のまま惰性で回る。
     ///   VCXO のジッタはループの状態ではなく、そのラインの検波に使う基準位相に乗る
+    /// - 副搬送波の位相は、時間軸の補正では動かない。ここへ来る色は水平 AFC の補正 (`corrections`) と
+    ///   テープの時間軸のずれ ([`Field::chroma_skew`]) のぶん映像と一緒にずれている (`slip`) ので、
+    ///   PLL はその回転を除いた位相で回し、検波の基準には足し戻す
     fn lock_subcarrier(&mut self, start: u64, n_new: usize, p: &DecoderParams) {
         use std::f32::consts::{FRAC_PI_2, TAU};
         let s = self.std;
@@ -834,7 +876,9 @@ impl Decoder {
             let jitter = (std::f64::consts::TAU * s.fsc as f64 * clk.jitter_s) as f32;
             let b = self.chunk_bursts[i];
             let valid = b.amp >= BURST_LOCK_IRE;
-            let mu = b.zi.atan2(b.zr) - FRAC_PI_2;
+            // このラインの色が映像と一緒にずれた量による回転 (4fsc なので 1 サンプル = 90°)
+            let turn = -FRAC_PI_2 * self.slip[sl as usize % SLIP_LINES];
+            let mu = wrap(b.zi.atan2(b.zr) - FRAC_PI_2 - turn);
             let sv = if pal { self.pal_ident.update(sl, mu, valid, step) } else { 1.0 };
             // バーストから測った副搬送波位相
             let measured = if pal { crate::pal::burst_phase(mu, sv) } else { mu };
@@ -861,7 +905,7 @@ impl Decoder {
             if p.color_killer && b.amp < p.color_killer_threshold_ire {
                 gain = 0.0;
             }
-            self.line_refs[(sl % cap) as usize] = LineRef { phase: phase + jitter, sv, gain };
+            self.line_refs[(sl % cap) as usize] = LineRef { phase: phase + turn + jitter, sv, gain };
         }
     }
 }

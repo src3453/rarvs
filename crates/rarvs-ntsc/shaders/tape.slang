@@ -89,6 +89,10 @@ public struct TapeLine
     public float cn;
     public float cd;
     public float sd;
+    /// video サンプルから先 (映像) の cos, sin。色の同期ループの誤差が加わる
+    public float videoCd;
+    public float videoSd;
+    public int video;
     public float cuPhase;
     /// 走行系の時間軸のずれ [サンプル]
     public float offset;
@@ -295,8 +299,10 @@ void tapeLine(uint3 tid : SV_DispatchThreadID)
         int m = n + p.delay;
         if (m >= 0 && m < ls)
         {
-            float ri = bi * line.cd - bq * line.sd;
-            float rq = bi * line.sd + bq * line.cd;
+            float cd = m < line.video ? line.cd : line.videoCd;
+            float sd = m < line.video ? line.sd : line.videoSd;
+            float ri = bi * cd - bq * sd;
+            float rq = bi * sd + bq * cd;
             int km = (m + line.base) & 3;
             tapeC[o + m] = ri * cos4(km) + rq * sin4(km);
         }

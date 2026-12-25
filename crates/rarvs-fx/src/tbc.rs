@@ -120,6 +120,12 @@ impl Tbc {
                 self.held.clamp(-window, window) + rng.normal() * p.residual_samples;
         }
 
+        // 色も映像と一緒に動かすので、低域変換のテープの信号では色の搬送波のずれも補正したぶん減る。
+        // 搬送波が時間軸と一緒に動いている信号 (`chroma_skew` が空) では、動かすことで位相も本当に直る
+        for (skew, corr) in field.chroma_skew.iter_mut().zip(&self.corrections) {
+            *skew -= corr;
+        }
+
         // --- ラインメモリから読み出し直す ---
         let lv = s.ire;
         let (corr, missed) = (&self.corrections, &self.missed);
@@ -242,6 +248,24 @@ mod tests {
         for l in (1..NTSC.raster_lines).filter(|&l| raster::line_info(&NTSC, NTSC.stream_line(l, 0, 0)).has_hsync()) {
             let e = edge(&f.data[l * ls..(l + 1) * ls]);
             assert!((e - e0).abs() < 0.2, "line {l}: edge {e} (line 0: {e0})");
+        }
+    }
+
+    /// 低域変換のテープの信号では、色の搬送波のずれも直したぶん減る。搬送波ごと動いている信号では記録を作らない
+    #[test]
+    fn chroma_skew_follows_the_correction() {
+        let p = TbcParams { enabled: true, residual_samples: 0.0, bits: 0, gate_samples: 20.0, ..Default::default() };
+        let offsets = [0.0, 3.5, -2.25, 5.0, 1.0, -4.0];
+        let mut f = test_field(&offsets);
+        Tbc::default().process(&mut f, &p, 1);
+        assert!(f.chroma_skew.is_empty());
+
+        let mut f = test_field(&offsets);
+        f.chroma_skew = (0..NTSC.raster_lines).map(|l| offsets[l % offsets.len()]).collect();
+        Tbc::default().process(&mut f, &p, 1);
+        let base = f.chroma_skew[0];
+        for l in (1..NTSC.raster_lines).filter(|&l| raster::line_info(&NTSC, NTSC.stream_line(l, 0, 0)).has_hsync()) {
+            assert!((f.chroma_skew[l] - base).abs() < 0.2, "line {l}: {}", f.chroma_skew[l]);
         }
     }
 

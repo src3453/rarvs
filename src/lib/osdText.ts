@@ -72,7 +72,7 @@ export function padStart(s: string, n: number): string {
 export function osdUnit(u?: string): string {
   if (!u) return "";
   const map: Record<string, string> = {
-    "°": "ﾟ", "µs": "us", "回/s": "/s", "回/分": "/min", "画面/s": "/s", "符号値": "LSB", "符号値 rms": "LSB", "個/フィールド": "/F", "/フィールド": "/F", "フィールド": "F",
+    "°": "ﾟ", "µs": "us", "回/s": "/s", "回/分": "/min", "画面/s": "/s", "符号値": "LSB", "符号値 rms": "LSB", "個/フィールド": "/F", "/フィールド": "/F", "フィールド": "F", "ライン": "H",
     "枚": "", "個/面": "", "本/面": "", "箇所/面": "", "倍": "×", "回": "", "秒": "s", "階調": "", "トラック": "TR", "×白": "×W", "line/f": "L/f",
   };
   return map[u] ?? toOsd(u);
@@ -264,6 +264,8 @@ export const controlLabels: Record<string, string> = {
   "tape.chroma_bw_khz": "ｸﾛﾏ ﾀｲｲｷ",
   "tape.chroma_noise_ire": "ｸﾛﾏ ﾉｲｽﾞ",
   "tape.chroma_phase_noise_deg": "ｲｿｳ ﾉｲｽﾞ",
+  "tape.chroma_lock_error_hz": "ｲﾛ ﾄﾞｳｷ ｽﾞﾚ",
+  "tape.chroma_lock_lines": "ｲﾛ ﾋｷｺﾐ",
   "tape.chroma_delay_samples": "Y/C ﾁｴﾝ",
 
   "tape.magnetic_model": "ｼﾞｾｲﾀｲ ﾓﾃﾞﾙ",

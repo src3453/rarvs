@@ -401,6 +401,11 @@ pub struct TapeParams {
     pub chroma_noise_ire: f32,
     /// 再生時のクロマ位相誤差 (rms) [deg]
     pub chroma_phase_noise_deg: f32,
+    /// 再生した色と、色を合わせる基準の発振器の周波数の差 [Hz]。RF が落ちてバーストが読めないあいだ、
+    /// 色の位相がこの速さでずれていき、ノイズ帯の下で色相が回りながら戻る。0 で無効
+    pub chroma_lock_error_hz: f32,
+    /// バーストが読めるようになってから、色の位相が戻る時定数 [ライン]
+    pub chroma_lock_lines: f32,
     /// 輝度に対するクロマの遅延 [サンプル] (Y/C 遅延誤差)。フィルタの群遅延は VCR の Y/C 遅延の整合で打ち消され、
     /// 画面上に残る色のずれはこの値だけになる (正で色が右へ)
     pub chroma_delay_samples: i32,
@@ -474,6 +479,8 @@ impl Default for TapeParams {
             chroma_bw_khz: 500.0,
             chroma_noise_ire: 1.0,
             chroma_phase_noise_deg: 3.0,
+            chroma_lock_error_hz: -150.0,
+            chroma_lock_lines: 18.0,
             chroma_delay_samples: 3,
             magnetic_model: MagneticModel::Tanh,
             magnetic_media: MagneticMedia::Cobalt,

@@ -74,6 +74,9 @@ struct LineGpu {
     cn: f32,
     cd: f32,
     sd: f32,
+    video_cd: f32,
+    video_sd: f32,
+    video: i32,
     cu_phase: f32,
     offset: f32,
     next_offset: f32,
@@ -109,6 +112,8 @@ struct FieldPlan {
     lines: Vec<LineGpu>,
     drops: Vec<DropGpu>,
     hs_noise: Vec<f32>,
+    /// 受像機に渡す色の搬送波のずれ
+    skew: Vec<f32>,
 }
 
 pub struct GpuTape {
@@ -121,6 +126,8 @@ pub struct GpuTape {
     lines: wgpu::Buffer,
     drops: wgpu::Buffer,
     hs_noise: wgpu::Buffer,
+    /// 受像機に色の搬送波のずれを渡すバッファ
+    rx_lines: wgpu::Buffer,
     /// 再生信号を書く側 (0 / 1)
     cur: u32,
     /// 前のフィールドの再生信号の偶奇 (なければ None)
@@ -203,7 +210,7 @@ impl GpuTape {
             .map(|(i, b)| wgpu::BindGroupEntry { binding: i as u32, resource: b.as_entire_binding() })
             .collect();
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("vhs-tape"), layout: &layout, entries: &entries });
-        Self { std, sim: TapeSim::new(std), pipelines, group, params, lines, drops, hs_noise, cur: 0, prev_parity: None }
+        Self { std, sim: TapeSim::new(std), pipelines, group, params, lines, drops, hs_noise, rx_lines: composite.line_buffer().clone(), cur: 0, prev_parity: None }
     }
 
     /// フィールド `index` の欠陥・ラインごとの値・時間軸のずれを CPU 版と同じ手順で求める
@@ -214,6 +221,7 @@ impl GpuTape {
         let sm = SpacingModel::new(tp, s);
         let sim = &mut self.sim;
         sim.defects.step(&defect_config(tp, tr, sim.tape_speed, s), seed, index, parity);
+        sim.lock_color(s, parity, tp);
         let path = SimplePath::new(tp, s, sm);
 
         // ---- ドロップアウト (apply_dropouts と同じ判定。乱数はドロップアウトごとの開始状態を数えて渡す) ----
@@ -261,7 +269,7 @@ impl GpuTape {
 
         let lines = (0..rl)
             .map(|l| {
-                let line = path.line(s, &sim.defects, seed, index, l);
+                let line = path.line(s, &sim.defects, &sim.chroma_phase, seed, index, l);
                 let (rng_lo, rng_hi) = split(line.rng.state());
                 LineGpu {
                     rng_lo,
@@ -272,6 +280,9 @@ impl GpuTape {
                     cn: line.cn,
                     cd: line.cd,
                     sd: line.sd,
+                    video_cd: line.video_cd,
+                    video_sd: line.video_sd,
+                    video: line.video,
                     cu_phase: line.cu_phase,
                     offset: sim.offsets[l],
                     next_offset: if l == plan.hs_start { plan.hs_offset } else { sim.offsets[l] },
@@ -323,7 +334,8 @@ impl GpuTape {
             standard: u32::from(s.kind == TvStandard::Pal),
             pad0: 0,
         };
-        FieldPlan { params, lines, drops, hs_noise }
+        let skew = sim.chroma_skew(s, &plan, &[]);
+        FieldPlan { params, lines, drops, hs_noise, skew }
     }
 
     /// 録画時のテープ速度
@@ -350,7 +362,7 @@ impl GpuTape {
         timing: Option<&wgpu::QuerySet>,
     ) {
         let s = self.std;
-        let FieldPlan { params, lines, drops, hs_noise } = self.plan(index, tp, tr, seed);
+        let FieldPlan { params, lines, drops, hs_noise, skew } = self.plan(index, tp, tr, seed);
         let q = &gpu.queue;
         q.write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
         q.write_buffer(&self.lines, 0, bytemuck::cast_slice(&lines));
@@ -358,6 +370,7 @@ impl GpuTape {
             q.write_buffer(&self.drops, 0, bytemuck::cast_slice(&drops));
         }
         q.write_buffer(&self.hs_noise, 0, bytemuck::cast_slice(&hs_noise));
+        rarvs_composite::gpu::write_chroma_skew(q, &self.rx_lines, &skew);
         let rl = s.raster_lines as u32;
         let samples = rl * s.line_samples as u32;
         let groups = [rl.div_ceil(WORKGROUP), 1, samples.div_ceil(WORKGROUP)];

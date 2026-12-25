@@ -967,6 +967,94 @@ mod tests {
     }
 }
 
+/// 時間軸の揺れと色相
+#[cfg(test)]
+mod time_base_hue_tests {
+    use super::*;
+    use params::{Connection, TapeFormat, YcSeparation};
+
+    /// 単色を通し、行ごとの平均の色相の、隣の行との差の rms [度]
+    fn stripes(std: TvStandard, edit: impl Fn(&mut Params)) -> f64 {
+        let mut p = Params::default();
+        p.standard = std;
+        p.seed = 5;
+        p.tape.enabled = true;
+        p.tape.dropout_rate = 0.0;
+        p.tape.crease_rate = 0.0;
+        p.tape.head_clog_rate = 0.0;
+        p.tape.chroma_phase_noise_deg = 0.0;
+        edit(&mut p);
+        let (w, h) = p.standard.spec().image_size();
+        let mut img = RgbFrame::new(w, h);
+        img.data.chunks_exact_mut(3).for_each(|c| c.copy_from_slice(&[170, 110, 70]));
+        let mut pl = Pipeline::new(p);
+        let (mut sum, mut n) = (0f64, 0);
+        for i in 0..12usize {
+            pl.process_field(&img);
+            if i < 8 {
+                continue;
+            }
+            let mut last: Option<f64> = None;
+            for y in (i % 2 + 20..h - 40).step_by(2) {
+                let (mut u, mut v) = (0f64, 0f64);
+                for px in pl.output().data[y * w * 4..(y + 1) * w * 4].chunks_exact(4).skip(w / 4).take(w / 2) {
+                    let l = 0.299 * px[0] as f64 + 0.587 * px[1] as f64 + 0.114 * px[2] as f64;
+                    u += 0.492 * (px[2] as f64 - l);
+                    v += 0.877 * (px[0] as f64 - l);
+                }
+                let hue = v.atan2(u).to_degrees();
+                if let Some(prev) = last {
+                    let d: f64 = hue - prev;
+                    sum += (d - 360.0 * (d / 360.0).round()).powi(2);
+                    n += 1;
+                }
+                last = Some(hue);
+            }
+        }
+        (sum / n as f64).sqrt()
+    }
+
+    /// 低域変換のテープでは、再生した副搬送波の位相は時間軸が揺れても動かない。
+    /// 受像機の PLL の速さ・Y/C 分離・接続・TBC・ダビングによらず、色相の横縞にならない
+    #[test]
+    fn time_base_error_does_not_turn_the_hue() {
+        let cases: [(&str, fn(&mut Params)); 8] = [
+            ("notch", |_| {}),
+            ("comb", |p| p.decoder.yc_separation = YcSeparation::Comb),
+            ("3d", |p| p.decoder.yc_separation = YcSeparation::Comb3d),
+            ("s-video", |p| p.output.connection = Connection::SVideo),
+            ("component", |p| p.output.connection = Connection::Component),
+            ("tbc", |p| p.tbc.enabled = true),
+            ("slow pll", |p| p.decoder.burst_pll = 0.1),
+            ("dub", |p| p.dubs = 1),
+        ];
+        for std in [TvStandard::Ntsc, TvStandard::Pal] {
+            for (name, edit) in cases {
+                let d = stripes(std, |p| {
+                    p.transport.jitter_samples = 2.0;
+                    p.transport.tracking_error = 0.6;
+                    edit(p);
+                });
+                assert!(d < 6.0, "{std:?} {name}: {d:.1} deg");
+            }
+        }
+    }
+
+    /// Type C はコンポジットを直接記録するので搬送波も時間軸と一緒に動き、内蔵の TBC が位相まで直す
+    #[test]
+    fn type_c_tbc_straightens_the_subcarrier() {
+        let d = stripes(TvStandard::Ntsc, |p| {
+            let t = &mut p.tape;
+            (t.format, t.luma_model) = (TapeFormat::TypeC, params::LumaModel::Fm);
+            ([t.fm_sync_mhz, t.fm_white_mhz], t.luma_bw_mhz) = ([7.06, 10.0], 5.5);
+            (t.fm_channel_mhz, t.fm_noise, t.writing_speed_mps) = (16.0, 0.007, 25.59);
+            (t.emphasis_db, t.emphasis_mhz, t.white_clip_ire) = (8.0, 0.42, 250.0);
+            p.encoder.luma_bw_mhz = 4.2;
+        });
+        assert!(d < 6.0, "{d:.1} deg");
+    }
+}
+
 /// 輝度と色の境目の位置合わせ (Y/C 遅延)
 #[cfg(test)]
 mod yc_delay_tests {

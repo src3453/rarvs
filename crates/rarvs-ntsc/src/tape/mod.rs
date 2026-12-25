@@ -203,6 +203,27 @@ struct TransportPlan {
     v_next: isize,
 }
 
+/// RF レベルから、バーストがどれだけ読めるか (0..1)。−20 dB で読めなくなり、−10 dB からは普通に読める
+fn burst_quality(rf_level: f32) -> f32 {
+    let t = ((rf_level - 0.1) / 0.216).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// 再生した色を基準の副搬送波へ合わせるループ (1 ラインに 1 回) の位相誤差 `phase` [rad] を 1 ライン進める。
+///
+/// バーストが読めないあいだは周波数の差 `drift` [rad/ライン] のぶんずれていき、読めるようになると `lines` ラインの
+/// 時定数で戻る。位相の検出は sin なので、大きくずれたところからはゆっくり戻り始める。
+/// ここの誤差はバーストに対する映像の色のずれで、受像機がバーストに合わせても消えない
+fn step_color_lock(phase: f32, quality: f32, drift: f32, lines: f32) -> f32 {
+    use std::f32::consts::TAU;
+    let next = phase + drift * (1.0 - quality) - quality * phase.sin() / lines.max(1.0);
+    // 戻りきったら 0 にする (欠陥のないテープでは何も変えない)
+    if quality >= 1.0 && next.abs() < 1e-3 {
+        return 0.0;
+    }
+    next - TAU * (next / TAU).round()
+}
+
 #[cfg(feature = "gpu")]
 pub mod gpu;
 
@@ -212,6 +233,9 @@ pub struct TapeSim {
     /// テープの欠陥 (トラッキングずれ・しわ・目詰まり・ドロップアウト)。音声と共有するタイムラインと同じもの
     defects: DefectTimeline,
     offsets: Vec<f32>,
+    /// 色の同期ループの位相誤差 [rad] (フィールドをまたいで連続) と、このフィールドのラインごとの値
+    color_lock: f32,
+    chroma_phase: Vec<f32>,
     /// ジッタのランダムウォーク状態 (フィールドをまたいで連続)
     jitter_state: f32,
     /// 色のずれから輝度のずれを引いた差 [サンプル] (±2 以内)。
@@ -225,6 +249,8 @@ pub struct TapeSim {
     /// 直前のフィールドの再生信号 (垂直揺れでストリームの前のラインが入ってくるとき使う) と、その偶奇
     prev_y: Vec<f32>,
     prev_c: Vec<f32>,
+    /// 前の世代までの色の搬送波のずれ ([`Field::chroma_skew`]、ダビングのとき) の、直前のフィールドの値
+    prev_skew: Vec<f32>,
     prev_parity: Option<u8>,
     /// 特殊再生の走査 (None = 通常再生)
     scan: Option<TapeScan>,
@@ -357,9 +383,13 @@ struct SimpleLine {
     spacing: f32,
     /// クロマノイズの rms [IRE]
     cn: f32,
-    /// 再生時のクロマの位相誤差の cos, sin
+    /// 再生時のクロマの位相誤差の cos, sin (バーストまで)
     cd: f32,
     sd: f32,
+    /// `video` サンプルから先 (映像) の cos, sin。色の同期ループの誤差が加わる
+    video_cd: f32,
+    video_sd: f32,
+    video: i32,
     cu_phase: f32,
     beard_left: u32,
 }
@@ -401,10 +431,11 @@ impl SimpleLine {
     /// 再生クロマを (遅延をつけて) 書き込む
     #[inline(always)]
     fn put_chroma(&self, p: &SimplePath, co: &mut [f32], n: usize, bi: f32, bq: f32) {
-        let (ri, rq) = (bi * self.cd - bq * self.sd, bi * self.sd + bq * self.cd);
         let out_n = n as i32 + p.delay;
         if (0..p.ls as i32).contains(&out_n) {
             let m = out_n as usize;
+            let (cd, sd) = if out_n < self.video { (self.cd, self.sd) } else { (self.video_cd, self.video_sd) };
+            let (ri, rq) = (bi * cd - bq * sd, bi * sd + bq * cd);
             let km = (m + self.base) & 3;
             co[m] = ri * COS4[km] + rq * SIN4[km];
         }
@@ -578,7 +609,7 @@ impl SimplePath {
     }
 
     /// ライン l の値と乱数の初期状態 (Simple / Fm モデル共通の乱数の並び)
-    fn line(&self, s: &Standard, defects: &DefectTimeline, seed: u64, index: u64, l: usize) -> SimpleLine {
+    fn line(&self, s: &Standard, defects: &DefectTimeline, chroma_phase: &[f32], seed: u64, index: u64, l: usize) -> SimpleLine {
         let (frame, parity) = (index / 2, (index & 1) as u8);
         let sm = &self.sm;
         let mut rng = Rng::derive(seed, index, l as u64, STREAM_PATH);
@@ -589,9 +620,23 @@ impl SimplePath {
         // 再生時の低域変換クロマの位相誤差 (APC で取り切れない残留分)
         let dphi = rng.normal() * self.phase_noise * (1.0 / defects.rf_level[l]).min(4.0);
         let (cd, sd) = (dphi.cos(), dphi.sin());
+        let video_phase = dphi + chroma_phase[l];
         // Fm モデルでは使わないが、同じ乱数の並びにするため引いておく
         let cu_phase = rng.uniform() * std::f32::consts::TAU;
-        SimpleLine { base: s.line_phase_base(l, frame, parity), noise_gain, spacing, cn, cd, sd, cu_phase, beard_left: 0, rng }
+        SimpleLine {
+            base: s.line_phase_base(l, frame, parity),
+            noise_gain,
+            spacing,
+            cn,
+            cd,
+            sd,
+            video_cd: video_phase.cos(),
+            video_sd: video_phase.sin(),
+            video: ((s.burst_end + s.active_start) / 2) as i32,
+            cu_phase,
+            beard_left: 0,
+            rng,
+        }
     }
 }
 
@@ -614,12 +659,15 @@ impl TapeSim {
             c_buf: vec![0.0; n],
             defects: DefectTimeline::new(s.raster_lines),
             offsets: vec![0.0; s.raster_lines],
+            color_lock: 0.0,
+            chroma_phase: vec![0.0; s.raster_lines],
             jitter_state: 0.0,
             chroma_lag: 0.0,
             v_state: 0.0,
             v_next: None,
             prev_y: vec![0.0; n],
             prev_c: vec![0.0; n],
+            prev_skew: Vec::new(),
             prev_parity: None,
             scan: None,
             tracking: Vec::new(),
@@ -670,9 +718,22 @@ impl TapeSim {
         // 欠陥のタイムラインを進める (音声も同じ設定・シードで同じ欠陥を再生する)。
         // ドロップアウトはスペーシングの急な広がり。Fm モデルでは RF の損失として FM 復調に通す
         self.defects.step(&defect_config(tp, tr, self.tape_speed, field.std), seed, field.index, field.parity);
+        self.lock_color(field.std, field.parity, tp);
         self.signal_path(field, tp, seed, &sm);
         self.apply_dropouts(field, tp, seed, &sm);
         self.transport(field, tp, tr, seed);
+    }
+
+    /// 色の同期ループを 1 フィールドぶん進めて、ラインごとの位相誤差を求める
+    fn lock_color(&mut self, s: &Standard, parity: u8, tp: &TapeParams) {
+        let drift = std::f32::consts::TAU * tp.chroma_lock_error_hz * s.line_time();
+        let mut phase = self.color_lock;
+        for l in 0..s.raster_lines {
+            phase = step_color_lock(phase, burst_quality(self.defects.rf_level[l]), drift, tp.chroma_lock_lines);
+            self.chroma_phase[l] = phase;
+        }
+        // 次のフィールドはストリームの続きから始まる
+        self.color_lock = self.chroma_phase[s.stream_lines(parity).min(s.raster_lines) - 1];
     }
 
     fn signal_path(&mut self, field: &Field, tp: &TapeParams, seed: u64, sm: &SpacingModel) {
@@ -701,7 +762,8 @@ impl TapeSim {
         });
         let drops = &defects.drops;
         let (rf_track, line_spacing) = (&defects.rf_track, &defects.line_spacing);
-        let (de, sharp, eq, delay) = (path.de, path.sharp, path.eq, path.delay);
+        let (de, sharp, eq) = (path.de, path.sharp, path.eq);
+        let chroma_phase = &self.chroma_phase;
 
         if let Some(fm) = &fm {
             // ---- Fm モデル: 記録する輝度と色をラインごとに作り、FM の伝送は 8 ラインずつまとめて回す ----
@@ -719,7 +781,8 @@ impl TapeSim {
                         let r = k * ls..(k + 1) * ls;
                         let (co, rec, cu_i, cu_q) = (&mut cs[r.clone()], &mut rec[r.clone()], &mut cu_i[r.clone()], &mut cu_q[r]);
                         let x = field.line(l);
-                        let SimpleLine { mut rng, base, cn, cd, sd, .. } = path.line(s, defects, seed, index, l);
+                        let line = path.line(s, defects, chroma_phase, seed, index, l);
+                        let (mut rng, base, cn) = (line.rng.clone(), line.base, line.cn);
                         let (mut rec_notch, mut rec_lp, mut pre) = (path.rec_notch, path.rec_lp, path.pre);
                         let mut chroma = ChromaRec {
                             c_bp: path.c_bp,
@@ -738,14 +801,7 @@ impl TapeSim {
                             let (bi, bq) = chroma.step(xv, (n + base) & 3, &mut rng);
                             cu_i[n] = bi;
                             cu_q[n] = bq;
-                            // 再生クロマを (遅延をつけて) 書き込む
-                            let (ri, rq) = (bi * cd - bq * sd, bi * sd + bq * cd);
-                            let out_n = n as i32 + delay;
-                            if (0..ls as i32).contains(&out_n) {
-                                let m = out_n as usize;
-                                let km = (m + base) & 3;
-                                co[m] = ri * COS4[km] + rq * SIN4[km];
-                            }
+                            line.put_chroma(&path, co, n, bi, bq);
                         }
                         rngs.push(rng);
                     }
@@ -774,7 +830,7 @@ impl TapeSim {
         }
 
         // ---- Simple モデル: 8 ラインずつまとめて回す (端数のラインは 1 本ずつ) ----
-        let new_line = |l: usize| path.line(s, defects, seed, index, l);
+        let new_line = |l: usize| path.line(s, defects, chroma_phase, seed, index, l);
         debug_assert!(fm.is_none());
 
         let x8 = crate::simd::x8();
@@ -895,6 +951,24 @@ impl TapeSim {
         TransportPlan { hs_start, hs_from, hs_offset, c_cur, c_next, v_cur, v_next }
     }
 
+    /// このデッキが出す信号の [`Field::chroma_skew`]。`before` は録画した信号の値 (ダビングの前の世代のぶん)。
+    /// ヘッド切替のラインの途中で変わるずれは副搬送波の周期の倍数だけ違うので、ラインの頭の値だけでよい
+    fn chroma_skew(&self, s: &Standard, plan: &TransportPlan, before: &[f32]) -> Vec<f32> {
+        let recorded = |src: isize| -> f32 {
+            let (from, at) = match self.prev_parity {
+                Some(pp) if src < 0 => (self.prev_skew.as_slice(), src + s.stream_lines(pp) as isize),
+                _ => (before, src.clamp(0, s.raster_lines as isize - 1)),
+            };
+            usize::try_from(at).ok().and_then(|i| from.get(i)).copied().unwrap_or(0.0)
+        };
+        (0..s.raster_lines)
+            .map(|l| {
+                let (v, lag) = if l > plan.hs_start { (plan.v_next, plan.c_next) } else { (plan.v_cur, plan.c_cur) };
+                recorded(l as isize - v) + self.offsets[l] + lag
+            })
+            .collect()
+    }
+
     /// ヘッド切替の瞬間の FM 搬送波の位相の飛びが、復調・ディエンファシス後の輝度に出すパルス。
     /// 切替のサンプルから先に足す。飛びの大きさは 2 本のヘッドの再生信号の間で決まりがなく、毎回違う。
     /// 輝度のモデルや GPU によらず同じ波形になるように、中間の明るさを再生しているものとして計算する
@@ -935,6 +1009,9 @@ impl TapeSim {
         let (rl, ls, lv) = (s.raster_lines, s.line_samples, s.ire);
         let TransportPlan { hs_start, hs_from, hs_offset, c_cur, c_next, v_cur, v_next } = self.transport_plan(s, field.index, field.parity, tr, seed);
         let click = Self::head_switch_click(s, field.index, tp, tr, seed);
+        let plan = TransportPlan { hs_start, hs_from, hs_offset, c_cur, c_next, v_cur, v_next };
+        let skew = self.chroma_skew(s, &plan, &field.chroma_skew);
+        self.prev_skew = std::mem::replace(&mut field.chroma_skew, skew);
         let offsets = &self.offsets;
         let (y_buf, c_buf) = (&self.y_buf, &self.c_buf);
         // 前のフィールドの再生信号のうち、ストリームでこのフィールドの直前に来るライン
@@ -1016,6 +1093,30 @@ impl TapeSim {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ノイズ帯の中で色の位相がずれ、抜けたあと `chroma_lock_lines` の時定数で 0 へ戻る。
+    /// 欠陥がなければ誤差は出ない
+    #[test]
+    fn color_lock_drifts_in_a_noise_band_and_recovers() {
+        let s = &NTSC;
+        let tp = TapeParams { chroma_lock_error_hz: 200.0, chroma_lock_lines: 18.0, ..Default::default() };
+        let mut sim = TapeSim::new(s);
+        sim.defects.rf_level.fill(1.0);
+        sim.lock_color(s, 0, &tp);
+        assert!(sim.chroma_phase.iter().all(|&p| p == 0.0));
+
+        sim.defects.rf_level[60..90].fill(0.02);
+        sim.lock_color(s, 1, &tp);
+        let p: Vec<f32> = sim.chroma_phase.iter().map(|v| v.to_degrees()).collect();
+        // 30 ライン × 360° × 200 Hz × 63.6 µs = 137°
+        assert!(p[59] == 0.0 && (p[89] - 137.0).abs() < 2.0, "{} {}", p[59], p[89]);
+        // sin の検出では tan(φ/2) が指数で減る
+        let half = |v: f32| (v.to_radians() / 2.0).tan();
+        let fall = (half(p[89]) / half(p[107])).ln();
+        assert!((fall - 1.0).abs() < 0.1, "fall {fall}");
+        assert_eq!(sim.color_lock, sim.chroma_phase[s.stream_lines(1) - 1]);
+        assert_eq!(p[s.stream_lines(1) - 1], 0.0);
+    }
 
     /// ヘッド切替で時間軸が飛ぶ量は、張力のぶんは毎回同じ向き、取付位置のぶんはフィールドごとに逆になる。
     /// 走査の間は張力のぶんだけ直線で戻り、フィールドの境目では飛ばない

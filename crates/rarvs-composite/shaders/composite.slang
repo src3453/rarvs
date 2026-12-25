@@ -96,8 +96,8 @@ public struct LineInfo
 {
     public float syncEdge;   // 検出した同期の後縁 (なければ負)
     public float correction; // AFC の補正量 [サンプル]
-    public float zr;         // バースト相関
-    public float zi;
+    public float chromaSkew; // 色の搬送波のずれ [サンプル] (Field::chroma_skew)。ホストが書き、vhsBurstLock が使って 0 に戻す
+    public float pad0;
     public float amp;        // バースト包絡線のピーク
     public float vStart;     // ラインの頭での垂直同期分離の積分値
     public float vMin;
@@ -134,7 +134,8 @@ RWStructuredBuffer<float> aligned;
 RWStructuredBuffer<float> ycRing;
 /// 同期検波後の色差 (fieldLines × activeWidth × 2)。[2i] = cos 側 (I / ±V)、[2i + 1] = sin 側 (Q / U)
 RWStructuredBuffer<float> detected;
-/// ラインごとの検波条件のリングバッファ: x = 副搬送波の基準位相, y = PAL スイッチ, z = 色差のゲイン
+/// ラインごとの検波条件のリングバッファ: x = 副搬送波の基準位相, y = PAL スイッチ, z = 色差のゲイン,
+/// w = 色の搬送波のずれ (chromaSlip)
 RWStructuredBuffer<float4> lineRefs;
 /// フィールドの新しいライン (streamLines) の中間結果
 RWStructuredBuffer<LineInfo> lines;
@@ -805,6 +806,12 @@ Biquad lumaShelf(Standard s)
     return Biquad.highShelfAt(clamp(params().lumaShelfMhz, 0.01, 0.45 * s.fs * 1e-6) * 1e6, params().lumaShelfDb, s.fs);
 }
 
+/// 補正後のラインの色の搬送波が映像と一緒にずれている量 [サンプル] (decoder.rs の slip)
+float chromaSlip(Standard s, int rel)
+{
+    return rel >= 0 ? lines[rel].chromaSkew - lines[rel].correction : lineRefs[ringSlot(s, rel)].w;
+}
+
 /// Y/C 分離 (ノッチ / ラインくし形) と受像機の輝度ハイシェルフ。スレッド = (新しいライン, CHUNK サンプルのチャンク)
 [shader("compute")]
 [numthreads(64, 1, 1)]
@@ -833,6 +840,18 @@ void vhsSeparate(uint3 tid : SV_DispatchThreadID)
     int start = max(0, n0 - warmup);
     int cur = ringSlot(s, i) * ls;
     int prev = ringSlot(s, i - lag) * ls;
+    // 相手のラインを、色の搬送波の位相が揃うようにずらす (decoder.rs の comb_partner)
+    float slip = useComb ? chromaSlip(s, i) - chromaSlip(s, i - lag) : 0.0;
+    slip -= 4.0 * round(slip / 4.0);
+    bool turned = abs(slip) >= 1e-3;
+    int whole = int(floor(slip));
+    float w[8];
+    float sum = 0.0;
+    for (int j = 0; j < 8; j++)
+    {
+        w[j] = lanczos4(slip - floor(slip) - float(j - 3));
+        sum += w[j];
+    }
     for (int n = start; n < n1; n++)
     {
         float x = aligned[cur + n];
@@ -840,7 +859,20 @@ void vhsSeparate(uint3 tid : SV_DispatchThreadID)
         float c;
         if (useComb)
         {
-            c = bp.process(0.5 * (x - aligned[prev + n]));
+            float partner = 0.0;
+            if (turned)
+            {
+                for (int j = 0; j < 8; j++)
+                {
+                    int k = n - whole - (j - 3);
+                    partner += (w[j] / sum) * ((k >= 0 && k < ls) ? aligned[prev + k] : s.ire.blank);
+                }
+            }
+            else
+            {
+                partner = aligned[prev + n];
+            }
+            c = bp.process(0.5 * (x - partner));
             y = x - c;
         }
         else
@@ -890,10 +922,13 @@ void vhsBurstLock(uint3 gtid : SV_GroupThreadID)
             zi += ci;
             amp = max(amp, 0.5 * sqrt(cr * cr + ci * ci));
         }
-        lines[t].zr = zr;
-        lines[t].zi = zi;
         lines[t].amp = amp;
-        gA[t] = atan2(zi, zr) - FRAC_PI_2; // バースト相関の位相 μ
+        // 副搬送波の位相は時間軸の補正では動かない。色が映像と一緒にずれたぶんの回転 (1 サンプル = 90°) を除いて PLL を回す
+        float slip = chromaSlip(s, t);
+        float turn = -FRAC_PI_2 * slip;
+        lines[t].chromaSkew = 0.0;
+        gC[t] = slip;
+        gA[t] = wrapAngle(atan2(zi, zr) - FRAC_PI_2 - turn); // バースト相関の位相 μ
         gB[t] = amp;
     }
     GroupMemoryBarrierWithGroupSync();
@@ -961,7 +996,7 @@ void vhsBurstLock(uint3 gtid : SV_GroupThreadID)
             gain *= min(s.ire.burst / max(amp, 1e-3), 8.0);
         if (P.colorKiller != 0 && amp < P.killerThresholdIre)
             gain = 0.0;
-        lineRefs[ringSlot(s, i)] = float4(phase, sv, gain, 0.0);
+        lineRefs[ringSlot(s, i)] = float4(phase - FRAC_PI_2 * gC[i], sv, gain, gC[i]);
     }
     state[ST_PLL_VALID] = pllValid ? 1.0 : 0.0;
     state[ST_PLL_PREV] = phase;

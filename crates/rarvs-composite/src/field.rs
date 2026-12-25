@@ -26,6 +26,13 @@ pub struct Field {
     pub component: bool,
     /// コンポーネントの Pr (`component` のときだけ使う)
     pub chroma_r: Vec<f32>,
+    /// 色の搬送波が映像と一緒にずれているラインごとの量 [サンプル] (空なら 0)。
+    ///
+    /// 低域変換のテープでは、時間軸が揺れても再生した副搬送波の位相は動かない (デッキの APC が保つ)。
+    /// ここの信号では Y と C をまとめてずらすので、C の位相も 1 サンプルあたり 90° 回ってしまう。
+    /// その量をここに持ち、受像機は副搬送波の同期で差し引く。時間軸を直す装置 (TBC) は直したぶんを引いておく。
+    /// 搬送波が本当に時間軸と一緒に動く信号 (放送、コンポジットを直接 FM 記録する Type C・レーザーディスク) では空のまま
+    pub chroma_skew: Vec<f32>,
     /// 0 = 第 1 (偶数ライン) フィールド, 1 = 第 2 (奇数ライン) フィールド
     pub parity: u8,
     /// フレーム番号
@@ -49,13 +56,16 @@ impl Field {
             chroma: Vec::new(),
             component: false,
             chroma_r: Vec::new(),
+            chroma_skew: Vec::new(),
             parity: 0,
             frame: 0,
             index: 0,
         }
     }
 
+    /// 新しいフィールドを始める
     pub fn set_index(&mut self, index: u64) {
+        self.chroma_skew.clear();
         self.index = index;
         self.parity = (index & 1) as u8;
         self.frame = index / 2;

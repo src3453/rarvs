@@ -134,6 +134,8 @@ export type Params = {
     chroma_bw_khz: number;
     chroma_noise_ire: number;
     chroma_phase_noise_deg: number;
+    chroma_lock_error_hz: number;
+    chroma_lock_lines: number;
     chroma_delay_samples: number;
     magnetic_model: "linear" | "tanh" | "jiles_atherton";
     magnetic_media: MagneticMedia;
@@ -1071,6 +1073,8 @@ export const groups: Group[] = [
       r("tape.chroma_bw_khz", "クロマ帯域", 100, 2500, 10, "kHz"),
       r("tape.chroma_noise_ire", "クロマノイズ", 0, 20, 0.1, "IRE"),
       r("tape.chroma_phase_noise_deg", "位相ノイズ", 0, 45, 0.5, "°"),
+      r("tape.chroma_lock_error_hz", "色同期の周波数ずれ", -500, 500, 5, "Hz"),
+      r("tape.chroma_lock_lines", "色同期の引き込み", 1, 120, 1, "ライン"),
       r("tape.chroma_delay_samples", "Y/C 遅延", -10, 20, 1, "smp"),
     ],
   },
@@ -1910,6 +1914,8 @@ export const help: Record<string, string> = {
   "tape.chroma_bw_khz": "低域変換された色信号の帯域。小さいほど色がにじむ。VHS は約 500 kHz。",
   "tape.chroma_noise_ire": "色信号の振幅ノイズ (rms)。色ムラ・色の粒状ノイズになる。",
   "tape.chroma_phase_noise_deg": "再生時の色位相の揺らぎ (rms)。ラインごとに色相がぶれる。",
+  "tape.chroma_lock_error_hz": "ノイズ帯などでバーストが読めないあいだ、色の位相がこの速さでずれていく。大きいほど帯の下で色相が大きく回り、符号で向きが変わる。0 で無効。",
+  "tape.chroma_lock_lines": "ノイズ帯を抜けてから色相が元に戻るまでの時定数。大きいほど帯の下に色の狂いが長く残る。",
   "tape.chroma_delay_samples": "VCR の Y/C 遅延の整合のあとに残る、輝度に対する色の位置ずれ (1 サンプル ≒ 70 ns)。正で色が右にずれる。",
   "tape.magnetic_model":
     "磁性体の伝達特性。tanh は記録レベルが大きいと磁化が飽和する: " +
@@ -2480,6 +2486,8 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
   "tape.luma_eq.enabled": colorUnder,
   "tape.chroma_noise_ire": colorUnder,
   "tape.chroma_phase_noise_deg": colorUnder,
+  "tape.chroma_lock_error_hz": colorUnder,
+  "tape.chroma_lock_lines": (p) => colorUnder(p) && p.tape.chroma_lock_error_hz !== 0,
   "tape.chroma_delay_samples": colorUnder,
   "tape.fm_channel_mhz": fmModel,
   "tape.fm_noise": fmModel,

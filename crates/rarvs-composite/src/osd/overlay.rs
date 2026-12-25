@@ -206,7 +206,9 @@ impl Overlay {
                     let l = field.active_index(l);
                     let line = field.line(l);
                     // S 映像ならバーストは C 側にある
-                    Some(burst_phase(field.chroma_line(l).unwrap_or(line), sync_offset(line), s))
+                    // 映像と一緒にずれた色の搬送波の回転を除く ([`Field::chroma_skew`])
+                    let turn = std::f32::consts::FRAC_PI_2 * field.chroma_skew.get(l).copied().unwrap_or(0.0);
+                    Some(burst_phase(field.chroma_line(l).unwrap_or(line), sync_offset(line), s) + turn)
                 })
                 .collect();
             crate::pal::ident(&mus, s.line_phase_step() as f32 * std::f32::consts::FRAC_PI_2)

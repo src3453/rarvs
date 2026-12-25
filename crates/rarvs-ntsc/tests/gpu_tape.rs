@@ -3,13 +3,16 @@
 //! GPU のエンコーダが書いたコンポジット信号をフィールドごとに読み戻し、同じ信号を CPU の TapeSim に通して、
 //! GPU のテープが書き換えた信号と比べる。乱数は同じ並びになるが、GPU の exp/sin・FMA の差で値がわずかにずれ、
 //! ベアディング (しきい値と乱数で始まる) の始まりがまれに入れ替わるので、誤差の平均と大きくずれたサンプルの割合で判定する。
+//! テープが受像機に渡す色の搬送波のずれも効くように、受像機を通した画面も比べる。
 //! GPU が無い環境ではスキップする。
 
 use rarvs_composite::gpu::reference::test_pattern;
 use rarvs_composite::{CompositeParams, GpuComposite, GpuContext, wgpu};
+use rarvs_composite::decoder::Decoder;
+use rarvs_composite::frame::RgbaFrame;
 use rarvs_ntsc::Field;
 use rarvs_ntsc::TvStandard;
-use rarvs_ntsc::params::{DecoderParams, EncoderParams, EqBand, EqKind, TapeParams, TransportParams};
+use rarvs_ntsc::params::{DecoderParams, EncoderParams, EqBand, EqKind, TapeParams, TransportParams, YcSeparation};
 use rarvs_ntsc::tape::TapeSim;
 use rarvs_ntsc::tape::gpu::GpuTape;
 
@@ -32,7 +35,7 @@ fn read_buffer(gpu: &GpuContext, buffer: &wgpu::Buffer) -> Vec<f32> {
     data
 }
 
-fn compare(standard: TvStandard, tp: &TapeParams, tr: &TransportParams, fields: u64) -> Option<(f32, f32)> {
+fn compare(standard: TvStandard, tp: &TapeParams, tr: &TransportParams, yc: YcSeparation, fields: u64) -> Option<(f32, f32, f32)> {
     let gpu = match GpuContext::new() {
         Ok(g) => g,
         Err(e) => {
@@ -42,12 +45,16 @@ fn compare(standard: TvStandard, tp: &TapeParams, tr: &TransportParams, fields: 
     };
     let s = standard.spec();
     let (w, h) = s.image_size();
-    let params = CompositeParams::new(standard, &EncoderParams::default(), &DecoderParams::default());
+    let mut dec = DecoderParams::default();
+    dec.yc_separation = yc;
+    let params = CompositeParams::new(standard, &EncoderParams::default(), &dec);
     let mut composite = GpuComposite::new(&gpu, standard, params);
     let rgba: Vec<f32> = test_pattern(w, h).iter().flat_map(|c| [c[0], c[1], c[2], 1.0]).collect();
     composite.upload_input(&gpu, &rgba, w as u32, h as u32);
     let mut tape = GpuTape::new(&gpu, &composite, s);
     let mut sim = TapeSim::new(s);
+    let mut receiver = Decoder::new(s);
+    let mut screen = RgbaFrame::new(w, h);
     let seed = 7;
     let n = s.raster_lines * s.line_samples;
     let size = (n * 4) as u64;
@@ -77,6 +84,7 @@ fn compare(standard: TvStandard, tp: &TapeParams, tr: &TransportParams, fields: 
         field.set_index(index);
         field.data.copy_from_slice(&input);
         sim.process(&mut field, tp, tr, seed);
+        receiver.decode_field(&field, &dec, false, &mut screen);
         for (a, b) in field.data.iter().zip(&want_gpu) {
             let d = (a - b).abs();
             sum += d as f64;
@@ -89,13 +97,20 @@ fn compare(standard: TvStandard, tp: &TapeParams, tr: &TransportParams, fields: 
     let mean = (sum / count as f64) as f32;
     let frac = outliers as f32 / count as f32;
     eprintln!("{standard:?} on {}: mean {mean:.5} IRE, |d| > 1 IRE in {:.4}% of samples", gpu.adapter_name, frac * 100.0);
-    Some((mean, frac))
+    let shown = composite.read_output(&gpu);
+    let diff: f64 = shown.iter().zip(&screen.data).map(|(a, &b)| (a * 255.0 - b as f32).abs() as f64).sum();
+    let diff = (diff / screen.data.len() as f64) as f32;
+    eprintln!("  {yc:?} screen: mean {diff:.3} LSB");
+    Some((mean, frac, diff))
 }
 
 fn check(standard: TvStandard, tp: &TapeParams, tr: &TransportParams) {
-    if let Some((mean, frac)) = compare(standard, tp, tr, 6) {
-        assert!(mean < 0.05, "mean {mean}");
-        assert!(frac < 0.002, "outliers {frac}");
+    for yc in [YcSeparation::Notch, YcSeparation::Comb] {
+        if let Some((mean, frac, screen)) = compare(standard, tp, tr, yc, 6) {
+            assert!(mean < 0.05, "mean {mean}");
+            assert!(frac < 0.002, "outliers {frac}");
+            assert!(screen < 0.5, "screen {screen}");
+        }
     }
 }
 
@@ -136,6 +151,10 @@ fn tape_defects() {
     tr.vertical_jitter = 3.0;
     tr.head_switch_noise = 1.0;
     check(TvStandard::Ntsc, &tp, &tr);
+    // 色の同期が外れるほど深いノイズ帯
+    tr.tracking_error = 0.95;
+    check(TvStandard::Ntsc, &tp, &tr);
+    tr.tracking_error = 0.5;
     tp.dropout_compensation = !tp.dropout_compensation;
     check(TvStandard::Ntsc, &tp, &tr);
 }

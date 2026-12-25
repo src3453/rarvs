@@ -224,6 +224,8 @@ export const help1: Record<string, string> = {
   "tape.chroma_bw_khz": "Bandwidth of the color-under chroma signal. Lower smears color. VHS is about 500 kHz.",
   "tape.chroma_noise_ire": "Chroma amplitude noise (rms), producing color blotches and grain.",
   "tape.chroma_phase_noise_deg": "Playback color phase wobble (rms). Hue shifts line by line.",
+  "tape.chroma_lock_error_hz": "How fast the color phase drifts while the burst cannot be read, such as inside a noise band. Larger values turn the hue further below the band, and the sign sets the direction. 0 disables it.",
+  "tape.chroma_lock_lines": "Time constant for the hue to return after a noise band. Larger values leave wrong colors below the band for longer.",
   "tape.chroma_delay_samples": "Color position offset relative to luma left after Y/C delay matching (1 sample ≈ 70 ns). Positive shifts color right.",
   "tape.magnetic_model":
     "Magnetic transfer characteristic. tanh saturates as the recording level rises: strong colors flatten, FM carrier/chroma intermodulation puts luma moiré over saturated colors, and loud linear audio is compressed (tape compression). Jiles–Atherton is a physical model with magnetization history (hysteresis); tape type, FM recording field and audio AC bias determine saturation. Linear has no saturation.",

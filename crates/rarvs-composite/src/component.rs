@@ -97,7 +97,9 @@ impl ComponentOut {
         for (l, &(zr, zi, amp)) in bursts.iter().enumerate() {
             let sl = start + l as u64;
             let valid = amp >= KILL_BURST_IRE;
-            let mu = zi.atan2(zr) - FRAC_PI_2;
+            // 映像と一緒にずれた色の搬送波の回転を除いてから同期する ([`Field::chroma_skew`])
+            let turn = -FRAC_PI_2 * field.chroma_skew.get(l).copied().unwrap_or(0.0);
+            let mu = crate::pal::wrap_phase(zi.atan2(zr) - FRAC_PI_2 - turn);
             let sv = if pal { self.pal_ident.update(sl, mu, valid, step) } else { 1.0 };
             let phase = match (valid, self.pll_prev) {
                 (true, _) => if pal { crate::pal::burst_phase(mu, sv) } else { mu },
@@ -105,7 +107,7 @@ impl ComponentOut {
                 (false, None) => 0.0,
             };
             self.pll_prev = Some(phase);
-            self.refs.push((phase, sv, valid));
+            self.refs.push((phase + turn, sv, valid));
         }
 
         // --- 同期検波と色差ローパス (ライン並列) ---

@@ -33,6 +33,14 @@ pub const STATE_FLOATS: usize = 32;
 /// シェーダーが使うストレージバッファの数 (WebGPU の既定の上限 8 を超える)
 pub const STORAGE_BUFFERS: u32 = 10;
 
+/// 次のフィールドの色の搬送波のずれ ([`crate::field::Field::chroma_skew`]) を受像機に渡す。
+/// `lines` は [`GpuComposite::line_buffer`]。受像機は使ったあと 0 に戻すので、書かなければずれなしになる
+pub fn write_chroma_skew(queue: &wgpu::Queue, lines: &wgpu::Buffer, skew: &[f32]) {
+    // composite.slang の LineInfo。ほかの値は受像機がフィールドごとに書いてから読む
+    let info: Vec<[f32; 8]> = skew.iter().map(|&v| [0.0, 0.0, v, 0.0, 0.0, 0.0, 0.0, 0.0]).collect();
+    queue.write_buffer(lines, 0, bytemuck::cast_slice(&info));
+}
+
 /// リングバッファのライン数
 pub fn ring_lines(s: &Standard) -> usize {
     RING_FIELDS * s.raster_lines
@@ -654,6 +662,11 @@ impl GpuComposite {
     /// エンコーダが書いたコンポジット信号 (rasterLines × lineSamples の f32)。hook はここを書き換える
     pub fn signal_buffer(&self) -> &wgpu::Buffer {
         &self.buffers[1]
+    }
+
+    /// 受像機がラインごとの値を置くバッファ。hook は [`write_chroma_skew`] で色の搬送波のずれを書ける
+    pub fn line_buffer(&self) -> &wgpu::Buffer {
+        &self.buffers[6]
     }
 
     /// 出力画像 (RGBA32F、有効映像の幅 × フレームのライン数。TEXTURE_BINDING 付き)

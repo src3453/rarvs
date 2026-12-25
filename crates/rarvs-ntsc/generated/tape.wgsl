@@ -66,6 +66,9 @@ struct TapeLine_std430_0
     @align(4) cn_0 : f32,
     @align(4) cd_0 : f32,
     @align(4) sd_0 : f32,
+    @align(4) videoCd_0 : f32,
+    @align(4) videoSd_0 : f32,
+    @align(4) video_0 : i32,
     @align(4) cuPhase_0 : f32,
     @align(4) offset_0 : f32,
     @align(4) nextOffset_0 : f32,
@@ -618,10 +621,29 @@ fn tapeLine(@builtin(global_invocation_id) tid_0 : vec3<u32>)
         {
             _S51 = false;
         }
+        var imd_0 : f32;
+        var yd_0 : f32;
         if(_S51)
         {
+            var _S52 : bool = (m_0 < (line_1.video_0));
+            if(_S52)
+            {
+                imd_0 = line_1.cd_0;
+            }
+            else
+            {
+                imd_0 = line_1.videoCd_0;
+            }
+            if(_S52)
+            {
+                yd_0 = line_1.sd_0;
+            }
+            else
+            {
+                yd_0 = line_1.videoSd_0;
+            }
             var km_0 : i32 = ((m_0 + line_1.base_0) & (i32(3)));
-            tapeC_0[_S33 + m_0] = (bi_2 * line_1.cd_0 - bq_3 * line_1.sd_0) * cos4_0(km_0) + (bi_2 * line_1.sd_0 + bq_3 * line_1.cd_0) * sin4_0(km_0);
+            tapeC_0[_S33 + m_0] = (bi_2 * imd_0 - bq_3 * yd_0) * cos4_0(km_0) + (bi_2 * yd_0 + bq_3 * imd_0) * sin4_0(km_0);
         }
         var cuPhase_2 : f32 = cuPhase_1 + p_1.rfDcu_0;
         if((cuPhase_2 > 6.2831854820251465f))
@@ -632,36 +654,34 @@ fn tapeLine(@builtin(global_invocation_id) tid_0 : vec3<u32>)
         {
             cuPhase_1 = cuPhase_2;
         }
-        var imd_0 : f32;
         if(((p_1.rfImd_0) > 0.0f))
         {
-            var _S52 : f32 = 2.0f * cuPhase_1;
-            imd_0 = p_1.rfImd_0 * ((bi_2 * bi_2 - bq_3 * bq_3) * cos(_S52) - 2.0f * bi_2 * bq_3 * sin(_S52));
+            var _S53 : f32 = 2.0f * cuPhase_1;
+            imd_0 = p_1.rfImd_0 * ((bi_2 * bi_2 - bq_3 * bq_3) * cos(_S53) - 2.0f * bi_2 * bq_3 * sin(_S53));
         }
         else
         {
             imd_0 = 0.0f;
         }
-        var yd_0 : f32 = Biquad_process_0(&(de_1), pe_0 + noise_1 + imd_0);
-        var yd_1 : f32;
+        var yd_1 : f32 = Biquad_process_0(&(de_1), pe_0 + noise_1 + imd_0);
         if((beardLeft_1 > u32(0)))
         {
             var beardLeft_2 : u32 = beardLeft_1 - u32(1);
-            yd_1 = yd_0 * 0.15000000596046448f - 5.0f;
+            yd_0 = yd_1 * 0.15000000596046448f - 5.0f;
             beardLeft_0 = beardLeft_2;
         }
         else
         {
-            yd_1 = yd_0;
+            yd_0 = yd_1;
             beardLeft_0 = beardLeft_1;
         }
-        var _S53 : i32 = _S33 + n_0;
-        var _S54 : f32 = Biquad_process_0(&(sharp_1), yd_1);
-        var _S55 : f32 = Biquad_process_0(&(eq0_1), _S54);
-        var _S56 : f32 = Biquad_process_0(&(eq1_1), _S55);
-        var _S57 : f32 = Biquad_process_0(&(eq2_1), _S56);
-        var _S58 : f32 = Biquad_process_0(&(eq3_1), _S57);
-        tapeY_0[_S53] = _S58;
+        var _S54 : i32 = _S33 + n_0;
+        var _S55 : f32 = Biquad_process_0(&(sharp_1), yd_0);
+        var _S56 : f32 = Biquad_process_0(&(eq0_1), _S55);
+        var _S57 : f32 = Biquad_process_0(&(eq1_1), _S56);
+        var _S58 : f32 = Biquad_process_0(&(eq2_1), _S57);
+        var _S59 : f32 = Biquad_process_0(&(eq3_1), _S58);
+        tapeY_0[_S54] = _S59;
         n_0 = n_0 + i32(1);
     }
     return;
@@ -673,7 +693,7 @@ fn tapeDropouts(@builtin(global_invocation_id) tid_1 : vec3<u32>)
 {
     var p_2 : TapeParams_0 = P_0();
     var ls_1 : i32 = lineSamples_1();
-    var _S59 : i32 = i32(p_2.cur_0) * i32(p_2.rasterLines_0) * ls_1;
+    var _S60 : i32 = i32(p_2.cur_0) * i32(p_2.rasterLines_0) * ls_1;
     var d_1 : u32 = u32(0);
     loop
     {
@@ -687,7 +707,7 @@ fn tapeDropouts(@builtin(global_invocation_id) tid_1 : vec3<u32>)
         var drop_0 : Drop_std430_0 = drops_0[d_1];
         var rng_1 : Rng_0;
         rng_1.s_2 = vec2<u32>(drop_0.rngLo_1, drop_0.rngHi_1);
-        var _S60 : i32 = i32(drop_0.line_0);
+        var _S61 : i32 = i32(drop_0.line_0);
         var n_1 : u32 = drop_0.start_0;
         loop
         {
@@ -698,7 +718,7 @@ fn tapeDropouts(@builtin(global_invocation_id) tid_1 : vec3<u32>)
             {
                 break;
             }
-            var i_0 : i32 = _S59 + _S60 * ls_1 + i32(n_1);
+            var i_0 : i32 = _S60 + _S61 * ls_1 + i32(n_1);
             if((drop_0.mode_0) == u32(2))
             {
                 tapeY_0[i_0] = tapeY_0[i_0 - ls_1];
@@ -708,15 +728,15 @@ fn tapeDropouts(@builtin(global_invocation_id) tid_1 : vec3<u32>)
             {
                 if((drop_0.mode_0) == u32(1))
                 {
-                    var _S61 : f32 = Rng_normal_0(&(rng_1), p_2.normScale_0);
-                    tapeY_0[i_0] = 75.0f + 30.0f * _S61;
+                    var _S62 : f32 = Rng_normal_0(&(rng_1), p_2.normScale_0);
+                    tapeY_0[i_0] = 75.0f + 30.0f * _S62;
                     tapeC_0[i_0] = 0.0f;
                 }
                 else
                 {
-                    var _S62 : f32 = p_2.lumaNoiseIre_0 * (1.0f / max(spacingLoss_0(carrier_0(tapeY_0[i_0]), drop_0.depth_0), 0.019999999552965164f) - 1.0f);
-                    var _S63 : f32 = Rng_normal_0(&(rng_1), p_2.normScale_0);
-                    tapeY_0[i_0] = tapeY_0[i_0] + _S62 * _S63;
+                    var _S63 : f32 = p_2.lumaNoiseIre_0 * (1.0f / max(spacingLoss_0(carrier_0(tapeY_0[i_0]), drop_0.depth_0), 0.019999999552965164f) - 1.0f);
+                    var _S64 : f32 = Rng_normal_0(&(rng_1), p_2.normScale_0);
+                    tapeY_0[i_0] = tapeY_0[i_0] + _S63 * _S64;
                     tapeC_0[i_0] = tapeC_0[i_0] * drop_0.cuLoss_0;
                 }
             }
@@ -730,20 +750,29 @@ fn tapeDropouts(@builtin(global_invocation_id) tid_1 : vec3<u32>)
 fn transportLine_0( l_1 : i32,  next_0 : bool,  p_3 : TapeParams_0,  ls_2 : i32) -> i32
 {
     var rl_0 : i32 = i32(p_3.rasterLines_0);
-    var v_1 : i32;
+    var _S65 : i32;
     if(next_0)
     {
-        v_1 = p_3.vNext_0;
+        _S65 = p_3.vNext_0;
     }
     else
     {
-        v_1 = p_3.vCur_0;
+        _S65 = p_3.vCur_0;
     }
-    var src_0 : i32 = l_1 - v_1;
+    var src_0 : i32 = l_1 - _S65;
     if((src_0 < i32(0)))
     {
         var pl_0 : i32 = i32(p_3.prevLines_0) + src_0;
-        if((p_3.prevValid_0) != u32(0) && (pl_0 >= i32(0)))
+        var _S66 : bool;
+        if((p_3.prevValid_0) != u32(0))
+        {
+            _S66 = (pl_0 >= i32(0));
+        }
+        else
+        {
+            _S66 = false;
+        }
+        if(_S66)
         {
             return ((i32(1) - i32(p_3.cur_0)) * rl_0 + pl_0) * ls_2;
         }
@@ -773,64 +802,142 @@ fn tapeTransport(@builtin(global_invocation_id) tid_2 : vec3<u32>)
 {
     var p_4 : TapeParams_0 = P_0();
     var ls_3 : i32 = lineSamples_1();
-    var l_2 : i32 = i32(tid_2.x) / ls_3;
-    var n_2 : i32 = i32(tid_2.x) % ls_3;
+    var _S68 : i32 = i32(tid_2.x);
+    var l_2 : i32 = _S68 / ls_3;
+    var n_2 : i32 = _S68 % ls_3;
     if((l_2 >= i32(p_4.rasterLines_0)))
     {
         return;
     }
-    var splice_0 : bool = (u32(l_2) == p_4.hsStart_0) && (u32(n_2) >= p_4.hsFrom_0);
-    var next_1 : bool = (u32(l_2) > p_4.hsStart_0) || splice_0;
-    var line_1 : TapeLine_std430_0 = tapeLines_0[l_2];
-    var shift_0 : f32 = line_1.offset_0;
-    var lag_0 : f32 = line_1.chromaLag_0;
-    var out_0 : f32 = 0.0f;
+    var _S69 : u32 = u32(l_2);
+    var splice_0 : bool;
+    if(_S69 == (p_4.hsStart_0))
+    {
+        splice_0 = (u32(n_2) >= (p_4.hsFrom_0));
+    }
+    else
+    {
+        splice_0 = false;
+    }
+    var next_1 : bool;
+    if((_S69 > (p_4.hsStart_0)))
+    {
+        next_1 = true;
+    }
+    else
+    {
+        next_1 = splice_0;
+    }
+    var line_2 : TapeLine_std430_0 = tapeLines_0[l_2];
+    var _S70 : f32;
     if(splice_0)
     {
-        shift_0 = line_1.nextOffset_0;
-        lag_0 = line_1.nextChromaLag_0;
+        _S70 = line_2.nextOffset_0;
+    }
+    else
+    {
+        _S70 = line_2.offset_0;
+    }
+    var _S71 : f32;
+    if(splice_0)
+    {
+        _S71 = line_2.nextChromaLag_0;
+    }
+    else
+    {
+        _S71 = line_2.chromaLag_0;
+    }
+    var _S72 : i32 = transportLine_0(l_2, next_1, p_4, ls_3);
+    var out_0 : f32;
+    if(splice_0)
+    {
         out_0 = hsNoise_0[n_2 - i32(p_4.hsFrom_0)];
     }
-    var o_0 : i32 = transportLine_0(l_2, next_1, p_4, ls_3);
-    for (var ch_0 : i32 = i32(0); ch_0 < i32(2); ch_0 = ch_0 + i32(1))
+    else
     {
-        var d_0 : f32 = shift_0;
-        if(ch_0 == i32(1))
+        out_0 = 0.0f;
+    }
+    var ch_0 : i32 = i32(0);
+    loop
+    {
+        if((ch_0 < i32(2)))
         {
-            d_0 = shift_0 + lag_0;
         }
-        var f_1 : f32 = floor(d_0);
-        var frac_0 : f32 = d_0 - f_1;
-        var k0_0 : i32 = n_2 - i32(f_1);
+        else
+        {
+            break;
+        }
+        var _S73 : bool = ch_0 == i32(0);
+        var d_2 : f32;
+        if(_S73)
+        {
+            d_2 = _S70;
+        }
+        else
+        {
+            d_2 = _S70 + _S71;
+        }
+        var f_1 : f32 = floor(d_2);
+        var _S74 : f32 = d_2 - f_1;
+        var _S75 : i32 = n_2 - i32(f_1);
+        var j_0 : i32 = i32(-3);
         var acc_0 : f32 = 0.0f;
         var sum_0 : f32 = 0.0f;
-        for (var j_0 : i32 = i32(-3); j_0 <= i32(4); j_0 = j_0 + i32(1))
+        loop
         {
-            var w_0 : f32 = lanczos4_0(frac_0 - f32(j_0));
-            var k_4 : i32 = k0_0 - j_0;
-            var inside_0 : bool = (k_4 >= i32(0)) && (k_4 < ls_3);
-            var v_2 : f32;
-            if(ch_0 == i32(0))
+            if((j_0 <= i32(4)))
             {
-                v_2 = p_4.blank_0;
-                if(inside_0)
+            }
+            else
+            {
+                break;
+            }
+            var w_0 : f32 = lanczos4_0(_S74 - f32(j_0));
+            var k_4 : i32 = _S75 - j_0;
+            var _S76 : f32;
+            if(_S73)
+            {
+                _S76 = p_4.blank_0;
+            }
+            else
+            {
+                _S76 = 0.0f;
+            }
+            if((k_4 >= i32(0)))
+            {
+                splice_0 = (k_4 < ls_3);
+            }
+            else
+            {
+                splice_0 = false;
+            }
+            var v_1 : f32;
+            if(splice_0)
+            {
+                if(_S73)
                 {
-                    v_2 = tapeY_0[o_0 + k_4];
+                    v_1 = tapeY_0[_S72 + k_4];
+                }
+                else
+                {
+                    v_1 = tapeC_0[_S72 + k_4];
                 }
             }
             else
             {
-                v_2 = 0.0f;
-                if(inside_0)
-                {
-                    v_2 = tapeC_0[o_0 + k_4];
-                }
+                v_1 = _S76;
             }
-            acc_0 = acc_0 + w_0 * v_2;
-            sum_0 = sum_0 + w_0;
+            var acc_1 : f32 = acc_0 + w_0 * v_1;
+            var sum_1 : f32 = sum_0 + w_0;
+            j_0 = j_0 + i32(1);
+            acc_0 = acc_1;
+            sum_0 = sum_1;
         }
-        out_0 = out_0 + acc_0 / sum_0;
+        var out_1 : f32 = out_0 + acc_0 / sum_0;
+        ch_0 = ch_0 + i32(1);
+        out_0 = out_1;
     }
     signal_0[l_2 * ls_3 + n_2] = out_0;
     return;
 }
+

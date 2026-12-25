@@ -3703,6 +3703,43 @@
     ]
    },
    {
+    "p": "tape.chroma_lock_error_hz",
+    "l": [
+     "色同期の周波数ずれ",
+     "Color lock frequency error"
+    ],
+    "h": [
+     "ノイズ帯などでバーストが読めないあいだ、色の位相がこの速さでずれていく。大きいほど帯の下で色相が大きく回り、符号で向きが変わる。0 で無効。",
+     "How fast the color phase drifts while the burst cannot be read, such as inside a noise band. Larger values turn the hue further below the band, and the sign sets the direction. 0 disables it."
+    ],
+    "k": "range",
+    "min": -500,
+    "max": 500,
+    "step": 5,
+    "u": [
+     "Hz"
+    ]
+   },
+   {
+    "p": "tape.chroma_lock_lines",
+    "l": [
+     "色同期の引き込み",
+     "Color lock pull-in"
+    ],
+    "h": [
+     "ノイズ帯を抜けてから色相が元に戻るまでの時定数。大きいほど帯の下に色の狂いが長く残る。",
+     "Time constant for the hue to return after a noise band. Larger values leave wrong colors below the band for longer."
+    ],
+    "k": "range",
+    "min": 1,
+    "max": 120,
+    "step": 1,
+    "u": [
+     "ライン",
+     "lines"
+    ]
+   },
+   {
     "p": "tape.chroma_delay_samples",
     "l": [
      "Y/C 遅延",
