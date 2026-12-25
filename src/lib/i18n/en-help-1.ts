@@ -219,6 +219,8 @@ export const help1: Record<string, string> = {
     "Noise from tape surface roughness changing the head-to-tape gap. It makes faint streaks stretched sideways, stronger in bright areas, and also varies color saturation. 1 matches one measured commercial VHS tape.",
   "tape.emphasis_db": "High-frequency boost when recording. Higher makes edge overshoot and clipping more likely.",
   "tape.emphasis_mhz": "Frequency where emphasis starts acting.",
+  "tape.nonlinear_emphasis":
+    "Circuit that improves long-play picture quality. It records small high-frequency detail more strongly and restores it on playback, so luma noise in flat areas drops. Auto follows the VHS standard: only for EP and LP recordings.",
   "tape.white_clip_ire": "Level where the emphasized signal is clipped. Lower crushes bright edges.",
   "tape.bearding_threshold_ire": "Level where FM overmodulation starts inverting white to black (bearding). Lower is more prone.",
   "tape.bearding_strength": "Strength of bearding (black streaks to the right of bright edges).",

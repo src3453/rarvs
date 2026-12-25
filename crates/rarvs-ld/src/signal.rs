@@ -185,6 +185,7 @@ fn fm_channel(s: &Standard, p: &LdChannelParams) -> FmChannel {
         mag: MagneticTransfer::new(MagneticModel::Linear, 1.0),
         writing_speed: 1.0,
         extra_spacing: 0.0,
+        head_loss: 0.0,
         ja_oversample: 2,
     })
 }

@@ -35,6 +35,8 @@ pub const MAX_JA_OVERSAMPLE: usize = 16;
 const MAX_LEN: usize = (MAX_LINE_SAMPLES + PRE_ROLL) * OVERSAMPLE;
 /// スペーシング損失の FIR の片側の最大タップ数
 const SPACING_HALF_MAX: usize = 160;
+/// 雑音に掛ける再生 EQ の FIR のタップ数
+const NOISE_EQ_TAPS: usize = 25;
 
 /// FM 伝送路の設定 (フィールドごとに作る)
 #[derive(Clone)]
@@ -54,6 +56,8 @@ pub struct FmChannel {
     post_lp: Cascade,
     /// RF ノイズ (搬送波振幅 1 に対する rms、伝送路の帯域で制限する前の値)
     noise: f32,
+    /// 再生 EQ が雑音に掛ける特性 (直線位相 FIR)。空なら平坦
+    noise_eq: Vec<f32>,
     /// 低域変換クロマの周波数 [Hz] と、振幅の倍率 [1/IRE]
     cu_freq: f32,
     cu_gain: f32,
@@ -467,6 +471,8 @@ pub struct FmConfig {
     pub writing_speed: f32,
     /// 再生 EQ が想定していない余分なスペーシング [m]
     pub extra_spacing: f32,
+    /// 再生 EQ が補っている損失を間隔に直した値 [m]。信号は平らに戻るが、雑音は周波数の高いほうが持ち上がる
+    pub head_loss: f32,
     /// J-A の記録を計算するオーバーサンプリング倍率 ([`OVERSAMPLE`] の倍数に丸め、上限 [`MAX_JA_OVERSAMPLE`])
     pub ja_oversample: usize,
 }
@@ -496,6 +502,15 @@ impl FmChannel {
         if spacing_half > 0 {
             super::head::spacing_kernel(tau, &mut spacing[..2 * spacing_half + 1]);
         }
+        // 再生 EQ の特性 e^{k d (f - f0)} (f0 = ブランキングの搬送波で 1)。伝送路のローパスで十分落ちる帯域の 1.5 倍で頭打ちにする
+        let noise_eq = if c.head_loss > 0.0 && c.noise > 0.0 {
+            let k = std::f32::consts::TAU * c.head_loss / c.writing_speed.max(0.1);
+            let blank = (c.levels.blank - c.levels.sync) / (c.levels.white - c.levels.sync);
+            let f0 = c.f_sync_hz + blank * (c.f_white_hz - c.f_sync_hz);
+            super::head::design_fir(NOISE_EQ_TAPS, fs2, |f| (k * (f.min(1.5 * bw) - f0)).exp())
+        } else {
+            Vec::new()
+        };
         Self {
             oversample,
             decimate,
@@ -510,6 +525,7 @@ impl FmChannel {
             delay: dc_delay(rf_lp) + dc_delay(post_lp) + 0.25 * fs2 / c.f_sync_hz + decimate_delay,
             // 白色雑音を帯域 bw で切ると rms は sqrt(2 bw / fs2) 倍になるので戻しておく
             noise: c.noise * (0.5 * fs2 / bw).sqrt(),
+            noise_eq,
             cu_freq: c.color_under_hz,
             cu_gain: c.color_under_level / c.levels.burst.max(1e-3),
             mag: c.mag.clone(),
@@ -822,8 +838,17 @@ impl FmChannel {
                 *o = acc;
             }
         }
-        for v in rf.iter_mut() {
-            *v += self.noise * rng.normal();
+        if self.noise_eq.is_empty() {
+            for v in rf.iter_mut() {
+                *v += self.noise * rng.normal();
+            }
+            return;
+        }
+        let taps = self.noise_eq.len();
+        let mut white = [0f32; MAX_LEN + NOISE_EQ_TAPS];
+        white[..len + taps].fill_with(|| self.noise * rng.normal());
+        for (v, w) in rf.iter_mut().zip(white.windows(taps)) {
+            *v += w.iter().zip(&self.noise_eq).map(|(a, b)| a * b).sum::<f32>();
         }
     }
 
@@ -981,6 +1006,7 @@ mod tests {
             mag: MagneticTransfer::new(rarvs_magnetic_core::MagneticModel::Linear, 1.0),
             writing_speed: 5.8,
             extra_spacing,
+            head_loss: 0.0,
             ja_oversample: 4,
         })
     }
@@ -1057,6 +1083,7 @@ mod tests {
                 mag: MagneticTransfer::rf(model, MagneticMedia::MetalParticle, 0.8, 3.0, JaSolver::Table),
                 writing_speed: 5.8,
                 extra_spacing: 0.05e-6,
+                head_loss: 0.0,
                 ja_oversample: 4,
             });
             let luma: Vec<f32> = (0..LANES * n).map(|i| 50.0 + 45.0 * ((i % n) as f32 * 0.013 * (1 + i / n) as f32).sin()).collect();
@@ -1127,6 +1154,7 @@ mod tests {
                 ),
                 writing_speed: 5.8,
                 extra_spacing: 0.0,
+                head_loss: 0.0,
                 ja_oversample: os,
             });
             for level in [7.5f32, 50.0, 100.0] {
@@ -1143,5 +1171,51 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// 再生 EQ が持ち上げる雑音: 搬送波の近くでは、白 (4.4 MHz) がブランキングより計算どおり 1.8 dB 増える
+    #[test]
+    fn playback_eq_raises_the_noise_in_white() {
+        let make = |noise: f32, head_loss: f32| {
+            FmChannel::new(&FmConfig {
+                fs: NTSC.fs,
+                f_sync_hz: 3.4e6,
+                f_white_hz: 4.4e6,
+                levels: TEST_LEVELS,
+                channel_bw_hz: 5.5e6,
+                luma_bw_hz: 3.0e6,
+                noise,
+                color_under_hz: 629e3,
+                color_under_level: 0.0,
+                mag: MagneticTransfer::new(rarvs_magnetic_core::MagneticModel::Linear, 1.0),
+                writing_speed: 5.8,
+                extra_spacing: 0.0,
+                head_loss,
+                ja_oversample: OVERSAMPLE,
+            })
+        };
+        // 復調した雑音の 0.4 MHz の成分 [dB]
+        let noise = |level: f32, head_loss: f32| {
+            let (ch, quiet) = (make(0.022, head_loss), make(0.0, 0.0));
+            let luma = vec![level; 910];
+            let (mut a, mut b) = (vec![0f32; 910], vec![0f32; 910]);
+            quiet.process_line(&luma, &[], &[], 1.0, 0.0, &[], &mut Rng::new(0), &mut b);
+            let mut power = 0f32;
+            for seed in 0..400 {
+                ch.process_line(&luma, &[], &[], 1.0, 0.0, &[], &mut Rng::new(seed), &mut a);
+                let (mut re, mut im) = (0f32, 0f32);
+                for i in 100..800 {
+                    let hann = (std::f32::consts::PI * (i - 100) as f32 / 700.0).sin().powi(2);
+                    let (s, c) = (std::f32::consts::TAU * 0.4e6 / NTSC.fs * i as f32).sin_cos();
+                    re += (a[i] - b[i]) * hann * c;
+                    im += (a[i] - b[i]) * hann * s;
+                }
+                power += re * re + im * im;
+            }
+            10.0 * power.log10()
+        };
+        let rise = |level: f32| noise(level, 0.27e-6) - noise(level, 0.0);
+        let (blank, white) = (rise(TEST_LEVELS.blank), rise(TEST_LEVELS.white));
+        assert!(blank.abs() < 0.6 && (white - blank - 1.8).abs() < 0.5, "blank {blank}, white {white}");
     }
 }

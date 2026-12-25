@@ -139,6 +139,14 @@ fn tape_luma_eq() {
     check(TvStandard::Pal, &tp, &TransportParams::default());
 }
 
+/// 長時間モードの非線形エンファシス
+#[test]
+fn tape_nonlinear_emphasis() {
+    let tp = TapeParams { nonlinear_emphasis: rarvs_ntsc::params::NonlinearEmphasisMode::On, ..Default::default() };
+    check(TvStandard::Ntsc, &tp, &TransportParams::default());
+    check(TvStandard::Pal, &tp, &TransportParams { head_switch_noise: 1.0, ..Default::default() });
+}
+
 /// ドロップアウト・しわ・目詰まり・トラッキングずれ・垂直揺れ・ヘッド切替ノイズを強めにかける
 #[test]
 fn tape_defects() {

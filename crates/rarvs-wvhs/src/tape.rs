@@ -104,6 +104,7 @@ impl Tape {
             mag: MagneticTransfer::new(MagneticModel::Linear, 1.0),
             writing_speed: WRITING_SPEED,
             extra_spacing: 0.0,
+            head_loss: 0.0,
             ja_oversample: 2,
         });
         Self { cfg, fm, walk: 0.0, clog_left: [0.0; 2] }

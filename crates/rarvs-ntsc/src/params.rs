@@ -261,6 +261,27 @@ pub use rarvs_typec::TypeCParams;
 pub use rarvs_dv::DvParams;
 pub use rarvs_dvdvideo::DvdVideoParams;
 
+/// 長時間モードの非線形エンファシスを使うか
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum NonlinearEmphasisMode {
+    /// VHS の EP・LP だけで使う (規格どおり)
+    #[default]
+    Auto,
+    On,
+    Off,
+}
+
+impl NonlinearEmphasisMode {
+    pub fn enabled(self, format: TapeFormat, speed: rarvs_tape::deck::TapeSpeed) -> bool {
+        match self {
+            Self::Auto => matches!(format, TapeFormat::Vhs | TapeFormat::Custom) && speed != rarvs_tape::deck::TapeSpeed::Sp,
+            Self::On => true,
+            Self::Off => false,
+        }
+    }
+}
+
 /// Simple モデルの輝度ノイズの周波数の形
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -380,6 +401,10 @@ pub struct TapeParams {
     /// 再生 EQ が想定していない余分なヘッド・テープ間隔 [µm] (ヘッドの汚れ・テープの浮きや摩耗)。
     /// 損失は 54.6 d/λ [dB] で、搬送波の高い白ほど大きく落ちて S/N が下がる。0 で無効
     pub head_spacing_um: f32,
+    /// 再生 EQ が補っているヘッドとテープの損失を、間隔に直した値 [µm]。信号は EQ で平らに戻るが、ヘッドアンプの雑音は
+    /// 戻すぶん持ち上がるので、搬送波の高い白ほど雑音が増える (ブランキングの雑音の量は変えない)。
+    /// 既定の 0.27 は市販の VHS 2 本の RF の実測 (1 MHz あたり 2.9 dB と 2.2 dB) の平均。0 で無効
+    pub head_loss_um: f32,
     /// 低域変換クロマの周波数 [kHz]
     pub color_under_khz: f32,
     /// 低域変換クロマの記録レベル (バースト振幅のとき、搬送波振幅 1 に対する比)。輝度へのモアレになる
@@ -392,6 +417,8 @@ pub struct TapeParams {
     pub emphasis_db: f32,
     /// エンファシスのコーナー周波数 [MHz]
     pub emphasis_mhz: f32,
+    /// 長時間モードの非線形エンファシス。小さい振幅の高域ほど強く記録し、再生で戻して雑音を減らす
+    pub nonlinear_emphasis: NonlinearEmphasisMode,
     /// エンファシス後のホワイトクリップ [IRE]
     pub white_clip_ire: f32,
     /// FM 過変調で反転が起きる閾値 [IRE] (ベアディング。Simple モデルのみ)
@@ -494,11 +521,13 @@ impl Default for TapeParams {
             fm_noise: 0.022,
             writing_speed_mps: 5.8,
             head_spacing_um: 0.0,
+            head_loss_um: 0.27,
             color_under_khz: 629.0,
             color_under_level: 0.1,
             luma_bw_mhz: 3.0,
             emphasis_db: 10.0,
             emphasis_mhz: 0.6,
+            nonlinear_emphasis: NonlinearEmphasisMode::Auto,
             white_clip_ire: 150.0,
             bearding_threshold_ire: 180.0,
             bearding_strength: 1.0,

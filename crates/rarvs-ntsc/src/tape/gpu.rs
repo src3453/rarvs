@@ -27,6 +27,7 @@ struct Params {
     rec_lp1: [f32; 5],
     pre: [f32; 5],
     de: [f32; 5],
+    nl_bp: [f32; 5],
     noise_lp: [f32; 5],
     sharp: [f32; 5],
     eq: [[f32; 5]; crate::params::LUMA_EQ_BANDS],
@@ -36,6 +37,11 @@ struct Params {
     luma_noise_norm: f32,
     luma_noise_ire: f32,
     luma_noise_diff: f32,
+    luma_noise_slope: f32,
+    nl_a0: f32,
+    nl_a: f32,
+    nl_c: f32,
+    nl_surface: f32,
     rf_noise_gain: f32,
     rf_imd: f32,
     rf_dcu: f32,
@@ -233,7 +239,7 @@ impl GpuTape {
         let sim = &mut self.sim;
         sim.defects.step(&defect_config(tp, tr, sim.tape_speed, s), seed, index, parity);
         sim.lock_color(s, parity, tp);
-        let path = SimplePath::new(tp, s, sm);
+        let path = SimplePath::new(tp, s, sm, sim.tape_speed);
 
         // ---- ドロップアウト (区間は CPU 版と同じ doc_spans。乱数は区間ごとの開始状態を数えて渡す) ----
         let mut drops = Vec::new();
@@ -271,7 +277,7 @@ impl GpuTape {
         // ---- 走行系 ----
         let plan = sim.transport_plan(s, index, parity, tr, seed);
         // シェーダーはライン末尾までパルスを足すので、残りは 0 で埋める
-        let mut hs_noise = TapeSim::head_switch_click(s, index, tp, tr, seed);
+        let mut hs_noise = TapeSim::head_switch_click(s, index, tp, tr, seed, sim.tape_speed);
         hs_noise.resize(ls, 0.0);
 
         let surface = SurfaceNoise::new(tp, s, &sm);
@@ -316,6 +322,7 @@ impl GpuTape {
             rec_lp1: section(&path.rec_lp, 1),
             pre: path.pre.coefficients(),
             de: path.de.coefficients(),
+            nl_bp: path.nl.map_or([0.0; 5], |e| e.bp),
             noise_lp: section(&path.noise_lp, 0),
             sharp: path.sharp.coefficients(),
             eq: std::array::from_fn(|k| section(&path.eq, k)),
@@ -325,6 +332,11 @@ impl GpuTape {
             luma_noise_norm: path.luma_noise_norm,
             luma_noise_ire: path.luma_noise_ire,
             luma_noise_diff: path.luma_noise_diff,
+            luma_noise_slope: path.luma_noise_slope,
+            nl_a0: path.nl.map_or(0.0, |e| e.a0),
+            nl_a: path.nl.map_or(0.0, |e| e.a),
+            nl_c: path.nl.map_or(1.0, |e| e.c),
+            nl_surface: surface.map_or(0.0, |q| q.luma) * sm.carrier(50.0),
             rf_noise_gain: path.rf.noise_gain,
             rf_imd: path.rf.imd,
             rf_dcu: path.rf.dcu,

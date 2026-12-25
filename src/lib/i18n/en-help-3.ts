@@ -38,6 +38,8 @@ export const help3: Record<string, string> = {
     "Playback channel (head, tape, playback amp) bandwidth. Narrow weakens the carrier at white edges; zero crossings are missed and a black streak appears to the right of white (bearding). A proxy for head wear.",
   "tape.writing_speed_mps":
     "Relative video-head-to-tape speed. Determined by format and TV system (VHS NTSC ≈ 5.8 m/s, PAL ≈ 4.85, Beta and Betacam ≈ 6.9 / 5.8, 8mm ≈ 3.75 / 3.1). Recording wavelength is speed / frequency, so slower formats lose more to the same contamination.",
+  "tape.head_loss_um":
+    "The part of the head-to-tape loss that the deck's playback EQ restores. The signal comes back flat, but noise is lifted with it, so brighter areas get noisier. 0.27 is the average measured on two commercial VHS tapes.",
   "tape.head_spacing_um":
     "Extra head-to-tape spacing the playback EQ does not expect (head dirt, tape lift, wear). Loss is 54.6 × spacing / wavelength [dB], falling much more for the high white carrier (VHS 0.5 µm ≈ 21 dB at white). Noise does not drop, so S/N falls and whites show noise/snow first. Color-under noise also rises slightly.",
   "tape.fm_noise": "Playback RF noise (relative to carrier). Higher adds black-and-white grain and degrades sharply with tracking error. On VHS, 0.022 matches one measured commercial SP tape.",

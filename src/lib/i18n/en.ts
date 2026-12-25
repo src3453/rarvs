@@ -307,6 +307,7 @@ const labels: Record<string, string> = {
   "tape.fm_noise": "RF noise",
   "tape.writing_speed_mps": "Head writing speed",
   "tape.head_spacing_um": "Head dirt (spacing)",
+  "tape.head_loss_um": "Loss restored by playback EQ",
   "tape.color_under_khz": "Color-under frequency",
   "tape.color_under_level": "Color-under recording level",
   "betacam.c_fm_low_mhz": "Chroma carrier (low end)",
@@ -342,6 +343,7 @@ const labels: Record<string, string> = {
   "tape.modulation_noise": "Modulation noise",
   "tape.emphasis_db": "Emphasis",
   "tape.emphasis_mhz": "Emphasis frequency",
+  "tape.nonlinear_emphasis": "Non-linear emphasis",
   "tape.white_clip_ire": "White clip",
   "tape.bearding_threshold_ire": "Bearding threshold",
   "tape.bearding_strength": "Bearding strength",
@@ -685,6 +687,11 @@ const options: Record<string, Record<string, string>> = {
     umatic_sp: "U-matic SP",
     type_c: "1-inch (Type C)",
     custom: "Custom",
+  },
+  "tape.nonlinear_emphasis": {
+    auto: "Auto (VHS EP/LP only)",
+    on: "On",
+    off: "Off",
   },
   "tape.luma_noise_shape": {
     fm: "FM demodulation (close to measured)",

@@ -30,6 +30,8 @@ public struct TapeParams
     public Coeffs recLp1;
     public Coeffs pre;
     public Coeffs de;
+    /// 長時間モードの非線形エンファシスの帯域フィルタ (tape/emphasis.rs)
+    public Coeffs nlBp;
     public Coeffs noiseLp;
     public Coeffs sharp;
     /// 再生輝度の EQ (使わない段は恒等)
@@ -44,6 +46,13 @@ public struct TapeParams
     public float lumaNoiseIre;
     /// 雑音の 1 サンプル前の値を引く割合 (1 = 周波数に比例して増える形、0 = 平坦)
     public float lumaNoiseDiff;
+    /// 再生 EQ が持ち上げる雑音の、輝度 1 IRE あたりの増え方 [Np]
+    public float lumaNoiseSlope;
+    /// 非線形エンファシスの係数 (nlA = 0 なら使わない) と、変調雑音を通すときの大きさ [IRE]
+    public float nlA0;
+    public float nlA;
+    public float nlC;
+    public float nlSurface;
     public float rfNoiseGain;
     public float rfImd;
     public float rfDcu;
@@ -225,6 +234,56 @@ Biquad biquad(Coeffs c)
     return q;
 }
 
+/// 非線形エンファシスの 1 ラインぶんの状態 (tape/emphasis.rs と同じ計算)
+struct NlEmphasis
+{
+    float z1, z2;
+
+    float boost(TapeParams p, float u) { return u * (p.nlA0 + p.nlA / (1.0 + abs(u) / p.nlC)); }
+
+    [mutating]
+    void advance(TapeParams p, float x, float u)
+    {
+        z1 = p.nlBp.b1 * x - p.nlBp.a1 * u + z2;
+        z2 = p.nlBp.b2 * x - p.nlBp.a2 * u;
+    }
+
+    [mutating]
+    float record(TapeParams p, float x)
+    {
+        if (p.nlA <= 0.0)
+            return x;
+        float u = p.nlBp.b0 * x + z1;
+        advance(p, x, u);
+        return x + boost(p, u);
+    }
+
+    [mutating]
+    float play(TapeParams p, float v)
+    {
+        if (p.nlA <= 0.0)
+            return v;
+        float b0 = p.nlBp.b0;
+        float w = b0 * v + z1;
+        float wa = abs(w);
+        float k = 1.0 + b0 * p.nlA0;
+        float b = k + b0 * p.nlA - wa / p.nlC;
+        float root = sqrt(b * b + 4.0 * k * wa / p.nlC);
+        float ua = b > 0.0 ? 2.0 * wa / (b + root) : (root - b) * p.nlC / (2.0 * k);
+        float u = w < 0.0 ? -ua : ua;
+        float y = v - boost(p, u);
+        advance(p, y, u);
+        return y;
+    }
+};
+
+/// e^x の近似 (tape/mod.rs の exp_ratio)
+float expRatio(float x)
+{
+    float e = 1.0 + x * x / 12.0;
+    return (e + 0.5 * x) / (e - 0.5 * x);
+}
+
 /// 周波数 f でスペーシング d のときの損失 (振幅比)
 float spacingLoss(float f, float d) { return exp(-TAU * abs(f) * max(d, 0.0) / max(P().smSpeed, 1e-6)); }
 
@@ -279,6 +338,8 @@ void tapeLine(uint3 tid : SV_DispatchThreadID)
     float cuPhase = line.cuPhase;
     uint beardLeft = 0;
     float lastNoise = 0.0;
+    NlEmphasis nlRec = { 0.0, 0.0 };
+    NlEmphasis nlPlay = { 0.0, 0.0 };
 
     for (int n = 0; n < ls; n++)
     {
@@ -286,13 +347,15 @@ void tapeLine(uint3 tid : SV_DispatchThreadID)
 
         // ---- 輝度 (FM) ----
         float yr = recLp1.process(recLp0.process(recNotch.process(xv)));
-        float pe = clamp(pre.process(yr), p.syncFloor, p.whiteClip);
+        float pe = clamp(pre.process(nlRec.record(p, yr)), p.syncFloor, p.whiteClip);
         // 過変調でキャリアが消え、復調出力が黒側へ跳ねる区間を始める
         if (beardLeft == 0 && pe > p.beardThreshold && rng.uniform() < 0.25 * p.beardStrength)
             beardLeft = 4u + uint(rng.uniform() * 24.0 * p.beardStrength);
         float z = rng.normal(p.normScale);
         float noise = noiseLp.process(z - p.lumaNoiseDiff * lastNoise) * p.lumaNoiseNorm * p.lumaNoiseIre * line.noiseGain * p.rfNoiseGain;
         lastNoise = z;
+        if (p.lumaNoiseSlope > 0.0)
+            noise *= expRatio((pe - p.blank) * p.lumaNoiseSlope);
         if (line.spacing > 0.0)
         {
             // その瞬間の搬送波周波数でのスペーシング損失ぶんノイズが増える (白ほど大きい)
@@ -337,7 +400,7 @@ void tapeLine(uint3 tid : SV_DispatchThreadID)
             float c2 = cos(2.0 * cuPhase);
             imd = p.rfImd * ((bi * bi - bq * bq) * c2 - 2.0 * bi * bq * s2);
         }
-        float yd = de.process(pe + noise + imd);
+        float yd = nlPlay.play(p, de.process(pe + noise + imd));
         if (beardLeft > 0)
         {
             beardLeft -= 1;
@@ -357,12 +420,16 @@ void tapeLine(uint3 tid : SV_DispatchThreadID)
     eq1 = biquad(p.eq1);
     eq2 = biquad(p.eq2);
     eq3 = biquad(p.eq3);
+    NlEmphasis nlSurf = { 0.0, 0.0 };
     float gap = 0.0;
     for (int n = 0; n < ls; n++)
     {
         float last = gap;
         gap = p.surfaceA * gap + (1.0 - p.surfaceA) * rng.normal(p.normScale);
-        float v = sharp.process(de.process(noiseLp.process(gap - last)));
+        float v = de.process(noiseLp.process(gap - last));
+        if (p.nlA > 0.0)
+            v = nlSurf.play(p, v * p.nlSurface) / p.nlSurface;
+        v = sharp.process(v);
         v = eq3.process(eq2.process(eq1.process(eq0.process(v))));
         float y = tapeY[o + n];
         tapeY[o + n] = y + p.surfaceLuma * carrier(y) * v;

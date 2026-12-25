@@ -120,11 +120,13 @@ export type Params = {
     fm_noise: number;
     writing_speed_mps: number;
     head_spacing_um: number;
+    head_loss_um: number;
     color_under_khz: number;
     color_under_level: number;
     luma_bw_mhz: number;
     emphasis_db: number;
     emphasis_mhz: number;
+    nonlinear_emphasis: "auto" | "on" | "off";
     white_clip_ire: number;
     bearding_threshold_ire: number;
     bearding_strength: number;
@@ -987,6 +989,7 @@ export const groups: Group[] = [
       r("tape.fm_noise", "RF ノイズ", 0, 0.5, 0.0005),
       r("tape.writing_speed_mps", "ヘッドの書き込み速度", 2, 30, 0.01, "m/s"),
       r("tape.head_spacing_um", "ヘッドの汚れ (スペーシング)", 0, 1, 0.01, "µm"),
+      r("tape.head_loss_um", "再生 EQ が補う損失", 0, 1, 0.01, "µm"),
       r("tape.color_under_khz", "低域変換周波数", 400, 1200, 1, "kHz"),
       r("tape.color_under_level", "低域変換の記録レベル", 0, 0.6, 0.01),
       {
@@ -1076,6 +1079,14 @@ export const groups: Group[] = [
       r("tape.modulation_noise", "変調雑音", 0, 5, 0.05),
       r("tape.emphasis_db", "エンファシス", 0, 20, 0.5, "dB"),
       r("tape.emphasis_mhz", "エンファシス周波数", 0.1, 3, 0.05, "MHz"),
+      {
+        kind: "select", path: "tape.nonlinear_emphasis", label: "非線形エンファシス",
+        options: [
+          { value: "auto", label: "自動 (VHS の EP・LP だけ)" },
+          { value: "on", label: "入" },
+          { value: "off", label: "切" },
+        ],
+      },
       r("tape.white_clip_ire", "ホワイトクリップ", 100, 250, 1, "IRE"),
       r("tape.bearding_threshold_ire", "ベアディング閾値", 100, 250, 1, "IRE"),
       r("tape.bearding_strength", "ベアディング強度", 0, 3, 0.05),
@@ -1929,6 +1940,7 @@ export const help: Record<string, string> = {
   "tape.modulation_noise": "テープ表面の粗さで間隔が揺れて出る雑音の量。横に伸びた弱いむらになり、白いところほど強く、色の濃さも揺れる。1 で市販の VHS テープ 1 本の実測と同じになる。",
   "tape.emphasis_db": "記録時に高域を持ち上げる量。大きいほど輪郭のオーバーシュートやクリップが起きやすい。",
   "tape.emphasis_mhz": "エンファシスが効き始める周波数。",
+  "tape.nonlinear_emphasis": "長時間モードの画質を補う回路。小さい振幅の高域ほど強く記録し、再生で戻すので、平らな部分の輝度ノイズが減る。自動では、規格どおり VHS の EP・LP で録画したときだけ働く。",
   "tape.white_clip_ire": "エンファシス後の信号を切り詰めるレベル。低いほど明るい輪郭の白が潰れる。",
   "tape.bearding_threshold_ire": "FM 過変調で白が黒く反転 (ベアディング) し始めるレベル。低いほど起きやすい。",
   "tape.bearding_strength": "ベアディング (明るい輪郭の右側に出る黒い筋) の強さ。",
@@ -2223,6 +2235,7 @@ export const help: Record<string, string> = {
   "tape.writing_speed_mps":
     "ビデオヘッドとテープの相対速度。フォーマットとテレビ方式で決まる (VHS NTSC ≒ 5.8 m/s、PAL ≒ 4.85、ベータとベータカム ≒ 6.9 / 5.8、8mm ≒ 3.75 / 3.1)。" +
     "記録波長は 速度 / 周波数 なので、遅いほど同じ汚れでも損失が大きい。",
+  "tape.head_loss_um": "ヘッドとテープの損失のうち、デッキの再生 EQ が補っている分。信号は平らに戻るが、雑音は補うぶん持ち上がり、明るいところほどノイズが増える。0.27 は市販の VHS 2 本の実測の平均。",
   "tape.head_spacing_um":
     "再生 EQ が想定していない余分なヘッド・テープ間隔 (ヘッドの汚れ、テープの浮き・摩耗)。損失は 54.6 × 間隔 / 波長 [dB] で、" +
     "搬送波の高い白ほど大きく落ちる (VHS で 0.5 µm だとホワイトで約 21 dB)。ノイズは減らないので S/N が下がり、" +
@@ -2533,6 +2546,8 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
   // FM を計算するモデルではノイズ・ベアディングは伝送路から自然に出る
   "tape.luma_noise_ire": (p) => !fmModel(p),
   "tape.luma_noise_shape": (p) => !fmModel(p),
+  "tape.head_loss_um": (p) => colorUnder(p) && (fmModel(p) || p.tape.luma_noise_shape === "fm"),
+  "tape.nonlinear_emphasis": colorUnder,
   "tape.bearding_threshold_ire": (p) => !fmModel(p),
   "tape.bearding_strength": (p) => !fmModel(p),
   "tape.saturation_ire": (p) => colorUnder(p) && p.tape.magnetic_model === "tanh",

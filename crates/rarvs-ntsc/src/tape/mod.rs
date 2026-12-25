@@ -3,7 +3,7 @@
 //! 処理は実機の信号経路に沿って 3 段階に分かれる。
 //!
 //! 1. 記録/再生の信号経路 (ライン並列)
-//!    - 輝度: Y/C 分離 → 帯域制限 → エンファシス → ホワイトクリップ → FM 伝送 → ディエンファシス → ピーキング → EQ。
+//!    - 輝度: Y/C 分離 → 帯域制限 → (長時間モードの非線形エンファシス [`emphasis`]) → エンファシス → ホワイトクリップ → FM 伝送 → ディエンファシス → ピーキング → EQ。
 //!      FM 伝送は 2 通り: Simple (加算ノイズと確率的なベアディングで近似) と Fm (変調・伝送路・復調を計算、[`fm`])
 //!    - 色: バンドパス → 低域変換 (複素包絡線で等価的に扱う) → 狭帯域化 → 磁気飽和 → AM/位相ノイズ
 //!      → 再生時の高域変換 → 隣のトラックの色の漏れ → 漏れを打ち消すデッキのくし形 ([`TapeSim::deck_comb`])
@@ -24,9 +24,12 @@
 pub use rarvs_tape::tape::{fm, head};
 pub use rarvs_magnetic_core::magnetic;
 
+mod emphasis;
+
 use crate::filter::{Biquad, Cascade, fractional_shift};
 use rarvs_composite::frame::Field;
 use crate::params::{LumaModel, LumaNoiseShape, TapeFormat, TapeParams, TransportParams};
+use emphasis::{Emphasis, EmphasisX8, NonlinearEmphasis};
 use fm::{FmChannel, FmConfig};
 use crate::rng::Rng;
 use crate::simd::LANES;
@@ -36,15 +39,16 @@ use rayon::prelude::*;
 
 crate::simd::x8_kernel! {
     /// 8 ライン (ライン長 `ls` おき) にディエンファシス・シャープネス・EQ を掛ける (縦方向 SIMD)。
-    /// 各レーンは `eq.process(sharp.process(de.process(x)))` をラインごとに回すのと同じ演算
-    fn de_sharp_x8(de: &Biquad, sharp: &Biquad, eq: &Cascade, buf: &mut [f32], ls: usize) {
+    /// 各レーンは `eq.process(sharp.process(nl.play(de.process(x))))` をラインごとに回すのと同じ演算
+    fn de_sharp_x8(de: &Biquad, nl: Option<NonlinearEmphasis>, sharp: &Biquad, eq: &Cascade, buf: &mut [f32], ls: usize) {
         use crate::simd::{F32x8, rows_mut};
         let mut rows = rows_mut(buf, ls);
-        let mut f = Cascade::new(&[*de, *sharp]).lanes::<F32x8>();
+        let (mut de, mut sharp) = (Cascade::new(&[*de]).lanes::<F32x8>(), Cascade::new(&[*sharp]).lanes::<F32x8>());
+        let mut nl = EmphasisX8::new(nl);
         let mut eq = eq.lanes::<F32x8>();
         for n in 0..ls {
             let x = F32x8::from_fn(|l| rows[l][n]);
-            eq.process(f.process(x)).scatter(&mut rows, n);
+            eq.process(sharp.process(nl.play(de.process(x)))).scatter(&mut rows, n);
         }
     }
 }
@@ -595,6 +599,8 @@ struct SimplePath {
     rec_lp: Cascade,
     pre: Biquad,
     de: Biquad,
+    /// 長時間モードの非線形エンファシス (使わなければ None)
+    nl: Option<NonlinearEmphasis>,
     noise_lp: Cascade,
     sharp: Biquad,
     /// 再生輝度のパラメトリック EQ (無効なら段数 0)
@@ -609,6 +615,9 @@ struct SimplePath {
     luma_noise_ire: f32,
     /// 雑音の 1 サンプル前の値を引く割合 (1 = 周波数に比例して増える形、0 = 平坦)
     luma_noise_diff: f32,
+    /// 再生 EQ が持ち上げる雑音の、輝度 1 IRE あたりの増え方 [Np] と、その基準の輝度 [IRE]
+    luma_noise_slope: f32,
+    blank: f32,
     white_clip: f32,
     sync_floor: f32,
     beard_threshold: f32,
@@ -690,6 +699,13 @@ impl SimpleLine {
     }
 }
 
+/// e^x の近似 (|x| < 1.2 で相対誤差 0.3 % 以下)。GPU 版と同じ式
+#[inline(always)]
+fn exp_ratio(x: f32) -> f32 {
+    let e = 1.0 + x * x / 12.0;
+    (e + 0.5 * x) / (e - 0.5 * x)
+}
+
 /// 1 ラインを記録・再生する。`co` は 0 で埋めてから渡す
 fn simple_line(p: &SimplePath, x: &[f32], mut line: SimpleLine, yo: &mut [f32], co: &mut [f32]) {
     let (mut rec_notch, mut rec_lp, mut pre, mut de, mut noise_lp, mut sharp, mut eq) =
@@ -698,12 +714,13 @@ fn simple_line(p: &SimplePath, x: &[f32], mut line: SimpleLine, yo: &mut [f32], 
     let mut chroma =
         ChromaRec { c_bp: p.c_bp, lp_i: c_lp, lp_q: c_lp, n_i: p.cn_lp, n_q: p.cn_lp, mag: p.mag.clone(), cn: line.cn };
     let mut last_noise = 0f32;
+    let (mut nl_rec, mut nl_play) = (Emphasis::new(p.nl), Emphasis::new(p.nl));
     for n in 0..p.ls {
         let xv = x[n];
 
         // ---- 輝度 (FM) ----
         let yr = rec_lp.process(rec_notch.process(xv));
-        let pe = pre.process(yr).clamp(p.sync_floor, p.white_clip);
+        let pe = pre.process(nl_rec.record(yr)).clamp(p.sync_floor, p.white_clip);
         line.start_beard(p, pe);
         let z = line.rng.normal();
         let mut noise = noise_lp.process(z - p.luma_noise_diff * last_noise)
@@ -712,6 +729,9 @@ fn simple_line(p: &SimplePath, x: &[f32], mut line: SimpleLine, yo: &mut [f32], 
             * line.noise_gain
             * p.rf.noise_gain;
         last_noise = z;
+        if p.luma_noise_slope > 0.0 {
+            noise *= exp_ratio((pe - p.blank) * p.luma_noise_slope);
+        }
         if line.spacing > 0.0 {
             // その瞬間の搬送波周波数でのスペーシング損失ぶんノイズが増える (白ほど大きい)。
             // 搬送波がノイズに埋もれる先 (−34 dB) は砂嵐と同じなので頭打ちにする
@@ -723,7 +743,7 @@ fn simple_line(p: &SimplePath, x: &[f32], mut line: SimpleLine, yo: &mut [f32], 
         line.put_chroma(p, co, n, bi, bq);
 
         let imd = line.imd(p, bi, bq);
-        let yd = line.bearded(de.process(pe + noise + imd));
+        let yd = line.bearded(nl_play.play(de.process(pe + noise + imd)));
         yo[n] = eq.process(sharp.process(yd));
     }
 }
@@ -745,13 +765,14 @@ crate::simd::x8_kernel! {
         let mut ys = rows_mut(ys, p.ls);
         let cs = rows_mut(cs, p.ls);
         let mut last_noise = F32x8::splat(0.0);
+        let (mut nl_rec, mut nl_play) = (EmphasisX8::new(p.nl), EmphasisX8::new(p.nl));
 
         for n in 0..p.ls {
             let xv = F32x8::gather(x, n);
 
             // ---- 輝度 (FM) ----
             let yr = rec_lp.process(rec_notch.process(xv));
-            let pe = pre.process(yr);
+            let pe = pre.process(nl_rec.record(yr));
             let pe = F32x8::from_fn(|l| pe.0[l].clamp(p.sync_floor, p.white_clip));
             let (mut zy, mut zi, mut zq) = (F32x8::splat(0.0), F32x8::splat(0.0), F32x8::splat(0.0));
             for (l, line) in lines.iter_mut().enumerate() {
@@ -766,6 +787,9 @@ crate::simd::x8_kernel! {
                 * noise_gain
                 * F32x8::splat(p.rf.noise_gain);
             last_noise = zy;
+            if p.luma_noise_slope > 0.0 {
+                noise = noise * F32x8::from_fn(|l| exp_ratio((pe.0[l] - p.blank) * p.luma_noise_slope));
+            }
             for (l, line) in lines.iter().enumerate() {
                 if line.spacing > 0.0 {
                     noise.0[l] /= p.sm.loss(p.sm.carrier(pe.0[l]), line.spacing).max(0.02);
@@ -790,7 +814,7 @@ crate::simd::x8_kernel! {
                 line.put_chroma(p, cs[l], n, bi.0[l], bq.0[l]);
                 imd.0[l] = line.imd(p, bi.0[l], bq.0[l]);
             }
-            let yd = de.process(pe + noise + imd);
+            let yd = nl_play.play(de.process(pe + noise + imd));
             let yd = F32x8::from_fn(|l| lines[l].bearded(yd.0[l]));
             eq.process(sharp.process(yd)).scatter(&mut ys, n);
         }
@@ -799,7 +823,7 @@ crate::simd::x8_kernel! {
 
 impl SimplePath {
     /// 全ラインで共通の係数とフィルタを作る (Fm モデルもフィルタと色の経路はここから使う)
-    fn new(tp: &TapeParams, s: &Standard, sm: SpacingModel) -> Self {
+    fn new(tp: &TapeParams, s: &Standard, sm: SpacingModel, speed: TapeSpeed) -> Self {
         let (fs, ls) = (s.fs, s.line_samples);
         let lv = s.ire;
         let rec_notch = Biquad::notch_at(s.fsc, 1.2, fs);
@@ -832,6 +856,11 @@ impl SimplePath {
                 (phase * fs / std::f32::consts::TAU / sm.hz_per_ire.max(1.0) / CARRIER_PHASE_NOISE_IRE, 1.0)
             }
         };
+        // 以前のモデル (Flat) は、明るさによらない雑音のままにする
+        let luma_noise_slope = match tp.luma_noise_shape {
+            LumaNoiseShape::Flat => 0.0,
+            LumaNoiseShape::Fm => std::f32::consts::TAU * sm.hz_per_ire * tp.head_loss_um.max(0.0) * 1e-6 / sm.speed,
+        };
         // VCR の Y/C 遅延の整合: 色の経路 (バンドパス + 低域変換のローパス) の遅れを輝度の経路
         // (ノッチ + ローパス) との差だけ打ち消し、残りの位置ずれは chroma_delay_samples だけにする
         let chroma_path = c_bp.group_delay(s.fsc, fs) + c_lp.group_delay(1e3, fs);
@@ -843,6 +872,7 @@ impl SimplePath {
             rec_lp,
             pre,
             de,
+            nl: nonlinear_emphasis(tp, s, speed),
             noise_lp,
             sharp,
             eq,
@@ -855,6 +885,8 @@ impl SimplePath {
             luma_noise_norm,
             luma_noise_ire: tp.luma_noise_ire,
             luma_noise_diff,
+            luma_noise_slope,
+            blank: lv.blank,
             white_clip: tp.white_clip_ire,
             sync_floor: lv.sync - 20.0,
             beard_threshold: tp.bearding_threshold_ire,
@@ -905,6 +937,10 @@ impl SimplePath {
             rng,
         }
     }
+}
+
+fn nonlinear_emphasis(tp: &TapeParams, s: &Standard, speed: TapeSpeed) -> Option<NonlinearEmphasis> {
+    tp.nonlinear_emphasis.enabled(tp.format, speed).then(|| NonlinearEmphasis::new(s.fs))
 }
 
 /// FM の RF の伝達特性 (搬送波の振幅 = 1 の尺度)
@@ -1010,7 +1046,7 @@ impl TapeSim {
         let s = field.std;
         let ls = s.line_samples;
         let lv = s.ire;
-        let path = SimplePath::new(tp, s, *sm);
+        let path = SimplePath::new(tp, s, *sm, self.tape_speed);
         let index = field.index;
         let defects = &self.defects;
         let fm = (tp.luma_model == LumaModel::Fm).then(|| {
@@ -1027,6 +1063,7 @@ impl TapeSim {
                 mag: rf_transfer(tp),
                 writing_speed: tp.writing_speed_mps,
                 extra_spacing: tp.head_spacing_um * 1e-6,
+                head_loss: tp.head_loss_um.max(0.0) * 1e-6,
                 ja_oversample: tp.ja_oversample.factor(),
             })
         });
@@ -1054,6 +1091,7 @@ impl TapeSim {
                         let line = path.line(s, defects, chroma_phase, skew, seed, index, l);
                         let (mut rng, base, cn) = (line.rng.clone(), line.base, line.cn);
                         let (mut rec_notch, mut rec_lp, mut pre) = (path.rec_notch, path.rec_lp, path.pre);
+                        let mut nl = Emphasis::new(path.nl);
                         let mut chroma = ChromaRec {
                             c_bp: path.c_bp,
                             lp_i: path.c_lp,
@@ -1067,7 +1105,7 @@ impl TapeSim {
                         for n in 0..ls {
                             let xv = x[n];
                             let yr = rec_lp.process(rec_notch.process(xv));
-                            rec[n] = pre.process(yr).clamp(lv.sync - 20.0, tp.white_clip_ire);
+                            rec[n] = pre.process(nl.record(yr)).clamp(lv.sync - 20.0, tp.white_clip_ire);
                             let (bi, bq) = chroma.step(xv, (n + base) & 3, &mut rng);
                             cu_i[n] = bi;
                             cu_q[n] = bq;
@@ -1081,16 +1119,16 @@ impl TapeSim {
                         let lsp: [f32; LANES] = std::array::from_fn(|k| line_spacing[l0 + k]);
                         let dr: [&[Dropout]; LANES] = std::array::from_fn(|k| drops[l0 + k].as_slice());
                         fm.process_lines_x8(ls, &rec, &cu_i, &cu_q, &amp, &lsp, &dr, &mut rngs, ys);
-                        de_sharp_x8(&de, &sharp, &eq, ys, ls);
+                        de_sharp_x8(&de, path.nl, &sharp, &eq, ys, ls);
                     } else {
                         for (k, rng) in rngs.iter_mut().enumerate() {
                             let l = l0 + k;
                             let r = k * ls..(k + 1) * ls;
                             let yo = &mut ys[r.clone()];
                             fm.process_line(&rec[r.clone()], &cu_i[r.clone()], &cu_q[r], rf_track[l], line_spacing[l], &drops[l], rng, yo);
-                            let (mut de, mut sharp, mut eq) = (de, sharp, eq);
+                            let (mut de, mut nl, mut sharp, mut eq) = (de, Emphasis::new(path.nl), sharp, eq);
                             for v in yo.iter_mut() {
-                                *v = eq.process(sharp.process(de.process(*v)));
+                                *v = eq.process(sharp.process(nl.play(de.process(*v))));
                             }
                         }
                     }
@@ -1126,16 +1164,23 @@ impl TapeSim {
     fn surface_noise(&mut self, field: &Field, tp: &TapeParams, seed: u64, sm: &SpacingModel) {
         let s = field.std;
         let Some(q) = SurfaceNoise::new(tp, s, sm) else { return };
-        let path = SimplePath::new(tp, s, *sm);
+        let path = SimplePath::new(tp, s, *sm, self.tape_speed);
         let ls = s.line_samples;
         self.y_buf.par_chunks_mut(ls).zip(self.c_buf.par_chunks_mut(ls)).enumerate().for_each(|(l, (ys, cs))| {
             let mut rng = Rng::derive(seed, field.index, l as u64, STREAM_SURFACE);
             let (mut lp, mut de, mut sharp, mut eq) = (path.noise_lp, path.de, path.sharp, path.eq);
+            // 非線形ディエンファシスは振幅で変わるので、中間の明るさの大きさにして通す
+            let level = q.luma * sm.carrier(50.0);
+            let mut nl = Emphasis::new(path.nl);
             let mut gap = 0f32;
             for (y, c) in ys.iter_mut().zip(cs) {
                 let last = gap;
                 gap = q.a * gap + (1.0 - q.a) * rng.normal();
-                let v = eq.process(sharp.process(de.process(lp.process(gap - last))));
+                let mut v = de.process(lp.process(gap - last));
+                if path.nl.is_some() {
+                    v = nl.play(v * level) / level;
+                }
+                let v = eq.process(sharp.process(v));
                 *y += q.luma * sm.carrier(*y) * v;
                 *c *= 1.0 - q.chroma * gap;
             }
@@ -1312,7 +1357,7 @@ impl TapeSim {
     /// ヘッド切替の瞬間の FM 搬送波の位相の飛びが、復調・ディエンファシス後の輝度に出すパルス。
     /// 切替のサンプルから先に足す。飛びの大きさは 2 本のヘッドの再生信号の間で決まりがなく、毎回違う。
     /// 輝度のモデルや GPU によらず同じ波形になるように、中間の明るさを再生しているものとして計算する
-    fn head_switch_click(s: &Standard, index: u64, tp: &TapeParams, tr: &TransportParams, seed: u64) -> Vec<f32> {
+    fn head_switch_click(s: &Standard, index: u64, tp: &TapeParams, tr: &TransportParams, seed: u64, speed: TapeSpeed) -> Vec<f32> {
         if tr.head_switch_noise <= 0.0 {
             return Vec::new();
         }
@@ -1329,6 +1374,7 @@ impl TapeSim {
             mag: MagneticTransfer::new(crate::params::MagneticModel::Linear, 1.0),
             writing_speed: tp.writing_speed_mps,
             extra_spacing: 0.0,
+            head_loss: 0.0,
             ja_oversample: fm::OVERSAMPLE,
         });
         let mut rng = Rng::derive(seed, index, 0, STREAM_HEAD_CLICK);
@@ -1336,10 +1382,11 @@ impl TapeSim {
         let mut out = vec![0f32; SWITCH_CLICK_LEN];
         fm.switch_click(0.5 * (s.ire.black + s.ire.white), jump, &mut out);
         let mut de = Biquad::high_shelf_at(tp.emphasis_mhz * 1e6, -tp.emphasis_db, s.fs);
+        let mut nl = Emphasis::new(nonlinear_emphasis(tp, s, speed));
         let mut sharp = Biquad::high_shelf_at(2.0e6, tp.sharpness_db, s.fs);
         let mut eq = tp.luma_eq.cascade(s.fs);
         for v in &mut out {
-            *v = eq.process(sharp.process(de.process(*v))) * tr.head_switch_noise;
+            *v = eq.process(sharp.process(nl.play(de.process(*v)))) * tr.head_switch_noise;
         }
         out
     }
@@ -1349,7 +1396,7 @@ impl TapeSim {
         let (rl, ls, lv) = (s.raster_lines, s.line_samples, s.ire);
         let plan = self.transport_plan(s, field.index, field.parity, tr, seed);
         let TransportPlan { hs_start, hs_from, hs_offset, c_cur, c_next, v_cur, v_next } = plan;
-        let click = Self::head_switch_click(s, field.index, tp, tr, seed);
+        let click = Self::head_switch_click(s, field.index, tp, tr, seed, self.tape_speed);
         field.chroma_skew = self.chroma_skew(&plan);
         let offsets = &self.offsets;
         let (y_buf, c_buf) = (&self.y_buf, &self.c_deck);
@@ -1590,6 +1637,49 @@ mod tests {
         assert!(flat[0] - flat[1] > 5.0, "flat {flat:?}");
     }
 
+    /// 明るさ `level` の平らな画面を再生した輝度の雑音の rms [IRE]
+    fn flat_noise(tp: &TapeParams, speed: TapeSpeed, level: f32) -> f32 {
+        let s = &NTSC;
+        let mut sim = TapeSim::new(s);
+        sim.set_tape_speed(speed);
+        let mut field = color_field(s, 0, |_| [level; 3]);
+        sim.process(&mut field, tp, &TransportParams::default(), 1);
+        let (mut sum, mut count) = (0f32, 0);
+        for l in 30..230 {
+            let row = &sim.prev_y[l * s.line_samples + 250..][..500];
+            let mean = row.iter().sum::<f32>() / row.len() as f32;
+            sum += row.iter().map(|v| (v - mean).powi(2)).sum::<f32>();
+            count += row.len();
+        }
+        (sum / count as f32).sqrt()
+    }
+
+    /// 再生 EQ の分だけ白の雑音が増える (Fm モデルは rarvs-tape の fm.rs で確かめる)
+    #[test]
+    fn playback_eq_raises_the_noise_in_white() {
+        let ratio = |head_loss_um: f32| {
+            let tp = TapeParams { head_loss_um, modulation_noise: 0.0, dropout_rate: 0.0, ..Default::default() };
+            20.0 * (flat_noise(&tp, TapeSpeed::Sp, 1.0) / flat_noise(&tp, TapeSpeed::Sp, 0.0)).log10()
+        };
+        // 黒 (7.5 IRE) と白 (100 IRE) の搬送波は 0.66 MHz 離れ、0.27 µm では 1.7 dB の差になる
+        let gain = ratio(0.27) - ratio(0.0);
+        assert!((gain - 1.7).abs() < 0.3, "{gain} dB");
+    }
+
+    /// 非線形エンファシスは EP で雑音を減らし、SP では何もしない
+    #[test]
+    fn nonlinear_emphasis_lowers_the_noise_in_ep() {
+        use crate::params::NonlinearEmphasisMode;
+        for luma_model in [LumaModel::Simple, LumaModel::Fm] {
+            let tp = TapeParams { luma_model, dropout_rate: 0.0, ..Default::default() };
+            let off = TapeParams { nonlinear_emphasis: NonlinearEmphasisMode::Off, ..tp.clone() };
+            let db = |speed| 20.0 * (flat_noise(&tp, speed, 0.5) / flat_noise(&off, speed, 0.5)).log10();
+            assert_eq!(db(TapeSpeed::Sp), 0.0);
+            let ep = db(TapeSpeed::Ep);
+            assert!((-10.0..-4.0).contains(&ep), "{luma_model:?}: {ep} dB");
+        }
+    }
+
     /// ダビングのたびに、デッキのくし形で色の縦の境目が下へずれる
     #[test]
     fn comb_moves_the_colour_down() {
@@ -1657,7 +1747,7 @@ mod tests {
         let peak = |v: &[f32]| v.iter().fold(0f32, |m, x| m.max(x.abs()));
         let mut peaks: Vec<f32> = Vec::new();
         for index in 0..32 {
-            let c = TapeSim::head_switch_click(s, index, &tp, &tr, 1);
+            let c = TapeSim::head_switch_click(s, index, &tp, &tr, 1, TapeSpeed::Sp);
             let (head, tail) = (peak(&c[..40]), peak(&c[120..]));
             eprintln!("{index}: peak {head:.1} IRE, tail {tail:.2} IRE, {:?}", c[..24].iter().map(|v| v.round() as i32).collect::<Vec<_>>());
             assert!(tail < 2.0 && head < 400.0, "field {index}: {head} / {tail}");
@@ -1666,7 +1756,7 @@ mod tests {
         peaks.sort_by(f32::total_cmp);
         assert!(peaks[16] > 10.0 && peaks[31] > 2.0 * peaks[4], "{peaks:?}");
         tr.head_switch_noise = 0.0;
-        assert!(TapeSim::head_switch_click(s, 0, &tp, &tr, 1).is_empty());
+        assert!(TapeSim::head_switch_click(s, 0, &tp, &tr, 1, TapeSpeed::Sp).is_empty());
     }
 
     /// 音声が読む欠陥のタイムラインは、映像の `TapeSim` が実際に使ったものと同じになる

@@ -2632,6 +2632,24 @@
     ]
    },
    {
+    "p": "tape.head_loss_um",
+    "l": [
+     "再生 EQ が補う損失",
+     "Loss restored by playback EQ"
+    ],
+    "h": [
+     "ヘッドとテープの損失のうち、デッキの再生 EQ が補っている分。信号は平らに戻るが、雑音は補うぶん持ち上がり、明るいところほどノイズが増える。0.27 は市販の VHS 2 本の実測の平均。",
+     "The part of the head-to-tape loss that the deck's playback EQ restores. The signal comes back flat, but noise is lifted with it, so brighter areas get noisier. 0.27 is the average measured on two commercial VHS tapes."
+    ],
+    "k": "range",
+    "min": 0,
+    "max": 1,
+    "step": 0.01,
+    "u": [
+     "µm"
+    ]
+   },
+   {
     "p": "tape.color_under_khz",
     "l": [
      "低域変換周波数",
@@ -3320,6 +3338,41 @@
     "step": 0.05,
     "u": [
      "MHz"
+    ]
+   },
+   {
+    "p": "tape.nonlinear_emphasis",
+    "l": [
+     "非線形エンファシス",
+     "Non-linear emphasis"
+    ],
+    "h": [
+     "長時間モードの画質を補う回路。小さい振幅の高域ほど強く記録し、再生で戻すので、平らな部分の輝度ノイズが減る。自動では、規格どおり VHS の EP・LP で録画したときだけ働く。",
+     "Circuit that improves long-play picture quality. It records small high-frequency detail more strongly and restores it on playback, so luma noise in flat areas drops. Auto follows the VHS standard: only for EP and LP recordings."
+    ],
+    "k": "select",
+    "o": [
+     {
+      "v": "auto",
+      "l": [
+       "自動 (VHS の EP・LP だけ)",
+       "Auto (VHS EP/LP only)"
+      ]
+     },
+     {
+      "v": "on",
+      "l": [
+       "入",
+       "On"
+      ]
+     },
+     {
+      "v": "off",
+      "l": [
+       "切",
+       "Off"
+      ]
+     }
     ]
    },
    {
