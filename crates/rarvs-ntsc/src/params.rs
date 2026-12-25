@@ -564,11 +564,16 @@ pub struct TransportParams {
     pub wow_samples: f32,
     /// ワウ・フラッタ周波数 [Hz]
     pub wow_hz: f32,
-    /// ヘッド切替ノイズが及ぶライン数 (画面下端)
+    /// 有効映像の下端からヘッド切替のラインまでのライン数。切替はそのラインの途中で起きる
     pub head_switch_lines: usize,
-    /// ヘッド切替による水平ずれ [サンプル]
+    /// ヘッド切替で再生信号の時間軸が飛ぶ量 [サンプル] (正で右)。テープの伸縮・張力の違いによるもので、
+    /// 毎回同じ向きに飛び、次の切替までに少しずつ戻る
     pub head_switch_offset: f32,
-    /// ヘッド切替ラインのノイズ量
+    /// 2 本のヘッドの取付位置の誤差による時間差 [サンプル]。飛びの向きがフィールドごとに逆になる
+    pub head_switch_alternate: f32,
+    /// ヘッド切替の飛びのフィールドごとのばらつき (rms) [サンプル]
+    pub head_switch_jitter: f32,
+    /// ヘッド切替で FM 搬送波の位相が飛んで出るパルスの量 (1 = 計算どおり)
     pub head_switch_noise: f32,
     /// 画面上部のスキュー (テープ張力誤差) [サンプル]
     pub skew_samples: f32,
@@ -587,8 +592,10 @@ impl Default for TransportParams {
             jitter_correlation: 0.9,
             wow_samples: 0.0,
             wow_hz: 8.0,
-            head_switch_lines: 5,
+            head_switch_lines: 3,
             head_switch_offset: 10.0,
+            head_switch_alternate: 0.0,
+            head_switch_jitter: 0.0,
             head_switch_noise: 1.0,
             skew_samples: 0.0,
             tracking_error: 0.0,

@@ -30,6 +30,7 @@ local SETTINGS = {
     { "night_gain", "night_gain", 100, 10, 300, "most gain of the night vision in percent" },
     { "night_noise", "night_noise", 100, 0, 200, "noise of the night vision in percent" },
 
+    { "picture", "picture", 0, 0, 2, "0 = played back from the tape, 1 = viewfinder, 2 = video output of the camera; 1 and 2 record nothing, REC and the counter only show" },
     { "osd", "osd", 1, 0, 2, "display: 0 = off, 1 = everything, 2 = only the date and time" },
     { "tape", "tape_minutes", 120, 5, 480, "length of the tape in minutes" },
     { "battery", "battery_minutes", 110, 5, 480, "life of the battery in minutes" },
@@ -51,7 +52,7 @@ local SETTINGS = {
     { "mic_tape", "mic_tape", 1, 0, 1, "record the sound on the tape too" },
 }
 -- These are whole numbers in the module.
-local WHOLE = { osd = true, clock = true, year = true, month = true, day = true, hour = true, minute = true,
+local WHOLE = { picture = true, osd = true, clock = true, year = true, month = true, day = true, hour = true, minute = true,
     stamp = true, date_format = true }
 
 CreateClientConVar("recam_mic", "1", true, false, "Camcorder: hear the game through its microphone", 0, 1)

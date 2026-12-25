@@ -18,6 +18,8 @@ pub struct TbcParams {
     pub gate_samples: f32,
     /// 同期を見失ってからゲートを開いて再捕捉するまでのライン数 (それまでは前の補正量を保持)
     pub reacquire_lines: u32,
+    /// 書き込みクロックがゲート内の同期のずれに追従する割合 (1 = ラインごとに同期の位置へ合わせる、小さいほど遅い AFC)
+    pub loop_gain: f32,
     /// 同期の誤検出 (ノイズで誤トリガ) の確率 [1/ライン]
     pub error_rate: f32,
     /// 補正後に残る書き込みクロックのジッタ (rms) [サンプル]
@@ -26,12 +28,6 @@ pub struct TbcParams {
     pub bits: u32,
     /// 同期・ブランキングを作り直す (オフだと元の同期をそのまま通す)
     pub regenerate_sync: bool,
-    /// ヘッド切替の後、書き込みクロックが新しいヘッドの同期に引き込むまでのライン数 (その間は横にずれて出る)
-    pub switch_lines: u32,
-    /// 引き込むまでの横ずれ [サンプル] (負で左)。副搬送波の 1 周期 (4 サンプル) 単位に丸める
-    pub switch_shift_samples: f32,
-    /// ヘッド切替のところに残る短い白い筋の量 (`transport.head_switch_noise` に掛かる)
-    pub switch_streaks: f32,
 }
 
 impl Default for TbcParams {
@@ -40,15 +36,12 @@ impl Default for TbcParams {
             enabled: false,
             window_samples: 30.0,
             gate_samples: 8.0,
-            reacquire_lines: 3,
+            reacquire_lines: 2,
+            loop_gain: 1.0,
             error_rate: 0.0,
             residual_samples: 0.03,
             bits: 8,
             regenerate_sync: true,
-            // TBC 内蔵の Video8 デッキの再生映像の下端に合わせた値: 切替の途中から約 1 ライン、2.5 µs ほど左
-            switch_lines: 1,
-            switch_shift_samples: -36.0,
-            switch_streaks: 1.0,
         }
     }
 }

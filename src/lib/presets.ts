@@ -374,7 +374,12 @@ export const presetCategories: PresetCategory[] = [
         name: "S-VHS 高画質デッキ (TBC 付き)",
         note: "マニア向けの上位機。細部が残り、画面の揺れもない。音声は Hi-Fi",
         osd: { ja: "S-VHS + TBC", en: "S-VHS + TBC" },
-        diff: { tape: { format: "svhs" }, tbc: { enabled: true }, audio: { mode: "hifi" } },
+        diff: {
+          tape: { format: "svhs" },
+          transport: { head_switch_lines: 2, head_switch_offset: -36 },
+          tbc: { enabled: true, reacquire_lines: 1 },
+          audio: { mode: "hifi" },
+        },
       },
       {
         name: "ベータ",

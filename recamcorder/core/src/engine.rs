@@ -60,17 +60,59 @@ pub struct Osd {
     pub stamp: String,
 }
 
+/// Where the picture is looked at.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum View {
+    /// Played back from the tape (or disc).
+    #[default]
+    Tape,
+    /// In the viewfinder of the camera, before any signal is made of it.
+    Finder,
+    /// On a TV at the composite video output of the camera.
+    Output,
+}
+
 /// What the simulation should use from the next field on.
 #[derive(Default)]
 struct Settings {
     params: Params,
+    /// The same without the wear of the sliders, for the views without a tape.
+    clean: Params,
+    view: View,
     osd: Option<Osd>,
     changed: bool,
 }
 
 impl Settings {
     fn effective(&self) -> Params {
-        let mut params = self.params.clone();
+        let mut params = match self.view {
+            View::Tape => self.params.clone(),
+            View::Finder => {
+                let p = self.clean.clone();
+                let mut params = Params {
+                    standard: p.standard,
+                    ntsc_228: p.ntsc_228,
+                    input: p.input,
+                    camera: p.camera,
+                    output: p.output,
+                    osd: p.osd,
+                    seed: p.seed,
+                    ..Params::default()
+                };
+                params.encoder.enabled = false;
+                params.tape.enabled = false;
+                params
+            }
+            View::Output => {
+                let mut params = self.clean.clone();
+                params.tape.enabled = false;
+                params.ld.enabled = false;
+                params.dvd.enabled = false;
+                params.vcd.enabled = false;
+                params.rf.enabled = false;
+                params
+            }
+        };
         if let Some(osd) = &self.osd {
             params.osd.enabled = true;
             params.osd.markup = osd.display.clone();
@@ -128,11 +170,25 @@ impl Shared {
 
     /// Use new parameters from the next field on; the tape keeps running.
     pub fn set_params(&self, params: Params) {
+        self.set_tape(params.clone(), params);
+    }
+
+    /// `clean` is for the views that show no tape, see `params::clean`.
+    pub fn set_tape(&self, params: Params, clean: Params) {
         let (w, h) = params.tv().image_size();
         let mut settings = lock(&self.settings);
         settings.params = params;
+        settings.clean = clean;
         settings.changed = true;
         self.size.store((w as u64) << 32 | h as u64, Relaxed);
+    }
+
+    pub fn set_view(&self, view: View) {
+        let mut settings = lock(&self.settings);
+        if settings.view != view {
+            settings.view = view;
+            settings.changed = true;
+        }
     }
 
     /// Show `osd` from the next field on; None returns to the parameters' own.
@@ -336,6 +392,70 @@ fn run(shared: &Shared) {
             let missed = (now - next).as_secs_f64() / period.as_secs_f64();
             shared.stats.dropped_fields.fetch_add(missed as u64, Relaxed);
             next = now;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::params;
+
+    /// The worst tape there is, seen in each of the views.
+    fn film(view: View, knobs: &str, overrides: &str, osd: Option<Osd>) -> (RgbFrame, Vec<u8>) {
+        let settings = Settings {
+            params: params::effective(knobs, overrides).unwrap(),
+            clean: params::clean(knobs, overrides).unwrap(),
+            view,
+            osd,
+            changed: false,
+        };
+        let params = settings.effective();
+        let (w, h) = params.tv().image_size();
+        let mut picture = RgbFrame::new(w, h);
+        for (i, p) in picture.data.chunks_exact_mut(3).enumerate() {
+            let (x, y) = (i % w, i / w);
+            p.copy_from_slice(&[(x * 200 / w) as u8 + 20, (y * 200 / h) as u8 + 20, 90]);
+        }
+        let mut machine = Machine::new(params);
+        for _ in 0..3 {
+            machine.process_field(&picture);
+        }
+        let out = machine.process_field(&picture).data.clone();
+        (picture, out)
+    }
+
+    fn difference((picture, out): &(RgbFrame, Vec<u8>)) -> f32 {
+        let pairs = picture.data.chunks_exact(3).zip(out.chunks_exact(4));
+        let sum: u64 = pairs.map(|(a, b)| (0..3).map(|c| a[c].abs_diff(b[c]) as u64).sum::<u64>()).sum();
+        sum as f32 / picture.data.len() as f32
+    }
+
+    #[test]
+    fn views_without_a_tape_show_no_wear() {
+        for format in [0, 6, 8, 12] {
+            let knobs = format!(r#"{{"format_index":{format},"wear":100,"noise":100,"shake":100,"fade":100}}"#);
+            let all = r#"{"rf":{"enabled":true},"dubs":2,"tbc":{"enabled":true}}"#;
+            let see = |view| difference(&film(view, &knobs, all, None));
+            let (tape, finder, output) = (see(View::Tape), see(View::Finder), see(View::Output));
+            assert!(finder < 0.01, "{format}: {finder}");
+            assert!(output > 0.1 && output < 6.0 && output < tape * 0.6, "{format}: {output}, tape {tape}");
+        }
+        // A disc takes the place of the tape.
+        let disc = |view| difference(&film(view, "{}", r#"{"vcd":{"enabled":true}}"#, None));
+        assert!(disc(View::Finder) < 0.01 && disc(View::Output) < 6.0);
+    }
+
+    #[test]
+    fn every_view_shows_the_display() {
+        let osd = Osd { display: "<pos=300,200>■■■■".into(), stamp: "■■■■".into() };
+        for view in [View::Finder, View::Output] {
+            let (plain, shown) = (film(view, "{}", "", None).1, film(view, "{}", "", Some(osd.clone())).1);
+            let changed = |rows: std::ops::Range<usize>| {
+                let row = plain.len() / 480;
+                plain[rows.start * row..rows.end * row].iter().zip(&shown[rows.start * row..]).filter(|(a, b)| a.abs_diff(**b) > 60).count()
+            };
+            assert!(changed(180..260) > 500 && changed(400..480) > 500, "{view:?}");
         }
     }
 }

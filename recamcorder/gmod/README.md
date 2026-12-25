@@ -36,7 +36,7 @@ powershell -ExecutionPolicy Bypass -File recamcorder\gmod\install.ps1
 
 ## 全パラメータ
 
-「VHS テープ」の「全パラメータを開く」か `recam_all_params` で開く。RARVS アプリと同じ名前・範囲・説明の 420 項目を編集できる。
+「VHS テープ」の「全パラメータを開く」か `recam_all_params` で開く。RARVS アプリと同じ名前・範囲・説明の 429 項目を編集できる。
 
 - 変更は `data/recamcorder/<recam_params>.json` に保存され、「VHS テープ」のスライダーより優先される。ファイルを選んでいなければ `custom` を作る
 - 今の設定では効かない項目は灰色になる (値は変えられる)。条件はアプリと同じで、ディスクとカムコーダーの表示の分だけ `recam_active.lua` で足している
@@ -63,7 +63,7 @@ uv run --no-project --with lupa recamcorder/gmod/check-active.py
 
 ## カムコーダー
 
-Weapons → reCamcorder → reCamcorder (`weapon_recamcorder`)。手に持っている間だけ、画面がファインダーの映像になりテープを通る。
+Weapons → reCamcorder → reCamcorder (`weapon_recamcorder`)。手に持っている間だけ、画面がファインダーの映像になる。既定ではテープを通る (`recam_picture`)。
 
 | 操作 | 内容 |
 | --- | --- |
@@ -78,6 +78,7 @@ Weapons → reCamcorder → reCamcorder (`weapon_recamcorder`)。手に持って
 
 | 変数 | 内容 |
 | --- | --- |
+| `recam_picture` | 映す絵。0 テープに録画した映像 (既定)、1 ファインダー (カメラの映像そのまま)、2 映像出力 (カメラをテレビにつないだ映像。コンポジットの色にじみやドット妨害は出る)。1 と 2 は録画せず、REC の表示とカウンタだけが動く。音もテープを通らない |
 | `recam_shake` | 手ブレの強さ 0〜200 % |
 | `recam_steady` | 1 で手振れ補正 (既定)。`recam_steady_toggle` で切り替え |
 | `recam_zoom` | 望遠端の倍率 1〜40 |
@@ -177,7 +178,7 @@ uv run --no-project --with numpy python recamcorder/gmod/build-model.py
 | `recam_mic_clip` | 音割れ 0〜200 % |
 | `recam_mic_handling` | 足音・着地・REC ボタンの振動とズームのモーター音 0〜200 % |
 | `recam_mic_hiss` | マイクのヒス 0〜200 % |
-| `recam_mic_tape` | 1 でテープの音声トラックにも通す (方式と劣化は VHS tape の設定に従う) |
+| `recam_mic_tape` | 1 でテープの音声トラックにも通す。`recam_picture` が 0 のときだけ効く (方式と劣化は VHS tape の設定に従う) |
 
 音は「モノラル化 → 風と振動を加える → カプセルの飽和 → 狭い帯域 → ヒス → 自動録音レベル → クリップ → テープ」の順に通る。
 ズームのモーター音は、実際のビデオカメラを本体のマイクで録ったものから取り出した (`recamcorder/core/assets/zoom-motor.py`)。

@@ -76,8 +76,9 @@ struct LineGpu {
     sd: f32,
     cu_phase: f32,
     offset: f32,
-    pad0: f32,
-    pad1: f32,
+    next_offset: f32,
+    chroma_lag: f32,
+    next_chroma_lag: f32,
 }
 
 #[repr(C)]
@@ -254,8 +255,9 @@ impl GpuTape {
 
         // ---- 走行系 ----
         let plan = sim.transport_plan(s, index, parity, tr, seed);
-        let hs = TapeSim::head_switch_noise(s, plan.hs_start, index, tr, seed);
-        let (hs_from, hs_noise) = hs.unwrap_or((ls, Vec::new()));
+        // シェーダーはライン末尾までパルスを足すので、残りは 0 で埋める
+        let mut hs_noise = TapeSim::head_switch_click(s, index, tp, tr, seed);
+        hs_noise.resize(ls, 0.0);
 
         let lines = (0..rl)
             .map(|l| {
@@ -272,7 +274,9 @@ impl GpuTape {
                     sd: line.sd,
                     cu_phase: line.cu_phase,
                     offset: sim.offsets[l],
-                    ..Default::default()
+                    next_offset: if l == plan.hs_start { plan.hs_offset } else { sim.offsets[l] },
+                    chroma_lag: if l > plan.hs_start { plan.c_next } else { plan.c_cur },
+                    next_chroma_lag: plan.c_next,
                 }
             })
             .collect();
@@ -314,7 +318,7 @@ impl GpuTape {
             hs_start: plan.hs_start as u32,
             v_cur: plan.v_cur as i32,
             v_next: plan.v_next as i32,
-            hs_from: hs_from as u32,
+            hs_from: plan.hs_from as u32,
             drop_count: drops.len() as u32,
             standard: u32::from(s.kind == TvStandard::Pal),
             pad0: 0,
@@ -348,9 +352,7 @@ impl GpuTape {
         if !drops.is_empty() {
             q.write_buffer(&self.drops, 0, bytemuck::cast_slice(&drops));
         }
-        if !hs_noise.is_empty() {
-            q.write_buffer(&self.hs_noise, 0, bytemuck::cast_slice(&hs_noise));
-        }
+        q.write_buffer(&self.hs_noise, 0, bytemuck::cast_slice(&hs_noise));
         let rl = s.raster_lines as u32;
         let samples = rl * s.line_samples as u32;
         let groups = [rl.div_ceil(WORKGROUP), 1, samples.div_ceil(WORKGROUP)];

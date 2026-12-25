@@ -73,6 +73,16 @@ pub fn effective(knobs: &str, overrides: &str) -> Result<Params, String> {
     Ok(params)
 }
 
+/// The same without what the sliders for the tape do. They also touch the
+/// signal and the colour of the TV, which a picture without a tape must not get.
+pub fn clean(knobs: &str, overrides: &str) -> Result<Params, String> {
+    let mut knobs = object(knobs)?;
+    for slider in ["wear", "noise", "shake", "fade"] {
+        knobs.insert(slider.into(), Value::from(0.0));
+    }
+    effective(&Value::Object(knobs).to_string(), overrides)
+}
+
 fn flatten(prefix: &str, value: &Value, out: &mut Map<String, Value>) {
     match value {
         Value::Object(map) => {

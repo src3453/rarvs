@@ -6,14 +6,18 @@
 //!
 //! TBC エラーとして次のものが出る。
 //! - 補正範囲 (ラインメモリの余裕) を超えた時間軸誤差はそのまま残る
+//! - 時間軸を測れるのはライン先頭の同期だけなので、ラインの途中で起きたずれは次のラインまで直せない
 //! - 同期の検出はゲート (前のラインの同期位置の付近) の中だけで行う。ゲートの外に同期が飛んだ
 //!   (ヘッド切替・ドロップアウト・ノイズバー) ラインは同期を見失い、前の補正量を保持する。
 //!   [`TbcParams::reacquire_lines`] ライン見失い続けるとゲートを開いて再捕捉する
 //! - ノイズによる同期の誤トリガ。誤った位置がゲートの基準にもなるので、何ラインか続けて横にずれる
 //! - 補正後に残る書き込みクロックのジッタと、A/D の量子化
 //!
-//! ヘッド切替では再生信号の位相が飛び、書き込みクロックが引き込むまでのラインの映像が横にずれる
-//! ([`HeadSwitch`])。切替の広帯域のノイズはほとんど出ず、短い白い筋だけがわずかに残る。
+//! ヘッド切替では、ライン途中で次のヘッドの信号になり、再生信号の時間軸が飛ぶ。切替のラインの残りは必ずずれて出る。
+//! その先は書き込みクロックの引き込み方で決まる。
+//! - ゲートに入る小さな飛びは次のラインで直る ([`TbcParams::loop_gain`] < 1 なら何ラインかかけて戻る)
+//! - ゲートを外れる飛びは [`TbcParams::reacquire_lines`] ラインのあいだ前の補正量のまま (ライン全体がずれる)。
+//!   0 なら、外れた同期にすぐ合わせ直す
 //!
 //! 同期・ブランキングは作り直すので、TBC が誤ったずれは受像機の AFC ではもう直らない。
 
@@ -27,25 +31,6 @@ use rarvs_core::timing::*;
 use rayon::prelude::*;
 
 const STREAM_TBC: u64 = 11;
-const STREAM_TBC_SWITCH: u64 = 0x5442_4300;
-
-/// このフィールドで起きたヘッド切替
-#[derive(Clone, Copy, Debug)]
-pub struct HeadSwitch {
-    /// 切替の起きるライン (フィールドバッファの番号)
-    pub line: usize,
-    /// 走行系のヘッド切替ノイズの量
-    pub noise: f32,
-}
-
-impl HeadSwitch {
-    /// 引き込みの終わりが有効映像の最後のラインに来る位置。実機ではずれたラインは画面の下端に固定されて動かない
-    pub fn at_bottom(field: &Field, p: &TbcParams, noise: f32) -> Self {
-        let s = field.std;
-        let last = s.active_raster_index(field.parity) + s.field_lines - 1;
-        Self { line: last.saturating_sub(p.switch_lines as usize), noise }
-    }
-}
 
 pub struct Tbc {
     /// ゲートの基準となる同期の位置 (フィールドをまたいで保持)
@@ -55,6 +40,8 @@ pub struct Tbc {
     /// 直前に検出した (または保持している) 補正量
     held: f32,
     corrections: Vec<f32>,
+    /// 同期を見失ったラインの、本当の同期の位置と使った位置の差 [サンプル] (副搬送波の周期の倍数)
+    missed: Vec<f32>,
     tmp: Vec<f32>,
 }
 
@@ -71,6 +58,7 @@ impl Tbc {
             lost: 0,
             held: 0.0,
             corrections: vec![0.0; s.raster_lines],
+            missed: vec![0.0; s.raster_lines],
             tmp: vec![0.0; s.raster_lines * s.line_samples],
         }
     }
@@ -80,8 +68,7 @@ impl Tbc {
         &self.corrections
     }
 
-    /// `switch` はヘッド切替の位置 (LD のようにヘッド切替のない再生機では None)
-    pub fn process(&mut self, field: &mut Field, p: &TbcParams, switch: Option<HeadSwitch>, seed: u64) {
+    pub fn process(&mut self, field: &mut Field, p: &TbcParams, seed: u64) {
         let s = field.std;
         let (fl, ls) = (s.raster_lines, s.line_samples);
         if self.tmp.len() != fl * ls {
@@ -90,12 +77,20 @@ impl Tbc {
         let nominal = s.sync_end as f32;
         let window = p.window_samples.max(0.0);
         let gate = p.gate_samples.max(0.5);
+        let gain = p.loop_gain.clamp(0.0, 1.0);
+        // 水平同期で始まるライン。垂直同期の区間の等化・幅広パルスは幅が違い、時間軸の基準にならない
+        let (frame, parity) = (field.frame, field.parity);
+        let hline: Vec<bool> = (0..fl)
+            .map(|l| raster::line_info(s, s.stream_line(l, frame, parity)).has_hsync())
+            .collect();
+        let hline = &hline;
 
         // --- 同期の検出と補正量 (逐次: ゲートは前のラインの結果に依存する) ---
         for l in 0..fl {
             let mut rng = Rng::derive(seed, field.index, l as u64, STREAM_TBC);
             let wide_open = self.lost >= p.reacquire_lines;
-            let found = find_sync_edge(field.line(l), s)
+            let edge = hline[l].then(|| find_sync_edge(field.line(l), s)).flatten();
+            let found = edge
                 .filter(|&pos| wide_open || (pos - self.sync_pos).abs() <= gate);
             let mut pos = match found {
                 Some(pos) => {
@@ -103,7 +98,7 @@ impl Tbc {
                     Some(pos)
                 }
                 None => {
-                    self.lost += 1;
+                    self.lost += u32::from(hline[l]);
                     None
                 }
             };
@@ -114,9 +109,12 @@ impl Tbc {
                 self.lost = 0;
             }
             if let Some(pos) = pos {
-                self.sync_pos = pos;
-                self.held = pos - nominal;
+                let err = pos - self.sync_pos;
+                // ゲートの中のずれにはループで追従し、外で捕まえ直したときはその位置に合わせ直す
+                self.sync_pos += if err.abs() <= gate { gain * err } else { err };
+                self.held = self.sync_pos - nominal;
             }
+            self.missed[l] = edge.map_or(0.0, |e| 4.0 * ((e - self.sync_pos) / 4.0).round());
             // 補正範囲を超えた分は直せない
             self.corrections[l] =
                 self.held.clamp(-window, window) + rng.normal() * p.residual_samples;
@@ -124,7 +122,10 @@ impl Tbc {
 
         // --- ラインメモリから読み出し直す ---
         let lv = s.ire;
-        let corr = &self.corrections;
+        let (corr, missed) = (&self.corrections, &self.missed);
+        // 同期を見失ってずれたラインにも、バーストは決まった位置に作り直す。
+        // 映像の色と位相が揃うように、ラインのバーストを副搬送波の周期の倍数だけ動かして入れる
+        let burst = s.burst_start..s.burst_end;
         let quant = (p.bits > 0 && p.bits < 24).then(|| {
             // A/D のレンジ: シンクチップの少し下〜ホワイトピークの少し上
             let (lo, hi) = (lv.sync - 10.0, lv.white + 40.0);
@@ -134,11 +135,6 @@ impl Tbc {
         let regen = p.regenerate_sync;
         let separate = field.separate;
         // 同期を作り直すのは水平同期で始まるライン (垂直同期の区間の等化・幅広パルスと VBI のデータはそのまま通す)
-        let (frame, parity) = (field.frame, field.parity);
-        let hline: Vec<bool> = (0..fl)
-            .map(|l| raster::line_info(s, s.stream_line(l, frame, parity)).has_hsync())
-            .collect();
-        let hline = &hline;
         self.tmp.copy_from_slice(&field.data);
         let src = &self.tmp;
         field
@@ -155,6 +151,11 @@ impl Tbc {
                     }
                 }
                 if regen && hline[l] {
+                    if missed[l] != 0.0 {
+                        let mut moved = vec![0f32; ls];
+                        fractional_shift(line, &mut moved, -corr[l] - missed[l], lv.blank);
+                        out[burst.clone()].copy_from_slice(&moved[burst.clone()]);
+                    }
                     out[..s.sync_end].fill(lv.sync);
                     out[s.sync_end..s.burst_start].fill(lv.blank);
                     out[s.burst_end..s.active_start].fill(lv.blank);
@@ -171,65 +172,16 @@ impl Tbc {
                 .for_each(|(l, out)| {
                     fractional_shift(&src[l * ls..(l + 1) * ls], out, -corr[l], 0.0);
                     if regen && hline[l] {
+                        if missed[l] != 0.0 {
+                            let mut moved = vec![0f32; ls];
+                            fractional_shift(&src[l * ls..(l + 1) * ls], &mut moved, -corr[l] - missed[l], 0.0);
+                            out[burst.clone()].copy_from_slice(&moved[burst.clone()]);
+                        }
                         out[..s.burst_start].fill(0.0);
                         out[s.burst_end..s.active_start].fill(0.0);
                         out[s.active_end().min(ls)..].fill(0.0);
                     }
                 });
-        }
-        if let Some(sw) = switch {
-            head_switch(field, p, sw, seed);
-        }
-    }
-}
-
-/// ヘッド切替の跡: 切替の瞬間 (ライン途中) から引き込みが終わるまで映像が横にずれ、短い白い筋が少し残る。
-/// 同期とバーストは作り直した位置のままなので、色相が変わらないように副搬送波の周期単位でずらす
-fn head_switch(field: &mut Field, p: &TbcParams, sw: HeadSwitch, seed: u64) {
-    let s = field.std;
-    let ls = s.line_samples;
-    let (a0, a1) = (s.active_start, s.active_end().min(ls));
-    let shift = (p.switch_shift_samples / 4.0).round() as isize * 4;
-    let mut rng = Rng::derive(seed, field.index, sw.line as u64, STREAM_TBC_SWITCH);
-    // 切替の瞬間はドラムの回転で決まるので、ライン内の位置も動かない
-    let from = a0 + (a1 - a0) / 2;
-    let end = (sw.line + 1).saturating_add(p.switch_lines as usize).min(s.raster_lines);
-    for l in sw.line..end {
-        let start = if l == sw.line { from } else { a0 };
-        if p.switch_lines > 0 && shift != 0 {
-            let shift_line = |line: &mut [f32], blank: f32| {
-                let src = line[a0..a1].to_vec();
-                for n in start..a1 {
-                    let i = n as isize - a0 as isize - shift;
-                    line[n] = if i >= 0 { src.get(i as usize).copied().unwrap_or(blank) } else { blank };
-                }
-            };
-            shift_line(field.line_mut(l), s.ire.blank);
-            if field.separate {
-                shift_line(&mut field.chroma[l * ls..(l + 1) * ls], 0.0);
-            }
-        }
-        // ずれて黒くなった右端には筋も出ない
-        let (s0, s1) = if p.switch_lines > 0 {
-            (start.max(a0.saturating_add_signed(shift.max(0))), a1.saturating_add_signed(shift.min(0)))
-        } else {
-            (start, a1)
-        };
-        if s0 >= s1 {
-            continue;
-        }
-        // 平均で 1 ラインに 0.6 本
-        let amount = 0.6 * (p.switch_streaks * sw.noise).max(0.0);
-        let count = amount as usize + usize::from(rng.uniform() < amount.fract());
-        for _ in 0..count {
-            let at = s0 + (rng.uniform() * (s1 - s0) as f32) as usize;
-            let len = 5.0 + 25.0 * rng.uniform();
-            let level = 70.0 + 30.0 * rng.uniform();
-            // 立ち上がりは急で、尾を引いて消える
-            for (n, v) in field.line_mut(l)[at..s1].iter_mut().enumerate().take(len as usize) {
-                let w = ((n as f32 + 1.0) / 3.0).min(1.0) * (1.0 - n as f32 / len);
-                *v += (level - *v).max(0.0) * w;
-            }
         }
     }
 }
@@ -281,12 +233,13 @@ mod tests {
             gate_samples: 20.0,
             ..Default::default()
         };
-        tbc.process(&mut f, &p, None, 1);
+        tbc.process(&mut f, &p, 1);
         let ls = NTSC.line_samples;
         // 同期のスライスの偏り (全ラインで同じ) を差し引くため、ずれのない 0 ライン目と比べる
         let e0 = edge(&f.data[..ls]);
         assert!((e0 - 400.0).abs() < 1.0, "line 0: edge {e0}");
-        for l in 1..NTSC.raster_lines {
+        // 垂直同期の区間 (水平同期のないライン) は前の補正量のまま
+        for l in (1..NTSC.raster_lines).filter(|&l| raster::line_info(&NTSC, NTSC.stream_line(l, 0, 0)).has_hsync()) {
             let e = edge(&f.data[l * ls..(l + 1) * ls]);
             assert!((e - e0).abs() < 0.2, "line {l}: edge {e} (line 0: {e0})");
         }
@@ -306,34 +259,51 @@ mod tests {
         // 補正範囲で頭打ちになるラインは同期のスライスの偏りも直さないので、処理前の信号と比べる
         let e0 = edge(&test_field(&[0.0]).data[10 * ls..11 * ls]);
         let mut f = test_field(&[20.0]);
-        Tbc::default().process(&mut f, &p, None, 1);
+        Tbc::default().process(&mut f, &p, 1);
         let e = edge(&f.data[10 * ls..11 * ls]);
         // 20 サンプルのずれのうち 5 サンプルだけ直る
         assert!((e - e0 - 15.0).abs() < 0.2, "edge {e} (reference {e0})");
     }
 
-    /// ヘッド切替の後の 1 ラインだけ映像が左へずれ、前後のラインと同期・バーストの区間は変わらない
-    #[test]
-    fn head_switch_displaces_one_line() {
-        let p = TbcParams { enabled: true, residual_samples: 0.0, switch_streaks: 0.0, ..Default::default() };
-        let run = |switch| {
-            let mut f = test_field(&[0.0]);
-            Tbc::default().process(&mut f, &p, switch, 1);
-            f
-        };
+    /// ヘッド切替: `line` の途中から先の信号が `jump` だけずれたフィールドを TBC に通し、切替の後のラインの残りのずれを返す
+    fn after_switch(jump: f32, p: &TbcParams) -> Vec<f32> {
         let line = 200;
-        let (a, b) = (run(None), run(Some(HeadSwitch { line, noise: 1.0 })));
-        for l in (0..NTSC.raster_lines).filter(|l| !(line..=line + 1).contains(l)) {
-            assert_eq!(a.line(l), b.line(l), "line {l}");
+        let shifted = test_field(&[jump]);
+        let mut f = test_field(&[0.0]);
+        let ls = NTSC.line_samples;
+        let from = line * ls + 300;
+        f.data[from..].copy_from_slice(&shifted.data[from..]);
+        Tbc::default().process(&mut f, p, 1);
+        let base = edge(f.line(line - 1));
+        (0..40).map(|n| edge(f.line(line + n)) - base).collect()
+    }
+
+    fn quiet() -> TbcParams {
+        TbcParams { enabled: true, window_samples: 60.0, residual_samples: 0.0, bits: 0, ..Default::default() }
+    }
+
+    /// 切替のラインの残りは、どの引き込み方でも直らない
+    #[test]
+    fn head_switch_holds_until_reacquired() {
+        for lines in [0usize, 1, 3] {
+            let d = after_switch(-36.0, &TbcParams { reacquire_lines: lines as u32, ..quiet() });
+            for (n, v) in d.iter().enumerate() {
+                let want = if n <= lines { -36.0 } else { 0.0 };
+                assert!((v - want).abs() < 0.2, "reacquire {lines}, line +{n}: {v}");
+            }
         }
-        let moved = edge(b.line(line + 1)) - edge(a.line(line + 1));
-        assert!((moved + 36.0).abs() < 0.01, "moved {moved}");
-        let s = &NTSC;
-        assert_eq!(a.line(line + 1)[..s.active_start], b.line(line + 1)[..s.active_start]);
-        // 右端はずれたぶん黒くなる
-        assert!(b.line(line + 1)[s.active_end() - 30] < 10.0);
-        // 端のラインで切り替わってもはみ出さない
-        run(Some(HeadSwitch { line: s.raster_lines - 1, noise: 1.0 }));
-        run(Some(HeadSwitch { line: s.raster_lines, noise: 1.0 }));
+        // ゲートに入る飛びは次のラインで直る
+        let d = after_switch(5.0, &TbcParams { reacquire_lines: 3, ..quiet() });
+        assert!((d[0] - 5.0).abs() < 0.2 && d[1..].iter().all(|v| v.abs() < 0.2), "{d:?}");
+    }
+
+    /// ループが遅いと何ラインかかけて戻る
+    #[test]
+    fn slow_loop_pulls_in_gradually() {
+        let d = after_switch(20.0, &TbcParams { gate_samples: 40.0, loop_gain: 0.25, ..quiet() });
+        for (n, v) in d.iter().enumerate() {
+            let want = 20.0 * 0.75f32.powi(n as i32);
+            assert!((v - want).abs() < 0.3, "line +{n}: {v} (want {want})");
+        }
     }
 }

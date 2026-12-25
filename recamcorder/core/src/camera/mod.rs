@@ -12,6 +12,7 @@ mod zoom;
 
 pub use focus::{PROBE_REACH, PROBES, Probe};
 
+use crate::engine::View;
 use crate::mic::{MicInput, MicParams};
 use rarvs_core::rng::Rng;
 use serde::Deserialize;
@@ -48,6 +49,12 @@ pub struct Settings {
     pub night_gain: f32,
     pub night_noise: f32,
 
+    /// What the picture and the sound have been through:
+    /// 0 = recorded on the tape and played back,
+    /// 1 = the viewfinder: straight from the camera,
+    /// 2 = a TV on the camera's video output: the composite signal, no tape.
+    /// With 1 and 2 nothing is recorded; REC and the counter only show.
+    pub picture: u8,
     /// 0 = nothing, 1 = everything, 2 = only the date and time
     pub osd: u8,
     pub tape_minutes: f32,
@@ -96,6 +103,7 @@ impl Default for Settings {
             night_lamp: 100.0,
             night_gain: 100.0,
             night_noise: 100.0,
+            picture: 0,
             osd: 1,
             tape_minutes: 120.0,
             battery_minutes: 110.0,
@@ -156,6 +164,19 @@ impl Settings {
         self.day = self.day.clamp(1, 31);
         self.hour = self.hour.clamp(0, 23);
         self.minute = self.minute.clamp(0, 59);
+    }
+
+    pub fn view(&self) -> View {
+        match self.picture {
+            1 => View::Finder,
+            2 => View::Output,
+            _ => View::Tape,
+        }
+    }
+
+    /// Whether the sound goes through the tape.
+    pub fn records_sound(&self) -> bool {
+        self.mic_tape && self.view() == View::Tape
     }
 
     pub fn mic(&self) -> MicParams {

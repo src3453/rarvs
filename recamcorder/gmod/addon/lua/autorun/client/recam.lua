@@ -389,6 +389,10 @@ hook.Add("PopulateToolMenu", "Recam", function()
         panel:Help(T("武器 > reCamcorder > reCamcorder。左クリック: REC / STBY、右クリック: ズームイン、リロード: ズームアウト、E + 左クリック: ライト、E + 右クリック: 手振れ補正、E + リロード: ナイトビジョン。テープの設定は「VHS テープ」にある。",
             "Weapons > reCamcorder > reCamcorder. Primary: REC / STBY. Secondary: zoom in. Reload: zoom out. Use + primary: video light. Use + secondary: image stabiliser. Use + reload: night vision. "
             .. "The tape settings are under VHS tape."))
+        Combo(panel, T("映す絵", "Picture"), "recam_picture",
+            { T("テープに録画した映像", "Recorded on the tape"), T("ファインダー (録画しない)", "Viewfinder (no recording)"), T("映像出力 (録画しない)", "Video output (no recording)") })
+        panel:ControlHelp(T("録画しない 2 つでは REC の表示とカウンタだけが動き、映像と音にテープの劣化が出ない。",
+            "Without recording only the REC display and the counter run; the tape leaves no trace on picture and sound."))
         panel:NumSlider(T("手ブレ (%)", "Hand shake (%)"), "recam_shake", 0, 200, 0)
         panel:CheckBox(T("手振れ補正", "Image stabiliser"), "recam_steady")
         panel:NumSlider(T("最大ズーム (倍)", "Longest zoom (x)"), "recam_zoom", 1, 40, 0)

@@ -16,7 +16,9 @@
 //!    トラッキングずれは再生できるトラック幅が減るだけなので、周波数によらない RF レベルの低下にする。
 //!    RF レベルの低下はノイズ・ドロップアウト・時間軸の乱れに波及させる
 //! 3. 走行系: ジッタ、ワウフラッタ、スキュー、ヘッド切替、トラッキングずれ (時間軸誤差として
-//!    ライン全体 = 同期・バーストごとずらす。補正は受像機の AFC/バースト同期に任せる)、垂直方向の揺れ
+//!    ライン全体 = 同期・バーストごとずらす。補正は受像機の AFC/バースト同期に任せる)、垂直方向の揺れ。
+//!    ヘッド切替では、ライン途中で次のヘッドの信号に変わる。再生信号の時間軸がヘッド間の時間差だけ飛び
+//!    ([`HeadTiming`])、FM 搬送波の位相の飛びが復調出力に短いパルスを出す
 
 pub use rarvs_tape::tape::{fm, head};
 pub use rarvs_magnetic_core::magnetic;
@@ -119,11 +121,54 @@ impl SpacingModel {
     }
 }
 
+/// ヘッド切替の位置がフィールドごとにふらつく大きさ (rms) [ライン]。切替はドラムの回転で決まるのでほとんど動かない
+const SWITCH_WANDER: f32 = 0.02;
+/// ヘッド切替のパルスを計算する長さ [サンプル] (ディエンファシスの尾が消えるまで)
+const SWITCH_CLICK_LEN: usize = 160;
+const STREAM_HEAD_PASS: u64 = 0x4845_4144_0000;
+const STREAM_HEAD_CLICK: u64 = 0x4845_4144_0001;
+
+/// ヘッドの 1 回の走査 (切替から切替まで) の時間軸。
+///
+/// テープの伸縮や張力の違いで 1 走査の長さが記録時と `stretch` [サンプル] だけ違うと、再生信号は走査の間に
+/// 少しずつずれていき、次のヘッドに替わるところで元へ飛ぶ。飛びの向きは毎回同じになる。
+/// ヘッドの取付位置の誤差 `mount` は走査の間一定で、飛びの向きはフィールドごとに逆になる
+#[derive(Clone, Copy, Debug)]
+struct HeadTiming {
+    stretch: f32,
+    mount: f32,
+}
+
+impl HeadTiming {
+    /// 通算 `pass` 番目の走査
+    fn new(tr: &TransportParams, seed: u64, pass: u64) -> Self {
+        let mut stretch = tr.head_switch_offset;
+        if tr.head_switch_jitter > 0.0 {
+            // 飛びは前後の走査の stretch の平均なので、rms が head_switch_jitter になるように √2 倍で引く
+            let z = Rng::derive(seed, pass, 0, STREAM_HEAD_PASS).normal();
+            stretch += std::f32::consts::SQRT_2 * tr.head_switch_jitter * z;
+        }
+        let side = if pass & 1 == 0 { 0.5 } else { -0.5 };
+        Self { stretch, mount: side * tr.head_switch_alternate }
+    }
+
+    /// 走査の始まりから `t` (0..1) のところのずれ [サンプル]
+    fn offset(&self, t: f32) -> f32 {
+        self.stretch * (0.5 - t) + self.mount
+    }
+}
+
 /// 走行系の時間軸誤差のうち、ラインごとのずれ以外の値
 #[derive(Clone, Copy, Debug)]
 struct TransportPlan {
-    /// ヘッド切替のライン (ここから先は次のヘッドの信号)
+    /// ヘッド切替のラインと、そのライン内のサンプル (ここから先は次のヘッドの信号)
     hs_start: usize,
+    hs_from: usize,
+    /// ヘッド切替のラインの、次のヘッドの信号のずれ [サンプル] (前のヘッドのずれは `offsets`)
+    hs_offset: f32,
+    /// 色のずれから輝度のずれを引いた差 [サンプル] (ヘッド切替の前 / 後)。[`TapeSim::chroma_lag`] を参照
+    c_cur: f32,
+    c_next: f32,
     /// 垂直揺れの遅れ [ライン] (ヘッド切替の前 / 後)
     v_cur: isize,
     v_next: isize,
@@ -140,8 +185,10 @@ pub struct TapeSim {
     offsets: Vec<f32>,
     /// ジッタのランダムウォーク状態 (フィールドをまたいで連続)
     jitter_state: f32,
-    /// 画面下端ヘッド切替位置のゆらぎ状態
-    switch_wander: f32,
+    /// 色のずれから輝度のずれを引いた差 [サンプル] (±2 以内)。
+    /// 低域変換の色は、再生時に APC が副搬送波の位相を保って元の周波数へ戻すので、ヘッド切替で時間軸が飛んでも
+    /// 副搬送波の位相は飛ばない。飛びを副搬送波の周期 (4 サンプル) の倍数に丸めた位置へ色を置き、端数をここに持つ
+    chroma_lag: f32,
     /// 垂直揺れの状態 [ライン]
     v_state: f32,
     /// 次のヘッドの信号の遅れ [ライン] (ヘッド切替から先、次のフィールドの垂直同期を含む部分に掛ける)
@@ -537,7 +584,7 @@ impl TapeSim {
             defects: DefectTimeline::new(s.raster_lines),
             offsets: vec![0.0; s.raster_lines],
             jitter_state: 0.0,
-            switch_wander: 0.0,
+            chroma_lag: 0.0,
             v_state: 0.0,
             v_next: None,
             prev_y: vec![0.0; n],
@@ -587,7 +634,7 @@ impl TapeSim {
         self.defects.step(&defect_config(tp, tr, field.std), seed, field.index, field.parity);
         self.signal_path(field, tp, seed, &sm);
         self.apply_dropouts(field, tp, seed, &sm);
-        self.transport(field, tr, seed);
+        self.transport(field, tp, tr, seed);
     }
 
     fn signal_path(&mut self, field: &Field, tp: &TapeParams, seed: u64, sm: &SpacingModel) {
@@ -760,16 +807,23 @@ impl TapeSim {
         let rl = s.raster_lines;
         let rho = tr.jitter_correlation.clamp(0.0, 0.999);
         let innov = tr.jitter_samples * (1.0 - rho * rho).sqrt();
-        // ヘッド切替は次のフィールドの垂直同期の少し前 (有効映像の下端) で起き、そこから先は次のヘッドの信号になる。
-        // 切替位置はフィールドごとに少しふらつく
-        self.switch_wander = 0.8 * self.switch_wander + rng.normal() * 0.6;
-        let hs_lines = (tr.head_switch_lines as f32 + self.switch_wander.max(-(tr.head_switch_lines as f32))).max(0.0);
-        let active_end = (s.active_raster_index(parity) + s.field_lines) as f32;
-        let hs_start = match &self.scan {
+        // ヘッド切替は次のフィールドの垂直同期の少し前 (有効映像の下端) のライン途中で起き、
+        // そこから先は次のヘッドの信号になる (VHS の規格は垂直同期の 6.5H 前)
+        let active_end = s.active_raster_index(parity) + s.field_lines;
+        let line = match &self.scan {
             // 特殊再生ではドラムの速度補正で 1 走査のライン数が変わり、切替の位置も動く
-            Some(scan) => scan.head_switch.min(rl),
-            None => ((active_end - hs_lines).round().max(0.0) as usize).min(rl),
+            Some(scan) => scan.head_switch,
+            None => active_end.saturating_sub(tr.head_switch_lines),
         };
+        let nominal = line as f32 + 0.5;
+        let at = (nominal + SWITCH_WANDER * rng.normal()).max(0.0);
+        let hs_start = (at as usize).min(rl);
+        let hs_from = (at.fract() * s.line_samples as f32) as usize;
+        let heads = [HeadTiming::new(tr, seed, index), HeadTiming::new(tr, seed, index + 1)];
+        let pass_lines = 0.5 * s.frame_total_lines as f32;
+        // ライン l を今のヘッド (0) / 次のヘッド (1) で再生したときのヘッドの時間軸のずれ
+        let head_offset = |l: usize, next: usize| heads[next].offset((l as f32 - nominal) / pass_lines + (1 - next) as f32);
+        let mut hs_offset = 0.0;
         // 垂直揺れ: フィールド単位で同期ごと信号全体が遅れる (整数ライン)。受像機は垂直同期に追従するので
         // 画面全体が上下に揺れる。進む側には動かせない (もう出力した前のフィールドに垂直同期が入ってしまう) ので
         // 遅れだけにし、有効映像がバッファに収まる範囲に抑える
@@ -784,10 +838,6 @@ impl TapeSim {
             let t = (index as f32 / s.field_rate) + l as f32 * s.line_time();
             let mut off = self.jitter_state + tr.wow_samples * (2.0 * std::f32::consts::PI * tr.wow_hz * t).sin();
             off += tr.skew_samples * (-(l as f32) / 10.0).exp();
-            if l >= hs_start {
-                let f = ((l - hs_start + 1) as f32 / hs_lines.max(1.0)).min(1.5);
-                off += tr.head_switch_offset * f * f;
-            }
             let rf = self.defects.rf_level[l];
             // 特殊再生やトラッキングのずれでヘッドがトラックを少し外しただけなら、リミッタが効いて同期は乱れない
             let loss = if self.scan.is_some() || !self.tracking.is_empty() { (1.0 - rf) * (1.0 - rf) } else { 1.0 - rf };
@@ -795,27 +845,58 @@ impl TapeSim {
             if let Some(skew) = self.scan.as_ref().and_then(|s| s.skew.get(l)) {
                 off += skew;
             }
-            self.offsets[l] = off;
+            if l == hs_start {
+                hs_offset = off + head_offset(l, 1);
+            }
+            self.offsets[l] = off + head_offset(l, usize::from(l > hs_start));
         }
-        TransportPlan { hs_start, v_cur, v_next }
+        let c_cur = self.chroma_lag;
+        let lag = c_cur - (heads[1].offset(0.0) - heads[0].offset(1.0));
+        let c_next = lag - 4.0 * (lag / 4.0).round();
+        self.chroma_lag = c_next;
+        TransportPlan { hs_start, hs_from, hs_offset, c_cur, c_next, v_cur, v_next }
     }
 
-    /// ヘッド切替の瞬間のライン途中からの乱れ ([from, ls) に足すノイズ)。乱れがなければ None
-    fn head_switch_noise(s: &Standard, l: usize, index: u64, tr: &TransportParams, seed: u64) -> Option<(usize, Vec<f32>)> {
-        let ls = s.line_samples;
-        if tr.head_switch_noise <= 0.0 || l >= s.raster_lines {
-            return None;
+    /// ヘッド切替の瞬間の FM 搬送波の位相の飛びが、復調・ディエンファシス後の輝度に出すパルス。
+    /// 切替のサンプルから先に足す。飛びの大きさは 2 本のヘッドの再生信号の間で決まりがなく、毎回違う。
+    /// 輝度のモデルや GPU によらず同じ波形になるように、中間の明るさを再生しているものとして計算する
+    fn head_switch_click(s: &Standard, index: u64, tp: &TapeParams, tr: &TransportParams, seed: u64) -> Vec<f32> {
+        if tr.head_switch_noise <= 0.0 {
+            return Vec::new();
         }
-        let mut rng = Rng::derive(seed, index, l as u64, STREAM_TRANSPORT + 1);
-        let from = (rng.uniform() * ls as f32 * 0.6) as usize;
-        Some((from, (from..ls).map(|_| rng.normal() * 25.0 * tr.head_switch_noise).collect()))
+        let fm = FmChannel::new(&FmConfig {
+            fs: s.fs,
+            f_sync_hz: tp.fm_sync_mhz * 1e6,
+            f_white_hz: tp.fm_white_mhz * 1e6,
+            levels: s.ire,
+            channel_bw_hz: tp.fm_channel_mhz * 1e6,
+            luma_bw_hz: tp.luma_bw_mhz * 1e6,
+            noise: 0.0,
+            color_under_hz: tp.color_under_khz * 1e3,
+            color_under_level: 0.0,
+            mag: MagneticTransfer::new(crate::params::MagneticModel::Linear, 1.0),
+            writing_speed: tp.writing_speed_mps,
+            extra_spacing: 0.0,
+            ja_oversample: fm::OVERSAMPLE,
+        });
+        let mut rng = Rng::derive(seed, index, 0, STREAM_HEAD_CLICK);
+        let jump = (rng.uniform() - 0.5) * std::f32::consts::TAU;
+        let mut out = vec![0f32; SWITCH_CLICK_LEN];
+        fm.switch_click(0.5 * (s.ire.black + s.ire.white), jump, &mut out);
+        let mut de = Biquad::high_shelf_at(tp.emphasis_mhz * 1e6, -tp.emphasis_db, s.fs);
+        let mut sharp = Biquad::high_shelf_at(2.0e6, tp.sharpness_db, s.fs);
+        let mut eq = tp.luma_eq.cascade(s.fs);
+        for v in &mut out {
+            *v = eq.process(sharp.process(de.process(*v))) * tr.head_switch_noise;
+        }
+        out
     }
 
-    fn transport(&mut self, field: &mut Field, tr: &TransportParams, seed: u64) {
+    fn transport(&mut self, field: &mut Field, tp: &TapeParams, tr: &TransportParams, seed: u64) {
         let s = field.std;
         let (rl, ls, lv) = (s.raster_lines, s.line_samples, s.ire);
-        let TransportPlan { hs_start, v_cur, v_next } = self.transport_plan(s, field.index, field.parity, tr, seed);
-        let hs = Self::head_switch_noise(s, hs_start, field.index, tr, seed);
+        let TransportPlan { hs_start, hs_from, hs_offset, c_cur, c_next, v_cur, v_next } = self.transport_plan(s, field.index, field.parity, tr, seed);
+        let click = Self::head_switch_click(s, field.index, tp, tr, seed);
         let offsets = &self.offsets;
         let (y_buf, c_buf) = (&self.y_buf, &self.c_buf);
         // 前のフィールドの再生信号のうち、ストリームでこのフィールドの直前に来るライン
@@ -830,35 +911,61 @@ impl TapeSim {
             (0..rl).map(|_| None).collect()
         };
         field.data.par_chunks_mut(ls).zip(c_chunks.into_par_iter()).enumerate().for_each(|(l, (out, c_out))| {
-            let mut comp_buf = [0f32; MAX_LINE_SAMPLES];
-            let comp = &mut comp_buf[..ls];
-            let src = l as isize - if l >= hs_start { v_next } else { v_cur };
-            // (Y, C) のライン
-            let (ys, cs): (&[f32], &[f32]) = if src < 0 {
-                match prev {
-                    Some((pn, py, pc)) if pn as isize + src >= 0 => {
-                        let b = (pn as isize + src) as usize * ls;
-                        (&py[b..b + ls], &pc[b..b + ls])
+            // 遅れ v [ライン] の (Y, C) のライン
+            let source = |v: isize| -> (&[f32], &[f32]) {
+                let src = l as isize - v;
+                if src < 0 {
+                    match prev {
+                        Some((pn, py, pc)) if pn as isize + src >= 0 => {
+                            let b = (pn as isize + src) as usize * ls;
+                            (&py[b..b + ls], &pc[b..b + ls])
+                        }
+                        _ => (&y_buf[..ls], &c_buf[..ls]),
                     }
-                    _ => (&y_buf[..ls], &c_buf[..ls]),
+                } else {
+                    // ストリームの先 (次のフィールド) はまだないので最後のラインを繰り返す
+                    let b = (src as usize).min(rl - 1) * ls;
+                    (&y_buf[b..b + ls], &c_buf[b..b + ls])
                 }
-            } else {
-                // ストリームの先 (次のフィールド) はまだないので最後のラインを繰り返す
-                let b = (src as usize).min(rl - 1) * ls;
-                (&y_buf[b..b + ls], &c_buf[b..b + ls])
             };
-            for n in 0..ls {
-                comp[n] = if separate { ys[n] } else { ys[n] + cs[n] };
-            }
-            if let Some((from, noise)) = hs.as_ref().filter(|_| l == hs_start) {
-                // ヘッド切替の瞬間: ライン途中から乱れる
-                for (v, d) in comp[*from..].iter_mut().zip(noise) {
+            // 輝度を offset、色を offset + lag だけずらして書く
+            let render = |v: isize, offset: f32, lag: f32, out: &mut [f32], c_out: Option<&mut [f32]>| {
+                let (ys, cs) = source(v);
+                if separate {
+                    fractional_shift(ys, out, offset, lv.blank);
+                } else if lag != 0.0 {
+                    let mut c_buf = [0f32; MAX_LINE_SAMPLES];
+                    fractional_shift(ys, out, offset, lv.blank);
+                    fractional_shift(cs, &mut c_buf[..ls], offset + lag, 0.0);
+                    for (o, c) in out.iter_mut().zip(&c_buf) {
+                        *o += c;
+                    }
+                } else {
+                    let mut comp_buf = [0f32; MAX_LINE_SAMPLES];
+                    let comp = &mut comp_buf[..ls];
+                    for n in 0..ls {
+                        comp[n] = ys[n] + cs[n];
+                    }
+                    fractional_shift(comp, out, offset, lv.blank);
+                }
+                if let Some(c_out) = c_out {
+                    fractional_shift(cs, c_out, offset + lag, 0.0);
+                }
+            };
+            let mut c_out = c_out;
+            let (v, lag) = if l > hs_start { (v_next, c_next) } else { (v_cur, c_cur) };
+            render(v, offsets[l], lag, out, c_out.as_deref_mut());
+            if l == hs_start && hs_from < ls {
+                // ヘッド切替: ライン途中から次のヘッドの信号になる。TBC や受像機が次の同期を見るまで、ずれは直せない
+                let (mut y2, mut c2) = ([0f32; MAX_LINE_SAMPLES], [0f32; MAX_LINE_SAMPLES]);
+                render(v_next, hs_offset, c_next, &mut y2[..ls], separate.then_some(&mut c2[..ls]));
+                out[hs_from..].copy_from_slice(&y2[hs_from..ls]);
+                if let Some(c_out) = c_out {
+                    c_out[hs_from..].copy_from_slice(&c2[hs_from..ls]);
+                }
+                for (v, d) in out[hs_from..].iter_mut().zip(&click) {
                     *v += d;
                 }
-            }
-            fractional_shift(comp, out, offsets[l], lv.blank);
-            if let Some(c_out) = c_out {
-                fractional_shift(cs, c_out, offsets[l], 0.0);
             }
         });
         // 次のフィールドのために今の再生信号を取っておく (作業領域と入れ替えるだけ)
@@ -871,6 +978,60 @@ impl TapeSim {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ヘッド切替で時間軸が飛ぶ量は、張力のぶんは毎回同じ向き、取付位置のぶんはフィールドごとに逆になる。
+    /// 走査の間は張力のぶんだけ直線で戻り、フィールドの境目では飛ばない
+    #[test]
+    fn head_switch_steps_the_time_base() {
+        let s = &NTSC;
+        let tr = TransportParams {
+            jitter_samples: 0.0,
+            head_switch_offset: 12.0,
+            head_switch_alternate: 6.0,
+            ..Default::default()
+        };
+        let mut sim = TapeSim::new(s);
+        sim.defects.rf_level.fill(1.0);
+        let mut last: Option<f32> = None;
+        for index in 0..6u64 {
+            let parity = (index & 1) as u8;
+            let plan = sim.transport_plan(s, index, parity, &tr, 1);
+            let off = &sim.offsets;
+            assert_eq!(plan.hs_start, s.active_raster_index(parity) + s.field_lines - tr.head_switch_lines);
+            assert!((plan.hs_from as f32 / s.line_samples as f32 - 0.5).abs() < 0.15, "{}", plan.hs_from);
+            let jump = plan.hs_offset - off[plan.hs_start];
+            let want = if parity == 0 { 12.0 - 6.0 } else { 12.0 + 6.0 };
+            // 色は副搬送波の周期の倍数だけ飛ぶ
+            let c_jump = jump + plan.c_next - plan.c_cur;
+            assert!((c_jump / 4.0 - (c_jump / 4.0).round()).abs() < 0.01 && plan.c_next.abs() <= 2.01, "chroma {c_jump}");
+            assert!((jump - want).abs() < 0.01, "field {index}: {jump}");
+            assert!((off[plan.hs_start + 1] - plan.hs_offset).abs() < 0.1);
+            if let Some(v) = last {
+                assert!((off[0] - v).abs() < 0.1, "field {index}: {v} -> {}", off[0]);
+            }
+            last = Some(off[s.stream_lines(parity) - 1]);
+        }
+    }
+
+    /// 切替のパルスは短く、フィールドごとに形が変わる。量を 0 にすると出ない
+    #[test]
+    fn head_switch_click_is_short() {
+        let s = &NTSC;
+        let (tp, mut tr) = (TapeParams::default(), TransportParams::default());
+        let peak = |v: &[f32]| v.iter().fold(0f32, |m, x| m.max(x.abs()));
+        let mut peaks: Vec<f32> = Vec::new();
+        for index in 0..32 {
+            let c = TapeSim::head_switch_click(s, index, &tp, &tr, 1);
+            let (head, tail) = (peak(&c[..40]), peak(&c[120..]));
+            eprintln!("{index}: peak {head:.1} IRE, tail {tail:.2} IRE, {:?}", c[..24].iter().map(|v| v.round() as i32).collect::<Vec<_>>());
+            assert!(tail < 2.0 && head < 400.0, "field {index}: {head} / {tail}");
+            peaks.push(head);
+        }
+        peaks.sort_by(f32::total_cmp);
+        assert!(peaks[16] > 10.0 && peaks[31] > 2.0 * peaks[4], "{peaks:?}");
+        tr.head_switch_noise = 0.0;
+        assert!(TapeSim::head_switch_click(s, 0, &tp, &tr, 1).is_empty());
+    }
 
     /// 音声が読む欠陥のタイムラインは、映像の `TapeSim` が実際に使ったものと同じになる
     #[test]

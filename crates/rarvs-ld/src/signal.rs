@@ -159,7 +159,7 @@ impl SignalPath {
                 regenerate_sync: true,
                 ..TbcParams::default()
             };
-            self.tbc.process(field, &tbc, None, seed);
+            self.tbc.process(field, &tbc, seed);
         }
         stats
     }

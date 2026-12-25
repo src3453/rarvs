@@ -825,6 +825,39 @@ impl FmChannel {
         }
     }
 
+    /// ヘッド切替で搬送波の位相が `jump` [rad] 飛んだときに復調出力に出るパルス [IRE] (ディエンファシス前)。
+    /// 一定のレベル `level` を再生している途中の `out[0]` で飛ばし、`level` からの差を書く。
+    ///
+    /// 両ヘッドの RF は重なって再生されていて振幅は途切れないので、乱れるのは伝送路とリミッタが
+    /// 新しい位相に落ち着くまでの間だけになる
+    pub fn switch_click(&self, level: f32, jump: f32, out: &mut [f32]) {
+        const LEAD: usize = 32;
+        // 末尾は最後のゼロ交差から先の見積もりで乱れるので、余分に計算して捨てる
+        let n = (out.len() + 2 * LEAD).min(MAX_LINE_SAMPLES);
+        let len = rf_len(n);
+        let at = (PRE_ROLL + LEAD) * OVERSAMPLE;
+        let step = std::f64::consts::TAU * (self.freq_of(level) / self.fs2) as f64;
+        let (mut lp, mut hp, mut post) = (self.rf_lp, self.rf_hp, self.post_lp);
+        let mut rf: Vec<f32> = (0..len)
+            .map(|m| {
+                let ph = step * m as f64 + if m >= at { jump as f64 } else { 0.0 };
+                hp.process(lp.process(ph.cos() as f32))
+            })
+            .collect();
+        // リミッタの出力は 1 交差に 1 パルスなので、周波数はサンプリングの半分を超えない
+        let mut freq = vec![0f32; len];
+        self.demodulate(&rf, &mut freq);
+        for (o, f) in rf.iter_mut().zip(&freq) {
+            *o = post.process(f.min(0.5 * self.fs2));
+        }
+        let mut line = vec![0f32; n];
+        self.resample(&rf, &mut line);
+        out.fill(0.0);
+        for (o, v) in out.iter_mut().zip(&line[LEAD..]) {
+            *o = v - level;
+        }
+    }
+
     /// リミッタ + 周期計測型の復調: ゼロ交差 (両方向) の間隔 Δt から f = 1 / (2Δt)。
     /// 区間内のサンプルにはその区間の周波数を入れる
     fn demodulate(&self, rf: &[f32], freq: &mut [f32]) {

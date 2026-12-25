@@ -16,7 +16,7 @@ use crate::params::{Connection, DecoderParams, OsdMode, OsdParams, Params};
 use rarvs_fx::rf::RfSim;
 use crate::tape::{TapeScan, TapeSim};
 use rarvs_composite::vbi::Timecode;
-use rarvs_fx::tbc::{HeadSwitch, Tbc};
+use rarvs_fx::tbc::Tbc;
 use crate::timing::Standard;
 use rayon::prelude::*;
 use std::time::{Duration, Instant};
@@ -445,13 +445,6 @@ impl Pipeline {
                 let std = self.field.std;
                 self.dub_tapes.resize_with(gens - 1, || TapeSim::new(std));
                 self.dub_tbcs.resize_with(gens - 1, || Tbc::new(std));
-                // TBC 付きのデッキでは切替の広帯域のノイズも曲がりも出ない。残る跡は TBC の側で、
-                // 切替位置のふらつきによらず画面の下端に固定して付ける
-                let mut transport = p.transport.clone();
-                if p.tbc.enabled {
-                    transport.head_switch_noise = 0.0;
-                    transport.head_switch_offset = 0.0;
-                }
                 for g in 0..gens {
                     let last = g + 1 == gens;
                     self.field.set_separate(svideo && last);
@@ -464,11 +457,10 @@ impl Pipeline {
                     };
                     tape.set_scan(if last { self.scan.clone() } else { None });
                     tape.set_tracking(if last { &self.tracking } else { &[] });
-                    tape.process(&mut self.field, &p.tape, &transport, seed);
+                    tape.process(&mut self.field, &p.tape, &p.transport, seed);
                     // 再生機の TBC (デッキの OSD はその後で重ねる)
                     if p.tbc.enabled {
-                        let switch = HeadSwitch::at_bottom(&self.field, &p.tbc, p.transport.head_switch_noise);
-                        tbc.process(&mut self.field, &p.tbc, Some(switch), seed);
+                        tbc.process(&mut self.field, &p.tbc, seed);
                     }
                 }
             }

@@ -3197,7 +3197,8 @@
    }
   ],
   "n": [
-   "放送局の編集室で使われたオープンリールの VTR。コンポジット信号を Y/C に分けず、色の副搬送波ごと 1 本の搬送波で FM 記録する。色の帯域が広く、細部もほぼそのまま残る。1 フィールドを 1 本のトラックに記録するので、画面の下端にヘッド切替は出ない。時間軸のずれがそのまま色相のずれになるため、TBC を通すのが前提。搬送波・帯域・雑音・ドロップアウトは「テープ」の設定を使う。"
+   "放送局の編集室で使われたオープンリールの VTR。コンポジット信号を Y/C に分けず、色の副搬送波ごと 1 本の搬送波で FM 記録する。色の帯域が広く、細部もほぼそのまま残る。1 フィールドを 1 本のトラックに記録するので、画面の下端にヘッド切替は出ない。時間軸のずれがそのまま色相のずれになるため、TBC を通すのが前提。搬送波・帯域・雑音・ドロップアウトは「テープ」の設定を使う。",
+   "The open-reel VTR used in broadcast edit suites. The composite signal is not split into Y/C; it is FM-recorded on one carrier, color subcarrier and all. Color bandwidth is wide and fine detail survives almost intact. Each field is one track, so no head switching shows at the bottom of the picture. Timing errors turn directly into hue errors, so it relies on a TBC. Carrier, bandwidth, noise and dropouts use the “Tape” settings."
   ]
  },
  {
@@ -4182,17 +4183,20 @@
    {
     "p": "transport.head_switch_lines",
     "l": [
-     "ヘッド切替ライン数",
-     "Head-switch lines"
+     "ヘッド切替の位置",
+     "Head-switch position"
     ],
     "h": [
-     "画面下端でヘッド切替ノイズが及ぶライン数。",
-     "Lines at the bottom affected by head-switching noise."
+     "画面の下端から何ライン上でヘッドが切り替わるか。切替はそのラインの途中で起きる。",
+     "How many lines above the bottom of the picture the heads switch. The switch happens partway through that line."
     ],
     "k": "range",
     "min": 0,
     "max": 30,
-    "step": 1
+    "step": 1,
+    "u": [
+     "line"
+    ]
    },
    {
     "p": "transport.head_switch_offset",
@@ -4201,11 +4205,47 @@
      "Head-switch offset"
     ],
     "h": [
-     "ヘッド切替部分の水平方向のずれ。画面下端が横に曲がる。",
-     "Horizontal offset at the head switch; the bottom of the picture bends sideways."
+     "ヘッドが切り替わったときに映像が横へ飛ぶ量。負で左、正で右。テープの伸びや張力の違いで起き、毎回同じ向きに飛ぶ。TBC を通しても、次の同期に合うまでのラインはずれて残る。",
+     "How far the picture jumps sideways when the heads switch. Negative is left, positive is right. Caused by tape stretch or tension differences, so it jumps the same way every time. Even with the TBC on, lines stay shifted until it locks to the next sync."
+    ],
+    "k": "range",
+    "min": -80,
+    "max": 80,
+    "step": 0.5,
+    "u": [
+     "smp"
+    ]
+   },
+   {
+    "p": "transport.head_switch_alternate",
+    "l": [
+     "ヘッド取付誤差",
+     "Head mounting error"
+    ],
+    "h": [
+     "2 本のヘッドの取付位置のずれ。フィールドごとに逆の向きへ飛ぶ。",
+     "Mounting offset between the two heads. The picture jumps in opposite directions on alternate fields."
     ],
     "k": "range",
     "min": -40,
+    "max": 40,
+    "step": 0.5,
+    "u": [
+     "smp"
+    ]
+   },
+   {
+    "p": "transport.head_switch_jitter",
+    "l": [
+     "切替ずれのばらつき",
+     "Head-switch offset jitter"
+    ],
+    "h": [
+     "ヘッド切替で飛ぶ量のフィールドごとのばらつき (rms)。0 で毎回同じ量になる。",
+     "How much the head-switch jump varies from field to field (rms). 0 makes every jump the same."
+    ],
+    "k": "range",
+    "min": 0,
     "max": 40,
     "step": 0.5,
     "u": [
@@ -4219,8 +4259,8 @@
      "Head-switch noise"
     ],
     "h": [
-     "ヘッド切替部分に乗るノイズの量。",
-     "Noise added at the head switch."
+     "ヘッドが切り替わった瞬間に出る短い筋の量。1 で FM の位相の飛びから計算したとおりになる。",
+     "Amount of the short streak at the moment the heads switch. 1 is the streak computed from the FM phase jump."
     ],
     "k": "range",
     "min": 0,
@@ -4311,8 +4351,8 @@
      "Use the TBC"
     ],
     "h": [
-     "再生機のタイムベースコレクタ。ジッタ・ワウフラッタ・スキュー・ヘッド切替の曲がりを取り除く。ヘッド切替のノイズはほとんど出なくなり、画面の下端に、ずれたラインが動かずに残る。",
-     "The player's time-base corrector. Removes jitter, wow/flutter, skew and head-switch bending. Head-switch noise almost disappears, leaving a shifted line fixed at the bottom of the picture."
+     "再生機のタイムベースコレクタ。ジッタ・ワウフラッタ・スキュー・ヘッド切替の曲がりを取り除く。ヘッドが切り替わったラインと、次の同期に合うまでのラインは、ずれたまま画面の下端に残る。",
+     "The player's time-base corrector. Removes jitter, wow/flutter, skew and head-switch bending. The line where the heads switch, and lines before it locks to the next sync, stay shifted at the bottom of the picture."
     ],
     "k": "bool"
    },
@@ -4369,6 +4409,21 @@
     "u": [
      "line"
     ]
+   },
+   {
+    "p": "tbc.loop_gain",
+    "l": [
+     "同期への追従",
+     "Sync tracking"
+    ],
+    "h": [
+     "同期のずれに 1 ラインでどれだけ追いつくか。1 ですぐ合わせ、小さいほど何ラインもかけて戻る。",
+     "How much of a sync offset it catches up in one line. 1 corrects at once; smaller values take several lines."
+    ],
+    "k": "range",
+    "min": 0.05,
+    "max": 1,
+    "step": 0.01
    },
    {
     "p": "tbc.error_rate",
@@ -4432,57 +4487,6 @@
      "Regenerates and outputs sync and blanking. TBC-induced offsets can no longer be corrected by the receiver's AFC. Off passes the original sync (the receiver's AFC partially cancels TBC errors)."
     ],
     "k": "bool"
-   },
-   {
-    "p": "tbc.switch_lines",
-    "l": [
-     "ヘッド切替後の引き込み",
-     "Relock after head switch"
-    ],
-    "h": [
-     "ヘッドが切り替わってから、次のヘッドの同期に合うまでのライン数。その間のラインは横にずれて画面の下端に見える。0 でずれない。",
-     "Lines after the head switch until it locks to the next head's sync. Those lines appear shifted sideways at the bottom of the picture. 0 means no shift."
-    ],
-    "k": "range",
-    "min": 0,
-    "max": 10,
-    "step": 1,
-    "u": [
-     "line"
-    ]
-   },
-   {
-    "p": "tbc.switch_shift_samples",
-    "l": [
-     "引き込むまでの横ずれ",
-     "Shift until relock"
-    ],
-    "h": [
-     "同期に合うまでのラインのずれの大きさ。負で左、正で右。",
-     "How far lines are shifted until it locks. Negative is left, positive is right."
-    ],
-    "k": "range",
-    "min": -80,
-    "max": 80,
-    "step": 4,
-    "u": [
-     "smp"
-    ]
-   },
-   {
-    "p": "tbc.switch_streaks",
-    "l": [
-     "ヘッド切替の白い筋",
-     "Head-switch white streaks"
-    ],
-    "h": [
-     "ヘッド切替のところに残る短い白い筋の量。「ヘッド切替ノイズ」にも比例する。",
-     "Amount of short white streaks left at the head switch. Also scales with Head-switch noise."
-    ],
-    "k": "range",
-    "min": 0,
-    "max": 3,
-    "step": 0.05
    }
   ],
   "n": [

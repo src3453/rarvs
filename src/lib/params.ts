@@ -191,6 +191,8 @@ export type Params = {
     wow_hz: number;
     head_switch_lines: number;
     head_switch_offset: number;
+    head_switch_alternate: number;
+    head_switch_jitter: number;
     head_switch_noise: number;
     skew_samples: number;
     tracking_error: number;
@@ -202,13 +204,11 @@ export type Params = {
     window_samples: number;
     gate_samples: number;
     reacquire_lines: number;
+    loop_gain: number;
     error_rate: number;
     residual_samples: number;
     bits: number;
     regenerate_sync: boolean;
-    switch_lines: number;
-    switch_shift_samples: number;
-    switch_streaks: number;
   };
   rf: {
     enabled: boolean;
@@ -1148,8 +1148,10 @@ export const groups: Group[] = [
       r("transport.jitter_correlation", "ジッタ相関", 0, 0.999, 0.001),
       r("transport.wow_samples", "ワウフラッタ", 0, 20, 0.1, "smp"),
       r("transport.wow_hz", "ワウ周波数", 0.1, 30, 0.1, "Hz"),
-      r("transport.head_switch_lines", "ヘッド切替ライン数", 0, 30, 1),
-      r("transport.head_switch_offset", "ヘッド切替ずれ", -40, 40, 0.5, "smp"),
+      r("transport.head_switch_lines", "ヘッド切替の位置", 0, 30, 1, "line"),
+      r("transport.head_switch_offset", "ヘッド切替ずれ", -80, 80, 0.5, "smp"),
+      r("transport.head_switch_alternate", "ヘッド取付誤差", -40, 40, 0.5, "smp"),
+      r("transport.head_switch_jitter", "切替ずれのばらつき", 0, 40, 0.5, "smp"),
       r("transport.head_switch_noise", "ヘッド切替ノイズ", 0, 3, 0.05),
       r("transport.skew_samples", "スキュー", -40, 40, 0.5, "smp"),
       r("transport.tracking_error", "トラッキングずれ", 0, 1, 0.01),
@@ -1203,13 +1205,11 @@ export const groups: Group[] = [
       r("tbc.window_samples", "補正範囲", 0, 80, 0.5, "smp"),
       r("tbc.gate_samples", "同期ゲート幅", 0.5, 40, 0.5, "smp"),
       r("tbc.reacquire_lines", "再捕捉までのライン数", 0, 30, 1, "line"),
+      r("tbc.loop_gain", "同期への追従", 0.05, 1, 0.01),
       r("tbc.error_rate", "同期の誤検出", 0, 0.05, 0.0005),
       r("tbc.residual_samples", "残留ジッタ", 0, 1, 0.01, "smp"),
       r("tbc.bits", "A/D ビット数 (0 = なし)", 0, 12, 1, "bit"),
       b("tbc.regenerate_sync", "同期を作り直す"),
-      r("tbc.switch_lines", "ヘッド切替後の引き込み", 0, 10, 1, "line"),
-      r("tbc.switch_shift_samples", "引き込むまでの横ずれ", -80, 80, 4, "smp"),
-      r("tbc.switch_streaks", "ヘッド切替の白い筋", 0, 3, 0.05),
     ],
   },
   {
@@ -1950,9 +1950,13 @@ export const help: Record<string, string> = {
   "transport.jitter_correlation": "ジッタの隣接ライン間の相関。1 に近いほどゆっくりうねる揺れになる。",
   "transport.wow_samples": "周期的な時間軸の揺れの振幅。画面全体が左右にゆらゆら揺れる。",
   "transport.wow_hz": "ワウフラッタの揺れの周波数。",
-  "transport.head_switch_lines": "画面下端でヘッド切替ノイズが及ぶライン数。",
-  "transport.head_switch_offset": "ヘッド切替部分の水平方向のずれ。画面下端が横に曲がる。",
-  "transport.head_switch_noise": "ヘッド切替部分に乗るノイズの量。",
+  "transport.head_switch_lines": "画面の下端から何ライン上でヘッドが切り替わるか。切替はそのラインの途中で起きる。",
+  "transport.head_switch_offset":
+    "ヘッドが切り替わったときに映像が横へ飛ぶ量。負で左、正で右。テープの伸びや張力の違いで起き、毎回同じ向きに飛ぶ。" +
+    "TBC を通しても、次の同期に合うまでのラインはずれて残る。",
+  "transport.head_switch_alternate": "2 本のヘッドの取付位置のずれ。フィールドごとに逆の向きへ飛ぶ。",
+  "transport.head_switch_jitter": "ヘッド切替で飛ぶ量のフィールドごとのばらつき (rms)。0 で毎回同じ量になる。",
+  "transport.head_switch_noise": "ヘッドが切り替わった瞬間に出る短い筋の量。1 で FM の位相の飛びから計算したとおりになる。",
   "transport.skew_samples": "テープ張力の誤差による画面上部の曲がり (フラッギング)。",
   "transport.tracking_error": "トラッキングのずれ。大きいほどノイズバーが太く濃くなる。",
   "transport.tracking_speed": "ノイズバーが画面を移動する速さ。負で上向き。",
@@ -1960,21 +1964,19 @@ export const help: Record<string, string> = {
 
   // TBC
   "tbc.enabled": "再生機のタイムベースコレクタ。ジッタ・ワウフラッタ・スキュー・ヘッド切替の曲がりを取り除く。" +
-    "ヘッド切替のノイズはほとんど出なくなり、画面の下端に、ずれたラインが動かずに残る。",
+    "ヘッドが切り替わったラインと、次の同期に合うまでのラインは、ずれたまま画面の下端に残る。",
   "tbc.window_samples": "補正できる時間軸のずれ (ラインメモリの余裕)。超えた分はそのまま残る。",
   "tbc.gate_samples":
     "前のラインの同期位置からこの範囲だけで次の同期を探す。狭いと急なずれ (ノイズバーなど) で同期を見失い、" +
     "前のラインの補正量のままになってラインがずれる。",
   "tbc.reacquire_lines": "同期を見失ってから探す範囲を広げて捕まえ直すまでのライン数。大きいほどずれたラインが長く続く。",
+  "tbc.loop_gain": "同期のずれに 1 ラインでどれだけ追いつくか。1 ですぐ合わせ、小さいほど何ラインもかけて戻る。",
   "tbc.error_rate": "ノイズで同期を誤検出する確率 (1 ラインあたり)。誤った位置が基準になるので、数ライン続けて横に飛ぶ。",
   "tbc.residual_samples": "補正後に残る書き込みクロックの揺れ (rms)。",
   "tbc.bits": "ラインメモリの A/D 変換のビット数。小さいほど階調が粗くなる。0 で量子化しない。",
   "tbc.regenerate_sync":
     "同期・ブランキングを作り直して出力する。TBC が誤ったずれは受像機の AFC でももう直らない。" +
     "オフだと元の同期をそのまま通す (受像機の AFC が TBC の誤りを一部打ち消す)。",
-  "tbc.switch_lines": "ヘッドが切り替わってから、次のヘッドの同期に合うまでのライン数。その間のラインは横にずれて画面の下端に見える。0 でずれない。",
-  "tbc.switch_shift_samples": "同期に合うまでのラインのずれの大きさ。負で左、正で右。",
-  "tbc.switch_streaks": "ヘッド切替のところに残る短い白い筋の量。「ヘッド切替ノイズ」にも比例する。",
 
   // RF
   "rf.enabled": "デッキの RF 出力 (アンテナ端子) をテレビのチューナで受けた状態にする。",
@@ -2505,9 +2507,10 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
 
   // 走行系・TBC (アナログのテープの再生時だけ)
   "transport.": analogTape,
-  // TBC を通すと切替の跡は tbc.switch_* で決まる
-  "transport.head_switch_lines": (p) => colorUnder(p) && !p.tbc.enabled,
-  "transport.head_switch_offset": (p) => colorUnder(p) && !p.tbc.enabled,
+  "transport.head_switch_lines": colorUnder,
+  "transport.head_switch_offset": colorUnder,
+  "transport.head_switch_alternate": colorUnder,
+  "transport.head_switch_jitter": colorUnder,
   "transport.head_switch_noise": colorUnder,
   "transport.vertical_jitter": colorUnder,
   // トラッキングずれは Hi-Fi 音声のバズにも効く
@@ -2516,13 +2519,11 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
   "tbc.window_samples": (p) => p.tbc.enabled,
   "tbc.gate_samples": (p) => p.tbc.enabled,
   "tbc.reacquire_lines": (p) => p.tbc.enabled,
+  "tbc.loop_gain": (p) => p.tbc.enabled,
   "tbc.error_rate": (p) => p.tbc.enabled,
   "tbc.residual_samples": (p) => p.tbc.enabled,
   "tbc.bits": (p) => p.tbc.enabled,
   "tbc.regenerate_sync": (p) => p.tbc.enabled,
-  "tbc.switch_lines": (p) => p.tbc.enabled,
-  "tbc.switch_shift_samples": (p) => p.tbc.enabled && p.tbc.switch_lines > 0,
-  "tbc.switch_streaks": (p) => p.tbc.enabled && p.transport.head_switch_noise > 0,
 
   // RF
   "rf.": composite,

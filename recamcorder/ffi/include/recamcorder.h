@@ -96,7 +96,11 @@ void recam_destroy(recam_camera *camera);
 uint32_t recam_last_error(const recam_camera *camera, char *text, uint32_t size);
 
 /* JSON of the fields of Settings in recamcorder/core/src/camera/mod.rs, like
- * {"zoom_max":20,"steady":false}. Missing fields get their defaults. */
+ * {"zoom_max":20,"steady":false}. Missing fields get their defaults.
+ * "picture" says what is shown: 0 = played back from the tape, 1 = the
+ * viewfinder, 2 = the composite video output of the camera. With 1 and 2
+ * nothing is recorded. The tape on the CPU follows it; a host that runs the
+ * tape on the GPU leaves it out itself. */
 int32_t recam_set_settings(recam_camera *camera, const char *json);
 
 /* The tape: `knobs` is JSON like {"format_index":0,"wear":20,"noise":20},

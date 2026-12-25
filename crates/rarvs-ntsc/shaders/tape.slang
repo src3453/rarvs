@@ -70,7 +70,7 @@ public struct TapeParams
     public uint hsStart;
     public int vCur;
     public int vNext;
-    /// ヘッド切替のラインのノイズが始まるサンプル (なければ lineSamples 以上)
+    /// ヘッド切替のラインで、次のヘッドの信号に変わるサンプル
     public uint hsFrom;
     public uint dropCount;
     public uint standard;
@@ -92,8 +92,11 @@ public struct TapeLine
     public float cuPhase;
     /// 走行系の時間軸のずれ [サンプル]
     public float offset;
-    public float pad0;
-    public float pad1;
+    /// 次のヘッドの信号のずれ [サンプル] (ヘッド切替のラインの hsFrom から先で使う)
+    public float nextOffset;
+    /// 色のずれから輝度のずれを引いた差 [サンプル] と、その次のヘッドの値
+    public float chromaLag;
+    public float nextChromaLag;
 }
 
 /// 再生側で処理するドロップアウト (ライン順)
@@ -368,31 +371,20 @@ float lanczos4(float t)
     return 4.0 * sin(pt) * sin(pt / 4.0) / (pt * pt);
 }
 
-/// ライン l の時間軸をずらす前の再生信号 (輝度 + 色、ヘッド切替のノイズ込み)。範囲外は blank
-float transportSource(int l, int k, TapeParams p, int ls)
+/// ライン l の時間軸をずらす前の再生信号の、テープのバッファでの先頭。next は次のヘッドの信号か
+int transportLine(int l, bool next, TapeParams p, int ls)
 {
-    if (k < 0 || k >= ls)
-        return p.blank;
     int rl = int(p.rasterLines);
-    int src = l - (uint(l) >= p.hsStart ? p.vNext : p.vCur);
-    int o;
+    int src = l - (next ? p.vNext : p.vCur);
     if (src < 0)
     {
         int pl = int(p.prevLines) + src;
         if (p.prevValid != 0 && pl >= 0)
-            o = ((1 - int(p.cur)) * rl + pl) * ls;
-        else
-            o = int(p.cur) * rl * ls;
+            return ((1 - int(p.cur)) * rl + pl) * ls;
+        return int(p.cur) * rl * ls;
     }
-    else
-    {
-        // ストリームの先 (次のフィールド) はまだないので最後のラインを繰り返す
-        o = (int(p.cur) * rl + min(src, rl - 1)) * ls;
-    }
-    float v = tapeY[o + k] + tapeC[o + k];
-    if (uint(l) == p.hsStart && uint(k) >= p.hsFrom)
-        v += hsNoise[k - int(p.hsFrom)];
-    return v;
+    // ストリームの先 (次のフィールド) はまだないので最後のラインを繰り返す
+    return (int(p.cur) * rl + min(src, rl - 1)) * ls;
 }
 
 /// 走行系の時間軸のずれ (tape/mod.rs の transport)。スレッド = (ライン, サンプル)
@@ -406,30 +398,34 @@ void tapeTransport(uint3 tid : SV_DispatchThreadID)
     int n = int(tid.x) % ls;
     if (l >= int(p.rasterLines))
         return;
-    float shift = tapeLines[l].offset;
-    float f = floor(shift);
-    float frac = shift - f;
-    int k = n - int(f);
-    float out;
-    if (frac == 0.0)
+    // ヘッド切替のラインは途中から次のヘッドの信号になる
+    bool splice = uint(l) == p.hsStart && uint(n) >= p.hsFrom;
+    bool next = uint(l) > p.hsStart || splice;
+    TapeLine line = tapeLines[l];
+    float shift = splice ? line.nextOffset : line.offset;
+    float lag = splice ? line.nextChromaLag : line.chromaLag;
+    int o = transportLine(l, next, p, ls);
+    float out = splice ? hsNoise[n - int(p.hsFrom)] : 0.0;
+    // 0: 輝度、1: 色 (副搬送波の位相を保つため、ずれが少し違う)
+    for (int ch = 0; ch < 2; ch++)
     {
-        out = transportSource(l, k, p, ls);
-    }
-    else
-    {
-        float w[8];
-        float sum = 0.0;
-        [ForceUnroll]
-        for (int j = 0; j < 8; j++)
-        {
-            w[j] = lanczos4(frac - float(j + 1 - 4));
-            sum += w[j];
-        }
+        float d = ch == 0 ? shift : shift + lag;
+        float f = floor(d);
+        float frac = d - f;
+        int k0 = n - int(f);
         float acc = 0.0;
-        [ForceUnroll]
-        for (int j = 0; j < 8; j++)
-            acc += (w[j] / sum) * transportSource(l, k - (j + 1 - 4), p, ls);
-        out = acc;
+        float sum = 0.0;
+        for (int j = -3; j <= 4; j++)
+        {
+            float w = lanczos4(frac - float(j));
+            int k = k0 - j;
+            float v = ch == 0 ? p.blank : 0.0;
+            if (k >= 0 && k < ls)
+                v = ch == 0 ? tapeY[o + k] : tapeC[o + k];
+            acc += w * v;
+            sum += w;
+        }
+        out += acc / sum;
     }
     signal[l * ls + n] = out;
 }

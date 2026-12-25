@@ -7,7 +7,7 @@
 use crate::audio;
 use crate::hook;
 use recam_core::camera::{Camera, Features, Input, PROBES, Probe, Settings};
-use recam_core::engine::{OUTPUT_MARGIN, lock, shared};
+use recam_core::engine::{OUTPUT_MARGIN, View, lock, shared};
 use recam_core::params;
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -121,9 +121,11 @@ unsafe extern "C" fn stop(l: State) -> c_int {
 unsafe extern "C" fn set_knobs(l: State) -> c_int {
     guarded(l, |api| {
         let json = text(api, l, 1).ok_or("SetKnobs expects a JSON string")?;
-        let params = params::effective(&json, &text(api, l, 2).unwrap_or_default())?;
+        let overrides = text(api, l, 2).unwrap_or_default();
+        let params = params::effective(&json, &overrides)?;
+        let clean = params::clean(&json, &overrides)?;
         audio::set_tape(params.audio.enabled.then(|| (params.audio.clone(), params.audio_env())));
-        shared().set_params(params);
+        shared().set_tape(params, clean);
         succeed(api, l)
     })
 }
@@ -176,7 +178,7 @@ unsafe extern "C" fn set_camera(l: State) -> c_int {
     guarded(l, |api| {
         let json = text(api, l, 1).ok_or("SetCamera expects a JSON string")?;
         let settings = Settings::from_json(&json)?;
-        audio::set_mic(settings.mic(), settings.mic_tape);
+        audio::set_mic(settings.mic(), settings.records_sound());
         with_camera(|c| c.set_settings(settings));
         succeed(api, l)
     })
@@ -208,7 +210,8 @@ unsafe extern "C" fn step(l: State) -> c_int {
             clock: number(14),
             level: shared().level(),
         };
-        let (o, osd) = with_camera(|c| (*c.step(&input), c.osd(shared().size())));
+        let (o, osd, view) = with_camera(|c| (*c.step(&input), c.osd(shared().size()), c.settings().view()));
+        shared().set_view(view);
         shared().set_osd(osd);
         let numbers = [
             (c"pitch", o.pitch),
@@ -269,6 +272,8 @@ unsafe extern "C" fn rest(l: State) -> c_int {
     guarded(l, |api| {
         with_camera(Camera::rest);
         shared().set_osd(None);
+        // Without the camcorder only the tape is left.
+        shared().set_view(View::Tape);
         succeed(api, l)
     })
 }

@@ -201,7 +201,7 @@ pub unsafe extern "C" fn recam_last_error(handle: *const Handle, out: *mut c_cha
 }
 
 fn apply_track(handle: &Handle) {
-    let record = lock(&handle.camera).settings().mic_tape;
+    let record = lock(&handle.camera).settings().records_sound();
     let track = lock(&handle.track).clone().filter(|_| record);
     lock(&handle.sound).set_track(track);
 }
@@ -209,8 +209,9 @@ fn apply_track(handle: &Handle) {
 fn set_tape(handle: &Handle, knobs: &str, overrides: &str) -> Outcome {
     let knobs = if knobs.is_empty() { "{}" } else { knobs };
     let params = params::effective(knobs, overrides).map_err(|e| Failure(ERROR_SETTINGS, e))?;
+    let clean = params::clean(knobs, overrides).map_err(|e| Failure(ERROR_SETTINGS, e))?;
     *lock(&handle.track) = params.audio.enabled.then(|| (params.audio.clone(), params.audio_env()));
-    handle.recorder.set_params(params);
+    handle.recorder.set_tape(params, clean);
     apply_track(handle);
     Ok(0)
 }
@@ -223,6 +224,7 @@ pub unsafe extern "C" fn recam_set_settings(handle: *mut Handle, json: *const c_
         with(handle, |h| {
             let settings = Settings::from_json(text(json)?).map_err(|e| Failure(ERROR_SETTINGS, e))?;
             lock(&h.sound).set_mic(settings.mic());
+            h.recorder.set_view(settings.view());
             lock(&h.camera).set_settings(settings);
             apply_track(h);
             Ok(0)
