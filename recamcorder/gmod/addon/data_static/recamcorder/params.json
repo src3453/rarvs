@@ -2587,8 +2587,8 @@
      "RF noise"
     ],
     "h": [
-     "再生 RF のノイズ (搬送波に対する比)。大きいと白黒の粒状ノイズが増え、トラッキングずれで一気に悪化する。",
-     "Playback RF noise (relative to carrier). Higher adds black-and-white grain and degrades sharply with tracking error."
+     "再生 RF のノイズ (搬送波に対する比)。大きいと白黒の粒状ノイズが増え、トラッキングずれで一気に悪化する。VHS では 0.022 で市販の SP テープ 1 本の実測と同じになる。",
+     "Playback RF noise (relative to carrier). Higher adds black-and-white grain and degrades sharply with tracking error. On VHS, 0.022 matches one measured commercial SP tape."
     ],
     "k": "range",
     "min": 0,
@@ -3232,8 +3232,8 @@
      "FM noise"
     ],
     "h": [
-     "FM 復調で生じる輝度ノイズの量 (rms)。ザラザラした粒状ノイズになる。",
-     "Luma noise from FM demodulation (rms), visible as grainy noise."
+     "FM 復調で生じる輝度ノイズの量。ザラザラした粒状ノイズになる。形が「FM の復調」なら、VHS では 2 で市販の SP テープ 1 本の実測と同じになる。",
+     "Amount of luma noise from FM demodulation, visible as grainy noise. With the FM demodulation shape, 2 matches one measured commercial SP tape on VHS."
     ],
     "k": "range",
     "min": 0,
@@ -3242,6 +3242,49 @@
     "u": [
      "IRE"
     ]
+   },
+   {
+    "p": "tape.luma_noise_shape",
+    "l": [
+     "FM ノイズの形",
+     "FM noise shape"
+    ],
+    "h": [
+     "輝度ノイズの周波数の形。FM の復調は、高い周波数ほど強い実際の VHS の形で、粒が細かい。平坦は以前のモデルで、低い周波数が多く、横に太い粒になる。",
+     "Frequency shape of the luma noise. FM demodulation rises with frequency like real VHS and gives fine grain. Flat is the previous model, with more low-frequency noise and coarser, wider grain."
+    ],
+    "k": "select",
+    "o": [
+     {
+      "v": "fm",
+      "l": [
+       "FM の復調 (実測に近い)",
+       "FM demodulation (close to measured)"
+      ]
+     },
+     {
+      "v": "flat",
+      "l": [
+       "平坦 (以前のモデル)",
+       "Flat (previous model)"
+      ]
+     }
+    ]
+   },
+   {
+    "p": "tape.modulation_noise",
+    "l": [
+     "変調雑音",
+     "Modulation noise"
+    ],
+    "h": [
+     "テープ表面の粗さで間隔が揺れて出る雑音の量。横に伸びた弱いむらになり、白いところほど強く、色の濃さも揺れる。1 で市販の VHS テープ 1 本の実測と同じになる。",
+     "Noise from tape surface roughness changing the head-to-tape gap. It makes faint streaks stretched sideways, stronger in bright areas, and also varies color saturation. 1 matches one measured commercial VHS tape."
+    ],
+    "k": "range",
+    "min": 0,
+    "max": 5,
+    "step": 0.05
    },
    {
     "p": "tape.emphasis_db",
@@ -3740,6 +3783,33 @@
     ]
    },
    {
+    "p": "tape.chroma_crosstalk",
+    "l": [
+     "隣のトラックの色漏れ",
+     "Adjacent-track color crosstalk"
+    ],
+    "h": [
+     "隣のトラックから漏れる色の量。1 でトラックの幅と記録の波長から計算した量になり、録画速度が遅いほど、トラッキングがずれるほど大きい。色の境目や、くし形をオフにした画面に 1 ラインおきの縞が出る。",
+     "Amount of color leaking in from the neighboring tracks. 1 is the amount computed from track width and recorded wavelength; it grows at slower tape speeds and with tracking error. It shows as line-by-line stripes at color edges, or everywhere with the comb filter off."
+    ],
+    "k": "range",
+    "min": 0,
+    "max": 3,
+    "step": 0.05
+   },
+   {
+    "p": "tape.chroma_comb",
+    "l": [
+     "デッキの色のくし形",
+     "Deck chroma comb filter"
+    ],
+    "h": [
+     "隣のトラックから漏れた色を、前のラインとの平均で打ち消すデッキの回路。色が縦ににじみ、ダビングのたびに色が下へずれる。",
+     "The deck circuit that cancels color leaking from neighboring tracks by averaging with the previous line. Color blurs vertically and moves down a little with every dub."
+    ],
+    "k": "bool"
+   },
+   {
     "p": "tape.chroma_delay_samples",
     "l": [
      "Y/C 遅延",
@@ -4048,6 +4118,61 @@
     "u": [
      "dB"
     ]
+   },
+   {
+    "p": "tape.doc_delay_samples",
+    "l": [
+     "DOC の遅れ",
+     "DOC delay"
+    ],
+    "h": [
+     "ドロップアウトが始まってから DOC が埋め始めるまでの遅れ。そのあいだは砂嵐が見えるので、欠落の左端に短い点が残る。",
+     "Delay from the start of a dropout until DOC begins filling it in. Snow shows during the delay, leaving a short speck at the left end of the dropout."
+    ],
+    "k": "range",
+    "min": 0,
+    "max": 60,
+    "step": 1,
+    "u": [
+     "smp"
+    ]
+   },
+   {
+    "p": "tape.doc_hold_samples",
+    "l": [
+     "DOC の戻りの遅れ",
+     "DOC release delay"
+    ],
+    "h": [
+     "RF が戻ってから DOC が埋めるのをやめるまでの遅れ。欠落の右側まで前のラインの映像が続く。",
+     "Delay after RF returns until DOC stops filling in. The previous line's picture continues past the right end of the dropout."
+    ],
+    "k": "range",
+    "min": 0,
+    "max": 120,
+    "step": 1,
+    "u": [
+     "smp"
+    ]
+   },
+   {
+    "p": "tape.doc_max_lines",
+    "l": [
+     "DOC の上限",
+     "DOC limit"
+    ],
+    "h": [
+     "DOC が続けて埋める長さの上限。これより長い欠落は、途中から砂嵐になる。0 で上限なし。",
+     "Longest stretch DOC fills in continuously. Longer dropouts turn to snow partway through. 0 means no limit."
+    ],
+    "k": "range",
+    "min": 0,
+    "max": 100,
+    "step": 1,
+    "u": [
+     "ライン",
+     "lines"
+    ]
    }
   ]
  },
@@ -4248,6 +4373,39 @@
     "step": 0.1,
     "u": [
      "Hz"
+    ]
+   },
+   {
+    "p": "transport.friction_diff",
+    "l": [
+     "録画時との摩擦の差",
+     "Friction difference from recording"
+    ],
+    "h": [
+     "録画時と再生時の、ドラムとテープの摩擦係数の差。画面の上端と下端に対して中ほどが横へ弓なりにずれる。0 で無効。",
+     "Difference in drum-to-tape friction between recording and playback. The middle of the picture bows sideways relative to the top and bottom. 0 turns it off."
+    ],
+    "k": "range",
+    "min": -0.3,
+    "max": 0.3,
+    "step": 0.005
+   },
+   {
+    "p": "transport.head_entry_samples",
+    "l": [
+     "走査の始まりのずれ",
+     "Scan-entry offset"
+    ],
+    "h": [
+     "片方のヘッドだけ、走査の始まり (画面の上) で映像が横へずれる量。約 35 ラインの時定数で戻る。1 フィールドおきに出るので、画面の上が細かく揺れて見える。",
+     "How far one head shifts the picture sideways at the start of its scan (top of the picture). It settles with a time constant of about 35 lines. It appears on alternate fields, so the top of the picture shimmers."
+    ],
+    "k": "range",
+    "min": -40,
+    "max": 40,
+    "step": 0.5,
+    "u": [
+     "smp"
     ]
    },
    {

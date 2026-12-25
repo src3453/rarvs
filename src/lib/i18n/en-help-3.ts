@@ -40,7 +40,7 @@ export const help3: Record<string, string> = {
     "Relative video-head-to-tape speed. Determined by format and TV system (VHS NTSC ≈ 5.8 m/s, PAL ≈ 4.85, Beta and Betacam ≈ 6.9 / 5.8, 8mm ≈ 3.75 / 3.1). Recording wavelength is speed / frequency, so slower formats lose more to the same contamination.",
   "tape.head_spacing_um":
     "Extra head-to-tape spacing the playback EQ does not expect (head dirt, tape lift, wear). Loss is 54.6 × spacing / wavelength [dB], falling much more for the high white carrier (VHS 0.5 µm ≈ 21 dB at white). Noise does not drop, so S/N falls and whites show noise/snow first. Color-under noise also rises slightly.",
-  "tape.fm_noise": "Playback RF noise (relative to carrier). Higher adds black-and-white grain and degrades sharply with tracking error.",
+  "tape.fm_noise": "Playback RF noise (relative to carrier). Higher adds black-and-white grain and degrades sharply with tracking error. On VHS, 0.022 matches one measured commercial SP tape.",
   "tape.color_under_khz": "Color-under chroma frequency. VHS 629 kHz, Beta 688 kHz, 8mm 743 kHz (NTSC).",
   "tape.color_under_level": "Color-under chroma recording level (relative to the FM carrier). Higher puts moiré on luma in saturated colors.",
   "output.connection":

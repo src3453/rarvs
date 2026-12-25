@@ -157,4 +157,6 @@ fn tape_defects() {
     tr.tracking_error = 0.5;
     tp.dropout_compensation = !tp.dropout_compensation;
     check(TvStandard::Ntsc, &tp, &tr);
+    tp.luma_noise_shape = rarvs_ntsc::params::LumaNoiseShape::Flat;
+    check(TvStandard::Ntsc, &tp, &tr);
 }

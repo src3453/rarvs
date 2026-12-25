@@ -45,7 +45,7 @@ export const presetCategories: PresetCategory[] = [
         osd: { ja: "ｶﾞｸｾｲ ﾉ Hi8", en: "HI8 STUDENT" },
         diff: {
           input: { ...camcorderLook, contrast: 1.15, saturation: 0.8, color_temp: 0.05 },
-          tape: { format: "hi8", fm_noise: 0.08, dropout_rate: 0.0025, dropout_length: 300, crease_rate: 1 },
+          tape: { format: "hi8", fm_noise: 0.035, dropout_rate: 0.0025, dropout_length: 300, crease_rate: 1 },
           transport: { jitter_samples: 0.7, vertical_jitter: 0.15 },
           audio: { ...camcorderAudio, hiss_db: -46, dropout_rate: 0.2 },
         },
@@ -150,7 +150,7 @@ export const presetCategories: PresetCategory[] = [
             enabled: true, target_gamma: 0.9, camera_gamma: 0.5, capacitive_lag: 0.18, photo_lag: 0.1, photo_lag_fields: 8,
             registration_px: 0.8, mismatch: 0.3, resolution_px: 1.1, noise_pct: 1.5, burn_rate: 0.08, shading: 0.12,
           },
-          tape: { format: "beta", fm_noise: 0.06 },
+          tape: { format: "beta", fm_noise: 0.0265 },
           audio: camcorderAudio,
         },
       },
@@ -160,7 +160,7 @@ export const presetCategories: PresetCategory[] = [
         osd: { ja: "80s 8mm", en: "80S VIDEO8" },
         diff: {
           input: { ...camcorderLook, blur_px: 1.1, saturation: 1.2, color_temp: 0.18 },
-          tape: { format: "video8", fm_noise: 0.06, dropout_rate: 0.0015 },
+          tape: { format: "video8", fm_noise: 0.0265, dropout_rate: 0.0015 },
           audio: { ...camcorderAudio, mode: "hifi", high_cut_hz: 15000 },
         },
       },

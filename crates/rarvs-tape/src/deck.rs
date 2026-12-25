@@ -77,7 +77,7 @@ impl TapeSpeed {
     }
 
     /// 主ヘッドの幅 [トラックピッチ]。EP はトラック (19 µm) より広いヘッドで読む
-    pub(crate) fn head_width(self) -> f32 {
+    pub fn head_width(self) -> f32 {
         if self == Self::Ep { 1.35 } else { 1.0 }
     }
 }

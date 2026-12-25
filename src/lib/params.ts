@@ -129,6 +129,8 @@ export type Params = {
     bearding_threshold_ire: number;
     bearding_strength: number;
     luma_noise_ire: number;
+    luma_noise_shape: "fm" | "flat";
+    modulation_noise: number;
     sharpness_db: number;
     luma_eq: { enabled: boolean; bands: EqBand[] };
     chroma_bw_khz: number;
@@ -136,6 +138,8 @@ export type Params = {
     chroma_phase_noise_deg: number;
     chroma_lock_error_hz: number;
     chroma_lock_lines: number;
+    chroma_crosstalk: number;
+    chroma_comb: boolean;
     chroma_delay_samples: number;
     magnetic_model: "linear" | "tanh" | "jiles_atherton";
     magnetic_media: MagneticMedia;
@@ -148,6 +152,9 @@ export type Params = {
     dropout_length: number;
     dropout_depth_um: number;
     doc_threshold_db: number;
+    doc_delay_samples: number;
+    doc_hold_samples: number;
+    doc_max_lines: number;
     dropout_compensation: boolean;
     crease_rate: number;
     crease_fields: number;
@@ -193,6 +200,8 @@ export type Params = {
     jitter_correlation: number;
     wow_samples: number;
     wow_hz: number;
+    friction_diff: number;
+    head_entry_samples: number;
     head_switch_lines: number;
     head_switch_offset: number;
     head_switch_alternate: number;
@@ -1057,6 +1066,14 @@ export const groups: Group[] = [
     controls: [
       r("tape.luma_bw_mhz", "輝度帯域", 0.5, 6, 0.05, "MHz"),
       r("tape.luma_noise_ire", "FM ノイズ", 0, 20, 0.1, "IRE"),
+      {
+        kind: "select", path: "tape.luma_noise_shape", label: "FM ノイズの形",
+        options: [
+          { value: "fm", label: "FM の復調 (実測に近い)" },
+          { value: "flat", label: "平坦 (以前のモデル)" },
+        ],
+      },
+      r("tape.modulation_noise", "変調雑音", 0, 5, 0.05),
       r("tape.emphasis_db", "エンファシス", 0, 20, 0.5, "dB"),
       r("tape.emphasis_mhz", "エンファシス周波数", 0.1, 3, 0.05, "MHz"),
       r("tape.white_clip_ire", "ホワイトクリップ", 100, 250, 1, "IRE"),
@@ -1075,6 +1092,8 @@ export const groups: Group[] = [
       r("tape.chroma_phase_noise_deg", "位相ノイズ", 0, 45, 0.5, "°"),
       r("tape.chroma_lock_error_hz", "色同期の周波数ずれ", -500, 500, 5, "Hz"),
       r("tape.chroma_lock_lines", "色同期の引き込み", 1, 120, 1, "ライン"),
+      r("tape.chroma_crosstalk", "隣のトラックの色漏れ", 0, 3, 0.05),
+      b("tape.chroma_comb", "デッキの色のくし形"),
       r("tape.chroma_delay_samples", "Y/C 遅延", -10, 20, 1, "smp"),
     ],
   },
@@ -1129,6 +1148,9 @@ export const groups: Group[] = [
       r("tape.dropout_depth_um", "テープの浮き", 0, 3, 0.05, "µm"),
       b("tape.dropout_compensation", "ドロップアウト補償 (DOC)"),
       r("tape.doc_threshold_db", "DOC の検出レベル", 3, 40, 1, "dB"),
+      r("tape.doc_delay_samples", "DOC の遅れ", 0, 60, 1, "smp"),
+      r("tape.doc_hold_samples", "DOC の戻りの遅れ", 0, 120, 1, "smp"),
+      r("tape.doc_max_lines", "DOC の上限", 0, 100, 1, "ライン"),
     ],
   },
   {
@@ -1156,6 +1178,8 @@ export const groups: Group[] = [
       r("transport.jitter_correlation", "ジッタ相関", 0, 0.999, 0.001),
       r("transport.wow_samples", "ワウフラッタ", 0, 20, 0.1, "smp"),
       r("transport.wow_hz", "ワウ周波数", 0.1, 30, 0.1, "Hz"),
+      r("transport.friction_diff", "録画時との摩擦の差", -0.3, 0.3, 0.005),
+      r("transport.head_entry_samples", "走査の始まりのずれ", -40, 40, 0.5, "smp"),
       r("transport.head_switch_lines", "ヘッド切替の位置", 0, 30, 1, "line"),
       r("transport.head_switch_offset", "ヘッド切替ずれ", -80, 80, 0.5, "smp"),
       r("transport.head_switch_alternate", "ヘッド取付誤差", -40, 40, 0.5, "smp"),
@@ -1900,7 +1924,9 @@ export const help: Record<string, string> = {
   // テープ: 輝度
   "tape.enabled": "オフにするとテープを通さず、放送をそのまま受像した映像になる。",
   "tape.luma_bw_mhz": "輝度の記録帯域。小さいほど映像がぼやける。VHS SP ≒ 3.0 MHz、3倍モードはさらに狭い。",
-  "tape.luma_noise_ire": "FM 復調で生じる輝度ノイズの量 (rms)。ザラザラした粒状ノイズになる。",
+  "tape.luma_noise_ire": "FM 復調で生じる輝度ノイズの量。ザラザラした粒状ノイズになる。形が「FM の復調」なら、VHS では 2 で市販の SP テープ 1 本の実測と同じになる。",
+  "tape.luma_noise_shape": "輝度ノイズの周波数の形。FM の復調は、高い周波数ほど強い実際の VHS の形で、粒が細かい。平坦は以前のモデルで、低い周波数が多く、横に太い粒になる。",
+  "tape.modulation_noise": "テープ表面の粗さで間隔が揺れて出る雑音の量。横に伸びた弱いむらになり、白いところほど強く、色の濃さも揺れる。1 で市販の VHS テープ 1 本の実測と同じになる。",
   "tape.emphasis_db": "記録時に高域を持ち上げる量。大きいほど輪郭のオーバーシュートやクリップが起きやすい。",
   "tape.emphasis_mhz": "エンファシスが効き始める周波数。",
   "tape.white_clip_ire": "エンファシス後の信号を切り詰めるレベル。低いほど明るい輪郭の白が潰れる。",
@@ -1916,6 +1942,8 @@ export const help: Record<string, string> = {
   "tape.chroma_phase_noise_deg": "再生時の色位相の揺らぎ (rms)。ラインごとに色相がぶれる。",
   "tape.chroma_lock_error_hz": "ノイズ帯などでバーストが読めないあいだ、色の位相がこの速さでずれていく。大きいほど帯の下で色相が大きく回り、符号で向きが変わる。0 で無効。",
   "tape.chroma_lock_lines": "ノイズ帯を抜けてから色相が元に戻るまでの時定数。大きいほど帯の下に色の狂いが長く残る。",
+  "tape.chroma_crosstalk": "隣のトラックから漏れる色の量。1 でトラックの幅と記録の波長から計算した量になり、録画速度が遅いほど、トラッキングがずれるほど大きい。色の境目や、くし形をオフにした画面に 1 ラインおきの縞が出る。",
+  "tape.chroma_comb": "隣のトラックから漏れた色を、前のラインとの平均で打ち消すデッキの回路。色が縦ににじみ、ダビングのたびに色が下へずれる。",
   "tape.chroma_delay_samples": "VCR の Y/C 遅延の整合のあとに残る、輝度に対する色の位置ずれ (1 サンプル ≒ 70 ns)。正で色が右にずれる。",
   "tape.magnetic_model":
     "磁性体の伝達特性。tanh は記録レベルが大きいと磁化が飽和する: " +
@@ -1951,6 +1979,9 @@ export const help: Record<string, string> = {
     "浅いものは白い部分だけがざらつき・黒い筋になり、深いものは RF が消えて DOC か砂嵐になる。色も浮きのぶん薄くなる。",
   "tape.dropout_compensation": "RF の落ち込みが検出レベルを超えたところを 1 ライン前の映像で埋める (DOC)。オフだと白い筋・砂嵐がそのまま出る。",
   "tape.doc_threshold_db": "DOC がドロップアウトとみなす RF レベルの低下 (中心搬送波で)。大きくすると浅いドロップアウトは補償されずにそのまま見える。",
+  "tape.doc_delay_samples": "ドロップアウトが始まってから DOC が埋め始めるまでの遅れ。そのあいだは砂嵐が見えるので、欠落の左端に短い点が残る。",
+  "tape.doc_hold_samples": "RF が戻ってから DOC が埋めるのをやめるまでの遅れ。欠落の右側まで前のラインの映像が続く。",
+  "tape.doc_max_lines": "DOC が続けて埋める長さの上限。これより長い欠落は、途中から砂嵐になる。0 で上限なし。",
 
   // テープ: 傷み
   "tape.crease_rate": "テープのしわ・折れ目が現れる頻度。画面を帯状のノイズが流れる。しわの山でテープがヘッドから浮く (スペーシング) ので、搬送波の高い白い部分から崩れる。",
@@ -1964,6 +1995,8 @@ export const help: Record<string, string> = {
   "transport.jitter_correlation": "ジッタの隣接ライン間の相関。1 に近いほどゆっくりうねる揺れになる。",
   "transport.wow_samples": "周期的な時間軸の揺れの振幅。画面全体が左右にゆらゆら揺れる。",
   "transport.wow_hz": "ワウフラッタの揺れの周波数。",
+  "transport.friction_diff": "録画時と再生時の、ドラムとテープの摩擦係数の差。画面の上端と下端に対して中ほどが横へ弓なりにずれる。0 で無効。",
+  "transport.head_entry_samples": "片方のヘッドだけ、走査の始まり (画面の上) で映像が横へずれる量。約 35 ラインの時定数で戻る。1 フィールドおきに出るので、画面の上が細かく揺れて見える。",
   "transport.head_switch_lines": "画面の下端から何ライン上でヘッドが切り替わるか。切替はそのラインの途中で起きる。",
   "transport.head_switch_offset":
     "ヘッドが切り替わったときに映像が横へ飛ぶ量。負で左、正で右。テープの伸びや張力の違いで起き、毎回同じ向きに飛ぶ。" +
@@ -2194,7 +2227,7 @@ export const help: Record<string, string> = {
     "再生 EQ が想定していない余分なヘッド・テープ間隔 (ヘッドの汚れ、テープの浮き・摩耗)。損失は 54.6 × 間隔 / 波長 [dB] で、" +
     "搬送波の高い白ほど大きく落ちる (VHS で 0.5 µm だとホワイトで約 21 dB)。ノイズは減らないので S/N が下がり、" +
     "白い部分から先にノイズや砂嵐が出る。色 (低域変換) のノイズも少し増える。",
-  "tape.fm_noise": "再生 RF のノイズ (搬送波に対する比)。大きいと白黒の粒状ノイズが増え、トラッキングずれで一気に悪化する。",
+  "tape.fm_noise": "再生 RF のノイズ (搬送波に対する比)。大きいと白黒の粒状ノイズが増え、トラッキングずれで一気に悪化する。VHS では 0.022 で市販の SP テープ 1 本の実測と同じになる。",
   "tape.color_under_khz": "低域変換クロマの周波数。VHS 629 kHz、ベータ 688 kHz、8mm 743 kHz (NTSC)。",
   "tape.color_under_level": "低域変換クロマの記録レベル (FM 搬送波に対する比)。大きいと鮮やかな色の部分の輝度にモアレが乗る。",
   "output.connection":
@@ -2488,11 +2521,18 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
   "tape.chroma_phase_noise_deg": colorUnder,
   "tape.chroma_lock_error_hz": colorUnder,
   "tape.chroma_lock_lines": (p) => colorUnder(p) && p.tape.chroma_lock_error_hz !== 0,
+  "tape.modulation_noise": colorUnder,
+  "tape.chroma_crosstalk": (p) => colorUnder(p) && !p.tape.format.startsWith("umatic"),
+  "tape.chroma_comb": (p) => colorUnder(p) && !p.tape.format.startsWith("umatic"),
+  "tape.doc_delay_samples": (p) => colorUnder(p) && p.tape.dropout_compensation,
+  "tape.doc_hold_samples": (p) => colorUnder(p) && p.tape.dropout_compensation,
+  "tape.doc_max_lines": (p) => colorUnder(p) && p.tape.dropout_compensation,
   "tape.chroma_delay_samples": colorUnder,
   "tape.fm_channel_mhz": fmModel,
   "tape.fm_noise": fmModel,
   // FM を計算するモデルではノイズ・ベアディングは伝送路から自然に出る
   "tape.luma_noise_ire": (p) => !fmModel(p),
+  "tape.luma_noise_shape": (p) => !fmModel(p),
   "tape.bearding_threshold_ire": (p) => !fmModel(p),
   "tape.bearding_strength": (p) => !fmModel(p),
   "tape.saturation_ire": (p) => colorUnder(p) && p.tape.magnetic_model === "tanh",
@@ -2528,6 +2568,8 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
   "transport.head_switch_alternate": colorUnder,
   "transport.head_switch_jitter": colorUnder,
   "transport.head_switch_noise": colorUnder,
+  "transport.friction_diff": colorUnder,
+  "transport.head_entry_samples": colorUnder,
   "transport.vertical_jitter": colorUnder,
   // トラッキングずれは Hi-Fi 音声のバズにも効く
   "transport.tracking_error": (p) => analogTape(p) || (p.audio.enabled && p.audio.mode === "hifi"),
@@ -2773,34 +2815,35 @@ const digitalSpecs: Record<DigitalFormat, DeepPartial<Params>> = {
 
 // 欠落 (dropout_*) の長さは、テープ上でトラックの幅の約 3 倍 (VHS の SP・EP の実測の比、docs/artifact-realism.md) を
 // サンプルに直したもの。発生率は、欠ける量が方式どうしで釣り合うように決めた
+// 家庭用の方式の雑音 (noise) は、VHS を市販の SP テープ 1 本の実測に合わせ、ほかは VHS との比で決めた (実測はない)
 const formatSpecs: Record<Exclude<TapeFormat, "custom" | DigitalFormat>, FormatSpec> = {
   vhs: {
     fm: { ntsc: [3.4, 4.4], pal: [3.8, 4.8] }, colorUnder: { ntsc: 629, pal: 627 },
-    lumaBw: 3.0, channel: 5.5, noise: 0.05, connection: "composite", speed: { ntsc: 5.8, pal: 4.85 }, media: "cobalt",
+    lumaBw: 3.0, channel: 5.5, noise: 0.022, connection: "composite", speed: { ntsc: 5.8, pal: 4.85 }, media: "cobalt",
   },
   svhs: {
     fm: { ntsc: [5.4, 7.0], pal: [5.4, 7.0] }, colorUnder: { ntsc: 629, pal: 627 },
-    lumaBw: 5.0, channel: 8.5, noise: 0.04, connection: "s_video", speed: { ntsc: 5.8, pal: 4.85 }, media: "high_cobalt",
+    lumaBw: 5.0, channel: 8.5, noise: 0.0175, connection: "s_video", speed: { ntsc: 5.8, pal: 4.85 }, media: "high_cobalt",
   },
   beta: {
     fm: { ntsc: [3.6, 4.8], pal: [3.8, 5.2] }, colorUnder: { ntsc: 688, pal: 685 },
-    lumaBw: 3.2, channel: 6.0, noise: 0.05, connection: "composite", speed: { ntsc: 6.9, pal: 5.83 }, media: "cobalt",
+    lumaBw: 3.2, channel: 6.0, noise: 0.022, connection: "composite", speed: { ntsc: 6.9, pal: 5.83 }, media: "cobalt",
     extra: { tape: { dropout_rate: 0.00054, dropout_length: 200 } },
   },
   super_beta: {
     fm: { ntsc: [4.4, 5.6], pal: [4.4, 5.6] }, colorUnder: { ntsc: 688, pal: 685 },
-    lumaBw: 3.8, channel: 7.0, noise: 0.045, connection: "composite", speed: { ntsc: 6.9, pal: 5.83 }, media: "cobalt",
+    lumaBw: 3.8, channel: 7.0, noise: 0.02, connection: "composite", speed: { ntsc: 6.9, pal: 5.83 }, media: "cobalt",
     extra: { tape: { dropout_rate: 0.00054, dropout_length: 200 } },
   },
   video8: {
     fm: { ntsc: [4.2, 5.4], pal: [4.2, 5.4] }, colorUnder: { ntsc: 743, pal: 732 },
-    lumaBw: 3.0, channel: 6.5, noise: 0.05, connection: "composite", speed: { ntsc: 3.75, pal: 3.12 }, media: "metal_particle",
+    lumaBw: 3.0, channel: 6.5, noise: 0.022, connection: "composite", speed: { ntsc: 3.75, pal: 3.12 }, media: "metal_particle",
     // 薄いメタル (蒸着) テープはドロップアウトが多い
     extra: { tape: { dropout_rate: 0.00095, dropout_length: 200 } },
   },
   hi8: {
     fm: { ntsc: [5.7, 7.7], pal: [5.7, 7.7] }, colorUnder: { ntsc: 743, pal: 732 },
-    lumaBw: 4.8, channel: 9.5, noise: 0.04, connection: "s_video", speed: { ntsc: 3.75, pal: 3.12 }, media: "metal_particle",
+    lumaBw: 4.8, channel: 9.5, noise: 0.0175, connection: "s_video", speed: { ntsc: 3.75, pal: 3.12 }, media: "metal_particle",
     extra: { tape: { dropout_rate: 0.00095, dropout_length: 200 } },
   },
   // 輝度と色差が別のトラックなので低域変換はない (colorUnder はベータの値のまま使わない)。

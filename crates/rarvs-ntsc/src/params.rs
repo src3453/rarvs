@@ -261,6 +261,17 @@ pub use rarvs_typec::TypeCParams;
 pub use rarvs_dv::DvParams;
 pub use rarvs_dvdvideo::DvdVideoParams;
 
+/// Simple モデルの輝度ノイズの周波数の形
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum LumaNoiseShape {
+    /// FM の復調で出る形。搬送波に足した平坦な雑音は、復調すると周波数に比例して増える (実測の VHS の形)
+    #[default]
+    Fm,
+    /// 復調のあとで平坦な雑音 (以前のモデル)。ディエンファシスで高域が落ち、横に太い粒になる
+    Flat,
+}
+
 /// 輝度の FM 記録のモデル
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -361,7 +372,7 @@ pub struct TapeParams {
     pub fm_white_mhz: f32,
     /// 再生伝送路 (ヘッド・テープ・再生アンプ) の帯域 [MHz]。狭いほど白のエッジでベアディングが出る
     pub fm_channel_mhz: f32,
-    /// RF ノイズ (伝送路の帯域内の rms、搬送波振幅 1 に対する比)
+    /// RF ノイズ (伝送路の帯域内の rms、搬送波振幅 1 に対する比)。VHS の既定の帯域では 0.022 が市販の SP テープ 1 本の実測と同じ
     pub fm_noise: f32,
     /// ビデオヘッドとテープの相対速度 (書き込み速度) [m/s]。VHS NTSC ≒ 5.8、PAL ≒ 4.85、8mm NTSC ≒ 3.75。
     /// 同じスペーシングでも遅いほど波長が短くなり損失が大きい
@@ -387,8 +398,11 @@ pub struct TapeParams {
     pub bearding_threshold_ire: f32,
     /// ベアディングの強さ
     pub bearding_strength: f32,
-    /// FM 復調ノイズ (rms) [IRE] (Simple モデルのみ。Fm モデルは fm_noise)
+    /// FM 復調で出る輝度ノイズの量 [IRE] (Simple モデルのみ)。形が `Fm` のときは、VHS で 2 が市販の SP テープ 1 本の実測と同じ。
+    /// `Flat` のときはディエンファシス前の rms
     pub luma_noise_ire: f32,
+    /// 輝度ノイズの周波数の形 (Simple モデルのみ)
+    pub luma_noise_shape: LumaNoiseShape,
     /// 再生ピーキング [dB] (負で甘く、正でシャープ)
     pub sharpness_db: f32,
     /// 再生輝度のパラメトリック EQ
@@ -406,6 +420,15 @@ pub struct TapeParams {
     pub chroma_lock_error_hz: f32,
     /// バーストが読めるようになってから、色の位相が戻る時定数 [ライン]
     pub chroma_lock_lines: f32,
+    /// 隣のトラックから漏れる低域変換クロマの量 (1 = トラックとヘッドの幅・アジマス・波長からの計算どおり)。
+    /// 色の波長は長く、アジマスだけでは落としきれない。アジマス記録をしない方式 (U マチックなど) には効かない
+    pub chroma_crosstalk: f32,
+    /// 漏れた色を打ち消すデッキのくし形 (NTSC は 1H、PAL は 2H 前との平均)。
+    /// 色の縦の解像度が下がり、ダビングのたびに色が下へずれる
+    pub chroma_comb: bool,
+    /// テープ表面の粗さによる変調雑音の量 (1 = 市販の VHS SP テープ 1 本の実測)。
+    /// ヘッドとテープの間隔の揺れが搬送波の位相と色の振幅を揺らし、横に伸びた雑音になる
+    pub modulation_noise: f32,
     /// 輝度に対するクロマの遅延 [サンプル] (Y/C 遅延誤差)。フィルタの群遅延は VCR の Y/C 遅延の整合で打ち消され、
     /// 画面上に残る色のずれはこの値だけになる (正で色が右へ)
     pub chroma_delay_samples: i32,
@@ -438,6 +461,12 @@ pub struct TapeParams {
     pub doc_threshold_db: f32,
     /// ドロップアウト補償 (1H 前のラインで置換)
     pub dropout_compensation: bool,
+    /// ドロップアウトが始まってから DOC が置き換え始めるまでの遅れ [サンプル]。欠落の頭に短いちらつきが残る
+    pub doc_delay_samples: f32,
+    /// RF が戻ってから DOC が置き換えをやめるまでの遅れ [サンプル]
+    pub doc_hold_samples: f32,
+    /// DOC が続けて置き換える長さの上限 [ライン]。これより長い欠落は砂嵐になる。0 で上限なし
+    pub doc_max_lines: f32,
 
     // --- テープの物理的な傷み ---
     /// しわ・折れ目 (クリース) の発生頻度 [回/分]
@@ -462,7 +491,7 @@ impl Default for TapeParams {
             fm_sync_mhz: 3.4,
             fm_white_mhz: 4.4,
             fm_channel_mhz: 5.5,
-            fm_noise: 0.05,
+            fm_noise: 0.022,
             writing_speed_mps: 5.8,
             head_spacing_um: 0.0,
             color_under_khz: 629.0,
@@ -474,6 +503,7 @@ impl Default for TapeParams {
             bearding_threshold_ire: 180.0,
             bearding_strength: 1.0,
             luma_noise_ire: 2.0,
+            luma_noise_shape: LumaNoiseShape::Fm,
             sharpness_db: 0.0,
             luma_eq: LumaEqParams::default(),
             chroma_bw_khz: 500.0,
@@ -481,6 +511,9 @@ impl Default for TapeParams {
             chroma_phase_noise_deg: 3.0,
             chroma_lock_error_hz: -150.0,
             chroma_lock_lines: 18.0,
+            chroma_crosstalk: 1.0,
+            chroma_comb: true,
+            modulation_noise: 1.0,
             chroma_delay_samples: 3,
             magnetic_model: MagneticModel::Tanh,
             magnetic_media: MagneticMedia::Cobalt,
@@ -494,6 +527,9 @@ impl Default for TapeParams {
             dropout_depth_um: 0.8,
             doc_threshold_db: 20.0,
             dropout_compensation: true,
+            doc_delay_samples: 7.0,
+            doc_hold_samples: 14.0,
+            doc_max_lines: 20.0,
             crease_rate: 0.0,
             crease_fields: 20.0,
             scratch_rate: 0.0,
@@ -587,6 +623,12 @@ pub struct TransportParams {
     pub head_switch_alternate: f32,
     /// ヘッド切替の飛びのフィールドごとのばらつき (rms) [サンプル]
     pub head_switch_jitter: f32,
+    /// 再生時と録画時の、ドラムとテープの摩擦係数の差。張力は巻き付けに沿って指数関数で増えるので、差があると
+    /// 1 走査の間に時間軸が弓なりにずれる (実測に合わせると市販の SP テープで −0.01、自家録画テープで −0.11。既定値はその間)
+    pub friction_diff: f32,
+    /// 片方のヘッドの走査の始まりに出る時間軸のずれ [サンプル]。約 35 ラインの時定数で消える (2 本のヘッドの突き出し量の差など)。
+    /// 実測に合わせると市販の SP テープで −10、自家録画テープで −2.5。既定値はその間
+    pub head_entry_samples: f32,
     /// ヘッド切替で FM 搬送波の位相が飛んで出るパルスの量 (1 = 計算どおり)
     pub head_switch_noise: f32,
     /// 画面上部のスキュー (テープ張力誤差) [サンプル]
@@ -610,6 +652,8 @@ impl Default for TransportParams {
             head_switch_offset: 10.0,
             head_switch_alternate: 0.0,
             head_switch_jitter: 0.0,
+            friction_diff: -0.06,
+            head_entry_samples: -6.0,
             head_switch_noise: 1.0,
             skew_samples: 0.0,
             tracking_error: 0.0,

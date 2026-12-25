@@ -212,7 +212,11 @@ export const help1: Record<string, string> = {
   "osd.start_datetime": "Start date/time for {date} {time} and similar (YYYY-MM-DD HH:MM:SS). Advances with playback time.",
   "tape.enabled": "Off bypasses tape, showing the broadcast as received.",
   "tape.luma_bw_mhz": "Luma recording bandwidth. Lower blurs the picture. VHS SP ≈ 3.0 MHz; 3× mode is narrower still.",
-  "tape.luma_noise_ire": "Luma noise from FM demodulation (rms), visible as grainy noise.",
+  "tape.luma_noise_ire": "Amount of luma noise from FM demodulation, visible as grainy noise. With the FM demodulation shape, 2 matches one measured commercial SP tape on VHS.",
+  "tape.luma_noise_shape":
+    "Frequency shape of the luma noise. FM demodulation rises with frequency like real VHS and gives fine grain. Flat is the previous model, with more low-frequency noise and coarser, wider grain.",
+  "tape.modulation_noise":
+    "Noise from tape surface roughness changing the head-to-tape gap. It makes faint streaks stretched sideways, stronger in bright areas, and also varies color saturation. 1 matches one measured commercial VHS tape.",
   "tape.emphasis_db": "High-frequency boost when recording. Higher makes edge overshoot and clipping more likely.",
   "tape.emphasis_mhz": "Frequency where emphasis starts acting.",
   "tape.white_clip_ire": "Level where the emphasized signal is clipped. Lower crushes bright edges.",
@@ -226,6 +230,10 @@ export const help1: Record<string, string> = {
   "tape.chroma_phase_noise_deg": "Playback color phase wobble (rms). Hue shifts line by line.",
   "tape.chroma_lock_error_hz": "How fast the color phase drifts while the burst cannot be read, such as inside a noise band. Larger values turn the hue further below the band, and the sign sets the direction. 0 disables it.",
   "tape.chroma_lock_lines": "Time constant for the hue to return after a noise band. Larger values leave wrong colors below the band for longer.",
+  "tape.chroma_crosstalk":
+    "Amount of color leaking in from the neighboring tracks. 1 is the amount computed from track width and recorded wavelength; it grows at slower tape speeds and with tracking error. It shows as line-by-line stripes at color edges, or everywhere with the comb filter off.",
+  "tape.chroma_comb":
+    "The deck circuit that cancels color leaking from neighboring tracks by averaging with the previous line. Color blurs vertically and moves down a little with every dub.",
   "tape.chroma_delay_samples": "Color position offset relative to luma left after Y/C delay matching (1 sample ≈ 70 ns). Positive shifts color right.",
   "tape.magnetic_model":
     "Magnetic transfer characteristic. tanh saturates as the recording level rises: strong colors flatten, FM carrier/chroma intermodulation puts luma moiré over saturated colors, and loud linear audio is compressed (tape compression). Jiles–Atherton is a physical model with magnetization history (hysteresis); tape type, FM recording field and audio AC bias determine saturation. Linear has no saturation.",
@@ -247,6 +255,12 @@ export const help1: Record<string, string> = {
     "Approximate tape lift off the head during a dropout (scratch, dirt, missing coating). Loss is larger for the higher-frequency white carrier, so shallow dropouts make only whites grainy/black-streaked while deep ones lose RF and become DOC or snow. Color also thins with lift.",
   "tape.dropout_compensation": "Fills spans where RF falls below the detection level with the previous line (DOC). Off shows white streaks and snow.",
   "tape.doc_threshold_db": "RF level drop (at the center carrier) that DOC treats as a dropout. Higher leaves shallow dropouts uncompensated and visible.",
+  "tape.doc_delay_samples":
+    "Delay from the start of a dropout until DOC begins filling it in. Snow shows during the delay, leaving a short speck at the left end of the dropout.",
+  "tape.doc_hold_samples":
+    "Delay after RF returns until DOC stops filling in. The previous line's picture continues past the right end of the dropout.",
+  "tape.doc_max_lines":
+    "Longest stretch DOC fills in continuously. Longer dropouts turn to snow partway through. 0 means no limit.",
   "tape.crease_rate": "Frequency of tape creases and folds; band-shaped noise streams down the picture. The tape lifts off the head at crease ridges (spacing), so high-carrier whites break up first.",
   "tape.crease_fields": "How long one crease stays on screen (fields; 60 ≈ 1 second).",
   "tape.scratch_rate": "Frequency of scratches running along the tape. They cross every track at the same height, so a short horizontal streak keeps flickering at the same height of the picture. Depth follows Tape lift.",
@@ -256,6 +270,10 @@ export const help1: Record<string, string> = {
   "transport.jitter_correlation": "Correlation of jitter between adjacent lines. Near 1 gives slow, undulating wobble.",
   "transport.wow_samples": "Amplitude of periodic time-base wobble; the picture sways left and right.",
   "transport.wow_hz": "Wow/flutter frequency.",
+  "transport.friction_diff":
+    "Difference in drum-to-tape friction between recording and playback. The middle of the picture bows sideways relative to the top and bottom. 0 turns it off.",
+  "transport.head_entry_samples":
+    "How far one head shifts the picture sideways at the start of its scan (top of the picture). It settles with a time constant of about 35 lines. It appears on alternate fields, so the top of the picture shimmers.",
   "transport.head_switch_lines": "How many lines above the bottom of the picture the heads switch. The switch happens partway through that line.",
   "transport.head_switch_offset": "How far the picture jumps sideways when the heads switch. Negative is left, positive is right. Caused by tape stretch or tension differences, so it jumps the same way every time. Even with the TBC on, lines stay shifted until it locks to the next sync.",
   "transport.head_switch_alternate": "Mounting offset between the two heads. The picture jumps in opposite directions on alternate fields.",

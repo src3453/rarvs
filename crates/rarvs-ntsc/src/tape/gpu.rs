@@ -14,7 +14,7 @@ use crate::params::MagneticModel;
 use rarvs_composite::{GpuComposite, GpuContext, wgpu};
 
 const WGSL: &str = include_str!("../../generated/tape.wgsl");
-const KERNELS: [&str; 3] = ["tapeLine", "tapeDropouts", "tapeTransport"];
+const KERNELS: [&str; 4] = ["tapeLine", "tapeDropouts", "tapeComb", "tapeTransport"];
 /// 1 フィールドで扱うドロップアウトの数の上限 (超えたぶんは捨てる)
 const MAX_DROPS: usize = 8192;
 const WORKGROUP: u32 = 64;
@@ -35,6 +35,7 @@ struct Params {
     cn_lp: [f32; 5],
     luma_noise_norm: f32,
     luma_noise_ire: f32,
+    luma_noise_diff: f32,
     rf_noise_gain: f32,
     rf_imd: f32,
     rf_dcu: f32,
@@ -60,7 +61,10 @@ struct Params {
     hs_from: u32,
     drop_count: u32,
     standard: u32,
-    pad0: u32,
+    comb_lag: u32,
+    surface_a: f32,
+    surface_luma: f32,
+    surface_chroma: f32,
 }
 
 #[repr(C)]
@@ -82,6 +86,11 @@ struct LineGpu {
     next_offset: f32,
     chroma_lag: f32,
     next_chroma_lag: f32,
+    surface_rng_lo: u32,
+    surface_rng_hi: u32,
+    leak: f32,
+    leak_from: u32,
+    leak_turns: u32,
 }
 
 #[repr(C)]
@@ -168,6 +177,7 @@ impl GpuTape {
                 entry(4, false),
                 entry(5, false),
                 entry(6, false),
+                entry(7, false),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -203,7 +213,8 @@ impl GpuTape {
         let hs_noise = buffer("tape-hs-noise", ls * 4);
         let tape_y = buffer("tape-y", 2 * rl * ls * 4);
         let tape_c = buffer("tape-c", 2 * rl * ls * 4);
-        let bufs = [&params, &lines, &drops, &hs_noise, &tape_y, &tape_c, composite.signal_buffer()];
+        let tape_deck = buffer("tape-deck", 2 * rl * ls * 4);
+        let bufs = [&params, &lines, &drops, &hs_noise, &tape_y, &tape_c, &tape_deck, composite.signal_buffer()];
         let entries: Vec<wgpu::BindGroupEntry> = bufs
             .iter()
             .enumerate()
@@ -224,39 +235,35 @@ impl GpuTape {
         sim.lock_color(s, parity, tp);
         let path = SimplePath::new(tp, s, sm);
 
-        // ---- ドロップアウト (apply_dropouts と同じ判定。乱数はドロップアウトごとの開始状態を数えて渡す) ----
+        // ---- ドロップアウト (区間は CPU 版と同じ doc_spans。乱数は区間ごとの開始状態を数えて渡す) ----
         let mut drops = Vec::new();
-        for l in 0..rl {
-            if sim.defects.drops[l].is_empty() {
-                continue;
+        let mut rng = Rng::derive(seed, index, 0, STREAM_DROPOUT_NOISE);
+        let mut last = 0;
+        for d in doc_spans(&sim.defects, tp, &sm, ls) {
+            if d.line != last {
+                last = d.line;
+                rng = Rng::derive(seed, index, last as u64, STREAM_DROPOUT_NOISE);
             }
-            let mut rng = Rng::derive(seed, index, l as u64, STREAM_DROPOUT_NOISE);
-            let rf = sim.defects.rf_level[l];
-            for &(start, end, depth) in &sim.defects.drops[l] {
-                let level = rf * sm.loss(sm.f_mid, depth);
-                let detected = -20.0 * level.max(1e-9).log10() >= tp.doc_threshold_db;
-                let mode = match (detected, tp.dropout_compensation && l > 0) {
-                    (true, true) => 2,
-                    (true, false) => 1,
-                    _ => 0,
-                };
-                let (rng_lo, rng_hi) = split(rng.state());
-                if drops.len() < MAX_DROPS {
-                    drops.push(DropGpu {
-                        line: l as u32,
-                        start: start as u32,
-                        end: end as u32,
-                        mode,
-                        depth,
-                        cu_loss: sm.loss(sm.f_cu, depth),
-                        rng_lo,
-                        rng_hi,
-                    });
-                }
-                if mode != 2 {
-                    for _ in start..end {
-                        rng.next_u64();
-                    }
+            let (rng_lo, rng_hi) = split(rng.state());
+            if drops.len() < MAX_DROPS {
+                drops.push(DropGpu {
+                    line: d.line as u32,
+                    start: d.start as u32,
+                    end: d.end as u32,
+                    mode: match d.mode {
+                        DropMode::Shallow => 0,
+                        DropMode::Raw => 1,
+                        DropMode::Replaced => 2,
+                    },
+                    depth: d.depth,
+                    cu_loss: sm.loss(sm.f_cu, d.depth),
+                    rng_lo,
+                    rng_hi,
+                });
+            }
+            if d.mode != DropMode::Replaced {
+                for _ in d.start..d.end {
+                    rng.next_u64();
                 }
             }
         }
@@ -267,9 +274,14 @@ impl GpuTape {
         let mut hs_noise = TapeSim::head_switch_click(s, index, tp, tr, seed);
         hs_noise.resize(ls, 0.0);
 
+        let surface = SurfaceNoise::new(tp, s, &sm);
+        let xt = Crosstalk::new(tp, sim.tape_speed, s).zip(self.prev_parity);
         let lines = (0..rl)
             .map(|l| {
-                let line = path.line(s, &sim.defects, &sim.chroma_phase, seed, index, l);
+                let line = path.line(s, &sim.defects, &sim.chroma_phase, &[], seed, index, l);
+                let (surface_rng_lo, surface_rng_hi) = split(Rng::derive(seed, index, l as u64, STREAM_SURFACE).state());
+                let leak = xt.as_ref().and_then(|(xt, pp)| sim.crosstalk_line(s, index, xt, l, *pp));
+                let (leak_from, leak_turns, leak) = leak.unwrap_or((0, 0, 0.0));
                 let (rng_lo, rng_hi) = split(line.rng.state());
                 LineGpu {
                     rng_lo,
@@ -288,6 +300,11 @@ impl GpuTape {
                     next_offset: if l == plan.hs_start { plan.hs_offset } else { sim.offsets[l] },
                     chroma_lag: if l > plan.hs_start { plan.c_next } else { plan.c_cur },
                     next_chroma_lag: plan.c_next,
+                    surface_rng_lo,
+                    surface_rng_hi,
+                    leak,
+                    leak_from: leak_from as u32,
+                    leak_turns: leak_turns as u32,
                 }
             })
             .collect();
@@ -307,6 +324,7 @@ impl GpuTape {
             cn_lp: section(&path.cn_lp, 0),
             luma_noise_norm: path.luma_noise_norm,
             luma_noise_ire: path.luma_noise_ire,
+            luma_noise_diff: path.luma_noise_diff,
             rf_noise_gain: path.rf.noise_gain,
             rf_imd: path.rf.imd,
             rf_dcu: path.rf.dcu,
@@ -332,9 +350,12 @@ impl GpuTape {
             hs_from: plan.hs_from as u32,
             drop_count: drops.len() as u32,
             standard: u32::from(s.kind == TvStandard::Pal),
-            pad0: 0,
+            comb_lag: comb_lag(tp, s) as u32,
+            surface_a: surface.map_or(0.0, |q| q.a),
+            surface_luma: surface.map_or(0.0, |q| q.luma),
+            surface_chroma: surface.map_or(0.0, |q| q.chroma),
         };
-        let skew = sim.chroma_skew(s, &plan, &[]);
+        let skew = sim.chroma_skew(&plan);
         FieldPlan { params, lines, drops, hs_noise, skew }
     }
 
@@ -373,7 +394,7 @@ impl GpuTape {
         rarvs_composite::gpu::write_chroma_skew(q, &self.rx_lines, &skew);
         let rl = s.raster_lines as u32;
         let samples = rl * s.line_samples as u32;
-        let groups = [rl.div_ceil(WORKGROUP), 1, samples.div_ceil(WORKGROUP)];
+        let groups = [rl.div_ceil(WORKGROUP), 1, samples.div_ceil(WORKGROUP), samples.div_ceil(WORKGROUP)];
         if let Some(query_set) = timing {
             for (k, (pipeline, n)) in self.pipelines.iter().zip(groups).enumerate() {
                 let mut pass = cmd.begin_compute_pass(&wgpu::ComputePassDescriptor {

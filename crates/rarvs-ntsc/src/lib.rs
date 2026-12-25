@@ -551,6 +551,7 @@ mod tests {
             p.tape.color_under_level = 0.0;
             p.tape.chroma_noise_ire = 0.0;
             p.tape.chroma_phase_noise_deg = 0.0;
+            p.tape.modulation_noise = 0.0;
             p.tape.dropout_rate = 0.0;
             p.transport.jitter_samples = 0.0;
             p.transport.wow_samples = 0.0;

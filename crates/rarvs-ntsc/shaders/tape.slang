@@ -10,7 +10,7 @@
 //
 // 乱数は CPU 版と同じ splitmix64 を 32 ビット 2 つで計算するので、同じ乱数の並びになる。
 //
-// 1 フィールドぶんを次の順にディスパッチする: tapeLine → tapeDropouts → tapeTransport
+// 1 フィールドぶんを次の順にディスパッチする: tapeLine → tapeDropouts → tapeComb → tapeTransport
 module tape;
 
 import timing;
@@ -42,6 +42,8 @@ public struct TapeParams
     public Coeffs cnLp;
     public float lumaNoiseNorm;
     public float lumaNoiseIre;
+    /// 雑音の 1 サンプル前の値を引く割合 (1 = 周波数に比例して増える形、0 = 平坦)
+    public float lumaNoiseDiff;
     public float rfNoiseGain;
     public float rfImd;
     public float rfDcu;
@@ -74,7 +76,12 @@ public struct TapeParams
     public uint hsFrom;
     public uint dropCount;
     public uint standard;
-    public uint pad0;
+    /// デッキのくし形の相手 [ライン前] (0 = 使わない)
+    public uint combLag;
+    /// 変調雑音 (tape/mod.rs の SurfaceNoise)
+    public float surfaceA;
+    public float surfaceLuma;
+    public float surfaceChroma;
 }
 
 /// ラインごとの値 (ホストが CPU 版と同じ手順で作る)
@@ -101,6 +108,13 @@ public struct TapeLine
     /// 色のずれから輝度のずれを引いた差 [サンプル] と、その次のヘッドの値
     public float chromaLag;
     public float nextChromaLag;
+    /// 変調雑音の乱数の状態
+    public uint surfaceRngLo;
+    public uint surfaceRngHi;
+    /// 隣のトラックから漏れる色: 振幅の比、直前のフィールドのライン、90° 単位の回転
+    public float leak;
+    public uint leakFrom;
+    public uint leakTurns;
 }
 
 /// 再生側で処理するドロップアウト (ライン順)
@@ -125,6 +139,8 @@ StructuredBuffer<float> hsNoise;
 /// 再生した輝度・色 (2 × rasterLines × lineSamples。cur の側に書く)
 RWStructuredBuffer<float> tapeY;
 RWStructuredBuffer<float> tapeC;
+/// 隣のトラックの漏れとデッキのくし形を通した色 (並びは tapeC と同じ)
+RWStructuredBuffer<float> tapeDeck;
 /// コンポジット信号 (rasterLines × lineSamples)。エンコーダの出力を読み、時間軸をずらした再生信号を書く
 RWStructuredBuffer<float> signal;
 
@@ -262,6 +278,7 @@ void tapeLine(uint3 tid : SV_DispatchThreadID)
     Biquad nQ = biquad(p.cnLp);
     float cuPhase = line.cuPhase;
     uint beardLeft = 0;
+    float lastNoise = 0.0;
 
     for (int n = 0; n < ls; n++)
     {
@@ -273,7 +290,9 @@ void tapeLine(uint3 tid : SV_DispatchThreadID)
         // 過変調でキャリアが消え、復調出力が黒側へ跳ねる区間を始める
         if (beardLeft == 0 && pe > p.beardThreshold && rng.uniform() < 0.25 * p.beardStrength)
             beardLeft = 4u + uint(rng.uniform() * 24.0 * p.beardStrength);
-        float noise = noiseLp.process(rng.normal(p.normScale)) * p.lumaNoiseNorm * p.lumaNoiseIre * line.noiseGain * p.rfNoiseGain;
+        float z = rng.normal(p.normScale);
+        float noise = noiseLp.process(z - p.lumaNoiseDiff * lastNoise) * p.lumaNoiseNorm * p.lumaNoiseIre * line.noiseGain * p.rfNoiseGain;
+        lastNoise = z;
         if (line.spacing > 0.0)
         {
             // その瞬間の搬送波周波数でのスペーシング損失ぶんノイズが増える (白ほど大きい)
@@ -326,6 +345,29 @@ void tapeLine(uint3 tid : SV_DispatchThreadID)
         }
         tapeY[o + n] = eq3.process(eq2.process(eq1.process(eq0.process(sharp.process(yd)))));
     }
+
+    // ---- 変調雑音 (tape/mod.rs の surface_noise) ----
+    if (p.surfaceLuma <= 0.0)
+        return;
+    rng.s = uint2(line.surfaceRngLo, line.surfaceRngHi);
+    noiseLp = biquad(p.noiseLp);
+    de = biquad(p.de);
+    sharp = biquad(p.sharp);
+    eq0 = biquad(p.eq0);
+    eq1 = biquad(p.eq1);
+    eq2 = biquad(p.eq2);
+    eq3 = biquad(p.eq3);
+    float gap = 0.0;
+    for (int n = 0; n < ls; n++)
+    {
+        float last = gap;
+        gap = p.surfaceA * gap + (1.0 - p.surfaceA) * rng.normal(p.normScale);
+        float v = sharp.process(de.process(noiseLp.process(gap - last)));
+        v = eq3.process(eq2.process(eq1.process(eq0.process(v))));
+        float y = tapeY[o + n];
+        tapeY[o + n] = y + p.surfaceLuma * carrier(y) * v;
+        tapeC[o + n] *= 1.0 - p.surfaceChroma * gap;
+    }
 }
 
 /// ドロップアウトの再生側の処理 (tape/mod.rs の apply_dropouts)。前のラインで置き換えるので、ライン順に 1 スレッドで回す
@@ -364,6 +406,44 @@ void tapeDropouts(uint3 tid : SV_DispatchThreadID)
             }
         }
     }
+}
+
+/// 再生した色のライン l (負なら直前のフィールド) のサンプル n。隣のトラックの漏れを足す (tape/mod.rs の deck_comb)
+float leakedChroma(int l, int n, TapeParams p, int ls)
+{
+    int rl = int(p.rasterLines);
+    int before = (1 - int(p.cur)) * rl;
+    if (l < 0)
+        return tapeC[(before + int(p.prevLines) + l) * ls + n];
+    float v = tapeC[(int(p.cur) * rl + l) * ls + n];
+    TapeLine line = tapeLines[l];
+    if (line.leak == 0.0)
+        return v;
+    int o = (before + int(line.leakFrom)) * ls;
+    float side;
+    if ((line.leakTurns & 1u) == 0u)
+        side = tapeC[o + n];
+    else
+        side = 0.5 * ((n + 1 < ls ? tapeC[o + n + 1] : 0.0) - (n > 0 ? tapeC[o + n - 1] : 0.0));
+    return v + line.leak * (line.leakTurns >= 2u ? -side : side);
+}
+
+/// 隣のトラックの漏れとデッキのくし形。スレッド = (ライン, サンプル)
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void tapeComb(uint3 tid : SV_DispatchThreadID)
+{
+    TapeParams p = P();
+    int ls = lineSamples();
+    int l = int(tid.x) / ls;
+    int n = int(tid.x) % ls;
+    if (l >= int(p.rasterLines))
+        return;
+    float v = leakedChroma(l, n, p, ls);
+    int from = l - int(p.combLag);
+    if (p.combLag > 0u && (from >= 0 || p.prevValid != 0u))
+        v = 0.5 * (v - leakedChroma(from, n, p, ls));
+    tapeDeck[(int(p.cur) * int(p.rasterLines) + l) * ls + n] = v;
 }
 
 /// Lanczos (a = 4) の窓付き sinc
@@ -427,7 +507,7 @@ void tapeTransport(uint3 tid : SV_DispatchThreadID)
             int k = k0 - j;
             float v = ch == 0 ? p.blank : 0.0;
             if (k >= 0 && k < ls)
-                v = ch == 0 ? tapeY[o + k] : tapeC[o + k];
+                v = ch == 0 ? tapeY[o + k] : tapeDeck[o + k];
             acc += w * v;
             sum += w;
         }

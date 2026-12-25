@@ -6,7 +6,8 @@
 //!    - 輝度: Y/C 分離 → 帯域制限 → エンファシス → ホワイトクリップ → FM 伝送 → ディエンファシス → ピーキング → EQ。
 //!      FM 伝送は 2 通り: Simple (加算ノイズと確率的なベアディングで近似) と Fm (変調・伝送路・復調を計算、[`fm`])
 //!    - 色: バンドパス → 低域変換 (複素包絡線で等価的に扱う) → 狭帯域化 → 磁気飽和 → AM/位相ノイズ
-//!      → 再生時の高域変換
+//!      → 再生時の高域変換 → 隣のトラックの色の漏れ → 漏れを打ち消すデッキのくし形 ([`TapeSim::deck_comb`])
+//!    - 変調雑音: テープ表面の粗さによる間隔の揺れ ([`SurfaceNoise`])
 //!    - 磁性体の伝達特性 ([`magnetic`]) は記録するすべての信号に掛ける: クロマの包絡線の圧縮に加えて、
 //!      FM の RF (搬送波 + 低域変換クロマ) の瞬時値にも掛ける。Fm モデルでは実際に RF に通し、
 //!      Simple モデルでは搬送波の圧縮 (S/N の低下) と相互変調 (2 × 低域変換周波数のモアレ) で近似する
@@ -25,7 +26,7 @@ pub use rarvs_magnetic_core::magnetic;
 
 use crate::filter::{Biquad, Cascade, fractional_shift};
 use rarvs_composite::frame::Field;
-use crate::params::{LumaModel, TapeFormat, TapeParams, TransportParams};
+use crate::params::{LumaModel, LumaNoiseShape, TapeFormat, TapeParams, TransportParams};
 use fm::{FmChannel, FmConfig};
 use crate::rng::Rng;
 use crate::simd::LANES;
@@ -83,6 +84,209 @@ fn track_layout(format: TapeFormat, speed: TapeSpeed, pal: bool) -> (f32, f32) {
             (alpha, if pal { 49.0 } else { 58.0 } * alpha / 1.5)
         }
     }
+}
+
+/// アジマス記録をする方式の、2 本のヘッドのアジマスの差の正接。アジマスを傾けない方式では None
+/// (トラックの間にガードバンドがあり、隣の色は漏れない。デッキのくし形も持たない)
+fn azimuth_tan(format: TapeFormat) -> Option<f32> {
+    let degrees: f32 = match format {
+        TapeFormat::Vhs | TapeFormat::Svhs | TapeFormat::Custom => 12.0,
+        TapeFormat::Beta | TapeFormat::SuperBeta => 14.0,
+        TapeFormat::Video8 | TapeFormat::Hi8 => 20.0,
+        _ => return None,
+    };
+    Some(degrees.to_radians().tan())
+}
+
+/// 漏れた色の、自分のトラックの色に対する振幅の比の上限
+const MAX_CROSSTALK: f32 = 0.5;
+
+/// 隣のトラックから漏れる低域変換クロマの、自分の色に対する振幅の比を求める値
+#[derive(Clone, Copy)]
+struct Crosstalk {
+    gain: f32,
+    tan: f32,
+    /// 低域変換クロマの波長、トラックピッチ、トラックに乗っているときに片側で隣を読む幅 [µm]
+    wavelength: f32,
+    pitch: f32,
+    edge: f32,
+    /// 隣り合うトラックの長手方向のずれ α [H]
+    alpha: f32,
+}
+
+impl Crosstalk {
+    fn new(tp: &TapeParams, speed: TapeSpeed, s: &Standard) -> Option<Self> {
+        let tan = azimuth_tan(tp.format).filter(|_| tp.chroma_crosstalk > 0.0)?;
+        let (alpha, pitch) = track_layout(tp.format, speed, s.is_pal());
+        let wavelength = tp.writing_speed_mps.max(0.1) * 1e6 / (tp.color_under_khz.max(1.0) * 1e3);
+        let vhs = matches!(tp.format, TapeFormat::Vhs | TapeFormat::Svhs | TapeFormat::Custom);
+        let width = if vhs { speed.head_width() } else { 1.0 };
+        // ヘッドの縁の外も、波長の 1/2π ほどまで読む
+        let edge = 0.5 * (width - 1.0).max(0.0) * pitch + wavelength / std::f32::consts::TAU;
+        Some(Self { gain: tp.chroma_crosstalk, tan, wavelength, pitch, edge, alpha })
+    }
+
+    /// 幅 `w` [µm] の帯を、アジマスの違うヘッドで読んだときの出力 (幅に比例し、sinc で落ちる)
+    fn strip(&self, w: f32) -> f32 {
+        let x = std::f32::consts::PI * w * self.tan / self.wavelength;
+        if x.abs() < 1e-3 { w } else { w * x.sin() / x }
+    }
+
+    /// `rf` は自分のトラックを踏む割合。外れたぶんは片側の隣を余計に読む
+    fn ratio(&self, rf: f32) -> f32 {
+        let miss = (1.0 - rf).clamp(0.0, 1.0) * self.pitch;
+        let read = self.strip(self.edge + miss) + self.strip((self.edge - miss).max(0.0));
+        (self.gain * read.abs() / (rf.max(0.02) * self.pitch)).min(MAX_CROSSTALK)
+    }
+}
+
+/// デッキのくし形の相手 [ライン前] (0 = 使わない)。副搬送波が 180° ずれるライン (PAL は V の符号も揃う)
+fn comb_lag(tp: &TapeParams, s: &Standard) -> usize {
+    match tp.chroma_comb && azimuth_tan(tp.format).is_some() {
+        false => 0,
+        true if s.is_pal() => 2,
+        true => 1,
+    }
+}
+
+/// 色のラインを 90° × `turns` 回した値 (狭帯域なので、直交成分は前後のサンプルの差から作れる)
+#[inline(always)]
+fn turned(c: &[f32], n: usize, turns: usize) -> f32 {
+    let at = |i: usize| c.get(i).copied().unwrap_or(0.0);
+    match turns & 3 {
+        0 => c[n],
+        1 => 0.5 * (at(n + 1) - at(n.wrapping_sub(1))),
+        2 => -c[n],
+        _ => 0.5 * (at(n.wrapping_sub(1)) - at(n + 1)),
+    }
+}
+
+/// 変調雑音: テープ表面の粗さでヘッドとの間隔が揺れ、搬送波の位相 (輝度の雑音) と色の振幅が揺れる。
+///
+/// 市販の VHS (SP) の RF の実測では、搬送波の近くの雑音が加算雑音 (−97 dB/Hz) の上に、100 kHz で折れる形で盛り上がる
+/// (低域で AM −84 dBc/Hz、PM −89 dBrad/Hz)。揺れの効きは波数 f/v に比例するので、搬送波の高い白ほど大きい。
+/// 輝度の AM はリミッタで消えるので掛けない
+#[derive(Clone, Copy)]
+struct SurfaceNoise {
+    /// 間隔の揺れ (rms 1 の白色雑音を 1 次のローパスに通したもの) の係数
+    a: f32,
+    /// 揺れの 1 サンプルの差 → 復調した輝度 [IRE]。搬送波の周波数 [Hz] に掛ける
+    luma: f32,
+    /// 揺れ → 色の振幅の変化
+    chroma: f32,
+}
+
+/// 搬送波に足される平坦な雑音の位相成分 [rad²/Hz] (市販の VHS SP の RF で、搬送波から 1.2〜2.5 MHz 離れたところの実測。
+/// −97 dB) と、それを表す `luma_noise_ire` の値。既定の磁気飽和で雑音が増えるぶん ([`SimpleRf::noise_gain`]) などは実測に
+/// もう含まれているので、`luma_noise_ire` = 2 の出力が実測と重なるように、そのぶん大きくしてある
+const CARRIER_PHASE_NOISE: f32 = 2.0e-10;
+const CARRIER_PHASE_NOISE_IRE: f32 = 2.3;
+
+const SURFACE_CORNER_HZ: f32 = 100e3;
+const SURFACE_AM: f32 = 4.2e-9;
+const SURFACE_PM: f32 = 1.16e-9;
+/// 実測した信号の波数 f/v [1/m] (VHS SP のブランキングの搬送波)
+const SURFACE_WAVENUMBER: f32 = 3.73e6 / 5.8;
+const STREAM_SURFACE: u64 = 0x4845_4144_0002;
+
+impl SurfaceNoise {
+    fn new(tp: &TapeParams, s: &Standard, sm: &SpacingModel) -> Option<Self> {
+        if tp.modulation_noise <= 0.0 {
+            return None;
+        }
+        // 白色雑音 (rms 1) の片側密度は 2/fs
+        let unit = |density: f32| tp.modulation_noise * (density * 0.5 * s.fs).sqrt() / (sm.speed * SURFACE_WAVENUMBER);
+        Some(Self {
+            a: (-std::f32::consts::TAU * SURFACE_CORNER_HZ / s.fs).exp(),
+            luma: unit(SURFACE_PM) * s.fs / std::f32::consts::TAU / sm.hz_per_ire.max(1.0),
+            chroma: unit(SURFACE_AM) * sm.f_cu,
+        })
+    }
+}
+
+/// ドロップアウトの再生側の処理の 1 区間
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct DropSpan {
+    line: usize,
+    start: usize,
+    end: usize,
+    mode: DropMode,
+    depth: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum DropMode {
+    /// DOC が検出しない浅さ。そのまま再生される
+    Shallow,
+    /// RF が途切れたまま出る
+    Raw,
+    /// DOC が前のラインで置き換える
+    Replaced,
+}
+
+/// 1 フィールドの欠落を、DOC の動きを入れた区間に分ける (ライン順。同じラインでは後のものが上書きする)。
+///
+/// - RF レベルが DOC のしきい値 (中心搬送波で `doc_threshold_db`) より落ちたところを検出する
+/// - 検出から `doc_delay_samples` だけ遅れて置き換え始め、RF が戻っても `doc_hold_samples` のあいだ続ける
+/// - 続けて `doc_max_lines` を超えると置き換えをやめる (同じラインが縦に伸び続けるのを防ぐ回路)
+fn doc_spans(defects: &DefectTimeline, tp: &TapeParams, sm: &SpacingModel, ls: usize) -> Vec<DropSpan> {
+    let mut out = Vec::new();
+    // 検出した区間 (フィールドの頭からのサンプル)。つながったものは 1 つにまとめる
+    let mut lost: Vec<(usize, usize)> = Vec::new();
+    for (l, drops) in defects.drops.iter().enumerate() {
+        let mut found: Vec<(usize, usize)> = Vec::new();
+        for &(start, end, depth) in drops {
+            let level = defects.rf_level[l] * sm.loss(sm.f_mid, depth);
+            if -20.0 * level.max(1e-9).log10() >= tp.doc_threshold_db {
+                found.push((l * ls + start, l * ls + end));
+            } else {
+                out.push(DropSpan { line: l, start, end, mode: DropMode::Shallow, depth });
+            }
+        }
+        found.sort_unstable();
+        for (a, b) in found {
+            match lost.last_mut() {
+                Some(last) if a <= last.1 => last.1 = last.1.max(b),
+                _ => lost.push((a, b)),
+            }
+        }
+    }
+    let mut put = |mut a: usize, b: usize, mode: DropMode| {
+        let b = b.min(defects.drops.len() * ls);
+        while a < b {
+            let (line, start) = (a / ls, a % ls);
+            let end = (start + b - a).min(ls);
+            // 最初のラインには、置き換える前のラインがない
+            let mode = if line == 0 { DropMode::Raw } else { mode };
+            out.push(DropSpan { line, start, end, mode, depth: 0.0 });
+            a += end - start;
+        }
+    };
+    let (delay, hold) = (tp.doc_delay_samples.max(0.0) as usize, tp.doc_hold_samples.max(0.0) as usize);
+    let limit = if tp.doc_max_lines > 0.0 { (tp.doc_max_lines * ls as f32) as usize } else { usize::MAX };
+    // 置き換えを始めた位置と、終わった位置
+    let (mut since, mut until) = (0, 0);
+    for (a, b) in lost {
+        if !tp.dropout_compensation {
+            put(a, b, DropMode::Raw);
+            continue;
+        }
+        let from = if a < until { a } else { (a + delay).min(b) };
+        if a >= until {
+            since = from;
+        }
+        put(a, from, DropMode::Raw);
+        if from == b {
+            // DOC が動き出す前に RF が戻った
+            continue;
+        }
+        let stop = (b + hold).min(since.saturating_add(limit)).max(from);
+        put(from, stop, DropMode::Replaced);
+        put(stop, b, DropMode::Raw);
+        until = stop;
+    }
+    out.sort_by_key(|d| d.line);
+    out
 }
 
 /// 映像のテープ設定から、音声と共有する欠陥タイムラインの設定を作る
@@ -166,11 +370,39 @@ const STREAM_HEAD_CLICK: u64 = 0x4845_4144_0001;
 struct HeadTiming {
     stretch: f32,
     mount: f32,
+    /// 録画時との摩擦の差による弓なりのずれ
+    friction: f32,
+    /// 走査の始まりのずれ [サンプル]
+    entry: f32,
+    /// 1 走査のサンプル数
+    pass_samples: f32,
+}
+
+/// 摩擦によるずれの計算に使う値: テープの伸び剛性 EA [N]、ドラムに入るところの張力 [N]、摩擦係数、巻き付け角 [rad]
+const TAPE_STIFFNESS: f32 = 1200.0;
+const ENTRY_TENSION: f32 = 0.35;
+const DRUM_FRICTION: f32 = 0.1;
+const DRUM_WRAP: f32 = std::f32::consts::PI;
+/// 走査の始まりのずれが消える長さ (1 走査 = 1)
+const ENTRY_DECAY: f32 = 35.0 / 262.5;
+
+/// 摩擦係数が `diff` だけ違うときの時間軸のずれ (1 走査の長さに対する比)。`t` は走査の中の位置 (0..1)。
+///
+/// 張力は巻き付けに沿って T₀ e^{μθ} で増える。録画時と再生時のひずみの差を積分したもので、
+/// 直線ぶん (走査の長さの違い) は `HeadTiming::stretch` が持つので両端が 0 になるように引く
+fn friction_bow(diff: f32, t: f32) -> f32 {
+    // e^{μ W t} の積分 (μ → 0 では t)
+    let area = |mu: f32, t: f32| {
+        let k = mu * DRUM_WRAP;
+        if k.abs() < 1e-3 { t + 0.5 * k * t * t } else { ((k * t).exp() - 1.0) / k }
+    };
+    let e = |t: f32| area(DRUM_FRICTION + diff, t) - area(DRUM_FRICTION, t);
+    ENTRY_TENSION / TAPE_STIFFNESS * (e(t) - t * e(1.0))
 }
 
 impl HeadTiming {
     /// 通算 `pass` 番目の走査
-    fn new(tr: &TransportParams, seed: u64, pass: u64) -> Self {
+    fn new(tr: &TransportParams, s: &Standard, seed: u64, pass: u64) -> Self {
         let mut stretch = tr.head_switch_offset;
         if tr.head_switch_jitter > 0.0 {
             // 飛びは前後の走査の stretch の平均なので、rms が head_switch_jitter になるように √2 倍で引く
@@ -178,12 +410,25 @@ impl HeadTiming {
             stretch += std::f32::consts::SQRT_2 * tr.head_switch_jitter * z;
         }
         let side = if pass & 1 == 0 { 0.5 } else { -0.5 };
-        Self { stretch, mount: side * tr.head_switch_alternate }
+        Self {
+            stretch,
+            mount: side * tr.head_switch_alternate,
+            friction: tr.friction_diff,
+            entry: if pass & 1 == 0 { tr.head_entry_samples } else { 0.0 },
+            pass_samples: 0.5 * (s.frame_total_lines * s.line_samples) as f32,
+        }
     }
 
     /// 走査の始まりから `t` (0..1) のところのずれ [サンプル]
     fn offset(&self, t: f32) -> f32 {
-        self.stretch * (0.5 - t) + self.mount
+        let mut out = self.stretch * (0.5 - t) + self.mount;
+        if self.friction != 0.0 {
+            out += self.pass_samples * friction_bow(self.friction, t.clamp(0.0, 1.0));
+        }
+        if self.entry != 0.0 {
+            out += self.entry * (-t.max(0.0) / ENTRY_DECAY).exp();
+        }
+        out
     }
 }
 
@@ -249,8 +494,9 @@ pub struct TapeSim {
     /// 直前のフィールドの再生信号 (垂直揺れでストリームの前のラインが入ってくるとき使う) と、その偶奇
     prev_y: Vec<f32>,
     prev_c: Vec<f32>,
-    /// 前の世代までの色の搬送波のずれ ([`Field::chroma_skew`]、ダビングのとき) の、直前のフィールドの値
-    prev_skew: Vec<f32>,
+    /// 隣のトラックの漏れとデッキのくし形を通した色と、直前のフィールドのもの (`c_buf`・`prev_c` は通す前)
+    c_deck: Vec<f32>,
+    prev_deck: Vec<f32>,
     prev_parity: Option<u8>,
     /// 特殊再生の走査 (None = 通常再生)
     scan: Option<TapeScan>,
@@ -361,6 +607,8 @@ struct SimplePath {
     sm: SpacingModel,
     luma_noise_norm: f32,
     luma_noise_ire: f32,
+    /// 雑音の 1 サンプル前の値を引く割合 (1 = 周波数に比例して増える形、0 = 平坦)
+    luma_noise_diff: f32,
     white_clip: f32,
     sync_floor: f32,
     beard_threshold: f32,
@@ -449,6 +697,7 @@ fn simple_line(p: &SimplePath, x: &[f32], mut line: SimpleLine, yo: &mut [f32], 
     let c_lp = p.c_lp;
     let mut chroma =
         ChromaRec { c_bp: p.c_bp, lp_i: c_lp, lp_q: c_lp, n_i: p.cn_lp, n_q: p.cn_lp, mag: p.mag.clone(), cn: line.cn };
+    let mut last_noise = 0f32;
     for n in 0..p.ls {
         let xv = x[n];
 
@@ -456,11 +705,13 @@ fn simple_line(p: &SimplePath, x: &[f32], mut line: SimpleLine, yo: &mut [f32], 
         let yr = rec_lp.process(rec_notch.process(xv));
         let pe = pre.process(yr).clamp(p.sync_floor, p.white_clip);
         line.start_beard(p, pe);
-        let mut noise = noise_lp.process(line.rng.normal())
+        let z = line.rng.normal();
+        let mut noise = noise_lp.process(z - p.luma_noise_diff * last_noise)
             * p.luma_noise_norm
             * p.luma_noise_ire
             * line.noise_gain
             * p.rf.noise_gain;
+        last_noise = z;
         if line.spacing > 0.0 {
             // その瞬間の搬送波周波数でのスペーシング損失ぶんノイズが増える (白ほど大きい)。
             // 搬送波がノイズに埋もれる先 (−34 dB) は砂嵐と同じなので頭打ちにする
@@ -493,6 +744,7 @@ crate::simd::x8_kernel! {
         let cn = F32x8::from_fn(|l| lines[l].cn);
         let mut ys = rows_mut(ys, p.ls);
         let cs = rows_mut(cs, p.ls);
+        let mut last_noise = F32x8::splat(0.0);
 
         for n in 0..p.ls {
             let xv = F32x8::gather(x, n);
@@ -508,11 +760,12 @@ crate::simd::x8_kernel! {
                 zi.0[l] = line.rng.normal();
                 zq.0[l] = line.rng.normal();
             }
-            let mut noise = noise_lp.process(zy)
+            let mut noise = noise_lp.process(zy - F32x8::splat(p.luma_noise_diff) * last_noise)
                 * F32x8::splat(p.luma_noise_norm)
                 * F32x8::splat(p.luma_noise_ire)
                 * noise_gain
                 * F32x8::splat(p.rf.noise_gain);
+            last_noise = zy;
             for (l, line) in lines.iter().enumerate() {
                 if line.spacing > 0.0 {
                     noise.0[l] /= p.sm.loss(p.sm.carrier(pe.0[l]), line.spacing).max(0.02);
@@ -570,8 +823,15 @@ impl SimplePath {
             cu_per_ire,
         );
         let rf = SimpleRf::new(&rf_transfer(tp), tp, s);
-        // 帯域制限した白色雑音の rms を 1 に戻す係数
-        let luma_noise_norm = (0.5 * fs / (tp.luma_bw_mhz * 1e6)).sqrt();
+        let (luma_noise_norm, luma_noise_diff) = match tp.luma_noise_shape {
+            // 帯域制限した白色雑音の rms を 1 に戻す係数
+            LumaNoiseShape::Flat => ((0.5 * fs / (tp.luma_bw_mhz * 1e6)).sqrt(), 0.0),
+            // 平坦な位相雑音の 1 サンプルの差 = 周波数の揺れ。白色雑音 (rms 1) の片側密度は 2/fs
+            LumaNoiseShape::Fm => {
+                let phase = (CARRIER_PHASE_NOISE * 0.5 * fs).sqrt();
+                (phase * fs / std::f32::consts::TAU / sm.hz_per_ire.max(1.0) / CARRIER_PHASE_NOISE_IRE, 1.0)
+            }
+        };
         // VCR の Y/C 遅延の整合: 色の経路 (バンドパス + 低域変換のローパス) の遅れを輝度の経路
         // (ノッチ + ローパス) との差だけ打ち消し、残りの位置ずれは chroma_delay_samples だけにする
         let chroma_path = c_bp.group_delay(s.fsc, fs) + c_lp.group_delay(1e3, fs);
@@ -594,6 +854,7 @@ impl SimplePath {
             sm,
             luma_noise_norm,
             luma_noise_ire: tp.luma_noise_ire,
+            luma_noise_diff,
             white_clip: tp.white_clip_ire,
             sync_floor: lv.sync - 20.0,
             beard_threshold: tp.bearding_threshold_ire,
@@ -603,13 +864,18 @@ impl SimplePath {
             // ヘッドアンプのノイズは減らないので、信号が弱まったぶんだけ S/N が落ちる
             // (再生側の AGC/ACC がレベルを戻すとノイズが持ち上がる)
             base_spacing: tp.head_spacing_um.max(0.0) * 1e-6,
-            chroma_noise: tp.chroma_noise_ire * (0.5 * fs / (tp.chroma_bw_khz * 1e3)).sqrt(),
+            chroma_noise: tp.chroma_noise_ire
+                * (0.5 * fs / (tp.chroma_bw_khz * 1e3)).sqrt()
+                // デッキのくし形の 2 ラインの平均で減るぶんを見込み、出力でパラメータの大きさにする
+                * if comb_lag(tp, s) > 0 { std::f32::consts::SQRT_2 } else { 1.0 },
             phase_noise: tp.chroma_phase_noise_deg.to_radians(),
         }
     }
 
     /// ライン l の値と乱数の初期状態 (Simple / Fm モデル共通の乱数の並び)
-    fn line(&self, s: &Standard, defects: &DefectTimeline, chroma_phase: &[f32], seed: u64, index: u64, l: usize) -> SimpleLine {
+    /// `skew` は録画する信号の [`Field::chroma_skew`]。搬送波が映像と一緒に回っているぶんをここで戻す
+    #[allow(clippy::too_many_arguments)]
+    fn line(&self, s: &Standard, defects: &DefectTimeline, chroma_phase: &[f32], skew: &[f32], seed: u64, index: u64, l: usize) -> SimpleLine {
         let (frame, parity) = (index / 2, (index & 1) as u8);
         let sm = &self.sm;
         let mut rng = Rng::derive(seed, index, l as u64, STREAM_PATH);
@@ -618,7 +884,8 @@ impl SimplePath {
         let spacing = self.base_spacing + defects.line_spacing[l];
         let cn = self.chroma_noise * noise_gain / sm.loss(sm.f_cu, spacing);
         // 再生時の低域変換クロマの位相誤差 (APC で取り切れない残留分)
-        let dphi = rng.normal() * self.phase_noise * (1.0 / defects.rf_level[l]).min(4.0);
+        let dphi = rng.normal() * self.phase_noise * (1.0 / defects.rf_level[l]).min(4.0)
+            - std::f32::consts::FRAC_PI_2 * skew.get(l).copied().unwrap_or(0.0);
         let (cd, sd) = (dphi.cos(), dphi.sin());
         let video_phase = dphi + chroma_phase[l];
         // Fm モデルでは使わないが、同じ乱数の並びにするため引いておく
@@ -667,7 +934,8 @@ impl TapeSim {
             v_next: None,
             prev_y: vec![0.0; n],
             prev_c: vec![0.0; n],
-            prev_skew: Vec::new(),
+            c_deck: vec![0.0; n],
+            prev_deck: vec![0.0; n],
             prev_parity: None,
             scan: None,
             tracking: Vec::new(),
@@ -720,7 +988,9 @@ impl TapeSim {
         self.defects.step(&defect_config(tp, tr, self.tape_speed, field.std), seed, field.index, field.parity);
         self.lock_color(field.std, field.parity, tp);
         self.signal_path(field, tp, seed, &sm);
+        self.surface_noise(field, tp, seed, &sm);
         self.apply_dropouts(field, tp, seed, &sm);
+        self.deck_comb(field.std, field.index, tp);
         self.transport(field, tp, tr, seed);
     }
 
@@ -763,7 +1033,7 @@ impl TapeSim {
         let drops = &defects.drops;
         let (rf_track, line_spacing) = (&defects.rf_track, &defects.line_spacing);
         let (de, sharp, eq) = (path.de, path.sharp, path.eq);
-        let chroma_phase = &self.chroma_phase;
+        let (chroma_phase, skew) = (&self.chroma_phase, &field.chroma_skew);
 
         if let Some(fm) = &fm {
             // ---- Fm モデル: 記録する輝度と色をラインごとに作り、FM の伝送は 8 ラインずつまとめて回す ----
@@ -781,7 +1051,7 @@ impl TapeSim {
                         let r = k * ls..(k + 1) * ls;
                         let (co, rec, cu_i, cu_q) = (&mut cs[r.clone()], &mut rec[r.clone()], &mut cu_i[r.clone()], &mut cu_q[r]);
                         let x = field.line(l);
-                        let line = path.line(s, defects, chroma_phase, seed, index, l);
+                        let line = path.line(s, defects, chroma_phase, skew, seed, index, l);
                         let (mut rng, base, cn) = (line.rng.clone(), line.base, line.cn);
                         let (mut rec_notch, mut rec_lp, mut pre) = (path.rec_notch, path.rec_lp, path.pre);
                         let mut chroma = ChromaRec {
@@ -830,7 +1100,7 @@ impl TapeSim {
         }
 
         // ---- Simple モデル: 8 ラインずつまとめて回す (端数のラインは 1 本ずつ) ----
-        let new_line = |l: usize| path.line(s, defects, chroma_phase, seed, index, l);
+        let new_line = |l: usize| path.line(s, defects, chroma_phase, skew, seed, index, l);
         debug_assert!(fm.is_none());
 
         let x8 = crate::simd::x8();
@@ -852,40 +1122,61 @@ impl TapeSim {
         );
     }
 
-    /// ドロップアウトの再生側の処理。
+    /// 変調雑音 ([`SurfaceNoise`]) を再生した輝度と色に足す (Simple / Fm モデル共通)
+    fn surface_noise(&mut self, field: &Field, tp: &TapeParams, seed: u64, sm: &SpacingModel) {
+        let s = field.std;
+        let Some(q) = SurfaceNoise::new(tp, s, sm) else { return };
+        let path = SimplePath::new(tp, s, *sm);
+        let ls = s.line_samples;
+        self.y_buf.par_chunks_mut(ls).zip(self.c_buf.par_chunks_mut(ls)).enumerate().for_each(|(l, (ys, cs))| {
+            let mut rng = Rng::derive(seed, field.index, l as u64, STREAM_SURFACE);
+            let (mut lp, mut de, mut sharp, mut eq) = (path.noise_lp, path.de, path.sharp, path.eq);
+            let mut gap = 0f32;
+            for (y, c) in ys.iter_mut().zip(cs) {
+                let last = gap;
+                gap = q.a * gap + (1.0 - q.a) * rng.normal();
+                let v = eq.process(sharp.process(de.process(lp.process(gap - last))));
+                *y += q.luma * sm.carrier(*y) * v;
+                *c *= 1.0 - q.chroma * gap;
+            }
+        });
+    }
+
+    /// ドロップアウトの再生側の処理 ([`doc_spans`] の区間ごと)。
     ///
-    /// - RF レベルが DOC のしきい値 (中心搬送波で `doc_threshold_db`) より落ちたところは RF の欠落として検出し、
-    ///   DOC が有効なら 1H 前のラインで置き換え、色は止める
-    /// - しきい値より浅いところは検出されず、そのまま再生される: Fm モデルでは RF の損失がすでに復調に効いている
+    /// - DOC が検出しない浅さ: そのまま再生される。Fm モデルでは RF の損失がすでに復調に効いている
     ///   (白い部分だけノイズ・黒い筋が出る)。Simple モデルでは搬送波周波数ごとのノイズの増加で近似する。
     ///   低域変換クロマは損失のぶん薄くなる
-    /// - 深いのに補償しないときは、FM 復調器がノイズのゼロ交差を拾った砂嵐になる (Fm モデルでは計算済み)
+    /// - DOC が置き換えるところ: 1H 前のラインにし、色は止める
+    /// - 深いのに補償しないところ: FM 復調器がノイズのゼロ交差を拾った砂嵐になる (Fm モデルでは計算済み)
     fn apply_dropouts(&mut self, field: &Field, tp: &TapeParams, seed: u64, sm: &SpacingModel) {
         let ls = field.std.line_samples;
         let fm = tp.luma_model == LumaModel::Fm;
-        for l in 0..field.std.raster_lines {
-            if self.defects.drops[l].is_empty() {
-                continue;
+        let mut rng = Rng::derive(seed, field.index, 0, STREAM_DROPOUT_NOISE);
+        let mut line = 0;
+        for d in doc_spans(&self.defects, tp, sm, ls) {
+            if d.line != line {
+                line = d.line;
+                rng = Rng::derive(seed, field.index, line as u64, STREAM_DROPOUT_NOISE);
             }
-            let mut rng = Rng::derive(seed, field.index, l as u64, STREAM_DROPOUT_NOISE);
-            let rf = self.defects.rf_level[l];
-            for &(start, end, depth) in &self.defects.drops[l] {
-                let level = rf * sm.loss(sm.f_mid, depth);
-                let detected = -20.0 * level.max(1e-9).log10() >= tp.doc_threshold_db;
-                let cu_loss = sm.loss(sm.f_cu, depth);
-                for n in start..end {
-                    let i = l * ls + n;
-                    if detected {
-                        if tp.dropout_compensation && l > 0 {
-                            self.y_buf[i] = self.y_buf[i - ls];
-                        } else if !fm {
-                            // RF が途切れると FM 復調器はリミッタ雑音を出す (白っぽいスパークル)
-                            self.y_buf[i] = 75.0 + 30.0 * rng.normal();
-                        }
-                        self.c_buf[i] = 0.0;
-                    } else {
+            let range = d.line * ls + d.start..d.line * ls + d.end;
+            match d.mode {
+                DropMode::Replaced => {
+                    self.y_buf.copy_within(range.start - ls..range.end - ls, range.start);
+                    self.c_buf[range].fill(0.0);
+                }
+                DropMode::Raw => {
+                    if !fm {
+                        // RF が途切れると FM 復調器はリミッタ雑音を出す (白っぽいスパークル)
+                        self.y_buf[range.clone()].fill_with(|| 75.0 + 30.0 * rng.normal());
+                    }
+                    self.c_buf[range].fill(0.0);
+                }
+                DropMode::Shallow => {
+                    let cu_loss = sm.loss(sm.f_cu, d.depth);
+                    for i in range {
                         if !fm {
-                            let gain = 1.0 / sm.loss(sm.carrier(self.y_buf[i]), depth).max(0.02);
+                            let gain = 1.0 / sm.loss(sm.carrier(self.y_buf[i]), d.depth).max(0.02);
                             self.y_buf[i] += tp.luma_noise_ire * (gain - 1.0) * rng.normal();
                         }
                         self.c_buf[i] *= cu_loss;
@@ -893,6 +1184,66 @@ impl TapeSim {
                 }
             }
         }
+    }
+
+    /// ライン l に漏れる、隣のトラックの色: 直前のフィールドの再生信号のライン、90° 単位の回転、振幅の比。
+    ///
+    /// 各方式は 2 本のヘッドで色の位相の回し方を変えて記録する (VHS は ±90°/ライン、ベータと 8 ミリも同じ効果の方式)。
+    /// 自分の色を元に戻すと、隣の色はラインごとに NTSC で 180°、PAL で 90° ずつ回って見え、
+    /// くし形 (NTSC は 1H、PAL は 2H) の引き算で消える
+    ///
+    /// 両側の隣のうち次のトラックはまだ再生していないので、直前のフィールドで代える
+    fn crosstalk_line(&self, s: &Standard, index: u64, xt: &Crosstalk, l: usize, prev_parity: u8) -> Option<(usize, usize, f32)> {
+        let parity = (index & 1) as u8;
+        // テープの同じ高さにあるライン。トラックは α [H] ずつずれ、奇数番は半ライン遅れて始まる
+        let half = 0.5 - f32::from(parity);
+        let from = l as isize + (half - xt.alpha).round() as isize;
+        let from = usize::try_from(from).ok().filter(|&j| j < s.stream_lines(prev_parity))?;
+        let sl = s.stream_line(l, index / 2, parity);
+        let before = index.checked_sub(1)?;
+        let lines = if s.is_pal() {
+            if parity == 0 { sl } else { 3 * sl }
+        } else {
+            2 * sl
+        };
+        let turns = s.line_phase_base_at(sl) + 4 - s.line_phase_base(from, before / 2, prev_parity) + (lines & 3) as usize;
+        Some((from, turns & 3, xt.ratio(self.defects.rf_track[l])))
+    }
+
+    /// 再生した色 `c_buf` に隣のトラックの漏れを足し、デッキのくし形で打ち消して `c_deck` に書く
+    fn deck_comb(&mut self, s: &Standard, index: u64, tp: &TapeParams) {
+        let ls = s.line_samples;
+        let lag = comb_lag(tp, s);
+        let xt = Crosstalk::new(tp, self.tape_speed, s);
+        let mut out = std::mem::take(&mut self.c_deck);
+        let sim = &*self;
+        // 漏れを足した色のライン。フィールドより前は直前のフィールド (漏れは小さいので省く)
+        let read = |l: isize, buf: &mut [f32]| -> bool {
+            let Ok(l) = usize::try_from(l) else {
+                let Some(at) = sim.prev_parity.and_then(|pp| (s.stream_lines(pp)).checked_add_signed(l)) else { return false };
+                buf.copy_from_slice(&sim.prev_c[at * ls..(at + 1) * ls]);
+                return true;
+            };
+            buf.copy_from_slice(&sim.c_buf[l * ls..(l + 1) * ls]);
+            let leak = xt.as_ref().zip(sim.prev_parity).and_then(|(xt, pp)| sim.crosstalk_line(s, index, xt, l, pp));
+            if let Some((from, turns, ratio)) = leak {
+                let side = &sim.prev_c[from * ls..(from + 1) * ls];
+                for (n, v) in buf.iter_mut().enumerate() {
+                    *v += ratio * turned(side, n, turns);
+                }
+            }
+            true
+        };
+        out.par_chunks_mut(ls).enumerate().for_each(|(l, out)| {
+            read(l as isize, out);
+            let mut before = [0f32; MAX_LINE_SAMPLES];
+            if lag > 0 && read(l as isize - lag as isize, &mut before[..ls]) {
+                for (v, b) in out.iter_mut().zip(&before) {
+                    *v = 0.5 * (*v - b);
+                }
+            }
+        });
+        self.c_deck = out;
     }
 
     /// 走行系の時間軸誤差を求める: ラインごとのずれを `self.offsets` に書き、ヘッド切替の位置と垂直揺れの遅れを返す
@@ -913,7 +1264,7 @@ impl TapeSim {
         let at = (nominal + SWITCH_WANDER * rng.normal()).max(0.0);
         let hs_start = (at as usize).min(rl);
         let hs_from = (at.fract() * s.line_samples as f32) as usize;
-        let heads = [HeadTiming::new(tr, seed, index), HeadTiming::new(tr, seed, index + 1)];
+        let heads = [HeadTiming::new(tr, s, seed, index), HeadTiming::new(tr, s, seed, index + 1)];
         let pass_lines = 0.5 * s.frame_total_lines as f32;
         // ライン l を今のヘッド (0) / 次のヘッド (1) で再生したときのヘッドの時間軸のずれ
         let head_offset = |l: usize, next: usize| heads[next].offset((l as f32 - nominal) / pass_lines + (1 - next) as f32);
@@ -951,22 +1302,11 @@ impl TapeSim {
         TransportPlan { hs_start, hs_from, hs_offset, c_cur, c_next, v_cur, v_next }
     }
 
-    /// このデッキが出す信号の [`Field::chroma_skew`]。`before` は録画した信号の値 (ダビングの前の世代のぶん)。
+    /// このデッキが出す信号の [`Field::chroma_skew`]。録画した信号のぶんは記録のときに戻してある ([`SimplePath::line`])。
     /// ヘッド切替のラインの途中で変わるずれは副搬送波の周期の倍数だけ違うので、ラインの頭の値だけでよい
-    fn chroma_skew(&self, s: &Standard, plan: &TransportPlan, before: &[f32]) -> Vec<f32> {
-        let recorded = |src: isize| -> f32 {
-            let (from, at) = match self.prev_parity {
-                Some(pp) if src < 0 => (self.prev_skew.as_slice(), src + s.stream_lines(pp) as isize),
-                _ => (before, src.clamp(0, s.raster_lines as isize - 1)),
-            };
-            usize::try_from(at).ok().and_then(|i| from.get(i)).copied().unwrap_or(0.0)
-        };
-        (0..s.raster_lines)
-            .map(|l| {
-                let (v, lag) = if l > plan.hs_start { (plan.v_next, plan.c_next) } else { (plan.v_cur, plan.c_cur) };
-                recorded(l as isize - v) + self.offsets[l] + lag
-            })
-            .collect()
+    fn chroma_skew(&self, plan: &TransportPlan) -> Vec<f32> {
+        let lag = |l: usize| if l > plan.hs_start { plan.c_next } else { plan.c_cur };
+        self.offsets.iter().enumerate().map(|(l, off)| off + lag(l)).collect()
     }
 
     /// ヘッド切替の瞬間の FM 搬送波の位相の飛びが、復調・ディエンファシス後の輝度に出すパルス。
@@ -1007,15 +1347,14 @@ impl TapeSim {
     fn transport(&mut self, field: &mut Field, tp: &TapeParams, tr: &TransportParams, seed: u64) {
         let s = field.std;
         let (rl, ls, lv) = (s.raster_lines, s.line_samples, s.ire);
-        let TransportPlan { hs_start, hs_from, hs_offset, c_cur, c_next, v_cur, v_next } = self.transport_plan(s, field.index, field.parity, tr, seed);
+        let plan = self.transport_plan(s, field.index, field.parity, tr, seed);
+        let TransportPlan { hs_start, hs_from, hs_offset, c_cur, c_next, v_cur, v_next } = plan;
         let click = Self::head_switch_click(s, field.index, tp, tr, seed);
-        let plan = TransportPlan { hs_start, hs_from, hs_offset, c_cur, c_next, v_cur, v_next };
-        let skew = self.chroma_skew(s, &plan, &field.chroma_skew);
-        self.prev_skew = std::mem::replace(&mut field.chroma_skew, skew);
+        field.chroma_skew = self.chroma_skew(&plan);
         let offsets = &self.offsets;
-        let (y_buf, c_buf) = (&self.y_buf, &self.c_buf);
+        let (y_buf, c_buf) = (&self.y_buf, &self.c_deck);
         // 前のフィールドの再生信号のうち、ストリームでこのフィールドの直前に来るライン
-        let prev = self.prev_parity.map(|pp| (s.stream_lines(pp), &self.prev_y, &self.prev_c));
+        let prev = self.prev_parity.map(|pp| (s.stream_lines(pp), &self.prev_y, &self.prev_deck));
         let separate = field.separate;
         // S 映像なら C も同じ時間軸誤差で別に書き出す
         let mut c_dummy = Vec::new();
@@ -1086,6 +1425,7 @@ impl TapeSim {
         // 次のフィールドのために今の再生信号を取っておく (作業領域と入れ替えるだけ)
         std::mem::swap(&mut self.y_buf, &mut self.prev_y);
         std::mem::swap(&mut self.c_buf, &mut self.prev_c);
+        std::mem::swap(&mut self.c_deck, &mut self.prev_deck);
         self.prev_parity = Some(field.parity);
     }
 }
@@ -1127,6 +1467,8 @@ mod tests {
             jitter_samples: 0.0,
             head_switch_offset: 12.0,
             head_switch_alternate: 6.0,
+            friction_diff: -0.1,
+            head_entry_samples: 0.0,
             ..Default::default()
         };
         let mut sim = TapeSim::new(s);
@@ -1142,14 +1484,169 @@ mod tests {
             let want = if parity == 0 { 12.0 - 6.0 } else { 12.0 + 6.0 };
             // 色は副搬送波の周期の倍数だけ飛ぶ
             let c_jump = jump + plan.c_next - plan.c_cur;
-            assert!((c_jump / 4.0 - (c_jump / 4.0).round()).abs() < 0.01 && plan.c_next.abs() <= 2.01, "chroma {c_jump}");
-            assert!((jump - want).abs() < 0.01, "field {index}: {jump}");
+            assert!((c_jump / 4.0 - (c_jump / 4.0).round()).abs() < 0.02 && plan.c_next.abs() <= 2.01, "chroma {c_jump}");
+            // 摩擦の弓なりは両端で 0 だが、切替のラインの前半ぶんだけ傾きが残る
+            assert!((jump - want).abs() < 0.05, "field {index}: {jump}");
             assert!((off[plan.hs_start + 1] - plan.hs_offset).abs() < 0.1);
             if let Some(v) = last {
                 assert!((off[0] - v).abs() < 0.1, "field {index}: {v} -> {}", off[0]);
             }
             last = Some(off[s.stream_lines(parity) - 1]);
         }
+    }
+
+    /// 摩擦の差は走査の途中だけを弓なりにずらし、両端では 0。実測 (−0.083 で rms 約 40 ns) と同じ大きさになる
+    #[test]
+    fn friction_bows_the_time_base() {
+        let samples = 262.5 * 910.0;
+        assert!(friction_bow(-0.083, 0.0).abs() < 1e-9 && friction_bow(-0.083, 1.0).abs() < 1e-9);
+        let bow: Vec<f32> = (0..=100).map(|k| samples * friction_bow(-0.083, k as f32 / 100.0) * 69.84).collect();
+        let mean = bow.iter().sum::<f32>() / bow.len() as f32;
+        let rms = (bow.iter().map(|v| (v - mean).powi(2)).sum::<f32>() / bow.len() as f32).sqrt();
+        assert!(bow[50] > 0.0 && (30.0..60.0).contains(&rms), "{} ns, rms {rms}", bow[50]);
+    }
+
+    fn color_field(s: &'static Standard, index: u64, rgb: impl Fn(usize) -> [f32; 3]) -> Field {
+        let (w, h) = s.image_size();
+        let mut video = rarvs_composite::frame::VideoFrame::new(w, h);
+        for (i, px) in video.data.chunks_exact_mut(3).enumerate() {
+            px.copy_from_slice(&rgb(i / w));
+        }
+        let mut field = Field::new(s);
+        field.set_index(index);
+        rarvs_composite::encoder::encode_field(&video, &mut field, &Default::default());
+        field
+    }
+
+    /// 隣のトラックの色の漏れは、縦に一様な色ではデッキのくし形が打ち消し、くし形がなければそのまま残る
+    #[test]
+    fn deck_comb_cancels_the_crosstalk() {
+        for s in [&NTSC, &PAL] {
+            let residue = |comb: bool, format: TapeFormat| -> f32 {
+                let run = |crosstalk: f32| {
+                    let tp = TapeParams {
+                        format,
+                        chroma_crosstalk: crosstalk,
+                        chroma_comb: comb,
+                        chroma_noise_ire: 0.0,
+                        chroma_phase_noise_deg: 0.0,
+                        modulation_noise: 0.0,
+                        dropout_rate: 0.0,
+                        ..Default::default()
+                    };
+                    let mut sim = TapeSim::new(s);
+                    sim.set_tape_speed(TapeSpeed::Ep);
+                    for i in 0..3 {
+                        sim.process(&mut color_field(s, i, |_| [0.7, 0.3, 0.2]), &tp, &TransportParams::default(), 1);
+                    }
+                    sim.prev_deck
+                };
+                let (with, without) = (run(2.0), run(0.0));
+                let rows = 100 * s.line_samples..200 * s.line_samples;
+                let power = |v: &mut dyn Iterator<Item = f32>| v.map(|x| x * x).sum::<f32>().sqrt();
+                power(&mut with[rows.clone()].iter().zip(&without[rows.clone()]).map(|(a, b)| a - b))
+                    / power(&mut without[rows].iter().copied())
+            };
+            let (off, on) = (residue(false, TapeFormat::Vhs), residue(true, TapeFormat::Vhs));
+            assert!((0.3..0.6).contains(&off), "{:?} without the comb: {off}", s.kind);
+            assert!(on < 0.02, "{:?} with the comb: {on}", s.kind);
+            assert_eq!(residue(false, TapeFormat::Umatic), 0.0);
+        }
+    }
+
+    /// 輝度の雑音は、FM の形なら高域のほうが強く、平坦な形ならディエンファシスで低域のほうが強い。
+    /// FM の形の密度は、市販の VHS SP テープの実測 (0.2 MHz で −65.7、1.5 MHz で −60.8 dB IRE²/Hz) と 2 dB 以内で合う
+    #[test]
+    fn luma_noise_shapes() {
+        let s = &NTSC;
+        let density = |shape: LumaNoiseShape| -> [f32; 2] {
+            let tp = TapeParams { luma_noise_shape: shape, dropout_rate: 0.0, ..Default::default() };
+            let mut sim = TapeSim::new(s);
+            let mut field = color_field(s, 0, |_| [0.0; 3]);
+            sim.process(&mut field, &tp, &TransportParams::default(), 1);
+            // 平らな画面の 512 サンプルを、狙った周波数の前後 5 本の DFT で見る
+            [0.2e6, 1.5e6].map(|f: f32| {
+                let (len, mut sum, mut count) = (512, 0f64, 0);
+                for l in 30..230 {
+                    let row = &sim.prev_y[l * s.line_samples + 250..][..len];
+                    let mean = row.iter().sum::<f32>() / len as f32;
+                    for k in -2..=2 {
+                        let w = std::f32::consts::TAU * (f / s.fs + k as f32 / len as f32);
+                        let (mut re, mut im) = (0f32, 0f32);
+                        for (n, v) in row.iter().enumerate() {
+                            let hann = (std::f32::consts::PI * n as f32 / len as f32).sin().powi(2);
+                            re += (v - mean) * hann * (w * n as f32).cos();
+                            im += (v - mean) * hann * (w * n as f32).sin();
+                        }
+                        sum += f64::from(re * re + im * im) * 2.0 / (f64::from(s.fs) * 0.375 * len as f64);
+                        count += 1;
+                    }
+                }
+                10.0 * (sum / f64::from(count)).log10() as f32
+            })
+        };
+        let (fm, flat) = (density(LumaNoiseShape::Fm), density(LumaNoiseShape::Flat));
+        assert!((fm[0] + 65.7).abs() < 2.0 && (fm[1] + 60.8).abs() < 2.0, "fm {fm:?}");
+        assert!(flat[0] - flat[1] > 5.0, "flat {flat:?}");
+    }
+
+    /// ダビングのたびに、デッキのくし形で色の縦の境目が下へずれる
+    #[test]
+    fn comb_moves_the_colour_down() {
+        let s = &NTSC;
+        let edge = |comb: bool, gens: usize| -> f32 {
+            let tp = TapeParams { chroma_comb: comb, chroma_crosstalk: 0.0, chroma_noise_ire: 0.0, chroma_phase_noise_deg: 0.0, modulation_noise: 0.0, dropout_rate: 0.0, ..Default::default() };
+            let mut decks: Vec<TapeSim> = (0..gens).map(|_| TapeSim::new(s)).collect();
+            let mut amp = vec![0f32; s.raster_lines];
+            for i in 0..3 {
+                let mut field = color_field(s, i, |y| if y < 240 { [0.5; 3] } else { [0.56, 0.47, 0.47] });
+                for d in &mut decks {
+                    d.process(&mut field, &tp, &TransportParams::default(), 1);
+                }
+                let last = decks.last().unwrap();
+                for (l, a) in amp.iter_mut().enumerate() {
+                    *a = last.prev_deck[l * s.line_samples + 300..l * s.line_samples + 700].iter().map(|c| c.abs()).sum();
+                }
+            }
+            // 境目の前後だけを見て、色が立ち上がる位置の重心を求める (位相のゆらぎによる振幅の変化を数えないように)
+            let full = amp[160..200].iter().sum::<f32>() / 40.0;
+            let first = (100..200).find(|&l| amp[l] > 0.4 * full).unwrap();
+            first as f32 + (first..first + 5).map(|l| 1.0 - (amp[l] / full).min(1.0)).sum::<f32>()
+        };
+        let plain = edge(false, 1);
+        for gens in [1, 3] {
+            let moved = edge(true, gens) - plain;
+            assert!((moved - 0.5 * gens as f32).abs() < 0.15, "{gens} generations: {moved} lines");
+        }
+    }
+
+    /// DOC の遅れ・引き延ばし・長さの上限
+    #[test]
+    fn doc_spans_follow_the_detector() {
+        let ls = NTSC.line_samples;
+        let mut defects = DefectTimeline::new(NTSC.raster_lines);
+        let (deep, shallow) = (5e-6, 1e-8);
+        defects.drops[10] = vec![(100, 200, deep), (300, 310, deep), (400, 420, shallow)];
+        // ラインをまたぐ長い欠落
+        defects.drops[20] = vec![(ls - 50, ls, deep)];
+        for l in 21..30 {
+            defects.drops[l] = vec![(0, ls, deep)];
+        }
+        let tp = TapeParams { doc_delay_samples: 10.0, doc_hold_samples: 20.0, doc_max_lines: 3.0, ..Default::default() };
+        let sm = SpacingModel::new(&tp, &NTSC);
+        let spans = doc_spans(&defects, &tp, &sm, ls);
+        let at = |line: usize| -> Vec<(usize, usize, DropMode)> {
+            spans.iter().filter(|d| d.line == line).map(|d| (d.start, d.end, d.mode)).collect()
+        };
+        use DropMode::*;
+        // 遅れより短い欠落は補償されない
+        assert_eq!(at(10), [(400, 420, Shallow), (100, 110, Raw), (110, 220, Replaced), (300, 310, Raw)]);
+        assert_eq!(at(20), [(ls - 50, ls - 40, Raw), (ls - 40, ls, Replaced)]);
+        assert_eq!(at(21), [(0, ls, Replaced)]);
+        assert_eq!(at(23), [(0, ls - 40, Replaced), (ls - 40, ls, Raw)]);
+        assert_eq!(at(24), [(0, ls, Raw)]);
+        let off = TapeParams { dropout_compensation: false, ..tp };
+        assert!(doc_spans(&defects, &off, &sm, ls).iter().all(|d| d.mode != Replaced));
     }
 
     /// 切替のパルスは短く、フィールドごとに形が変わる。量を 0 にすると出ない
