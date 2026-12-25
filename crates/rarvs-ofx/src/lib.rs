@@ -89,6 +89,8 @@ const FORMAT_LABELS: &[&str] = &[
     "Hi8",
     "DV",
     "Digital8",
+    "Betacam",
+    "Betacam SP",
 ];
 const TRANSFER_LABELS: &[&str] = &["Video (sRGB)", "Linear"];
 

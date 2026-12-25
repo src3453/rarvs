@@ -3882,6 +3882,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ca45419789ae5a7899559e9512e58ca889e41f04f1f2445e9f4b290ceccd1d08"
 
 [[package]]
+name = "rarvs-betacam"
+version = "0.1.0"
+dependencies = [
+ "rarvs-core",
+ "rarvs-tape",
+ "rayon",
+ "serde",
+]
+
+[[package]]
 name = "rarvs-cc"
 version = "0.1.0"
 dependencies = [
@@ -3926,6 +3936,7 @@ dependencies = [
  "rarvs-core",
  "rayon",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -4100,6 +4111,7 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "image",
+ "rarvs-betacam",
  "rarvs-composite",
  "rarvs-core",
  "rarvs-dv",
@@ -4213,6 +4225,41 @@ checksum = "22e18b0f0062d30d4230b2e85ff77fdfe4326feb054b9783a3460d8435c8ab91"
 dependencies = [
  "crossbeam-deque",
  "crossbeam-utils",
+]
+
+[[package]]
+name = "recam-core"
+version = "0.1.0"
+dependencies = [
+ "rarvs-core",
+ "rarvs-dvdvideo",
+ "rarvs-ffi",
+ "rarvs-fx",
+ "rarvs-ld",
+ "rarvs-ntsc",
+ "rarvs-vcd",
+ "rayon",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "recam-ffi"
+version = "0.1.0"
+dependencies = [
+ "recam-core",
+ "serde_json",
+]
+
+[[package]]
+name = "recam-gmod"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "rarvs-fx",
+ "recam-core",
+ "serde_json",
+ "windows",
 ]
 
 [[package]]

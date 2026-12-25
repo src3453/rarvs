@@ -1,0 +1,452 @@
+-- reCamcorder: sends the game picture through the RARVS tape simulator.
+--
+-- The simulation is in garrysmod/lua/bin/gmcl_recamcorder_win64.dll. This file only
+-- draws: screen -> input target -> (module) -> output target -> screen. The
+-- module recognises the two targets by their size and works when the engine
+-- switches away from them, so each one has to be bound and drawn into once per
+-- frame, input first.
+
+-- Shared with weapon_recamcorder. The module's own table is `recamcorder`.
+RECAM = RECAM or {}
+
+local STANDARDS = { "NTSC", "PAL" }
+local FORMATS = { "VHS", "S-VHS", "Beta", "Super Beta", "Video8", "Hi8", "DV", "Digital8", "Betacam", "Betacam SP" }
+
+local CV = {}
+local function Var(name, default, help, min, max)
+    CV[name] = CreateClientConVar(name == "params" and "recam_params" or "recam_tape_" .. name, default, true, false, help, min, max)
+end
+Var("enable", "0", "Send the picture through the tape", 0, 1)
+Var("standard", "0", "0 = NTSC, 1 = PAL", 0, 1)
+Var("format", "0", "0 VHS, 1 S-VHS, 2 Beta, 3 Super Beta, 4 Video8, 5 Hi8, 6 DV, 7 Digital8, 8 Betacam, 9 Betacam SP", 0, 9)
+Var("wear", "20", "Tape wear", 0, 100)
+Var("noise", "20", "Tape noise", 0, 100)
+Var("shake", "15", "Transport instability", 0, 100)
+Var("fade", "10", "Colour fade", 0, 100)
+Var("full", "0", "0 = film the 4:3 centre of the screen, 1 = squeeze the whole screen onto the tape", 0, 1)
+Var("hud", "0", "1 = the HUD is on the tape, 0 = the HUD stays clean on top", 0, 1)
+Var("params", "", "File in data/recamcorder/ (without .json) whose RARVS parameters override the sliders")
+
+local function Say(message)
+    chat.AddText(Color(255, 200, 90), "[reCamcorder] ", color_white, message)
+end
+
+RECAM.Say = Say
+
+-- The add-on was called RARVS before: take over the parameter files.
+if not file.IsDir("recamcorder", "DATA") then
+    file.CreateDir("recamcorder")
+    for _, name in ipairs(file.Find("rarvs/*.json", "DATA") or {}) do
+        file.Write("recamcorder/" .. name, file.Read("rarvs/" .. name, "DATA") or "")
+    end
+end
+
+--
+-- Module
+--
+
+local loaded
+
+local function LoadModule()
+    if loaded ~= nil then return loaded end
+    loaded = false
+    if not (system.IsWindows() and jit.arch == "x64") then
+        Say("The module needs the 64-bit Windows version of Garry's Mod.")
+        return false
+    end
+    if not util.IsBinaryModuleInstalled("recamcorder") then
+        Say("garrysmod/lua/bin/gmcl_recamcorder_win64.dll is not installed.")
+        return false
+    end
+    local ok, err = pcall(require, "recamcorder")
+    if not ok or not recamcorder then
+        Say("The module could not be loaded: " .. tostring(err))
+        return false
+    end
+    loaded = true
+    return true
+end
+
+local function ParamsText()
+    local name = CV.params:GetString()
+    if name == "" then return "" end
+    local text = file.Read("recamcorder/" .. name .. ".json", "DATA")
+    if not text then Say("data/recamcorder/" .. name .. ".json was not found.") end
+    return text or ""
+end
+
+--
+-- Targets
+--
+
+local function FlatMaterial(name)
+    return CreateMaterial(name, "UnlitGeneric", {
+        ["$basetexture"] = "_rt_FullFrameFB",
+        ["$ignorez"] = "1",
+        ["$vertexcolor"] = "0",
+        ["$vertexalpha"] = "0",
+        ["$translucent"] = "0",
+    })
+end
+local screenMaterial = FlatMaterial("recam_screen_v1")
+local halfMaterial = FlatMaterial("recam_half_v1")
+local outputMaterial = FlatMaterial("recam_output_v1")
+
+local function Target(kind, width, height)
+    return GetRenderTargetEx("recam_" .. kind .. "_" .. width .. "x" .. height, width, height,
+        RT_SIZE_LITERAL, MATERIAL_RT_DEPTH_NONE, bit.bor(4, 8, 256, 512), 0, IMAGE_FORMAT_BGRA8888)
+end
+
+local running = false
+-- Set when starting failed, so that it is not tried again every frame.
+local gaveUp = false
+local inW, inH, outW, outH
+local inputTarget, outputTarget
+
+-- The sliders as the module wants them.
+function RECAM.Knobs()
+    return string.format(
+        '{"standard_index":%d,"format_index":%d,"wear":%.2f,"noise":%.2f,"shake":%.2f,"fade":%.2f}',
+        CV.standard:GetInt(), CV.format:GetInt(),
+        CV.wear:GetFloat(), CV.noise:GetFloat(), CV.shake:GetFloat(), CV.fade:GetFloat())
+end
+
+RECAM.LoadModule = LoadModule
+RECAM.ParamsText = ParamsText
+
+local function Apply()
+    if not running then return end
+    local ok, err = recamcorder.SetKnobs(RECAM.Knobs(), ParamsText())
+    if not ok then Say(err) end
+
+    inW, inH, outW, outH = recamcorder.GetSize()
+    inputTarget = Target("in", inW, inH)
+    outputTarget = Target("out", outW, outH)
+end
+
+RECAM.ApplyParams = Apply
+
+function RECAM.Running() return running end
+
+--
+-- Drawing
+--
+
+local function Blit(target, width, height, material, texture, u0, v0, u1, v1)
+    render.PushRenderTarget(target, 0, 0, width, height)
+    cam.Start2D()
+        material:SetTexture("$basetexture", texture)
+        surface.SetMaterial(material)
+        surface.SetDrawColor(255, 255, 255, 255)
+        surface.DrawTexturedRectUV(0, 0, width, height, u0, v0, u1, v1)
+    cam.End2D()
+    render.PopRenderTarget()
+end
+
+local blankUntil = 0
+
+-- The part of the screen width that is filmed, and width / height of that.
+function RECAM.Filmed()
+    local aspect = ScrW() / ScrH()
+    if CV.full:GetBool() or aspect <= 4 / 3 then return 1, aspect end
+    return 4 / 3 / aspect, 4 / 3
+end
+
+local function DrawTape()
+    local screenW, screenH = ScrW(), ScrH()
+    local part = RECAM.Filmed()
+    local filmedW = screenW * part
+    -- As texture coordinates.
+    local u0, u1 = (1 - part) / 2, (1 + part) / 2
+
+    local tone = render.GetToneMappingScaleLinear()
+    render.SetToneMappingScaleLinear(Vector(1, 1, 1))
+    render.UpdateScreenEffectTexture()
+
+    -- Halve the picture first where it is large: one bilinear lookup covers
+    -- only 2x2 pixels, and what it skips would shimmer on the tape.
+    local source, material = render.GetScreenEffectTexture(), screenMaterial
+    if filmedW > inW * 1.5 then
+        local halfW, halfH = math.floor(filmedW / 2), math.floor(screenH / 2)
+        local half = Target("half", halfW, halfH)
+        Blit(half, halfW, halfH, screenMaterial, source, u0, 0, u1, 1)
+        source, material, u0, u1 = half, halfMaterial, 0, 1
+    end
+    Blit(inputTarget, inW, inH, material, source, u0, 0, u1, 1)
+
+    -- The module replaces the contents when this target is unbound.
+    render.PushRenderTarget(outputTarget, 0, 0, outW, outH)
+    cam.Start2D()
+        surface.SetDrawColor(0, 0, 0, 255)
+        surface.DrawRect(outW - 1, outH - 1, 1, 1)
+    cam.End2D()
+    render.PopRenderTarget()
+
+    cam.Start2D()
+        if RealTime() < blankUntil then
+            surface.SetDrawColor(0, 0, 0, 255)
+            surface.DrawRect(0, 0, screenW, screenH)
+        else
+            local x = (screenW - filmedW) / 2
+            if x > 0 then
+                surface.SetDrawColor(0, 0, 0, 255)
+                surface.DrawRect(0, 0, screenW, screenH)
+            end
+            outputMaterial:SetTexture("$basetexture", outputTarget)
+            surface.SetMaterial(outputMaterial)
+            surface.SetDrawColor(255, 255, 255, 255)
+            surface.DrawTexturedRectUV(x, 0, filmedW, screenH, 0, 0, inW / outW, inH / outH)
+        end
+    cam.End2D()
+    render.SetToneMappingScaleLinear(tone)
+end
+
+--
+-- Camcorder
+--
+
+-- The camcorder whose viewfinder the player is looking through, or nil.
+local function Camera()
+    local ply = LocalPlayer()
+    if not IsValid(ply) or not ply:Alive() or ply:ShouldDrawLocalPlayer() then return end
+    if GetViewEntity() ~= ply then return end
+    local weapon = ply:GetActiveWeapon()
+    if IsValid(weapon) and weapon:GetClass() == "weapon_recamcorder" then return weapon end
+end
+
+-- True while the camcorder's display replaces the OSD of the parameters.
+function RECAM.ShowsDisplay()
+    return RECAM.State() ~= nil and RECAM.Setting("osd"):GetInt() ~= 0
+end
+
+--
+-- Sound
+--
+
+-- nil = not tried yet, false = failed
+local soundReady
+
+-- The game is silent in the background unless told otherwise.
+local function MasterVolume()
+    local muted = GetConVar("snd_mute_losefocus")
+    if not system.HasFocus() and (not muted or muted:GetBool()) then return 0 end
+    return GetConVar("volume"):GetFloat()
+end
+
+local listening = false
+
+local function UpdateSound(camera)
+    if not camera or not GetConVar("recam_mic"):GetBool() then
+        if listening then recamcorder.SetSound(nil) end
+        listening = false
+        -- Look at the output device again next time; it may have changed.
+        if soundReady then soundReady = nil end
+        return
+    end
+    if soundReady == nil then
+        local ok, err = recamcorder.StartSound()
+        soundReady = ok == true
+        if not ok then Say("No microphone: " .. tostring(err)) end
+    end
+    if not soundReady then return end
+    -- The sound stays on only while this is called; a paused game falls silent.
+    listening = true
+    recamcorder.SetSound(MasterVolume())
+end
+
+--
+-- On and off
+--
+
+local function Stop()
+    if not running then return end
+    RECAM.PutAway()
+    UpdateSound(nil)
+    running = false
+    recamcorder.Stop()
+end
+
+local function Start()
+    if not LoadModule() then
+        gaveUp = true
+        return
+    end
+    local ok, err = recamcorder.Start()
+    if not ok then
+        Say(err)
+        gaveUp = true
+        return
+    end
+    running = true
+    -- The module outlives a map change; forget the display of the last one.
+    recamcorder.Rest()
+    -- The first field needs a moment; show black instead of an empty target.
+    blankUntil = RealTime() + 0.3
+    Apply()
+    RECAM.ApplyCamera()
+end
+
+local function Frame()
+    if not running then return end
+    DrawTape()
+end
+
+hook.Add("RenderScreenspaceEffects", "Recam", function()
+    if running and Camera() then
+        RECAM.Focus.Draw()
+        RECAM.Focus.DrawLens()
+        RECAM.Night.Draw()
+    end
+    if not CV.hud:GetBool() then Frame() end
+end)
+hook.Add("PostDrawHUD", "Recam", function()
+    if CV.hud:GetBool() then Frame() end
+end)
+
+-- The module stops by itself on an error; say why, once.
+timer.Create("Recam_Watch", 1, 0, function()
+    if not running then return end
+    local stats = recamcorder.GetStats()
+    if not stats.running then
+        Say("Stopped: " .. (stats.error or "unknown error"))
+        running, gaveUp = false, true
+    end
+end)
+
+--
+-- Settings
+--
+
+-- The tape runs while it is switched on and while the camcorder is in use.
+local lastWanted = false
+hook.Add("Think", "Recam", function()
+    local camera = Camera()
+    local wanted = camera ~= nil or CV.enable:GetBool()
+    if wanted ~= lastWanted then
+        lastWanted, gaveUp = wanted, false
+    end
+    if wanted and not running and not gaveUp then
+        Start()
+    elseif not wanted then
+        Stop()
+    end
+    if running then
+        if not camera then RECAM.PutAway() end
+        UpdateSound(camera)
+    end
+end)
+
+for _, name in ipairs({ "tape_standard", "tape_format", "tape_wear", "tape_noise", "tape_shake", "tape_fade", "params" }) do
+    -- A slider sends many values a second; use the last one.
+    cvars.AddChangeCallback("recam_" .. name, function()
+        timer.Create("Recam_Apply", 0.1, 1, Apply)
+    end, "Recam")
+end
+
+concommand.Add("recam_tape_toggle", function()
+    RunConsoleCommand("recam_tape_enable", CV.enable:GetBool() and "0" or "1")
+end, nil, "Switch the tape on or off")
+
+concommand.Add("recam_reload", Apply, nil, "Read the recam_params file again")
+
+concommand.Add("recam_stats", function()
+    if not LoadModule() then return end
+    local s = recamcorder.GetStats()
+    print(string.format("[reCamcorder] running %s, %d pictures in, %d fields simulated (%d dropped), %d shown",
+        tostring(s.running), s.captures, s.fields, s.dropped, s.uploads))
+    print(string.format("[reCamcorder] field %.2f ms, readback %.3f ms, upload %.3f ms%s",
+        s.field_ms, s.capture_ms, s.upload_ms, s.error and (", error: " .. s.error) or ""))
+    print(string.format("[reCamcorder] sound: %d streams processed (%d in an unknown format), %.3f ms per block",
+        s.sounds, s.unknown_sounds, s.sound_ms))
+end, nil, "Print the timings of the tape simulation")
+
+-- The texts of the menus; T comes from recam_params.lua.
+hook.Add("PopulateToolMenu", "Recam", function()
+    local T = RECAM.T
+    local function Combo(panel, label, name, choices)
+        local box = panel:ComboBox(label, name)
+        box:SetSortItems(false)
+        for i, choice in ipairs(choices) do box:AddChoice(choice, i - 1) end
+    end
+
+    spawnmenu.AddToolMenuOption("Utilities", "reCamcorder", "recam_tape", T("VHS テープ", "VHS tape"), "", "", function(panel)
+        panel:CheckBox(T("画面をテープに通す", "Send the picture through the tape"), "recam_tape_enable")
+        Combo(panel, T("テレビ方式", "TV standard"), "recam_tape_standard", STANDARDS)
+        Combo(panel, T("テープの種類", "Tape format"), "recam_tape_format", FORMATS)
+        panel:NumSlider(T("摩耗", "Wear"), "recam_tape_wear", 0, 100, 0)
+        panel:NumSlider(T("ノイズ", "Noise"), "recam_tape_noise", 0, 100, 0)
+        panel:NumSlider(T("揺れ", "Shake"), "recam_tape_shake", 0, 100, 0)
+        panel:NumSlider(T("退色", "Colour fade"), "recam_tape_fade", 0, 100, 0)
+        Combo(panel, T("撮る範囲", "Picture shape"), "recam_tape_full", { T("中央の 4:3", "4:3 centre"), T("画面全体", "Whole screen") })
+        panel:CheckBox(T("HUD も記録する", "Record the HUD too"), "recam_tape_hud")
+        panel:Button(T("全パラメータを開く", "All parameters..."), "recam_all_params")
+        panel:ControlHelp(T("変更は garrysmod/data/recamcorder の .json に保存され、上の設定より優先される。",
+            "Changes are kept in a .json file in garrysmod/data/recamcorder and override the settings above."))
+        panel:TextEntry(T("パラメータファイル", "Parameter file"), "recam_params")
+    end)
+
+    spawnmenu.AddToolMenuOption("Utilities", "reCamcorder", "recam_camcorder", T("カムコーダー", "Camcorder"), "", "", function(panel)
+        panel:Help(T("武器 > reCamcorder > reCamcorder。左クリック: REC / STBY、右クリック: ズームイン、リロード: ズームアウト、E + 左クリック: ライト、E + 右クリック: 手振れ補正、E + リロード: ナイトビジョン。テープの設定は「VHS テープ」にある。",
+            "Weapons > reCamcorder > reCamcorder. Primary: REC / STBY. Secondary: zoom in. Reload: zoom out. Use + primary: video light. Use + secondary: image stabiliser. Use + reload: night vision. "
+            .. "The tape settings are under VHS tape."))
+        panel:NumSlider(T("手ブレ (%)", "Hand shake (%)"), "recam_shake", 0, 200, 0)
+        panel:CheckBox(T("手振れ補正", "Image stabiliser"), "recam_steady")
+        panel:NumSlider(T("最大ズーム (倍)", "Longest zoom (x)"), "recam_zoom", 1, 40, 0)
+        panel:NumSlider(T("デジタルズーム (倍)", "Digital zoom (x)"), "recam_digital_zoom", 1, 20, 0)
+        panel:NumSlider(T("広角側の画角", "Field of view, wide end"), "recam_fov", 30, 100, 0)
+
+        panel:Help(T("オートフォーカス", "Autofocus"))
+        panel:CheckBox(T("オートフォーカスとピンぼけ", "Autofocus and blur"), "recam_af")
+        panel:NumSlider(T("ぼけの強さ (%)", "Strength of the blur (%)"), "recam_af_blur", 0, 200, 0)
+        panel:NumSlider(T("迷いやすさ (%)", "Loses the subject (%)"), "recam_af_hunt", 0, 300, 0)
+        panel:ControlHelp(T("0 % では、被写体の距離が変わったときだけピントを探す。",
+            "At 0 % it only searches when the distance of the subject changes."))
+        panel:Button(T("ピントを合わせ直す", "Focus again"), "recam_focus")
+
+        panel:Help(T("レンズと露出", "Lens and exposure"))
+        panel:CheckBox(T("自動露出", "Automatic exposure"), "recam_exposure")
+        panel:NumSlider(T("歪み (%)", "Distortion (%)"), "recam_distortion", 0, 300, 0)
+        panel:NumSlider(T("周辺減光 (%)", "Dark corners (%)"), "recam_vignette", 0, 200, 0)
+        panel:NumSlider(T("スミア (%)", "Smear (%)"), "recam_smear", 0, 300, 0)
+        panel:NumSlider(T("ピントによる画角の変化 (%)", "Focus breathing (%)"), "recam_breathing", 0, 300, 0)
+
+        panel:Help(T("ライト", "Video light"))
+        panel:CheckBox(T("ライト", "Video light"), "recam_light")
+        panel:NumSlider(T("明るさ (%)", "Brightness (%)"), "recam_light_power", 0, 200, 0)
+
+        panel:Help(T("ナイトビジョン", "Night vision"))
+        panel:CheckBox(T("ナイトビジョン", "Night vision"), "recam_night")
+        panel:NumSlider(T("赤外ライト (%)", "Infrared lamp (%)"), "recam_night_lamp", 0, 200, 0)
+        panel:NumSlider(T("感度 (%)", "Sensitivity (%)"), "recam_night_gain", 10, 300, 0)
+        panel:NumSlider(T("ノイズ (%)", "Noise (%)"), "recam_night_noise", 0, 200, 0)
+
+        panel:Help(T("表示", "Display"))
+        Combo(panel, T("表示するもの", "Show"), "recam_osd",
+            { T("なし", "Nothing"), T("すべて", "Everything"), T("日時だけ", "Date and time only") })
+        panel:NumSlider(T("テープの長さ (分)", "Tape length (min)"), "recam_tape", 5, 480, 0)
+        panel:NumSlider(T("電池の持ち (分)", "Battery life (min)"), "recam_battery", 5, 480, 0)
+
+        panel:Help(T("日付と時刻", "Date and time"))
+        Combo(panel, T("時計", "Clock"), "recam_clock",
+            { T("PC の時計", "Clock of the PC"), T("設定した日時から進む", "Runs from the date below"), T("設定した日時で止める", "Stands at the date below") })
+        panel:NumSlider(T("年", "Year"), "recam_year", 1980, 2099, 0)
+        panel:NumSlider(T("月", "Month"), "recam_month", 1, 12, 0)
+        panel:NumSlider(T("日", "Day"), "recam_day", 1, 31, 0)
+        panel:NumSlider(T("時", "Hour"), "recam_hour", 0, 23, 0)
+        panel:NumSlider(T("分", "Minute"), "recam_minute", 0, 59, 0)
+        panel:Button(T("今の日時を入れる", "Use the current date and time"), "recam_now")
+        Combo(panel, T("画面に出すもの", "Stamp"), "recam_stamp",
+            { T("時刻と日付", "Time and date"), T("日付だけ", "Date only"), T("時刻だけ", "Time only") })
+        Combo(panel, T("日付の書き方", "Date format"), "recam_date_format", { "OCT. 31 1998", "1998.10.31", "31.10.1998" })
+        panel:CheckBox(T("24 時間表示", "24-hour clock"), "recam_24h")
+        panel:CheckBox(T("秒も出す", "Show seconds"), "recam_seconds")
+
+        panel:Help(T("マイク", "Microphone"))
+        panel:CheckBox(T("カムコーダーのマイクで聞く", "Hear through the camcorder's microphone"), "recam_mic")
+        panel:NumSlider(T("風切り音 (%)", "Wind (%)"), "recam_mic_wind", 0, 200, 0)
+        panel:NumSlider(T("音割れ (%)", "Clipping (%)"), "recam_mic_clip", 0, 200, 0)
+        panel:NumSlider(T("操作音・モーター (%)", "Handling and motor (%)"), "recam_mic_handling", 0, 200, 0)
+        panel:NumSlider(T("ヒス (%)", "Hiss (%)"), "recam_mic_hiss", 0, 200, 0)
+        panel:CheckBox(T("音もテープに記録する", "Record the sound on the tape"), "recam_mic_tape")
+    end)
+end)

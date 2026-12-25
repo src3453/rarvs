@@ -109,7 +109,7 @@ impl GpuSession {
         if !p.encoder.enabled {
             return Some("encoder off");
         }
-        if tape && (p.tape.format.is_digital() || p.dubs > 0 || !GpuTape::supports(&p.tape)) {
+        if tape && (p.tape.format.is_digital() || p.tape.format.is_betacam() || p.dubs > 0 || !GpuTape::supports(&p.tape)) {
             return Some("tape model");
         }
         if tape && p.output.connection != Connection::Composite {

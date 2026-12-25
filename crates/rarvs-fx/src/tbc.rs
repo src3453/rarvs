@@ -12,6 +12,9 @@
 //! - ノイズによる同期の誤トリガ。誤った位置がゲートの基準にもなるので、何ラインか続けて横にずれる
 //! - 補正後に残る書き込みクロックのジッタと、A/D の量子化
 //!
+//! ヘッド切替では再生信号の位相が飛び、書き込みクロックが引き込むまでのラインの映像が横にずれる
+//! ([`HeadSwitch`])。切替の広帯域のノイズはほとんど出ず、短い白い筋だけがわずかに残る。
+//!
 //! 同期・ブランキングは作り直すので、TBC が誤ったずれは受像機の AFC ではもう直らない。
 
 use crate::params::TbcParams;
@@ -24,6 +27,25 @@ use rarvs_core::timing::*;
 use rayon::prelude::*;
 
 const STREAM_TBC: u64 = 11;
+const STREAM_TBC_SWITCH: u64 = 0x5442_4300;
+
+/// このフィールドで起きたヘッド切替
+#[derive(Clone, Copy, Debug)]
+pub struct HeadSwitch {
+    /// 切替の起きるライン (フィールドバッファの番号)
+    pub line: usize,
+    /// 走行系のヘッド切替ノイズの量
+    pub noise: f32,
+}
+
+impl HeadSwitch {
+    /// 引き込みの終わりが有効映像の最後のラインに来る位置。実機ではずれたラインは画面の下端に固定されて動かない
+    pub fn at_bottom(field: &Field, p: &TbcParams, noise: f32) -> Self {
+        let s = field.std;
+        let last = s.active_raster_index(field.parity) + s.field_lines - 1;
+        Self { line: last.saturating_sub(p.switch_lines as usize), noise }
+    }
+}
 
 pub struct Tbc {
     /// ゲートの基準となる同期の位置 (フィールドをまたいで保持)
@@ -58,7 +80,8 @@ impl Tbc {
         &self.corrections
     }
 
-    pub fn process(&mut self, field: &mut Field, p: &TbcParams, seed: u64) {
+    /// `switch` はヘッド切替の位置 (LD のようにヘッド切替のない再生機では None)
+    pub fn process(&mut self, field: &mut Field, p: &TbcParams, switch: Option<HeadSwitch>, seed: u64) {
         let s = field.std;
         let (fl, ls) = (s.raster_lines, s.line_samples);
         if self.tmp.len() != fl * ls {
@@ -154,6 +177,60 @@ impl Tbc {
                     }
                 });
         }
+        if let Some(sw) = switch {
+            head_switch(field, p, sw, seed);
+        }
+    }
+}
+
+/// ヘッド切替の跡: 切替の瞬間 (ライン途中) から引き込みが終わるまで映像が横にずれ、短い白い筋が少し残る。
+/// 同期とバーストは作り直した位置のままなので、色相が変わらないように副搬送波の周期単位でずらす
+fn head_switch(field: &mut Field, p: &TbcParams, sw: HeadSwitch, seed: u64) {
+    let s = field.std;
+    let ls = s.line_samples;
+    let (a0, a1) = (s.active_start, s.active_end().min(ls));
+    let shift = (p.switch_shift_samples / 4.0).round() as isize * 4;
+    let mut rng = Rng::derive(seed, field.index, sw.line as u64, STREAM_TBC_SWITCH);
+    // 切替の瞬間はドラムの回転で決まるので、ライン内の位置も動かない
+    let from = a0 + (a1 - a0) / 2;
+    let end = (sw.line + 1).saturating_add(p.switch_lines as usize).min(s.raster_lines);
+    for l in sw.line..end {
+        let start = if l == sw.line { from } else { a0 };
+        if p.switch_lines > 0 && shift != 0 {
+            let shift_line = |line: &mut [f32], blank: f32| {
+                let src = line[a0..a1].to_vec();
+                for n in start..a1 {
+                    let i = n as isize - a0 as isize - shift;
+                    line[n] = if i >= 0 { src.get(i as usize).copied().unwrap_or(blank) } else { blank };
+                }
+            };
+            shift_line(field.line_mut(l), s.ire.blank);
+            if field.separate {
+                shift_line(&mut field.chroma[l * ls..(l + 1) * ls], 0.0);
+            }
+        }
+        // ずれて黒くなった右端には筋も出ない
+        let (s0, s1) = if p.switch_lines > 0 {
+            (start.max(a0.saturating_add_signed(shift.max(0))), a1.saturating_add_signed(shift.min(0)))
+        } else {
+            (start, a1)
+        };
+        if s0 >= s1 {
+            continue;
+        }
+        // 平均で 1 ラインに 0.6 本
+        let amount = 0.6 * (p.switch_streaks * sw.noise).max(0.0);
+        let count = amount as usize + usize::from(rng.uniform() < amount.fract());
+        for _ in 0..count {
+            let at = s0 + (rng.uniform() * (s1 - s0) as f32) as usize;
+            let len = 5.0 + 25.0 * rng.uniform();
+            let level = 70.0 + 30.0 * rng.uniform();
+            // 立ち上がりは急で、尾を引いて消える
+            for (n, v) in field.line_mut(l)[at..s1].iter_mut().enumerate().take(len as usize) {
+                let w = ((n as f32 + 1.0) / 3.0).min(1.0) * (1.0 - n as f32 / len);
+                *v += (level - *v).max(0.0) * w;
+            }
+        }
     }
 }
 
@@ -204,7 +281,7 @@ mod tests {
             gate_samples: 20.0,
             ..Default::default()
         };
-        tbc.process(&mut f, &p, 1);
+        tbc.process(&mut f, &p, None, 1);
         let ls = NTSC.line_samples;
         // 同期のスライスの偏り (全ラインで同じ) を差し引くため、ずれのない 0 ライン目と比べる
         let e0 = edge(&f.data[..ls]);
@@ -229,9 +306,34 @@ mod tests {
         // 補正範囲で頭打ちになるラインは同期のスライスの偏りも直さないので、処理前の信号と比べる
         let e0 = edge(&test_field(&[0.0]).data[10 * ls..11 * ls]);
         let mut f = test_field(&[20.0]);
-        Tbc::default().process(&mut f, &p, 1);
+        Tbc::default().process(&mut f, &p, None, 1);
         let e = edge(&f.data[10 * ls..11 * ls]);
         // 20 サンプルのずれのうち 5 サンプルだけ直る
         assert!((e - e0 - 15.0).abs() < 0.2, "edge {e} (reference {e0})");
+    }
+
+    /// ヘッド切替の後の 1 ラインだけ映像が左へずれ、前後のラインと同期・バーストの区間は変わらない
+    #[test]
+    fn head_switch_displaces_one_line() {
+        let p = TbcParams { enabled: true, residual_samples: 0.0, switch_streaks: 0.0, ..Default::default() };
+        let run = |switch| {
+            let mut f = test_field(&[0.0]);
+            Tbc::default().process(&mut f, &p, switch, 1);
+            f
+        };
+        let line = 200;
+        let (a, b) = (run(None), run(Some(HeadSwitch { line, noise: 1.0 })));
+        for l in (0..NTSC.raster_lines).filter(|l| !(line..=line + 1).contains(l)) {
+            assert_eq!(a.line(l), b.line(l), "line {l}");
+        }
+        let moved = edge(b.line(line + 1)) - edge(a.line(line + 1));
+        assert!((moved + 36.0).abs() < 0.01, "moved {moved}");
+        let s = &NTSC;
+        assert_eq!(a.line(line + 1)[..s.active_start], b.line(line + 1)[..s.active_start]);
+        // 右端はずれたぶん黒くなる
+        assert!(b.line(line + 1)[s.active_end() - 30] < 10.0);
+        // 端のラインで切り替わってもはみ出さない
+        run(Some(HeadSwitch { line: s.raster_lines - 1, noise: 1.0 }));
+        run(Some(HeadSwitch { line: s.raster_lines, noise: 1.0 }));
     }
 }

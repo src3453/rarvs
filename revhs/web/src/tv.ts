@@ -34,7 +34,8 @@ function tube(beam: Beam, u: ReturnType<typeof controls>): THREE.NodeMaterial {
     c.addAssign(vec3(0.72, 0.86, 1).mul(u.spot).mul(exp(near.dot(near).mul(-26)).mul(5).add(exp(p.dot(p).mul(-9)).mul(0.12))));
 
     // 消えた管面は真っ黒ではなく、暗い灰緑に見える
-    const rim = pow(max(normalView.dot(positionViewDirection), 0).oneMinus(), 3);
+    // 真正面を向いた所では丸め誤差で内積が 1 を超え、負の数の `pow` が NaN になる。ぼかしで広がって黒い丸に見えるので、1 で抑える
+    const rim = pow(normalView.dot(positionViewDirection).clamp(0, 1).oneMinus(), 3);
     c.assign(c.mul(1.55).add(vec3(0.0042, 0.005, 0.0048)).add(rim.mul(0.01)));
     // 角の丸い枠までの距離
     const round = 0.24;

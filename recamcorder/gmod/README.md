@@ -1,0 +1,230 @@
+# reCamcorder for Garry's Mod
+
+カムコーダーで撮っているように見せるアドオン。ゲーム画面をリアルタイムで RARVS のテープに通す。64 ビット版の Windows クライアント専用
+(DLL を使うので Workshop では配れない)。D3D9 / D3D9Ex (Aero 拡張) のどちらでも動く。
+
+## 導入
+
+ゲームを終了してから実行する。
+
+```powershell
+powershell -ExecutionPolicy Bypass -File recamcorder\gmod\install.ps1
+```
+
+`garrysmod/lua/bin/gmcl_recamcorder_win64.dll` と `garrysmod/addons/recamcorder` ができる。消すときはこの 2 つを削除する。
+
+以前の RARVS という名前の版が入っていると、導入は止まる。`gmcl_rarvs_win64.dll` と `addons/rarvs` を先に削除する。
+`data/rarvs` のパラメータファイルは、最初の起動で `data/recamcorder` に写される。
+コンソール変数は名前が変わったので、設定は初期値に戻る (`rarvs_cam_*` → `recam_*`、`rarvs_mic*` → `recam_mic*`、テープの `rarvs_*` → `recam_tape_*`)。
+
+## 使い方
+
+スポーンメニューの Utilities → reCamcorder → VHS テープ (英語表示では VHS tape) で設定する。コンソールなら次のとおり。
+
+| コマンド / 変数 | 内容 |
+| --- | --- |
+| `recam_tape_toggle` | 入 / 切 (`bind v recam_tape_toggle` のように割り当てられる) |
+| `recam_stats` | 処理時間と枚数を表示 |
+| `recam_tape_standard` | 0 NTSC、1 PAL |
+| `recam_tape_format` | 0 VHS、1 S-VHS、2 Beta、3 Super Beta、4 Video8、5 Hi8、6 DV、7 Digital8、8 Betacam、9 Betacam SP |
+| `recam_tape_wear` / `noise` / `shake` / `fade` | 劣化の強さ 0〜100 |
+| `recam_tape_full` | 0 中央の 4:3 だけを記録 (既定)、1 画面全体を詰めて記録 |
+| `recam_tape_hud` | 1 で HUD もテープに記録 |
+| `recam_all_params` | 全パラメータの編集画面を開く |
+| `recam_params` | `data/recamcorder/<名前>.json` の `rarvs_ntsc::Params` (一部の項目だけでよい) を上書きする |
+| `recam_reload` | そのファイルを読み直す |
+
+## 全パラメータ
+
+「VHS テープ」の「全パラメータを開く」か `recam_all_params` で開く。RARVS アプリと同じ名前・範囲・説明の 420 項目を編集できる。
+
+- 変更は `data/recamcorder/<recam_params>.json` に保存され、「VHS テープ」のスライダーより優先される。ファイルを選んでいなければ `custom` を作る
+- 今の設定では効かない項目は灰色になる (値は変えられる)。条件はアプリと同じで、ディスクとカムコーダーの表示の分だけ `recam_active.lua` で足している
+- 変えた項目は橙色になり、行の右の矢印で元に戻る。一覧の先頭の「★ 変更したもの」で変更だけを見られる
+- 下に 1 フィールドの処理時間が出る。16.7 ms (PAL は 20 ms) を超えると映像が遅れる
+- LaserDisc・DVD-Video・Video CD を有効にするとテープの代わりにそのプレイヤーを通る。この間、カムコーダーの画面表示は出ない
+- アプリ側の処理である MUSE、W-VHS、CRT、入力ソース、デッキの操作、最終画面の縦横比、DVD の GPU 処理、音声ファイルの書き出し設定は含まない
+
+一覧と灰色にする条件はアプリの定義 (`src/lib/params.ts` と `src/lib/i18n`) から作る。アプリの項目を変えたら作り直す。
+
+```powershell
+node --disable-warning=ExperimentalWarning recamcorder/gmod/generate-params.mjs
+```
+
+灰色の条件がアプリや実際の映像と合っているかは次で調べる。
+
+```powershell
+cargo build -p recam-core --example active --profile gmod
+```
+
+```powershell
+uv run --no-project --with lupa recamcorder/gmod/check-active.py
+```
+
+## カムコーダー
+
+Weapons → reCamcorder → reCamcorder (`weapon_recamcorder`)。手に持っている間だけ、画面がファインダーの映像になりテープを通る。
+
+| 操作 | 内容 |
+| --- | --- |
+| 左クリック | REC / STBY (テープカウンタが動くだけで、ファイルには録画しない) |
+| 右クリックを押す | ズームイン |
+| リロードを押す | ズームアウト |
+| E + 左クリック | ライトの入 / 切 |
+| E + 右クリック | 手振れ補正の入 / 切 |
+| E + リロード | ナイトビジョンの入 / 切 |
+
+設定は Utilities → reCamcorder → カムコーダー (Camcorder)。
+
+| 変数 | 内容 |
+| --- | --- |
+| `recam_shake` | 手ブレの強さ 0〜200 % |
+| `recam_steady` | 1 で手振れ補正 (既定)。`recam_steady_toggle` で切り替え |
+| `recam_zoom` | 望遠端の倍率 1〜40 |
+| `recam_digital_zoom` | 望遠端の先のデジタルズーム 1〜20 倍。1 でなし (既定) |
+| `recam_fov` | 広角端の画角 30〜100° |
+| `recam_osd` | 0 表示なし (全パラメータの「OSD」を有効にしていればそちらが出る)、1 すべて、2 日時だけ |
+| `recam_tape` / `battery` | テープの長さと電池の持ち 5〜480 分 |
+| `recam_clock` | 0 PC の時計、1 設定した日時から進む、2 設定した日時で止める |
+| `recam_year` / `month` / `day` / `hour` / `minute` | 設定する日時。変えた時点から進み始め、ゲームを起動し直すと設定した日時に戻る |
+| `recam_now` | 今の日時を上の設定に入れる (コマンド) |
+| `recam_stamp` | 0 時刻と日付、1 日付だけ、2 時刻だけ |
+| `recam_date_format` | 0 `OCT. 31 1998`、1 `1998.10.31`、2 `31.10.1998` |
+| `recam_24h` / `seconds` | 1 で 24 時間表示 / 秒も出す |
+
+画面表示は RARVS の OSD (`rarvs_composite::osd`) が描く。日時はテープに記録されて劣化を受け、
+REC・カウンタ・電池・テープ残量・ズームはテープの後のコンポジット信号に重ねる。バッテリーとテープの残量はシミュレーション。
+
+### オートフォーカス
+
+カメラと同じく距離は知らず、画面中央の鮮鋭さだけを見て合わせる。被写体が変わるとレンズを動かし、行き過ぎてから戻って止まる。
+望遠・暗い場所・空では迷いやすく、近すぎる物 (広角 10 cm、望遠 80 cm より手前) には合わない。ボケは画素ごとの深度から計算し、テープに記録される前の映像に掛かる。
+ピントを探している間だけ、電池の下に AF アイコンが点滅する。
+
+| 変数 | 内容 |
+| --- | --- |
+| `recam_af` | 1 でオートフォーカス (既定)、0 で全体にピントが合う |
+| `recam_af_blur` | ボケの強さ 0〜200 % |
+| `recam_af_hunt` | 何もなくても迷う頻度 0〜300 % |
+| `recam_focus` | ピントを合わせ直す (コマンド。`bind f recam_focus` のように割り当てられる) |
+
+シェーダー (`shaders/*.hlsl`) を変えたら作り直す。ゲームは名前でシェーダーを覚えるので、起動し直すと反映される。
+
+```powershell
+python recamcorder/gmod/build-shader.py
+```
+
+### 手振れ補正
+
+電子式の補正。カメラの回転を検出し、映像を逆向きにずらして打ち消す。ずらせる範囲は画角の 4 % なので、大きく振ると追いつかずに引きずり、止めた後も少し流れる。
+傾き (ロール) と上下の移動は補正しない。電池の下のアイコンが入 / 切で変わる。
+
+### レンズと露出
+
+歪みと周辺減光は広角側で強い。露出は撮れた映像の明るさを見て動き、暗い所では増感してノイズが増える。
+ゲームの映像は白で飛んでいるので、絞っても白飛びの中身は戻らない。
+
+| 変数 | 内容 |
+| --- | --- |
+| `recam_exposure` | 1 で自動露出 (既定) |
+| `recam_distortion` / `vignette` / `smear` | 歪み / 周辺減光 / スミア (強い光から上下に伸びる帯) の強さ % |
+| `recam_breathing` | ピントを動かしたときの画角の変化 0〜300 % |
+
+### ライト
+
+電球色のライトをレンズの横で点ける。約 10 m まで届き、暗い所のオートフォーカスも助ける。点けている間は電池が 1.8 倍の速さで減り、画面に LIGHT と出る。
+明かりは自分の画面だけに映り、ほかのプレイヤーには見えない。
+
+| 変数 | 内容 |
+| --- | --- |
+| `recam_light` | 1 で点灯。`recam_light_toggle` で切り替え |
+| `recam_light_power` | 明るさ 0〜200 % |
+
+### ナイトビジョン
+
+赤外線フィルターを外したセンサーと赤外ライト。明るさは自動で調整し、暗いほど感度とノイズが上がる。昼間は絞りきれずに白く飛ぶ。
+ライトは自分の画面だけに映り、約 13 m まで届く。使っている間、アイコンと NIGHTVISION の文字が出る。
+
+| 変数 | 内容 |
+| --- | --- |
+| `recam_night` | 1 で有効 (既定は 0)。`recam_night_toggle` で切り替え |
+| `recam_night_lamp` | 赤外ライトの強さ 0〜200 %。0 で消灯 |
+| `recam_night_gain` | 最大感度 10〜300 % |
+| `recam_night_noise` | ノイズ 0〜200 % |
+
+### 3D モデル
+
+ほかの人や三人称から見えるカムコーダー。右手はベルトの中、左手は本体の底に来るよう、プレイヤーモデルの腕と指を `recam_hold.lua` が曲げる。
+標準の骨格 (`ValveBiped`) を持つモデルなら体格が違っても合う。
+
+モデルは [Mid 2010s Digital Camcorder](https://sketchfab.com/3d-models/mid-2010s-digital-camcorder-ba40e649fc914030bcf3298bcd7b7f32)
+(作者 [jmadden64](https://sketchfab.com/jmadden64)、[CC BY 4.0](http://creativecommons.org/licenses/by/4.0/))。
+Source 形式への変換にあたり、大きさを 1.35 倍にし、手が入るようベルトを外へ広げ、前面のガラスを省き、材質を 1 枚の色見本にまとめた。
+元のファイルは `model/camcorder.glb`。変えたら作り直す。
+
+```powershell
+uv run --no-project --with numpy python recamcorder/gmod/build-model.py
+```
+
+### マイク
+
+カムコーダーを持っている間は、ゲームの音も内蔵マイクで録った音になる。設定は Utilities → reCamcorder → カムコーダーの下のほう。
+
+| 変数 | 内容 |
+| --- | --- |
+| `recam_mic` | 1 でマイクを通す (既定)、0 で元の音 |
+| `recam_mic_wind` | 風切り音 0〜200 %。速く動くほど強く、屋外では立ち止まっていても少し入る |
+| `recam_mic_clip` | 音割れ 0〜200 % |
+| `recam_mic_handling` | 足音・着地・REC ボタンの振動とズームのモーター音 0〜200 % |
+| `recam_mic_hiss` | マイクのヒス 0〜200 % |
+| `recam_mic_tape` | 1 でテープの音声トラックにも通す (方式と劣化は VHS tape の設定に従う) |
+
+音は「モノラル化 → 風と振動を加える → カプセルの飽和 → 狭い帯域 → ヒス → 自動録音レベル → クリップ → テープ」の順に通る。
+ズームのモーター音は、実際のビデオカメラを本体のマイクで録ったものから取り出した (`recamcorder/core/assets/zoom-motor.py`)。
+速さと音量はズームの速度に合わせて変わる。
+自動録音レベルは下がるのが遅いので急な大音量は割れ、静かになるとヒスと環境音が持ち上がる。ゲームの音量設定はその後に掛かる。
+
+## しくみ
+
+1. Lua (`addon/lua/autorun/client/recam.lua`) が画面を 754×480 (PAL は 768×576) の入力用ターゲットに縮小する
+2. DLL (`recamcorder/gmod/src`) は `SetRenderTarget` を監視し、入力用ターゲットの描画が終わったところで待たずに読み戻す。
+   マルチコア描画でもデバイスを持つスレッドの上で動く
+3. 別スレッドがフィールド周波数 (59.94 / 50 Hz) で `Pipeline` を回す。ゲームの fps には左右されない
+4. 最新の結果を出力用ターゲットに書き込み、Lua が画面に描く
+
+入力用と出力用は大きさで見分ける (出力用は縦横 4 画素大きい)。
+音は WASAPI の `IAudioRenderClient::GetBuffer` / `ReleaseBuffer` を監視し、出ていく直前のサンプルを書き換える。
+エンジンの音 (DirectSound) も Lua の `sound.PlayFile` (BASS) も最後はここを通る。処理は音声スレッドで行い、ゲームのスレッドは使わない。
+
+DLL はフックを残すため、ゲームを終了するまでアンロードされない。
+
+カムコーダーの動き (ズーム、手ブレ、AF、露出、表示) は [`recamcorder/core`](../core) が計算し、Lua はゲームの状態を渡して結果を描く。
+この版で使えない機能は [reCamcorder の説明](../README.md) にある。
+
+## 確認
+
+`check-lua.py` は、ゲームと DLL の代わりを置いてアドオンの Lua を動かす。`lens` は、レンズのシェーダーを D3D9 で画像に掛ける。
+
+```powershell
+uv run --no-project --with lupa recamcorder/gmod/check-lua.py
+```
+
+```powershell
+cargo run -p recam-gmod --example lens --profile gmod -- in.png out.png
+```
+
+```powershell
+cargo run -p recam-core --example bench --profile gmod
+```
+
+```powershell
+cargo run -p recam-gmod --example mock_host --profile gmod -- out.png ex
+```
+
+```powershell
+cargo run -p recam-gmod --example mock_audio --features tap --profile gmod -- <出力フォルダ>
+```
+
+`mock_audio` は DirectSound で音を鳴らし、マイクの前後の波形 (48 kHz の f32) を書き出す。`mic_wav` はマイクだけを決まった場面で WAV にする。
+`sweep` は全パラメータを端の値にして、落ちるもの・重いもの・映像が変わらないものを調べる。
+`bench` はスレッド数ごとの処理時間、`mock_host` はゲームの代わりの D3D9 ウィンドウでの往復 (`ex` なしは通常の D3D9)。

@@ -20,6 +20,7 @@ crates/rarvs-pal           PAL の GPU シェーダーヘルパー (CPU 色処�
 crates/rarvs-fx            RF / TBC / キャプチャ / インターレース解除 / 音声の効果
 crates/rarvs-cc            EIA/CEA-608 字幕の符号化・受信・表示
 crates/rarvs-dv            DV / Digital8 の 25 Mbps 記録・再生モデル
+crates/rarvs-betacam       ベータカム / ベータカム SP (輝度と色差の 2 トラック、CTDM)
 crates/rarvs-dvdvideo      DVD-Video の MPEG-2 記録・再生とプレイヤー接続
 crates/rarvs-ld           LaserDisc (CAV/CLV・ビデオ FM・VBI・ディスク欠陥)
 crates/rarvs-tubecam       撮像管カメラ CPU/GPU 経路
@@ -27,6 +28,7 @@ crates/rarvs-muse          MUSE CPU/GPU 経路 (ITU-R BO.786, Slang → wgpu)
 crates/rarvs-wvhs          W-VHS HD モード (rarvs-core / magnetic-core / tape に依存)
 crates/rarvs-jtes          JTES 文字多重のデータ・符号・波形
 crates/rarvs-ffi           レンダーホスト向け C ABI
+recamcorder       ゲームの画面をカムコーダーの映像にする派生プロジェクト (recamcorder/README.md)
 src-tauri                  Tauri バックエンド (入力・処理スレッド・録画)
                  Cargo package: rarvs-gui
 src               Svelte フロントエンド (プレビュー・パラメータ UI)
@@ -89,8 +91,14 @@ NTSC の忠実さだけでなく「実際に再生して取り込んだらどう
 
 テープ形式を DV / Digital8 にすると、アナログテープ経路の代わりに `crates/rarvs-dv` の簡易 DV 記録・再生モデルを使う。
 25 Mbps を想定した YCbCr 標本化、DCT・量子化、セグメント単位の固定符号量、データ誤り・ECC・エラー修整を扱う。
-DV ビットストリームを生成する実装ではなく、規格の量子化表や符号化は傾向に合わせた近似。
+誤りのあるセグメントは規格の可変長符号で実際に詰めて壊し、復号し直す。DV ファイルのストリームは生成せず、2-4-8 DCT とクラス分けは近似。
 コンポジット経路を無効にすればデジタル出力、オンにすればデッキのアナログ出力経路を通せる。
+
+### ベータカム / ベータカム SP
+
+輝度と色差を 2 本のトラックに別々に FM 記録する放送用の方式。`crates/rarvs-betacam` が、R-Y / B-Y の 1/2 時間軸圧縮と
+時分割多重 (CTDM)、トラックごとの FM・ドロップアウト・時間軸のずれ、内蔵 TBC、伸張までを計算する。
+既定値は EBU I18-1992 の周波数特性と S/N に合わせてある。出典と仮定は [docs/betacam.md](docs/betacam.md)。
 
 ### DVD-Video
 

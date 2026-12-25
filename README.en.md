@@ -20,6 +20,7 @@ crates/rarvs-pal           PAL GPU shader helpers (CPU color processing lives in
 crates/rarvs-fx            RF / TBC / capture / deinterlacing / audio effects
 crates/rarvs-cc            EIA/CEA-608 caption encoding, reception and display
 crates/rarvs-dv            DV / Digital8 25 Mbps recording and playback model
+crates/rarvs-betacam       Betacam / Betacam SP (separate luma and chroma tracks, CTDM)
 crates/rarvs-dvdvideo      DVD-Video MPEG-2 recording/playback and player connections
 crates/rarvs-ld           LaserDisc (CAV/CLV, video FM, VBI, disc defects)
 crates/rarvs-tubecam       Camera-tube camera CPU/GPU paths
@@ -27,6 +28,7 @@ crates/rarvs-muse          MUSE CPU/GPU paths (ITU-R BO.786, Slang → wgpu)
 crates/rarvs-wvhs          W-VHS HD mode (depends on rarvs-core / magnetic-core / tape)
 crates/rarvs-jtes          JTES teletext data, codes and waveforms
 crates/rarvs-ffi           C ABI for render hosts
+recamcorder       Derived project: makes a game look filmed with a camcorder (recamcorder/README.md)
 src-tauri                  Tauri backend (input, processing thread, recording)
                            Cargo package: rarvs-gui
 src                        Svelte frontend (preview and parameter UI)
@@ -87,8 +89,14 @@ The receiver's sync separator integrates and then slices like a real set, so hor
 
 Selecting DV / Digital8 as the tape format uses a simplified DV recording/playback model in `crates/rarvs-dv` instead of the analog tape path.
 It handles YCbCr sampling assuming 25 Mbps, DCT and quantization, a fixed bit budget per segment, data errors, ECC and concealment.
-It does not generate a DV bitstream; the quantization tables and encoding approximate the standard's tendencies.
+Segments with errors are actually packed with the standard's variable-length codes, corrupted and decoded again. It does not generate a DV file stream, and 2-4-8 DCT and block classification are approximations.
 Disabling the composite path gives digital output; enabling it passes through the deck's analog output path.
+
+### Betacam / Betacam SP
+
+A broadcast system that FM-records luma and color difference on two separate tracks. `crates/rarvs-betacam` computes the 2:1 time compression and
+time-division multiplexing of R-Y / B-Y (CTDM), per-track FM, dropouts and timing errors, the built-in TBC, and the expansion on playback.
+Defaults are fitted to the frequency response and S/N in EBU I18-1992. Sources and assumptions are in [docs/betacam.md](docs/betacam.md) (Japanese).
 
 ### DVD-Video
 

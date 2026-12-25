@@ -1,0 +1,18 @@
+[package]
+name = "recam-core"
+description = "reCamcorder: a simulated camcorder for games, on top of the RARVS tape simulator"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rarvs-core = { path = "../../crates/rarvs-core" }
+rarvs-ntsc = { path = "../../crates/rarvs-ntsc", default-features = false }
+rarvs-dvdvideo = { path = "../../crates/rarvs-dvdvideo", default-features = false }
+rarvs-vcd = { path = "../../crates/rarvs-vcd" }
+rarvs-ld = { path = "../../crates/rarvs-ld" }
+rarvs-ffi = { path = "../../crates/rarvs-ffi" }
+rarvs-fx = { path = "../../crates/rarvs-fx" }
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true

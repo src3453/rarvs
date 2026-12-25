@@ -46,6 +46,8 @@ pub struct Params {
     pub dubs: u32,
     /// DV の記録・再生 (tape.format が DV / Digital8 のとき)
     pub dv: DvParams,
+    /// ベータカムの C トラックと内蔵 TBC (tape.format がベータカム / ベータカム SP のとき)
+    pub betacam: BetacamParams,
     /// DVD-Video の MPEG-2/MPEG-1 記録・再生とプレイヤー接続
     pub dvd: DvdVideoParams,
     /// Video CD 2.0 の MPEG-1 記録・再生 (MPEG-1 System / CD-ROM XA)
@@ -220,6 +222,10 @@ pub enum TapeFormat {
     Dv,
     /// Digital8 (Hi8 のテープに DV 方式で記録)
     Digital8,
+    /// ベータカム (酸化鉄テープ、IEC type L Mode I)。輝度と色差を別のトラックに記録する ([`rarvs_betacam`])
+    Betacam,
+    /// ベータカム SP (メタルテープ、Mode II)
+    BetacamSp,
     /// 数値を個別に調整したもの
     Custom,
 }
@@ -229,8 +235,14 @@ impl TapeFormat {
     pub fn is_digital(self) -> bool {
         matches!(self, TapeFormat::Dv | TapeFormat::Digital8)
     }
+
+    /// 輝度と色差を別のトラックに記録する (ベータカム) フォーマットか。低域変換クロマのテープ処理は通らない
+    pub fn is_betacam(self) -> bool {
+        matches!(self, TapeFormat::Betacam | TapeFormat::BetacamSp)
+    }
 }
 
+pub use rarvs_betacam::BetacamParams;
 /// DV の記録・再生。符号化 (25 Mbps 固定長) とテープのエラーの出方を決める
 pub use rarvs_dv::DvParams;
 pub use rarvs_dvdvideo::DvdVideoParams;

@@ -29,7 +29,7 @@ export const help3: Record<string, string> = {
   "decoder.clocks.vertical.drift_time_s": "Drift correlation time; over longer times it moves to another frequency.",
   "decoder.pal_delay_line": "PAL's 1H delay line (PAL-D). Off gives simple PAL, where phase error appears as alternating-line hue shift (Hanover bars).",
   "tape.format":
-    "Tape format. VHS / Beta / Video8 share the same scheme (FM luma + color-under chroma) with different carrier frequencies and bandwidths. S-VHS / Hi8 raise the carrier and widen luma bandwidth for higher quality, usually connected over S-Video. DV (MiniDV) / Digital8 are digital and use the “DV” settings instead of analog tape processing.",
+    "Tape format. VHS / Beta / Video8 share the same scheme (FM luma + color-under chroma) with different carrier frequencies and bandwidths. S-VHS / Hi8 raise the carrier and widen luma bandwidth for higher quality, usually connected over S-Video. DV (MiniDV) / Digital8 are digital and use the “DV” settings instead of analog tape processing. Betacam (oxide tape) / Betacam SP (metal tape) are broadcast formats that record luma and color difference on separate tracks; the cassette looks similar but is not compatible with Beta.",
   "tape.luma_model":
     "Compute FM: frequency-modulates luma, passes the head/tape channel and noise, and demodulates from zero-crossing intervals. Bearding, snow and RF-level drops emerge naturally (heavy). Simple: approximates with bandwidth limiting and added noise (light).",
   "tape.fm_sync_mhz": "Carrier frequency recording the sync tip. VHS 3.4 MHz, Hi8 5.7 MHz and so on.",
@@ -37,14 +37,23 @@ export const help3: Record<string, string> = {
   "tape.fm_channel_mhz":
     "Playback channel (head, tape, playback amp) bandwidth. Narrow weakens the carrier at white edges; zero crossings are missed and a black streak appears to the right of white (bearding). A proxy for head wear.",
   "tape.writing_speed_mps":
-    "Relative video-head-to-tape speed. Determined by format and TV system (VHS NTSC ≈ 5.8 m/s, PAL ≈ 4.85, Beta ≈ 6.9 / 5.8, 8mm ≈ 3.75 / 3.1). Recording wavelength is speed / frequency, so slower formats lose more to the same contamination.",
+    "Relative video-head-to-tape speed. Determined by format and TV system (VHS NTSC ≈ 5.8 m/s, PAL ≈ 4.85, Beta and Betacam ≈ 6.9 / 5.8, 8mm ≈ 3.75 / 3.1). Recording wavelength is speed / frequency, so slower formats lose more to the same contamination.",
   "tape.head_spacing_um":
     "Extra head-to-tape spacing the playback EQ does not expect (head dirt, tape lift, wear). Loss is 54.6 × spacing / wavelength [dB], falling much more for the high white carrier (VHS 0.5 µm ≈ 21 dB at white). Noise does not drop, so S/N falls and whites show noise/snow first. Color-under noise also rises slightly.",
   "tape.fm_noise": "Playback RF noise (relative to carrier). Higher adds black-and-white grain and degrades sharply with tracking error.",
   "tape.color_under_khz": "Color-under chroma frequency. VHS 629 kHz, Beta 688 kHz, 8mm 743 kHz (NTSC).",
   "tape.color_under_level": "Color-under chroma recording level (relative to the FM carrier). Higher puts moiré on luma in saturated colors.",
   "output.connection":
-    "Player-to-receiver connection. S-Video sends Y and C separately, avoiding the receiver's Y/C separation dot crawl and cross-color. Component demodulates color in the deck and sends Y and color difference (Pb = B-Y, Pr = R-Y); the receiver's subcarrier sync is bypassed, so hue wobble, ACC, color killer and hue control do not apply. Direct (digital / HDMI) samples in the deck and sends digital, bypassing receiver sharpening, gamma and oscillator wobble (it does not carry captions/teletext). DV outputs its digital video as-is. Without tape, or when connected over RF after tape, it becomes composite.",
+    "Player-to-receiver connection. S-Video sends Y and C separately, avoiding the receiver's Y/C separation dot crawl and cross-color. Component demodulates color in the deck and sends Y and color difference (Pb = B-Y, Pr = R-Y); the receiver's subcarrier sync is bypassed, so hue wobble, ACC, color killer and hue control do not apply. Direct (digital / HDMI) samples in the deck and sends digital, bypassing receiver sharpening, gamma and oscillator wobble (it does not carry captions/teletext). DV and Betacam output the played-back picture as-is. Without tape, or when connected over RF after tape, it becomes composite.",
+  "betacam.c_fm_low_mhz": "Low end of the chroma track's carrier (negative color-difference peak). Betacam 4.0 MHz, SP 5.6 MHz.",
+  "betacam.c_fm_high_mhz": "High end of the chroma track's carrier (positive color-difference peak). Betacam 5.7 MHz, SP 7.3 MHz; lower than the luma track.",
+  "betacam.tbc":
+    "Measures sync on both tracks and corrects their timing. Without it, color, which was compressed to half duration, wobbles twice as far as luma once expanded and spills over edges. The “TBC” group (an external TBC) is not used.",
+  "betacam.tbc_range_us": "Largest timing error the built-in TBC can correct. Transport wobble or search skew beyond this remains.",
+  "betacam.head_jitter_ns": "How far the luma and chroma heads wobble independently (rms). With the TBC off, luma and color positions vary line by line.",
+  "betacam.track_skew_ns": "Time difference between reading the two tracks. With the TBC off, color shifts from luma by twice this amount.",
+  "betacam.gain_mismatch_pct": "Record-side level error of B-Y relative to R-Y. Anything but 0 changes hue and saturation.",
+  "betacam.show_ctdm": "Shows the chroma track before expansion, in black and white. From the left: sync, R-Y (first half), B-Y (second half), each a picture squeezed to half width.",
   "output.direct_sampling": "Direct-connection chroma sampling. 4:2:2 halves horizontal chroma resolution, smearing fine vertical color stripes.",
   "output.screen_aspect":
     "Final display aspect. Native path uses 4:3 for VHS / NTSC, VCD and LD, 16:9 for MUSE / W-VHS, and the DVD disc aspect (4:3 / 16:9) for DVD-Video. Choosing 4:3 or 16:9 converts to a square-pixel frame of that aspect. 16:9 stretches a 4:3 picture horizontally (anamorphic); 4:3 narrows a 16:9 picture back to 4:3.",
@@ -86,19 +95,21 @@ export const help3: Record<string, string> = {
     "For blocks where the top and bottom lines (different fields) disagree strongly, transforms into field sums and differences. Off encodes moving areas as 8×8 with interlaced combing and looks coarser.",
   "dv.noise_rate":
     "Frequency of burst noise corrupting tape data. Byte errors hit macroblocks consecutive in read order. What ECC cannot correct is concealed, or missed and decoded corrupted (stripes, grids, color-shifted blocks).",
-  "dv.noise_length": "Mean length of one burst (number of macroblocks). Long bursts cross tracks and scatter across the picture.",
+  "dv.noise_length": "Mean length of one burst (number of macroblocks). It runs left to right along a 48-line band and continues into the next band when long.",
   "dv.noise_density":
     "Probability that a byte is corrupted within a burst. ECC corrects up to 4 bytes per macroblock (77 bytes).",
   "dv.ecc": "Error correction (inner Reed–Solomon). Off decodes every error corrupted (like playing a broken file).",
-  "dv.ecc_miss": "Probability of missing an uncorrectable error. Detected errors are filled from the previous frame.",
+  "dv.ecc_miss": "Probability of missing an uncorrectable error, which gives blocks with wrong brightness or color. Detected errors are filled from the previous frame, but detailed blocks that kept overflow data there pick up stripes or checkerboards.",
   "dv.concealment":
     "Fills unreadable blocks from the same position in the previous frame. On moving video this leaves mosaic-like trails. Off shows corrupted blocks in random colors.",
   "dv.error_rate": "Probability of a read error per macroblock (detected and concealed) [1/frame].",
-  "dv.burst_rate": "Frequency of spans unreadable at segment granularity (dropouts) from tape scratches and so on.",
-  "dv.burst_length": "Mean length of one dropout [segments]. Long ones span multiple tracks, freezing a wide area on the previous frame.",
+  "dv.burst_rate": "Frequency of unreadable spans (dropouts) from tape scratches and so on.",
+  "dv.burst_length": "Mean length of one dropout [5 macroblocks]. 27 is one whole track (one 48-line band of the picture).",
   "dv.head_clog_rate":
     "Head clogs. One head freezes every other track (blocks scattered across the picture); both freeze the whole frame on the previous one.",
   "dv.head_clog_frames": "Mean length of one clog [frames]. Longer makes concealment trails last longer.",
+  "dv.edge_loss":
+    "Average share of each track that cannot be read at its ends, from a dirty or misaligned head. The left edge of the picture breaks up widely and the right edge narrowly, by a different width in each band. Most visible while the camera pans.",
   "capture.enabled": "Models capturing the received picture with a capture device, digitized and compressed.",
   "capture.levels": "Video-range (16-235) vs full-range handling. Getting it wrong raises and dulls blacks (raised black) or crushes blacks and clips whites.",
   "capture.chroma_subsampling": "Chroma subsampling. 4:2:0 loses resolution both ways; 4:1:1 mostly horizontally.",

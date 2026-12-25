@@ -1,0 +1,12 @@
+[package]
+name = "rarvs-betacam"
+description = "Betacam / Betacam SP component recording (Y track + CTDM chroma track) simulator"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rayon.workspace = true
+serde.workspace = true
+rarvs-core = { path = "../rarvs-core" }
+rarvs-tape = { path = "../rarvs-tape" }

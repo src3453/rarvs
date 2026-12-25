@@ -10,6 +10,7 @@
 //! GUI や入出力には依存しない純粋なライブラリ。
 
 pub mod adjust;
+mod betacam;
 pub mod params;
 pub mod pipeline;
 #[cfg(test)]

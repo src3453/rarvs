@@ -12,7 +12,7 @@ pub struct DvParams {
     pub error_rate: f32,
     /// ドロップアウト (テープの傷などで読めない区間。検出して修整される) の頻度 [回/秒]
     pub burst_rate: f32,
-    /// ドロップアウト 1 回の平均の長さ [セグメント]
+    /// ドロップアウト 1 回の平均の長さ [5 マクロブロック]
     pub burst_length: f32,
     /// バーストノイズ (データ化け) の頻度 [回/秒]
     pub noise_rate: f32,
@@ -29,6 +29,9 @@ pub struct DvParams {
     pub head_clog_rate: f32,
     /// 目詰まり 1 回の平均の長さ [フレーム]
     pub head_clog_frames: f32,
+    /// トラック端の読み取り不良 (ヘッドの汚れや当たりのずれ)。読めない幅の平均 [トラックに対する割合]。
+    /// 画面の左端が広く、右端が狭く崩れる
+    pub edge_loss: f32,
     /// エラー修整 (読めないブロックを前のフレームで埋める)。オフだと壊れたブロックがそのまま出る
     pub concealment: bool,
 }
@@ -45,9 +48,10 @@ impl Default for DvParams {
             noise_length: 20.0,
             noise_density: 0.05,
             ecc: true,
-            ecc_miss: 0.05,
+            ecc_miss: 0.0,
             head_clog_rate: 0.0,
             head_clog_frames: 8.0,
+            edge_loss: 0.0,
             concealment: true,
         }
     }

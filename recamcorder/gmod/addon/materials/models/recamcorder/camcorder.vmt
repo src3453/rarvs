@@ -1,0 +1,10 @@
+"VertexLitGeneric"
+{
+    $basetexture "models/recamcorder/camcorder"
+    $bumpmap "models/recamcorder/flat"
+    $phong 1
+    $phongexponent 22
+    $phongboost 1.5
+    $phongfresnelranges "[0.3 0.6 1]"
+    $basemapalphaphongmask 1
+}

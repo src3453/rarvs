@@ -138,6 +138,8 @@
     { value: "super_beta", ja: "SuperBeta" },
     { value: "video8", ja: "Video8" },
     { value: "hi8", ja: "Hi8" },
+    { value: "betacam", ja: "ベータカム" },
+    { value: "betacam_sp", ja: "ベータカム SP" },
   ];
   const CONNECTIONS: { value: Connection; ja: string }[] = [
     { value: "composite", ja: CONNECTION_JA.composite },

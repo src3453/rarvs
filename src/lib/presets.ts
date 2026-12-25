@@ -29,8 +29,8 @@ const camcorderLook = {
 /** 内蔵マイクの自動録音レベル */
 const camcorderAudio = { mono: true, agc: 0.6, low_cut_hz: 120 };
 
-/** 傷んだ DV テープ: 誤り訂正をすり抜けたブロックノイズ、読めない区間、目詰まり */
-const wornDv = { noise_rate: 3, noise_length: 30, noise_density: 0.08, ecc_miss: 0.15, burst_rate: 0.5, head_clog_rate: 1 };
+/** 傷んだ DV テープ: 左右の端が読めずに残る古い絵、細かい絵柄に乗る縞、読めない区間、目詰まり */
+const wornDv = { noise_rate: 3, noise_length: 30, noise_density: 0.08, ecc_miss: 0, edge_loss: 0.12, burst_rate: 0.5, head_clog_rate: 1 };
 
 const wide: DeepPartial<Params> = { output: { screen_aspect: "sixteen_nine" } };
 
@@ -106,7 +106,7 @@ export const presetCategories: PresetCategory[] = [
           camera: { enabled: true, noise_pct: 5, photo_lag: 0.35, photo_lag_fields: 6, shading: 0.35, mismatch: 0, registration_px: 0, crosstalk: 0, beam_current: 1.5 },
           encoder: { enabled: false },
           tape: { format: "dv" },
-          dv: { noise_rate: 0.5, noise_length: 20, noise_density: 0.06, ecc_miss: 0.1 },
+          dv: { noise_rate: 0.5, noise_length: 20, noise_density: 0.06, ecc_miss: 0 },
           audio: { enabled: true, mode: "digital", digital_error_rate: 0.1 },
         },
       },
@@ -240,6 +240,22 @@ export const presetCategories: PresetCategory[] = [
           tape: { enabled: false },
           audio: { enabled: false },
         },
+      },
+      {
+        name: "80 年代のベータカム取材",
+        note: "撮像管カメラと酸化鉄テープの一体型。色がにじまず、家庭用よりはっきり映る。わずかなざらつきが残る",
+        osd: { ja: "80s BETACAM", en: "80S BETACAM" },
+        diff: {
+          camera: { enabled: true, target_gamma: 1.0, camera_gamma: 0.43, capacitive_lag: 0.05, photo_lag: 0.03, burn_rate: 0.04 },
+          tape: { format: "betacam" },
+          audio: { mode: "linear" },
+        },
+      },
+      {
+        name: "90 年代のベータカム SP",
+        note: "メタルテープの放送用デッキ。細部と色の輪郭がほぼそのまま残る",
+        osd: { ja: "90s BCAM SP", en: "90S BCAM SP" },
+        diff: { tape: { format: "betacam_sp" }, audio: { mode: "hifi" } },
       },
       {
         name: "使い古した撮像管カメラ",

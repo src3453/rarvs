@@ -5,10 +5,12 @@ import type { EqBand } from "#lib/lumaEq.ts";
 import type { OsdParams } from "#lib/osd.ts";
 
 export type Standard = "ntsc" | "pal";
-export type TapeFormat = "vhs" | "svhs" | "beta" | "super_beta" | "video8" | "hi8" | "dv" | "digital8" | "custom";
+export type TapeFormat = "vhs" | "svhs" | "beta" | "super_beta" | "video8" | "hi8" | "dv" | "digital8" | "betacam" | "betacam_sp" | "custom";
 /** DV 方式 (デジタル記録) のフォーマット */
 type DigitalFormat = "dv" | "digital8";
 export const isDigitalFormat = (f: TapeFormat): f is DigitalFormat => f === "dv" || f === "digital8";
+/** 輝度と色差を別のトラックに記録するフォーマット */
+export const isBetacamFormat = (f: TapeFormat) => f === "betacam" || f === "betacam_sp";
 
 export type ClockParams = {
   offset_ppm: number;
@@ -147,6 +149,16 @@ export type Params = {
     crease_fields: number;
     head_clog_rate: number;
   };
+  betacam: {
+    c_fm_low_mhz: number;
+    c_fm_high_mhz: number;
+    head_jitter_ns: number;
+    track_skew_ns: number;
+    gain_mismatch_pct: number;
+    tbc: boolean;
+    tbc_range_us: number;
+    show_ctdm: boolean;
+  };
   dv: {
     dct_248: boolean;
     bitrate_scale: number;
@@ -160,6 +172,7 @@ export type Params = {
     ecc_miss: number;
     head_clog_rate: number;
     head_clog_frames: number;
+    edge_loss: number;
     concealment: boolean;
   };
   transport: {
@@ -184,6 +197,9 @@ export type Params = {
     residual_samples: number;
     bits: number;
     regenerate_sync: boolean;
+    switch_lines: number;
+    switch_shift_samples: number;
+    switch_streaks: number;
   };
   rf: {
     enabled: boolean;
@@ -928,6 +944,8 @@ export const groups: Group[] = [
           { value: "hi8", label: "Hi8" },
           { value: "dv", label: "DV (MiniDV)" },
           { value: "digital8", label: "Digital8" },
+          { value: "betacam", label: "ベータカム" },
+          { value: "betacam_sp", label: "ベータカム SP" },
           { value: "custom", label: "カスタム" },
         ],
       },
@@ -940,8 +958,8 @@ export const groups: Group[] = [
       },
       r("tape.fm_sync_mhz", "シンクチップ周波数", 2, 8, 0.05, "MHz"),
       r("tape.fm_white_mhz", "ホワイトピーク周波数", 2.5, 10, 0.05, "MHz"),
-      r("tape.fm_channel_mhz", "再生伝送路の帯域", 2.5, 12, 0.1, "MHz"),
-      r("tape.fm_noise", "RF ノイズ", 0, 0.5, 0.005),
+      r("tape.fm_channel_mhz", "再生伝送路の帯域", 2.5, 15, 0.1, "MHz"),
+      r("tape.fm_noise", "RF ノイズ", 0, 0.5, 0.0005),
       r("tape.writing_speed_mps", "ヘッドの書き込み速度", 2, 10, 0.01, "m/s"),
       r("tape.head_spacing_um", "ヘッドの汚れ (スペーシング)", 0, 1, 0.01, "µm"),
       r("tape.color_under_khz", "低域変換周波数", 400, 1200, 1, "kHz"),
@@ -981,15 +999,33 @@ export const groups: Group[] = [
       b("dv.concealment", "エラー修整 (前のフレームで埋める)"),
       r("dv.error_rate", "ブロックの読み取りエラー", 0, 0.05, 0.0005),
       r("dv.burst_rate", "ドロップアウト (読めない区間)", 0, 30, 0.1, "回/s"),
-      r("dv.burst_length", "ドロップアウトの長さ", 1, 27, 1, "seg"),
+      r("dv.burst_length", "ドロップアウトの長さ", 1, 27, 1, "×5 MB"),
       r("dv.head_clog_rate", "ヘッド目詰まり", 0, 30, 0.5, "回/分"),
       r("dv.head_clog_frames", "目詰まりの長さ", 1, 120, 1, "frame"),
+      r("dv.edge_loss", "トラック端の読み取り不良", 0, 0.5, 0.005),
+    ],
+  },
+  {
+    title: "ベータカム (色差トラック)",
+    note:
+      "輝度と色差を 2 本のトラックに別々に FM 記録する放送用の方式。R-Y と B-Y は時間軸を 1/2 に圧縮し、1 ラインの前半と後半に" +
+      "並べて 1 本のトラックに時分割多重で記録する (CTDM)。低域変換クロマではないので、色の帯域が広く、輝度へのモアレも出ない。" +
+      "輝度トラックの搬送波・帯域・雑音・ドロップアウトは「テープ」の設定を使う。",
+    controls: [
+      r("betacam.c_fm_low_mhz", "色差の搬送波 (下端)", 2, 9, 0.05, "MHz"),
+      r("betacam.c_fm_high_mhz", "色差の搬送波 (上端)", 2.5, 10, 0.05, "MHz"),
+      b("betacam.tbc", "内蔵 TBC"),
+      r("betacam.tbc_range_us", "TBC の補正範囲", 0, 20, 0.1, "µs"),
+      r("betacam.head_jitter_ns", "ヘッドごとの揺れ", 0, 500, 1, "ns"),
+      r("betacam.track_skew_ns", "輝度と色差のトラックのずれ", -2000, 2000, 10, "ns"),
+      r("betacam.gain_mismatch_pct", "B-Y の利得の狂い", -50, 50, 1, "%"),
+      b("betacam.show_ctdm", "色差トラックの波形を画面に出す"),
     ],
   },
   {
     title: "テープ: 輝度 (FM 記録)",
     controls: [
-      r("tape.luma_bw_mhz", "輝度帯域", 0.5, 5, 0.05, "MHz"),
+      r("tape.luma_bw_mhz", "輝度帯域", 0.5, 6, 0.05, "MHz"),
       r("tape.luma_noise_ire", "FM ノイズ", 0, 20, 0.1, "IRE"),
       r("tape.emphasis_db", "エンファシス", 0, 20, 0.5, "dB"),
       r("tape.emphasis_mhz", "エンファシス周波数", 0.1, 3, 0.05, "MHz"),
@@ -1004,7 +1040,7 @@ export const groups: Group[] = [
   {
     title: "テープ: 色 (低域変換記録)",
     controls: [
-      r("tape.chroma_bw_khz", "クロマ帯域", 100, 1500, 10, "kHz"),
+      r("tape.chroma_bw_khz", "クロマ帯域", 100, 2500, 10, "kHz"),
       r("tape.chroma_noise_ire", "クロマノイズ", 0, 20, 0.1, "IRE"),
       r("tape.chroma_phase_noise_deg", "位相ノイズ", 0, 45, 0.5, "°"),
       r("tape.chroma_delay_samples", "Y/C 遅延", -10, 20, 1, "smp"),
@@ -1145,6 +1181,9 @@ export const groups: Group[] = [
       r("tbc.residual_samples", "残留ジッタ", 0, 1, 0.01, "smp"),
       r("tbc.bits", "A/D ビット数 (0 = なし)", 0, 12, 1, "bit"),
       b("tbc.regenerate_sync", "同期を作り直す"),
+      r("tbc.switch_lines", "ヘッド切替後の引き込み", 0, 10, 1, "line"),
+      r("tbc.switch_shift_samples", "引き込むまでの横ずれ", -80, 80, 4, "smp"),
+      r("tbc.switch_streaks", "ヘッド切替の白い筋", 0, 3, 0.05),
     ],
   },
   {
@@ -1894,10 +1933,11 @@ export const help: Record<string, string> = {
   "transport.vertical_jitter": "画面全体の上下の揺れ (rms)。安物デッキの V ジッタ。",
 
   // TBC
-  "tbc.enabled": "再生機のタイムベースコレクタ。ジッタ・ワウフラッタ・スキュー・ヘッド切替の曲がりを取り除く。",
+  "tbc.enabled": "再生機のタイムベースコレクタ。ジッタ・ワウフラッタ・スキュー・ヘッド切替の曲がりを取り除く。" +
+    "ヘッド切替のノイズはほとんど出なくなり、画面の下端に、ずれたラインが動かずに残る。",
   "tbc.window_samples": "補正できる時間軸のずれ (ラインメモリの余裕)。超えた分はそのまま残る。",
   "tbc.gate_samples":
-    "前のラインの同期位置からこの範囲だけで次の同期を探す。狭いと急なずれ (ヘッド切替・ノイズバー) で同期を見失い、" +
+    "前のラインの同期位置からこの範囲だけで次の同期を探す。狭いと急なずれ (ノイズバーなど) で同期を見失い、" +
     "前のラインの補正量のままになってラインがずれる。",
   "tbc.reacquire_lines": "同期を見失ってから探す範囲を広げて捕まえ直すまでのライン数。大きいほどずれたラインが長く続く。",
   "tbc.error_rate": "ノイズで同期を誤検出する確率 (1 ラインあたり)。誤った位置が基準になるので、数ライン続けて横に飛ぶ。",
@@ -1906,6 +1946,9 @@ export const help: Record<string, string> = {
   "tbc.regenerate_sync":
     "同期・ブランキングを作り直して出力する。TBC が誤ったずれは受像機の AFC でももう直らない。" +
     "オフだと元の同期をそのまま通す (受像機の AFC が TBC の誤りを一部打ち消す)。",
+  "tbc.switch_lines": "ヘッドが切り替わってから、次のヘッドの同期に合うまでのライン数。その間のラインは横にずれて画面の下端に見える。0 でずれない。",
+  "tbc.switch_shift_samples": "同期に合うまでのラインのずれの大きさ。負で左、正で右。",
+  "tbc.switch_streaks": "ヘッド切替のところに残る短い白い筋の量。「ヘッド切替ノイズ」にも比例する。",
 
   // RF
   "rf.enabled": "デッキの RF 出力 (アンテナ端子) をテレビのチューナで受けた状態にする。",
@@ -2090,7 +2133,8 @@ export const help: Record<string, string> = {
   "tape.format":
     "テープのフォーマット。VHS / ベータ / Video8 は同じ方式 (FM 輝度 + 低域変換クロマ) で、搬送波周波数と帯域が違う。" +
     "S-VHS / Hi8 は搬送波を上げて輝度帯域を広げた高画質版で、S 映像でつなぐのが普通。" +
-    "DV (MiniDV) / Digital8 はデジタル記録で、アナログのテープ処理の代わりに「DV」の設定で処理する。",
+    "DV (MiniDV) / Digital8 はデジタル記録で、アナログのテープ処理の代わりに「DV」の設定で処理する。" +
+    "ベータカム (酸化鉄テープ) / ベータカム SP (メタルテープ) は放送用で、輝度と色差を別のトラックに記録する。カセットの形は近いがベータとは互換性がない。",
   "tape.luma_model":
     "FM を計算: 輝度で搬送波を周波数変調し、ヘッド・テープの伝送路とノイズを通して、ゼロ交差の間隔から復調する。" +
     "ベアディング・砂嵐・RF レベルの低下が自然に出る (重い)。簡易: 帯域制限と加算ノイズで近似する (軽い)。",
@@ -2100,7 +2144,7 @@ export const help: Record<string, string> = {
     "再生伝送路 (ヘッド・テープ・再生アンプ) の帯域。狭いと白のエッジで搬送波が弱まり、" +
     "ゼロ交差を見落として白の右に黒い筋 (ベアディング) が出る。ヘッドの摩耗の目安。",
   "tape.writing_speed_mps":
-    "ビデオヘッドとテープの相対速度。フォーマットとテレビ方式で決まる (VHS NTSC ≒ 5.8 m/s、PAL ≒ 4.85、ベータ ≒ 6.9 / 5.8、8mm ≒ 3.75 / 3.1)。" +
+    "ビデオヘッドとテープの相対速度。フォーマットとテレビ方式で決まる (VHS NTSC ≒ 5.8 m/s、PAL ≒ 4.85、ベータとベータカム ≒ 6.9 / 5.8、8mm ≒ 3.75 / 3.1)。" +
     "記録波長は 速度 / 周波数 なので、遅いほど同じ汚れでも損失が大きい。",
   "tape.head_spacing_um":
     "再生 EQ が想定していない余分なヘッド・テープ間隔 (ヘッドの汚れ、テープの浮き・摩耗)。損失は 54.6 × 間隔 / 波長 [dB] で、" +
@@ -2114,7 +2158,7 @@ export const help: Record<string, string> = {
     "コンポーネントはデッキの中で色を復調し、Y と色差 (Pb = B-Y, Pr = R-Y) で送る。受像機の色副搬送波の同期を通らないので、" +
     "色相の揺れ・ACC・カラーキラー・色相調整は効かない。" +
     "ダイレクト (デジタル / HDMI) はデッキの中で標本化してデジタルのまま送り、受像機の輪郭補正・ガンマ・発振器の揺れも通らない " +
-    "(字幕・文字放送は運ばない)。DV はデジタルの映像をそのまま出す。" +
+    "(字幕・文字放送は運ばない)。DV とベータカムは再生した映像をそのまま出す。" +
     "テープを通さないとき・テープの後に RF でつなぐときはコンポジットになる。",
   "output.direct_sampling":
     "ダイレクト接続の色差の標本化。4:2:2 は色差を水平に 2 画素で 1 つに間引くので、色の細かい縦縞がにじむ。",
@@ -2170,6 +2214,18 @@ export const help: Record<string, string> = {
     "DV と組み合わせると FireWire (i.LINK) 取り込みと同じ経路になる。",
 
   // DV
+  // ベータカム
+  "betacam.c_fm_low_mhz": "色差トラックの搬送波の下端 (色差が負のピーク)。ベータカム 4.0 MHz、SP 5.6 MHz。",
+  "betacam.c_fm_high_mhz": "色差トラックの搬送波の上端 (色差が正のピーク)。ベータカム 5.7 MHz、SP 7.3 MHz。輝度トラックより低い。",
+  "betacam.tbc":
+    "2 本のトラックの同期を測って時間軸を直す。切ると、1/2 に圧縮してある色は伸張で輝度の 2 倍揺れ、輪郭から色がはみ出す。" +
+    "「TBC」のグループ (外付けの TBC) は使わない。",
+  "betacam.tbc_range_us": "内蔵 TBC が直せるずれの大きさ。走行系の揺れやサーチのスキューがこれを超えると、超えたぶんが残る。",
+  "betacam.head_jitter_ns": "輝度と色差のヘッドが別々に揺れる量 (rms)。TBC を切ると、輝度と色の位置がラインごとにばらつく。",
+  "betacam.track_skew_ns": "2 本のトラックの読み出しの時間差。TBC を切ると、色が輝度に対してこの 2 倍ずれる。",
+  "betacam.gain_mismatch_pct": "記録側で B-Y のレベルが R-Y に対して狂う量。0 以外では色相と彩度が変わる。",
+  "betacam.show_ctdm": "伸張する前の色差トラックの信号を白黒で出す。左から同期、R-Y (前半)、B-Y (後半) の順に、横に半分に縮んだ画が並ぶ。",
+
   "dv.bitrate_scale":
     "1 セグメント (5 マクロブロック) に割り当てる符号量の倍率。1 が規格どおり (25 Mbps)。" +
     "下げると、細かい絵柄やノイズの多い所のブロックノイズ・モスキートノイズが目立つ。",
@@ -2179,20 +2235,22 @@ export const help: Record<string, string> = {
   "dv.noise_rate":
     "テープのデータが化けるバーストノイズの頻度。読み取り順に連続したマクロブロックにバイト誤りが乗る。" +
     "誤り訂正で直せない分は修整されるか、見逃されて化けたまま (縞・格子・色のずれたブロック) 復号される。",
-  "dv.noise_length": "バーストノイズ 1 回の平均の長さ (マクロブロック数)。長いとトラックをまたいで画面の離れた場所にも散る。",
+  "dv.noise_length": "バーストノイズ 1 回の平均の長さ (マクロブロック数)。画面の 48 ラインの帯に沿って左から右へ続き、長いと下の段へ移る。",
   "dv.noise_density":
     "バーストノイズの区間で 1 バイトが化ける確率。マクロブロック (77 バイト) あたり 4 バイトまでは誤り訂正で直る。",
   "dv.ecc": "誤り訂正 (内符号のリード・ソロモン)。オフにすると誤りはすべて化けたまま復号される (壊れたファイルの再生に近い)。",
-  "dv.ecc_miss": "訂正しきれない誤りを検出し損ねる確率。検出できた誤りは前のフレームで埋められる。",
+  "dv.ecc_miss": "訂正しきれない誤りを検出し損ねる確率。見逃すと明るさや色の飛んだブロックになる。検出できた誤りは前のフレームで埋められるが、そこに符号の続きを置いていた細かい絵柄のブロックには縞や市松が乗る。",
   "dv.concealment":
     "読めないブロックを前のフレームの同じ位置で埋める。動く映像ではモザイク状の残像になる。" +
     "切ると壊れたブロックがでたらめな色のまま出る。",
   "dv.error_rate": "マクロブロックごとの読み取りエラー (検出されて修整される) の確率 [1/フレーム]。",
-  "dv.burst_rate": "テープの傷などでセグメント単位に読めない区間 (ドロップアウト) の頻度。",
-  "dv.burst_length": "ドロップアウト 1 回の平均の長さ [セグメント]。長いと複数のトラックにまたがり、画面の広い範囲が前のフレームで止まる。",
+  "dv.burst_rate": "テープの傷などで読めない区間 (ドロップアウト) の頻度。",
+  "dv.burst_length": "ドロップアウト 1 回の平均の長さ [5 マクロブロック]。27 で 1 トラック (画面の 48 ラインの帯 1 段)。",
   "dv.head_clog_rate":
     "ヘッドの目詰まり。片方のヘッドなら 1 本おきのトラック (画面に散らばったブロック) が、両方なら画面全体が前のフレームで止まる。",
   "dv.head_clog_frames": "目詰まり 1 回の平均の長さ [フレーム]。長いほど修整の残像が長く続く。",
+  "dv.edge_loss":
+    "ヘッドの汚れや当たりのずれで、トラックの端が読めない割合 (平均)。画面の左端が広く、右端が狭く、段ごとに違う幅で前のフレームのまま残る。カメラをパンすると目立つ。",
 
   // キャプチャ
   "capture.enabled": "受像した映像をキャプチャ機器でデジタル化・圧縮した状態にする。",
@@ -2268,11 +2326,15 @@ export const help: Record<string, string> = {
 
 /** コンポジット信号 (エンコーダ → 受像機) を通すか */
 const composite = (p: Params) => p.encoder.enabled;
-/** アナログのテープ処理 (FM 輝度・低域変換クロマ・走行系・TBC) を通すか */
-const analogTape = (p: Params) => composite(p) && p.tape.enabled && !isDigitalFormat(p.tape.format);
+/** ベータカムの記録・再生を通すか (コンポジットを通さなくても効く) */
+const betacamTape = (p: Params) => p.tape.enabled && isBetacamFormat(p.tape.format);
+/** アナログのテープ処理 (FM 記録・走行系) を通すか */
+const analogTape = (p: Params) => (composite(p) || betacamTape(p)) && p.tape.enabled && !isDigitalFormat(p.tape.format);
+/** 低域変換クロマのテープ処理 (外付けの TBC を含む) を通すか */
+const colorUnder = (p: Params) => analogTape(p) && !betacamTape(p);
 /** DV の記録・再生を通すか (コンポジットを通さなくても FireWire 取り込みとして効く) */
 const dvTape = (p: Params) => p.tape.enabled && isDigitalFormat(p.tape.format);
-const fmModel = (p: Params) => p.tape.luma_model === "fm";
+const fmModel = (p: Params) => p.tape.luma_model === "fm" || betacamTape(p);
 const nonlinearMag = (p: Params) => p.tape.magnetic_model !== "linear";
 /** 実際に使われる接続 (コンポジット以外はテープの再生出力を受像機へ直接つなぐときだけ) */
 const connection = (p: Params): Connection =>
@@ -2340,8 +2402,8 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
   // タイムコード・特殊再生 (受像機へ出す映像がデッキの経路を通るとき)
   "timecode.": (p) => p.timecode.enabled,
   "timecode.margin_x": (p) => p.timecode.position !== "top" && p.timecode.position !== "bottom",
-  "deck.enabled": analogTape,
-  "deck.": (p) => analogTape(p) && p.deck.enabled,
+  "deck.enabled": (p) => composite(p) && analogTape(p),
+  "deck.": (p) => composite(p) && analogTape(p) && p.deck.enabled,
   "deck.auto_tracking": (p) => p.deck.tracking_shift > 0,
   "deck.auto_tracking_s": (p) => p.deck.tracking_shift > 0 && p.deck.auto_tracking,
 
@@ -2357,28 +2419,38 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
 
   // テープ (アナログ)
   "tape.": analogTape,
-  "tape.luma_eq.bands": (p) => p.tape.luma_eq.enabled,
+  "tape.luma_eq.bands": (p) => colorUnder(p) && p.tape.luma_eq.enabled,
   "tape.format": (p) => p.tape.enabled,
   // 簡易モデルでも非線形磁性体なら、搬送波と色の相互変調の計算に搬送波・低域変換の値を使う
   "tape.fm_sync_mhz": (p) => fmModel(p) || nonlinearMag(p),
   "tape.fm_white_mhz": (p) => fmModel(p) || nonlinearMag(p),
-  "tape.color_under_khz": (p) => fmModel(p) || nonlinearMag(p),
-  "tape.color_under_level": (p) => fmModel(p) || nonlinearMag(p),
+  "tape.color_under_khz": (p) => colorUnder(p) && (fmModel(p) || nonlinearMag(p)),
+  "tape.color_under_level": (p) => colorUnder(p) && (fmModel(p) || nonlinearMag(p)),
+  "tape.luma_model": colorUnder,
+  "tape.sharpness_db": colorUnder,
+  "tape.luma_eq.enabled": colorUnder,
+  "tape.chroma_noise_ire": colorUnder,
+  "tape.chroma_phase_noise_deg": colorUnder,
+  "tape.chroma_delay_samples": colorUnder,
   "tape.fm_channel_mhz": fmModel,
   "tape.fm_noise": fmModel,
   // FM を計算するモデルではノイズ・ベアディングは伝送路から自然に出る
   "tape.luma_noise_ire": (p) => !fmModel(p),
   "tape.bearding_threshold_ire": (p) => !fmModel(p),
   "tape.bearding_strength": (p) => !fmModel(p),
-  "tape.saturation_ire": (p) => p.tape.magnetic_model === "tanh",
+  "tape.saturation_ire": (p) => colorUnder(p) && p.tape.magnetic_model === "tanh",
   "tape.rf_saturation": (p) => p.tape.magnetic_model === "tanh",
   "tape.magnetic_media": (p) => p.tape.magnetic_model === "jiles_atherton",
   "tape.rf_drive_hc": (p) => p.tape.magnetic_model === "jiles_atherton",
-  "tape.ja_solver": (p) => p.tape.magnetic_model === "jiles_atherton" && p.tape.luma_model === "fm",
-  "tape.ja_oversample": (p) => p.tape.magnetic_model === "jiles_atherton" && p.tape.luma_model === "fm",
+  "tape.ja_solver": (p) => colorUnder(p) && p.tape.magnetic_model === "jiles_atherton" && p.tape.luma_model === "fm",
+  "tape.ja_oversample": (p) => colorUnder(p) && p.tape.magnetic_model === "jiles_atherton" && p.tape.luma_model === "fm",
   "audio.bias_level": (p) => p.audio.mode === "linear" && p.tape.magnetic_model === "jiles_atherton",
   "output.connection": (p) => composite(p) && p.tape.enabled && !(p.rf.enabled && p.rf.placement !== "before_tape"),
   "output.direct_sampling": directIn,
+
+  // ベータカム
+  "betacam.": betacamTape,
+  "betacam.tbc_range_us": (p) => p.betacam.tbc,
 
   // DV
   "dv.": dvTape,
@@ -2386,9 +2458,14 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
 
   // 走行系・TBC (アナログのテープの再生時だけ)
   "transport.": analogTape,
+  // TBC を通すと切替の跡は tbc.switch_* で決まる
+  "transport.head_switch_lines": (p) => colorUnder(p) && !p.tbc.enabled,
+  "transport.head_switch_offset": (p) => colorUnder(p) && !p.tbc.enabled,
+  "transport.head_switch_noise": colorUnder,
+  "transport.vertical_jitter": colorUnder,
   // トラッキングずれは Hi-Fi 音声のバズにも効く
   "transport.tracking_error": (p) => analogTape(p) || (p.audio.enabled && p.audio.mode === "hifi"),
-  "tbc.": analogTape,
+  "tbc.": colorUnder,
   "tbc.window_samples": (p) => p.tbc.enabled,
   "tbc.gate_samples": (p) => p.tbc.enabled,
   "tbc.reacquire_lines": (p) => p.tbc.enabled,
@@ -2396,6 +2473,9 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
   "tbc.residual_samples": (p) => p.tbc.enabled,
   "tbc.bits": (p) => p.tbc.enabled,
   "tbc.regenerate_sync": (p) => p.tbc.enabled,
+  "tbc.switch_lines": (p) => p.tbc.enabled,
+  "tbc.switch_shift_samples": (p) => p.tbc.enabled && p.tbc.switch_lines > 0,
+  "tbc.switch_streaks": (p) => p.tbc.enabled && p.transport.head_switch_noise > 0,
 
   // RF
   "rf.": composite,
@@ -2429,8 +2509,8 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
   "encoder.uv_bw_mhz": (p) => composite(p) && p.standard === "pal",
 
   // 受像機
-  // DV のダイレクト出力は受像機の処理を一切通らない
-  "decoder.": (p) => composite(p) && !(dvTape(p) && directIn(p)),
+  // DV とベータカムのダイレクト出力は受像機の処理を一切通らない
+  "decoder.": (p) => composite(p) && !((dvTape(p) || betacamTape(p)) && directIn(p)),
   "decoder.yc_separation": ycSeparated,
   "decoder.chroma_bw_mhz": chromaDemod,
   "decoder.acc": chromaDemod,
@@ -2655,6 +2735,18 @@ const formatSpecs: Record<Exclude<TapeFormat, "custom" | DigitalFormat>, FormatS
     lumaBw: 4.8, channel: 9.5, noise: 0.04, connection: "s_video", speed: { ntsc: 3.75, pal: 3.12 }, media: "metal_particle",
     extra: { tape: { dropout_rate: 0.004 } },
   },
+  // 輝度と色差が別のトラックなので低域変換はない (colorUnder はベータの値のまま使わない)。
+  // 帯域と雑音は EBU I18-1992 の受け渡し時の性能に合わせた値 (docs/betacam.md)
+  betacam: {
+    fm: { ntsc: [4.4, 6.4], pal: [4.4, 6.4] }, colorUnder: { ntsc: 688, pal: 685 },
+    lumaBw: 4.1, channel: 10.5, noise: 0.0075, connection: "component", speed: { ntsc: 6.9, pal: 5.75 }, media: "cobalt",
+    extra: { tape: { chroma_bw_khz: 1500, dropout_rate: 0.001 }, betacam: { c_fm_low_mhz: 4.0, c_fm_high_mhz: 5.7 } },
+  },
+  betacam_sp: {
+    fm: { ntsc: [6.8, 8.8], pal: [6.8, 8.8] }, colorUnder: { ntsc: 688, pal: 685 },
+    lumaBw: 5.5, channel: 14, noise: 0.0045, connection: "component", speed: { ntsc: 6.9, pal: 5.75 }, media: "metal_particle",
+    extra: { tape: { chroma_bw_khz: 2000, dropout_rate: 0.0005 }, betacam: { c_fm_low_mhz: 5.6, c_fm_high_mhz: 7.3 } },
+  },
 };
 
 /// フォーマットに合わせる値 (カスタムは何も変えない)。
@@ -2675,7 +2767,7 @@ export function formatDiff(format: TapeFormat, standard: Standard, full = true):
         format, luma_model: "fm", fm_sync_mhz: sync, fm_white_mhz: white, fm_channel_mhz: f.channel,
         fm_noise: f.noise, color_under_khz: f.colorUnder[standard], luma_bw_mhz: f.lumaBw,
         writing_speed_mps: f.speed[standard], magnetic_media: f.media,
-        dropout_rate: 0.002,
+        chroma_bw_khz: 500, dropout_rate: 0.002,
       },
       output: { connection: f.connection },
     },
@@ -2699,7 +2791,7 @@ export function applyDiff(base: any, diff: any): any {
   const out = structuredClone(base);
   const rec = (o: any, d: any) => {
     for (const [k, v] of Object.entries(d)) {
-      if (v && typeof v === "object" && !Array.isArray(v)) rec(o[k], v);
+      if (v && typeof v === "object" && !Array.isArray(v)) rec((o[k] ??= {}), v);
       else o[k] = v;
     }
   };

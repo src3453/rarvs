@@ -1,6 +1,6 @@
 //! DV (民生用デジタルビデオ。IEC 61834 / SMPTE 314M の 25 Mbps 方式) の記録と再生。
 //!
-//! ビットストリームは作らず、画質に効く仕組みだけを再現する:
+//! DV ファイルとしてのストリームは作らず、画質に効く仕組みだけを再現する:
 //!
 //! 1. 13.5 MHz で標本化し直した 720 画素の YCbCr。NTSC は 4:1:1、PAL は 4:2:0 (色差はフィールドごとに間引く)
 //! 2. 8×8 DCT。動きのあるブロック (隣のラインが別フィールドで食い違う) は 2-4-8 DCT
@@ -10,21 +10,25 @@
 //!    セグメントの符号量が一定 (25 Mbps) に収まる最も細かい QNO を選ぶ。複雑な絵柄の周りだけ粗くなる。
 //!    収まりきらない分は、ブロック自身の領域 → 同じマクロブロックの空き → セグメント内の空き の順に詰め、
 //!    それでも入らない高域の係数は捨てる
-//! 5. テープのエラーはノイズではなくマクロブロック単位の欠落になる。再生機はそれを前のフレームの
-//!    同じ位置で埋める (エラー修整) ので、モザイク状の残像になる。片方のヘッドが詰まると
-//!    1 本おきのトラックが読めず、両方なら画面が止まる
+//! 5. テープ上では、画面の 48 ラインの帯 1 段が 1 トラックに、左から右の順で並ぶ。エラーはノイズではなく
+//!    マクロブロック単位の欠落になり、再生機はそれを前のフレームの同じ位置で埋める (エラー修整)。
+//!    読めなかったマクロブロックに溢れた符号を預けていたブロックは、明るさと色は合ったまま
+//!    縞や市松が乗る。カメラが動くと、埋めたところだけ古い絵がモザイク状に残る。片方のヘッドが詰まると 1 段おきに
+//!    読めず、両方なら画面が止まる。トラックの端で読めなくなると、画面の左右の端が段ごとに
+//!    違う幅で崩れ、中央は無傷で残る
 //! 6. バーストノイズ (データ化け): 読み取り順に連続した区間でバイト誤りが起きる。マクロブロックごとの
 //!    誤り訂正 (内符号) で直せる数なら影響なし、多すぎれば検出して修整する。検出を逃した誤り (または
-//!    誤り訂正なし) はそのまま復号され、ブロックの途中から可変長符号の同期が外れてでたらめな係数になる
-//!    (縞・格子模様のブロック)。DV のブロックは固定位置から始まるので、化けるのは当たったブロックだけ
+//!    誤り訂正なし) は、セグメントを実際のビット列に詰めて壊し、そのまま復号する (`vlc.rs`)。
+//!    明るさや色の飛んだブロックも出る
 //!
 //! 処理はフィールドごとに呼ばれる。DV はフレーム (2 フィールド) 単位で符号化するので、
 //! 今のフィールドのラインと、もう一方のフィールドの直前のラインを織り込んだフレームを毎回符号化する
 //! (遅延なし)。エラーの発生はフレーム単位で決め、同じフレームの 2 フィールドで揃える。
 //!
-//! 量子化の表やハフマン符号の長さは規格の傾向に合わせた近似。
+//! 2-4-8 DCT の重みと走査順、クラス分けは規格の傾向に合わせた近似。
 
 pub mod params;
+mod vlc;
 pub use params::DvParams;
 
 use rarvs_core::dct::{ZIGZAG, fdct, idct};
@@ -33,6 +37,7 @@ use rarvs_core::video::VideoFrame;
 use rayon::prelude::*;
 use std::f32::consts::{FRAC_1_SQRT_2, PI};
 use std::sync::OnceLock;
+use vlc::{HEAD_BITS, RawBlock, vlc_len};
 
 /// Video timing parameters required by the DV 25 Mbps codec.
 #[derive(Clone, Copy, Debug)]
@@ -74,10 +79,10 @@ const ECC_CORRECTABLE: u32 = 4;
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum MbState {
     Ok,
-    /// 読めない (誤りを検出した) → 修整する
-    Lost,
-    /// 誤りを見逃して化けたまま復号する (値はバイト誤り率)
-    Corrupt(f32),
+    /// 読めない (誤りを検出した) → 修整する (値は誤ったバイトの数)
+    Lost(u32),
+    /// 誤りを見逃して化けたまま復号する (値は誤ったバイトの数)
+    Corrupt(u32),
 }
 
 /// DV の標本化周波数 (BT.601) [Hz]
@@ -92,12 +97,13 @@ const SEG_BLOCKS: usize = SEG_MBS * MB_BLOCKS;
 const SB_MBS: usize = 27;
 /// 画面の横に並ぶスーパーブロックの数
 const SB_COLS: usize = 5;
+/// 1 トラックのマクロブロック数
+const TRACK_MBS: usize = SB_MBS * SB_COLS;
 /// スーパーブロック 1 段の高さ [ライン]
 const SB_ROW_LINES: usize = 48;
-/// ブロックの領域のうち AC 係数に使える量 [bit]。輝度 14 バイト、色差 10 バイトから
-/// 固定部分 (DC 9 bit + DCT モード 1 bit + クラス 2 bit) を除いたもの
-const LUMA_AREA: f32 = 14.0 * 8.0 - 12.0;
-const CHROMA_AREA: f32 = 10.0 * 8.0 - 12.0;
+/// ブロックの領域 [bit]。輝度 14 バイト、色差 10 バイト
+const LUMA_AREA: usize = 14 * 8;
+const CHROMA_AREA: usize = 10 * 8;
 const EOB_BITS: u32 = 4;
 
 /// QNO + クラスのオフセットから、エリア 0..3 の量子化ステップ (2 の累乗の指数) を引く表
@@ -139,24 +145,6 @@ fn area_of(zz: usize) -> usize {
         6..=20 => 1,
         21..=42 => 2,
         _ => 3,
-    }
-}
-
-/// (ゼロの連続数, 振幅) のハフマン符号の長さ [bit] (符号ビット込み) の近似
-#[inline]
-fn vlc_len(run: u32, amp: u32) -> u32 {
-    let a = 32 - amp.leading_zeros();
-    if run == 0 {
-        // 大きい振幅はエスケープ (7 bit + 振幅 8 bit + 符号)
-        return if amp <= 22 { 1 + 2 * a } else { 16 };
-    }
-    let r = 32 - run.leading_zeros();
-    let len = 2 + 2 * a + 2 * r;
-    if run > 14 || len > 16 {
-        // ゼロの連続だけの符号 (13 bit) + 振幅の符号
-        13 + vlc_len(0, amp)
-    } else {
-        len
     }
 }
 
@@ -334,18 +322,19 @@ impl BlockPos {
 #[derive(Clone, Debug)]
 struct Macroblock {
     blocks: [BlockPos; MB_BLOCKS],
-    /// 輝度での左上と大きさ (スーパーブロックへの割り当てに使う)
+    /// 輝度での左上 (スーパーブロックへの割り当てに使う)
     x: usize,
     y: usize,
-    w: usize,
 }
 
 /// マクロブロックの並びとセグメントの構成
 #[derive(Debug)]
 struct Layout {
     mbs: Vec<Macroblock>,
-    /// セグメントごとの 5 マクロブロック。トラック順 (トラック t のセグメントは t*27 .. t*27+27)
+    /// 符号量を分け合う 5 マクロブロック
     segments: Vec<[usize; SEG_MBS]>,
+    /// テープ上の順のマクロブロック (トラック t は t*TRACK_MBS から)
+    tape: Vec<usize>,
     /// 1 フレームのトラック数 (= スーパーブロックの段数。NTSC 10、PAL 12)
     tracks: usize,
 }
@@ -361,7 +350,7 @@ impl Layout {
             for y in (0..h).step_by(16) {
                 for x in (0..DV_WIDTH).step_by(16) {
                     let blocks = [r(0, x, y), r(0, x + 8, y), r(0, x, y + 8), r(0, x + 8, y + 8), r(1, x / 2, y / 2), r(2, x / 2, y / 2)];
-                    mbs.push(Macroblock { blocks, x, y, w: 16 });
+                    mbs.push(Macroblock { blocks, x, y });
                 }
             }
         } else {
@@ -369,41 +358,59 @@ impl Layout {
             for y in (0..h).step_by(8) {
                 for x in (0..DV_WIDTH - 16).step_by(32) {
                     let blocks = [r(0, x, y), r(0, x + 8, y), r(0, x + 16, y), r(0, x + 24, y), r(1, x / 4, y), r(2, x / 4, y)];
-                    mbs.push(Macroblock { blocks, x, y, w: 32 });
+                    mbs.push(Macroblock { blocks, x, y });
                 }
             }
             let x = DV_WIDTH - 16;
             for y in (0..h).step_by(16) {
                 let s = |plane: u8| BlockPos::Split { plane, x: (x / 4) as u16, y: y as u16 };
                 let blocks = [r(0, x, y), r(0, x + 8, y), r(0, x, y + 8), r(0, x + 8, y + 8), s(1), s(2)];
-                mbs.push(Macroblock { blocks, x, y, w: 16 });
+                mbs.push(Macroblock { blocks, x, y });
             }
         }
 
-        // スーパーブロック: 48 ライン × 画面の 1/5 幅ほどの 27 マクロブロック
+        // スーパーブロック: 48 ライン × 画面の 1/5 幅ほどの 27 マクロブロック。縦に折り返しながら右へ進む
         let tracks = h / SB_ROW_LINES;
-        let mut rows: Vec<Vec<usize>> = vec![Vec::new(); tracks];
-        for (i, mb) in mbs.iter().enumerate() {
-            rows[mb.y / SB_ROW_LINES].push(i);
-        }
-        let mut sb = vec![[[0usize; SB_MBS]; SB_COLS]; tracks];
-        for (row, list) in rows.iter_mut().enumerate() {
-            assert_eq!(list.len(), SB_MBS * SB_COLS);
-            list.sort_by_key(|&i| (2 * mbs[i].x + mbs[i].w, mbs[i].y));
-            for (col, chunk) in list.chunks(SB_MBS).enumerate() {
-                sb[row][col].copy_from_slice(chunk);
-            }
-        }
+        let at: std::collections::HashMap<_, _> = mbs.iter().enumerate().map(|(i, mb)| ((mb.x, mb.y), i)).collect();
+        let sb = |row: usize, col: usize, k: usize| {
+            let top = row * SB_ROW_LINES;
+            // 縦に並ぶ数 n で折り返す
+            let fold = |k: usize, n: usize| if k / n % 2 == 0 { k % n } else { n - 1 - k % n };
+            let (x, y) = if std.is_pal() {
+                ((9 * col + k / 3) * 16, top + fold(k, 3) * 16)
+            } else {
+                // 4.5 列ずつなので、2・4 番目は前のスーパーブロックと列を半分ずつ分け合う
+                let k = k + if col % 2 == 1 { 3 } else { 0 };
+                let x = [0, 4, 9, 13, 18][col] + k / 6;
+                // 右端の列は 16×16 のマクロブロックが 3 つ
+                (x * 32, top + fold(k, 6) * if x == 22 { 16 } else { 8 })
+            };
+            at[&(x, y)]
+        };
         // シャッフリング: セグメントは 5 列のスーパーブロックから、段をずらして 1 つずつ集める
         let mut segments = Vec::with_capacity(tracks * SB_MBS);
         for t in 0..tracks {
-            let rows = [(t + 2) % tracks, (t + 6) % tracks, (t + 8) % tracks, t, (t + 4) % tracks];
             for k in 0..SB_MBS {
-                segments.push(std::array::from_fn(|c| sb[rows[c]][c][k]));
+                segments.push([(2, 2), (6, 1), (8, 3), (0, 0), (4, 4)].map(|(off, col)| sb((t + off) % tracks, col, k)));
             }
         }
-        Self { mbs, segments, tracks }
+        // テープには画面の並びに戻して書く (早送りでもまとまった絵が見えるように)
+        let mut tape = Vec::with_capacity(mbs.len());
+        for row in 0..tracks {
+            for col in 0..SB_COLS {
+                tape.extend((0..SB_MBS).map(|k| sb(row, col, k)));
+            }
+        }
+        Self { mbs, segments, tape, tracks }
     }
+}
+
+/// マクロブロック内の 6 ブロックの領域 [bit]。符号量の倍率は AC 係数の分だけに掛ける
+fn block_areas(scale: f32) -> [usize; MB_BLOCKS] {
+    std::array::from_fn(|i| {
+        let area = if i < 4 { LUMA_AREA } else { CHROMA_AREA };
+        HEAD_BITS + ((area - HEAD_BITS) as f32 * scale) as usize
+    })
 }
 
 /// 変換・重み付けした 1 ブロック
@@ -411,7 +418,6 @@ struct Block {
     coef: [f32; 64],
     m248: bool,
     class: usize,
-    luma: bool,
 }
 
 impl Block {
@@ -468,45 +474,40 @@ fn quantize(b: &Block, qno: usize) -> Coded {
     Coded { levels, codes, limit: [1; 3] }
 }
 
-/// セグメント内の符号の詰め込み (3 段階)。届かなかった係数は捨てられる
-fn allocate(coded: &mut [Coded], blocks: &[Block], scale: f32) {
-    let pos = |c: &Coded, j: usize| if j == 0 { 1 } else { c.codes[j - 1].0 as usize };
-    let mut taken = [0usize; SEG_BLOCKS];
-    let mut left = [0f32; SEG_BLOCKS];
-    for (i, (c, b)) in coded.iter_mut().zip(blocks).enumerate() {
-        let mut room = if b.luma { LUMA_AREA } else { CHROMA_AREA } * scale;
-        let mut j = 0;
-        while j < c.codes.len() && c.codes[j].1 as f32 <= room {
-            room -= c.codes[j].1 as f32;
-            j += 1;
-        }
-        taken[i] = j;
-        left[i] = room;
-        c.limit[0] = pos(c, j);
-    }
-    let mut seg_pool = 0.0;
+/// セグメント内の符号の詰め込み (3 段階)。届かなかった係数は捨てられる。
+/// 符号は途中で切れて次の段階の場所へ続いてよい (`vlc::pack` と同じ割り当て)
+fn allocate(coded: &mut [Coded], areas: &[usize; MB_BLOCKS]) {
+    // placed ビットまでに終わる符号の後の位置
+    let limit = |c: &Coded, placed: usize| {
+        let mut sum = 0;
+        c.codes.iter().take_while(|&&(_, len)| { sum += len as usize; sum <= placed }).last().map_or(1, |c| c.0 as usize)
+    };
+    let mut rest = [0usize; SEG_BLOCKS];
+    let mut placed = [0usize; SEG_BLOCKS];
+    let mut seg_pool = 0;
     for m in 0..SEG_MBS {
-        let range = m * MB_BLOCKS..(m + 1) * MB_BLOCKS;
-        let mut pool: f32 = left[range.clone()].iter().sum();
-        for i in range {
-            let c = &mut coded[i];
-            let mut j = taken[i];
-            while j < c.codes.len() && c.codes[j].1 as f32 <= pool {
-                pool -= c.codes[j].1 as f32;
-                j += 1;
-            }
-            taken[i] = j;
-            c.limit[1] = pos(c, j);
+        let mut pool = 0;
+        for i in 0..MB_BLOCKS {
+            let (k, room) = (m * MB_BLOCKS + i, areas[i] - HEAD_BITS);
+            let total = coded[k].codes.iter().map(|c| c.1 as usize).sum::<usize>();
+            placed[k] = total.min(room);
+            rest[k] = total - placed[k];
+            pool += room - placed[k];
+            coded[k].limit[0] = limit(&coded[k], placed[k]);
+        }
+        for k in m * MB_BLOCKS..(m + 1) * MB_BLOCKS {
+            let n = rest[k].min(pool);
+            pool -= n;
+            rest[k] -= n;
+            placed[k] += n;
+            coded[k].limit[1] = limit(&coded[k], placed[k]);
         }
         seg_pool += pool;
     }
-    for (i, c) in coded.iter_mut().enumerate() {
-        let mut j = taken[i];
-        while j < c.codes.len() && c.codes[j].1 as f32 <= seg_pool {
-            seg_pool -= c.codes[j].1 as f32;
-            j += 1;
-        }
-        c.limit[2] = pos(c, j);
+    for (k, c) in coded.iter_mut().enumerate() {
+        let n = rest[k].min(seg_pool);
+        seg_pool -= n;
+        c.limit[2] = limit(c, placed[k] + n);
     }
 }
 
@@ -548,55 +549,31 @@ fn garbage(rng: &mut Rng) -> [f32; 64] {
     px
 }
 
-/// 誤りを見逃したまま復号したブロック。誤りの位置までは正しく、そこから先は可変長符号の
-/// 同期が外れてでたらめな (run, 振幅) が続き、偽の EOB で終わる。ヘッダ (DC・モード・クラス) に
-/// 当たればブロック全体の明るさ・色や量子化の粗さが変わる
-fn corrupt_block(b: &Block, c: &Coded, qno: usize, limit: usize, density: f32, rng: &mut Rng) -> [f32; 64] {
-    let area_bits: u32 = if b.luma { 112 } else { 80 };
-    let p_hit = 1.0 - (1.0 - density.clamp(0.0, 1.0)).powi(area_bits as i32 / 8);
-    if rng.uniform() >= p_hit {
-        return reconstruct(b, c, qno, limit);
-    }
-    let off = (rng.uniform() * area_bits as f32) as u32;
-    let mut levels = c.levels;
-    let (mut m248, mut class) = (b.m248, b.class);
-    let start = if off < 12 {
-        levels[0] = (rng.uniform() * 512.0 - 256.0).round();
-        if rng.uniform() < 0.25 {
-            m248 = !m248;
-        }
-        class = (rng.next_u64() & 3) as usize;
-        1
-    } else {
-        // 自分の領域の中で誤りの位置にかかる符号から先が化ける
-        let mut bits = 12;
-        let mut start = limit;
-        for (j, &(_, len)) in c.codes.iter().enumerate() {
-            if bits + len as u32 > off {
-                start = if j == 0 { 1 } else { c.codes[j - 1].0 as usize };
-                break;
-            }
-            bits += len as u32;
-        }
-        start.min(limit)
-    };
-    for l in levels[start..].iter_mut() {
-        *l = 0.0;
-    }
-    let mut pos = start;
-    loop {
-        pos += rng.exponential(1.5) as usize;
-        if pos >= 64 {
-            break;
-        }
-        let amp = (1.0 + rng.exponential(3.0)).floor().min(255.0);
-        levels[pos] = if rng.next_u64() & 1 == 0 { amp } else { -amp };
-        pos += 1;
-        if rng.uniform() < 0.12 {
-            break;
+/// 誤りのあるセグメントの復号。ビット列に詰めて、マクロブロックごとに `errors` バイトを化けさせてから
+/// 読み直す。汚れや傷によるので、誤りは続いたバイトに起きる
+fn corrupt_segment(
+    blocks: &[Block],
+    coded: &[Coded],
+    qno: usize,
+    areas: &[usize; MB_BLOCKS],
+    errors: [u32; SEG_MBS],
+    rng: &mut Rng,
+) -> Vec<[f32; 64]> {
+    let raw: Vec<_> =
+        blocks.iter().zip(coded).map(|(b, c)| RawBlock { levels: c.levels, m248: b.m248, class: b.class }).collect();
+    let mut mbs = vlc::pack(&raw, qno, areas);
+    for (mb, n) in mbs.iter_mut().zip(errors) {
+        let bytes = mb.len().div_ceil(8);
+        let n = (n as usize).min(bytes);
+        let start = (rng.uniform() * (bytes - n + 1) as f32) as usize;
+        for byte in mb.chunks_mut(8).skip(start).take(n) {
+            // 0 以外の値を足して必ず変える
+            let flip = 1 + rng.next_u64() % 255;
+            byte.iter_mut().enumerate().for_each(|(i, b)| *b ^= (flip >> i & 1) as u8);
         }
     }
-    reconstruct_levels(m248, class, &levels, qno, 64)
+    let (qnos, out) = vlc::unpack(&mbs, areas);
+    out.iter().enumerate().map(|(k, b)| reconstruct_levels(b.m248, b.class, &b.levels, qnos[k / MB_BLOCKS], 64)).collect()
 }
 
 /// 平均 `mean` のポアソン乱数 (Knuth の方法。平均は小さい前提)
@@ -685,6 +662,22 @@ pub struct DvSim {
     pub stats: DvStats,
 }
 
+impl MbState {
+    fn errors(self) -> u32 {
+        match self {
+            MbState::Ok => 0,
+            MbState::Lost(n) | MbState::Corrupt(n) => n,
+        }
+    }
+
+    fn lost(self) -> bool {
+        matches!(self, MbState::Lost(_))
+    }
+}
+
+/// まったく読めないマクロブロック
+const UNREADABLE: MbState = MbState::Lost(MB_BYTES as u32);
+
 impl DvSim {
     pub fn new(std: DvFormat) -> Self {
         let (aw, h) = std.image_size();
@@ -755,18 +748,17 @@ impl DvSim {
 
         let state = &mut self.state;
         state.fill(MbState::Ok);
-        let segs = &self.layout.segments;
-        for (si, seg) in segs.iter().enumerate() {
-            let head = (si / SB_MBS) & 1;
-            if self.clog_heads & (1 << head) != 0 {
-                seg.iter().for_each(|&m| state[m] = MbState::Lost);
+        let tape = &self.layout.tape;
+        for (t, track) in tape.chunks(TRACK_MBS).enumerate() {
+            if self.clog_heads & (1 << (t & 1)) != 0 {
+                track.iter().for_each(|&m| state[m] = UNREADABLE);
             }
         }
         let er = p.error_rate.clamp(0.0, 1.0);
         if er > 0.0 {
             for l in state.iter_mut() {
                 if rng.uniform() < er {
-                    *l = MbState::Lost;
+                    *l = UNREADABLE;
                 }
             }
         }
@@ -776,35 +768,49 @@ impl DvSim {
                 let start = (rng.uniform() * SB_MBS as f32) as usize;
                 let len = rng.exponential(p.burst_length.max(1.0)).ceil() as usize;
                 for k in start..(start + len.max(1)).min(SB_MBS) {
-                    segs[t * SB_MBS + k].iter().for_each(|&m| state[m] = MbState::Lost);
+                    let at = t * TRACK_MBS + k * SEG_MBS;
+                    tape[at..at + SEG_MBS].iter().for_each(|&m| state[m] = UNREADABLE);
                 }
             }
         }
 
-        // バーストノイズ: 読み取り順 (トラック → セグメント → マクロブロック) に連続した区間のデータが化ける。
-        // 区間はトラックの境目をまたいで次のトラックへ続くことがある
-        let order_len = segs.len() * SEG_MBS;
+        // バイト誤り率 density で読んだマクロブロック: 誤り訂正・検出・見逃し
+        let ecc_miss = p.ecc_miss.clamp(0.0, 1.0);
+        let mut read = |mb: usize, density: f32, rng: &mut Rng| {
+            let errors = (0..MB_BYTES).filter(|_| rng.uniform() < density).count() as u32;
+            if errors == 0 || state[mb].lost() || (p.ecc && errors <= ECC_CORRECTABLE) {
+                return;
+            }
+            state[mb] = if p.ecc && rng.uniform() >= ecc_miss { MbState::Lost(errors) } else { MbState::Corrupt(errors) };
+        };
+
+        // バーストノイズ: 読み取り順に連続した区間のデータが化ける。区間はトラックの境目をまたいで
+        // 次のトラックへ続くことがある
         let density = p.noise_density.clamp(0.0, 1.0);
         let bursts = poisson(&mut rng, p.noise_rate.max(0.0) / frame_rate);
         for _ in 0..bursts {
-            let start = (rng.uniform() * order_len as f32) as usize;
+            let start = (rng.uniform() * tape.len() as f32) as usize;
             let len = (rng.exponential(p.noise_length.max(1.0)).ceil() as usize).max(1);
-            for idx in start..(start + len).min(order_len) {
-                let mb = segs[idx / SEG_MBS][idx % SEG_MBS];
-                let errors = (0..MB_BYTES).filter(|_| rng.uniform() < density).count() as u32;
-                if errors == 0 || state[mb] == MbState::Lost {
-                    continue;
-                }
-                if p.ecc {
-                    if errors <= ECC_CORRECTABLE {
-                        continue;
+            for &mb in &tape[start.min(tape.len())..(start + len).min(tape.len())] {
+                read(mb, density, &mut rng);
+            }
+        }
+
+        // トラック端の読み取り不良: ヘッドがテープに当たり始める側ほど広く、離れる側は狭い。
+        // 幅はトラックごとに揺れ、たまに全部読める (そのときだけ古い絵が更新される)
+        let edge = p.edge_loss.clamp(0.0, 1.0);
+        if edge > 0.0 {
+            for track in tape.chunks(TRACK_MBS) {
+                let mut reach = |mean: f32| if rng.uniform() < 0.15 { 0.0 } else { rng.exponential(mean).min(3.0 * mean) };
+                let (head, tail) = (reach(edge), reach(edge * 0.4));
+                for (k, &mb) in track.iter().enumerate() {
+                    let u = (k as f32 + 0.5) / TRACK_MBS as f32;
+                    let bad = |d: f32, reach: f32| if reach > 0.0 { 0.5 * (-3.0 * (d / reach).powi(2)).exp() } else { 0.0 };
+                    let density = bad(u, head).max(bad(1.0 - u, tail));
+                    if density > 1e-3 {
+                        read(mb, density, &mut rng);
                     }
-                    if rng.uniform() >= p.ecc_miss.clamp(0.0, 1.0) {
-                        state[mb] = MbState::Lost;
-                        continue;
-                    }
                 }
-                state[mb] = MbState::Corrupt(density);
             }
         }
     }
@@ -858,7 +864,8 @@ impl DvSim {
     }
 
     fn code(&mut self, p: &DvParams, seed: u64, frame: u64) {
-        let scale = p.bitrate_scale.clamp(0.05, 4.0);
+        let areas = block_areas(p.bitrate_scale.clamp(0.05, 4.0));
+        let cap = (SEG_MBS * areas.iter().map(|a| a - HEAD_BITS).sum::<usize>()) as u32;
         let layout = &self.layout;
         let planes = &self.planes;
         let state = &self.state;
@@ -871,7 +878,7 @@ impl DvSim {
                 // 変換・重み付け・クラス分け
                 let mut blocks = Vec::with_capacity(SEG_BLOCKS);
                 for &mi in seg {
-                    for (bi, pos) in layout.mbs[mi].blocks.iter().enumerate() {
+                    for pos in &layout.mbs[mi].blocks {
                         let pl = &planes[pos.plane()];
                         let mut px = [0f32; 64];
                         for v in 0..8 {
@@ -891,12 +898,11 @@ impl DvSim {
                             }
                         }
                         let class = CLASS_THRESH.iter().filter(|&&t| max_ac * 0.5 >= t).count();
-                        blocks.push(Block { coef, m248, class, luma: bi < 4 });
+                        blocks.push(Block { coef, m248, class });
                     }
                 }
                 // セグメントの符号量に収まる最も細かい QNO
-                let cap = SEG_MBS as f32 * (4.0 * LUMA_AREA + 2.0 * CHROMA_AREA) * scale;
-                let fits = |q: usize| blocks.iter().map(|b| b.ac_bits(q)).sum::<u32>() as f32 <= cap;
+                let fits = |q: usize| blocks.iter().map(|b| b.ac_bits(q)).sum::<u32>() <= cap;
                 let qno = if fits(QNO_MAX) {
                     QNO_MAX
                 } else if !fits(0) {
@@ -910,11 +916,16 @@ impl DvSim {
                     lo
                 };
                 let mut coded: Vec<Coded> = blocks.iter().map(|b| quantize(b, qno)).collect();
-                allocate(&mut coded, &blocks, scale);
+                allocate(&mut coded, &areas);
 
-                // 同じセグメントのどれかが読めない・化けていれば、セグメント内に溢れた分 (3 回目) も失われる
-                let damaged = seg.iter().any(|&m| state[m] != MbState::Ok);
                 let mut grng = Rng::derive(seed, frame, si as u64, STREAM_DV_GARBAGE);
+                // 読めないマクロブロックは修整されるが、その空きに溢れた符号を置いていた無傷のブロックは、
+                // 化けた続きを読んで高域だけ壊れる
+                let errors = seg.map(|m| state[m].errors());
+                let spilled = coded.iter().any(|c| c.limit[1] < c.limit[2]);
+                let missed = seg.iter().any(|&m| matches!(state[m], MbState::Corrupt(_)));
+                let corrupt = (missed || spilled && errors.contains(&0) && errors != [0; SEG_MBS])
+                    .then(|| corrupt_segment(&blocks, &coded, qno, &areas, errors, &mut grng));
                 let mut truncated = 0;
                 let px = blocks
                     .iter()
@@ -924,12 +935,10 @@ impl DvSim {
                         if c.limit[2] < 64 {
                             truncated += 1;
                         }
-                        let limit = if damaged { c.limit[1] } else { c.limit[2] };
                         match state[seg[k / MB_BLOCKS]] {
-                            MbState::Lost if conceal => None,
-                            MbState::Lost => Some(garbage(&mut grng)),
-                            MbState::Corrupt(d) => Some(corrupt_block(b, c, qno, limit, d, &mut grng)),
-                            MbState::Ok => Some(reconstruct(b, c, qno, limit)),
+                            MbState::Lost(_) if conceal => None,
+                            MbState::Lost(_) => Some(garbage(&mut grng)),
+                            _ => Some(corrupt.as_ref().map_or_else(|| reconstruct(b, c, qno, c.limit[2]), |px| px[k])),
                         }
                     })
                     .collect();
@@ -966,7 +975,7 @@ impl DvSim {
         self.stats = DvStats {
             qno_mean: qsum as f32 / outs.len() as f32,
             truncated_blocks: truncated,
-            lost_mbs: state.iter().filter(|&&s| s == MbState::Lost).count() as u32,
+            lost_mbs: state.iter().filter(|s| s.lost()).count() as u32,
             corrupt_mbs: state.iter().filter(|s| matches!(s, MbState::Corrupt(_))).count() as u32,
         };
     }
@@ -1039,7 +1048,110 @@ mod tests {
             let mut used = vec![0u32; mbs];
             l.segments.iter().flatten().for_each(|&m| used[m] += 1);
             assert!(used.iter().all(|&u| u == 1));
+            // テープ上のトラックは画面の 1 段で、左から右へ進む
+            used.fill(0);
+            l.tape.iter().for_each(|&m| used[m] += 1);
+            assert!(used.iter().all(|&u| u == 1));
+            for (t, track) in l.tape.chunks(TRACK_MBS).enumerate() {
+                assert!(track.iter().all(|&m| l.mbs[m].y / SB_ROW_LINES == t));
+                assert!(track.windows(2).all(|w| l.mbs[w[0]].x <= l.mbs[w[1]].x));
+            }
         }
+    }
+
+    /// 詰めて壊さずに読めば元に戻り、溢れて捨てた分は `allocate` の見積もりと一致する
+    #[test]
+    fn segment_bitstream_roundtrip() {
+        let mut rng = Rng::new(5);
+        for (scale, amount) in [(1.0, 4.0), (1.0, 60.0), (0.3, 20.0)] {
+            let areas = block_areas(scale);
+            let blocks: Vec<Block> = (0..SEG_BLOCKS)
+                .map(|k| {
+                    let amount = if k % 5 == 0 { amount * 6.0 } else { amount };
+                    Block { coef: std::array::from_fn(|_| rng.normal() * amount), m248: k % 3 == 0, class: k % 4 }
+                })
+                .collect();
+            let mut coded: Vec<Coded> = blocks.iter().map(|b| quantize(b, 9)).collect();
+            allocate(&mut coded, &areas);
+            let raw: Vec<_> = blocks
+                .iter()
+                .zip(&coded)
+                .map(|(b, c)| RawBlock { levels: c.levels, m248: b.m248, class: b.class })
+                .collect();
+            let mbs = vlc::pack(&raw, 9, &areas);
+            let (qnos, out) = vlc::unpack(&mbs, &areas);
+            assert!(qnos.iter().all(|&q| q == 9));
+            for ((r, c), o) in raw.iter().zip(&coded).zip(&out) {
+                let mut want = r.clone();
+                want.levels[c.limit[2].min(64)..].fill(0.0);
+                assert_eq!(&want, o);
+            }
+            // 1 つのマクロブロックが壊れても、他のブロックは自分の領域とマクロブロック内の分までは正しい
+            let mut broken = mbs.clone();
+            broken[0].iter_mut().for_each(|b| *b = (rng.next_u64() & 1) as u8);
+            let (_, out) = vlc::unpack(&broken, &areas);
+            for ((r, c), o) in raw.iter().zip(&coded).zip(&out).skip(MB_BLOCKS) {
+                let n = c.limit[1].min(64);
+                assert_eq!(r.levels[..n], o.levels[..n]);
+            }
+        }
+    }
+
+    /// トラック端の読み取り不良は左右の端に集まり、中央は残る
+    #[test]
+    fn edge_loss_spares_the_center() {
+        let p = DvParams { edge_loss: 0.15, ..DvParams::default() };
+        let mut dv = DvSim::new(NTSC);
+        let mut bad = [0u32; 3];
+        for f in 0..50 {
+            dv.advance_errors(f, &p, 1);
+            for (mb, s) in dv.layout.mbs.iter().zip(&dv.state) {
+                bad[mb.x * 3 / DV_WIDTH] += (*s != MbState::Ok) as u32;
+            }
+        }
+        assert!(bad[0] > bad[2] && bad[2] > 4 * bad[1], "{bad:?}");
+    }
+
+    /// 実際の DV ファイル (NTSC の raw DV) を読み、同じファイルを ffmpeg で復号した yuv411p と比べる。
+    /// 符号表・詰め込み・シャッフリング・量子化の照合用:
+    ///   ffmpeg -i in.ppm -vf scale=720:480 -pix_fmt yuv411p -r ntsc -frames:v 1 -f dv t.dv
+    ///   ffmpeg -i t.dv -f rawvideo t.yuv
+    #[test]
+    #[ignore = "RARVS_DV_FILE (拡張子なし) に .dv / .yuv の組が必要"]
+    fn matches_real_dv_file() {
+        let base = std::env::var("RARVS_DV_FILE").unwrap();
+        let dv = std::fs::read(format!("{base}.dv")).unwrap();
+        let yuv = std::fs::read(format!("{base}.yuv")).unwrap();
+        let l = Layout::new(NTSC);
+        let areas = block_areas(1.0);
+        let (mut err, mut n, mut worst) = (0f64, 0u32, 0f32);
+        for (si, seg) in l.segments.iter().enumerate() {
+            let (t, k) = (si / SB_MBS, si % SB_MBS);
+            let mbs: Vec<Vec<u8>> = (0..SEG_MBS)
+                .map(|m| {
+                    // シーケンスの先頭 6 ブロックの後、音声 1 + 映像 15 の繰り返し
+                    let v = k * SEG_MBS + m;
+                    let at = t * 12000 + (6 + v / 15 * 16 + 1 + v % 15) * 80;
+                    dv[at + 3..at + 80].iter().flat_map(|b| (0..8).rev().map(move |i| b >> i & 1)).collect()
+                })
+                .collect();
+            let (qnos, out) = vlc::unpack(&mbs, &areas);
+            for (i, b) in out.iter().enumerate().filter(|(_, b)| !b.m248) {
+                let px = reconstruct_levels(false, b.class, &b.levels, qnos[i / MB_BLOCKS], 64);
+                let pos = l.mbs[seg[i / MB_BLOCKS]].blocks[i % MB_BLOCKS];
+                // ファイルの色差は Cr, Cb の順
+                let (off, w) = [(0, 720), (720 * 480 * 5 / 4, 180), (720 * 480, 180)][pos.plane()];
+                for (j, v) in px.iter().enumerate() {
+                    let (x, y) = pos.coord(j % 8, j / 8);
+                    let e = (v - yuv[off + y * w + x] as f32).abs();
+                    err += e as f64;
+                    worst = worst.max(e);
+                    n += 1;
+                }
+            }
+        }
+        println!("mean {} worst {worst} over {n} px", err / n as f64);
+        assert!(n > 200_000 && err / (n as f64) < 0.5);
     }
 
     #[test]

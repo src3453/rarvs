@@ -48,6 +48,16 @@ impl Default for ComponentOut {
 impl ComponentOut {
     /// S 映像 (`field.separate`) のフィールドをコンポーネントに変える。Y はそのまま
     pub fn process(&mut self, field: &mut Field) {
+        self.process_with(field, Cascade::butter_lowpass_at(2, CHROMA_BW_MHZ * 1e6, field.std.fs));
+    }
+
+    /// 色差をベースバンドのまま持っているデッキ (ベータカムなど) の出力。`field` の C は計算の都合で副搬送波に
+    /// 載せただけなので、色差を `bw_mhz` まで残して戻す
+    pub fn process_wide(&mut self, field: &mut Field, bw_mhz: f32) {
+        self.process_with(field, Cascade::butter_lowpass_at(6, bw_mhz * 1e6, field.std.fs));
+    }
+
+    fn process_with(&mut self, field: &mut Field, lp: Cascade) {
         use std::f32::consts::FRAC_PI_2;
         assert!(field.separate && !field.component, "Y/C 分離のフィールドを渡すこと");
         let s = field.std;
@@ -99,7 +109,6 @@ impl ComponentOut {
         }
 
         // --- 同期検波と色差ローパス (ライン並列) ---
-        let lp = Cascade::butter_lowpass_at(2, CHROMA_BW_MHZ * 1e6, s.fs);
         let lead = lp.group_delay(1e3, s.fs).round().max(0.0) as usize;
         // バーストの区間は検波しない (色差の出力は帰線区間で 0)
         let from = s.burst_end + 8;

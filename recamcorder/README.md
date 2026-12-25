@@ -1,0 +1,74 @@
+# reCamcorder
+
+ゲームの画面を、カムコーダーで撮った映像にする。[RARVS](../README.md) の派生プロジェクト。
+テープの信号処理は RARVS のものを使い、reCamcorder はカメラとしての動きを受け持つ。
+
+## 構成
+
+| 場所 | 内容 |
+| --- | --- |
+| `core/` (`recam-core`) | カムコーダー本体。ゲームにも GPU にも依存しない |
+| `ffi/` (`recam-ffi`) | C ABI。`recamcorder.dll` と [`recamcorder.h`](ffi/include/recamcorder.h) |
+| `gmod/` (`recam-gmod`) | Garry's Mod のアドオンと DLL。[導入と使い方](gmod/README.md) |
+
+## コアが受け持つもの
+
+| 部分 | 内容 | ソース |
+| --- | --- | --- |
+| ズーム | 加減速するモーター、光学ズームとその先のデジタルズーム | `camera/zoom.rs` |
+| 手ブレ | 構えの揺れ、歩行、着地、向きを変えたときの遅れ | `camera/shake.rs` |
+| 手振れ補正 | 電子式。ずらせる範囲は画角の 4 % | `camera/steady.rs` |
+| 光学系 | コントラスト AF、被写界深度、絞り、歪み、周辺減光、ピントによる画角の変化、スミア | `camera/focus.rs`, `camera/mod.rs` |
+| 露出 | 撮れた映像の明るさを見て絞りと増感を動かす。増感するとノイズが増える | `camera/exposure.rs` |
+| ライト | ビデオライト (点けると電池が 1.8 倍の速さで減る) と赤外ライト | `camera/exposure.rs` |
+| ナイトビジョン | 赤外線フィルターを外したセンサー | `camera/exposure.rs` |
+| 画面表示 | REC、カウンタ、電池、テープ残量、ズーム、日時など | `camera/display.rs` |
+| マイク | 風切り音、振動、ズームのモーター音、自動録音レベル、音割れ | `mic.rs`, `sound.rs` |
+| テープ | RARVS を CPU で動かす。GPU で動かすホストは使わない | `engine.rs` |
+
+コアが決めるのは「どう描くか」の数値まで。ぼかしや歪みを画面に掛けるのはホストのシェーダーの仕事になる。
+
+## ホストごとの機能
+
+ホストは、描けるものを `recam_create` のビットで伝える。コアは描けないものを止め、残りの動きを合わせる。
+
+| 機能 | ビット | Garry's Mod | Unity / Unreal Engine / Minecraft など |
+| --- | --- | --- | --- |
+| 深度によるボケ | `RECAM_DEPTH_BLUR` | ○ | ○ |
+| 歪み、周辺減光、デジタルズーム | `RECAM_LENS` | ○ | ○ |
+| 露出とノイズ | `RECAM_EXPOSURE` | ○ (白飛びした映像から) | ○ |
+| スミア | `RECAM_SMEAR` | ○ (白飛びした映像から) | ○ |
+| ライト | `RECAM_LAMPS` | ○ (自分の画面だけ) | ○ |
+| HDR の映像を露出に使う | `RECAM_HDR` | × | ○ |
+| シャッター時間によるモーションブラー | `RECAM_MOTION_BLUR` | × | ○ |
+| テープの処理 | | CPU | GPU。CPU も選べる |
+
+Garry's Mod は D3D9 で、計算シェーダーも HDR のままの映像も使えないため、機能を限った版になる。
+その制約をコアには持ち込まない。ほかのホストは上の機能をすべて使う前提で作る。
+
+**今あるのはコア、C ABI、Garry's Mod 版。** Unity と Unreal Engine のパッケージ、Minecraft の MOD はまだない。
+
+## ホストの作り方
+
+1. `recam_create` に使える機能を渡し、`recam_set_settings` と `recam_set_tape` で設定する
+2. 毎フレーム `recam_step` にプレイヤーの動きを渡し、返ってきた向き・位置・画角でカメラを描く
+3. 1 秒に約 20 回、`recam_probe_place` の 9 方向へレイを飛ばし、距離と明るさを `recam_set_probes` に渡す
+4. 描いた映像に、ボケ → 歪み・周辺減光・スミア → 露出とノイズの順に効果を掛ける
+5. テープに通す
+   - GPU: ホスト側で RARVS の GPU 経路を動かす。画面表示は `recam_osd` の文字列を使い、映像の平均の明るさを `recam_input.level` に渡す
+   - CPU: `recam_push_picture` に 4:3 の映像を渡し、`recam_pull_picture` で結果を受け取る。明るさは自動で測る
+6. 音声スレッドで `recam_process_sound` を呼ぶ
+
+| ホスト | 呼び方 |
+| --- | --- |
+| Unity | C# の P/Invoke。構造体は `recamcorder.h` と同じ並び |
+| Unreal Engine | C++ プラグインから `recamcorder.h` を直接使う |
+| Minecraft | Java の Foreign Function & Memory API か JNA |
+
+構造体や関数を変えたら `RECAM_ABI_VERSION` を上げる。
+
+## 確認
+
+```powershell
+cargo test -p recam-core -p recam-ffi -p recam-gmod --lib
+```

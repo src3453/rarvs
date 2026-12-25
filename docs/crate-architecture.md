@@ -18,6 +18,7 @@
 | `rarvs-pal` | PAL GPU shader module (`shaders/pal.slang`) and PAL-facing re-exports | Implemented in `crates/rarvs-pal`; depends on `rarvs-composite`. PAL CPU color math lives in the parent because the shared encoder/receiver calls it |
 | `rarvs-tubecam` | Tube-camera CPU model and matching GPU implementation | Implemented in `crates/rarvs-tubecam` |
 | `rarvs-dv` | DV/Digital8 frame codec model | Implemented in `crates/rarvs-dv`; the `rarvs-ntsc` pipeline calls it |
+| `rarvs-betacam` | Betacam/Betacam SP: separate luma and chroma tracks, CTDM (time-compressed R-Y/B-Y), envelope-domain FM, built-in TBC and DOC | Implemented in `crates/rarvs-betacam`; depends on core and tape. The `rarvs-ntsc` pipeline calls it. See [betacam.md](betacam.md) |
 | `rarvs-mpeg2` | MPEG-2 (ISO/IEC 13818-2) I/P/B video encoder and decoder with frame/field motion compensation | Implemented in `crates/rarvs-mpeg2`; shared by DVD-Video |
 | `rarvs-mpeg1` | MPEG-1 (ISO/IEC 11172-2) I/P/B video encoder and decoder with half-pel frame motion compensation | Implemented in `crates/rarvs-mpeg1`; shared by Video CD and DVD-Video MPEG-1 |
 | `rarvs-dvdvideo` | DVD-Video MPEG-2/MPEG-1 encoder/decoder, disc error model, and player output connection | Implemented in `crates/rarvs-dvdvideo`; depends on `rarvs-mpeg2`/`rarvs-mpeg1` and `rarvs-composite` for the composite/S-Video/component path. Optional GPU path (`gpu` feature) covers RGB→YUV, player output, and MPEG-2 motion search |
@@ -32,6 +33,7 @@
 | `rarvs-muse` | MUSE CPU reference and GPU implementation in one crate | Current `crates/rarvs-muse` |
 | `rarvs-ffi` | C ABI for render hosts | Current `crates/rarvs-ffi` |
 | `rarvs-livein` | Live input and sharing: window capture (WGC), app audio loopback, NDI, Spout2, and the window list | Implemented in `crates/rarvs-livein`; has no dependency on the signal crates; used by `rarvs-gui` and `revhs` |
+| `recam-core`, `recam-ffi`, `recam-gmod` | reCamcorder: camcorder simulation for games, its C ABI, and the Garry's Mod module | In `recamcorder/`, a derived project; depends on `rarvs-ntsc`, the disc crates, `rarvs-fx`, and `rarvs-ffi`. Nothing in `crates/` depends on it. See [its README](../recamcorder/README.md) |
 | `rarvs-gui` | Tauri application, source management, preview, recording, and orchestration of the signal crates | Current `src-tauri` package |
 
 `rarvs-composite` owns the composite signal representation and its codec. `rarvs-ntsc` is the VHS/NTSC product pipeline built on it, and `rarvs-pal` owns the PAL GPU shader module. The PAL timing table and PAL CPU color math are shared codec code and therefore live in `rarvs-core`/`rarvs-composite`, not in the PAL product crate.
@@ -44,6 +46,7 @@ rarvs-core
   ├── rarvs-cc
   ├── rarvs-jtes
   ├── rarvs-dv
+  ├── rarvs-betacam ── rarvs-tape
   ├── rarvs-mpeg2
   │     └── rarvs-mpeg1
   ├── rarvs-dvdvideo ── rarvs-composite, rarvs-mpeg2, rarvs-mpeg1
@@ -55,7 +58,7 @@ rarvs-core
   │     ├── rarvs-pal
   │     └── rarvs-fx ── rarvs-tape ── rarvs-magnetic-core
   ├── rarvs-muse
-  └── rarvs-ntsc (also: rarvs-composite, rarvs-fx, rarvs-dv, rarvs-tubecam)
+  └── rarvs-ntsc (also: rarvs-composite, rarvs-fx, rarvs-dv, rarvs-betacam, rarvs-tubecam)
 
 rarvs-wvhs ── rarvs-tape ── rarvs-magnetic-core
      └────── rarvs-core

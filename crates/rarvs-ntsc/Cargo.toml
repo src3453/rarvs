@@ -41,6 +41,7 @@ required-features = ["gpu"]
 bytemuck = { version = "1", features = ["derive"], optional = true }
 rayon.workspace = true
 rarvs-core = { path = "../rarvs-core" }
+rarvs-betacam = { path = "../rarvs-betacam" }
 rarvs-dv = { path = "../rarvs-dv" }
 rarvs-dvdvideo = { path = "../rarvs-dvdvideo" }
 rarvs-vcd = { path = "../rarvs-vcd" }

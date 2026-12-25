@@ -39,6 +39,6 @@
 
 # 字体の出典
 
-テレビとデッキの画面の文字は、RARVS に内蔵のドットフォント RARVS OSD で描く。jiskan16 と、RARVS の 5×7 ドットの字をもとに作った。出典と直し方は `crates/rarvs-composite/fonts/README.md` にある。ここには写しを置かない。
+テレビとデッキの画面の文字は、RARVS に内蔵のドットフォント RARVS OSD で描く。RARVS のために作ったもので、漢字は jiskan16 をもとにしている。出典と直し方は `crates/rarvs-composite/fonts/README.md` にある。ここには写しを置かない。
 
 `851tegaki-zatsu-tight.woff2` は、8:51:22 pm 氏の [851手書き雑フォント](https://pm85122.onamae.jp/851fontpage.html) Ver 0.883 を、日本語と欧文に絞って字間を詰めたもの ([利用規約](https://pm85122.onamae.jp/851fontTerm.html): 改造・再配布・商用利用は自由、単品での販売は不可)。

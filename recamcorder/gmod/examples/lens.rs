@@ -1,0 +1,99 @@
+//! Draws a picture through shaders/recam_lens.hlsl on Direct3D 9, as the game does.
+//!
+//!   cargo run -p recam-gmod --example lens -- <in.png> <out.png> [distortion vignette gain noise smear digital filmed]
+
+#[cfg(windows)]
+fn main() {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Graphics::Direct3D::Fxc::D3DCompile;
+    use windows::Win32::Graphics::Direct3D9::*;
+    use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExA, WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW};
+    use windows::core::s;
+
+    const SOURCE: &str = include_str!("../shaders/recam_lens.hlsl");
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let picture = image::open(&args[0]).unwrap().to_rgb8();
+    let (w, h) = picture.dimensions();
+    let mut v = [0.07f32, 0.3, 1.0, 0.0, 1.0, 1.0, 1.0];
+    for (value, text) in v.iter_mut().zip(&args[2..]) {
+        *value = text.parse().unwrap();
+    }
+    let constants: [f32; 12] =
+        [v[0], v[1], v[2], v[3], 0.37, 0.71, v[4], v[5], v[6], v[6] * w as f32 / h as f32, 0.0, 0.0];
+
+    unsafe {
+        let window =
+            CreateWindowExA(WINDOW_EX_STYLE(0), s!("STATIC"), s!("lens"), WS_OVERLAPPEDWINDOW, 0, 0, 64, 64, None, None, None, None).unwrap();
+        let mut present = D3DPRESENT_PARAMETERS {
+            Windowed: true.into(),
+            SwapEffect: D3DSWAPEFFECT_DISCARD,
+            hDeviceWindow: window,
+            ..Default::default()
+        };
+        let mut device = None;
+        Direct3DCreate9(D3D_SDK_VERSION)
+            .unwrap()
+            .CreateDevice(0, D3DDEVTYPE_HAL, HWND::default(), D3DCREATE_HARDWARE_VERTEXPROCESSING as u32, &mut present, &mut device)
+            .unwrap();
+        let device = device.unwrap();
+        let surface = |pool_texture: bool| {
+            let (usage, pool) = if pool_texture { (0, D3DPOOL_MANAGED) } else { (D3DUSAGE_RENDERTARGET as u32, D3DPOOL_DEFAULT) };
+            let mut texture = None;
+            device.CreateTexture(w, h, 1, usage, D3DFMT_A8R8G8B8, pool, &mut texture, std::ptr::null_mut()).unwrap();
+            texture.unwrap()
+        };
+        let input = surface(true);
+        let mut rect = D3DLOCKED_RECT::default();
+        input.LockRect(0, &mut rect, std::ptr::null(), 0).unwrap();
+        for (x, y, p) in picture.enumerate_pixels() {
+            let at = rect.pBits.cast::<u8>().offset(y as isize * rect.Pitch as isize + x as isize * 4);
+            at.cast::<[u8; 4]>().write([p[2], p[1], p[0], 255]);
+        }
+        input.UnlockRect(0).unwrap();
+
+        let mut code = None;
+        D3DCompile(SOURCE.as_ptr().cast(), SOURCE.len(), None, None, None, s!("main"), s!("ps_3_0"), 0, 0, &mut code, None).unwrap();
+        let shader = device.CreatePixelShader(code.unwrap().GetBufferPointer().cast()).unwrap();
+        let output = surface(false).GetSurfaceLevel(0).unwrap();
+        device.SetRenderTarget(0, &output).unwrap();
+        device.SetPixelShader(&shader).unwrap();
+        device.SetPixelShaderConstantF(0, constants.as_ptr(), 3).unwrap();
+        device.SetTexture(0, &input).unwrap();
+        for (state, value) in [
+            // The engine reads and writes linear light.
+            (D3DSAMP_SRGBTEXTURE, 1),
+            (D3DSAMP_MINFILTER, D3DTEXF_LINEAR.0 as u32),
+            (D3DSAMP_MAGFILTER, D3DTEXF_LINEAR.0 as u32),
+            (D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP.0 as u32),
+            (D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP.0 as u32),
+        ] {
+            device.SetSamplerState(0, state, value).unwrap();
+        }
+        device.SetRenderState(D3DRS_SRGBWRITEENABLE, 1).unwrap();
+        device.SetRenderState(D3DRS_ZENABLE, 0).unwrap();
+        device.SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE.0 as u32).unwrap();
+        device.SetFVF(D3DFVF_XYZRHW | D3DFVF_TEX1).unwrap();
+        let (r, b) = (w as f32 - 0.5, h as f32 - 0.5);
+        let quad: [[f32; 6]; 4] =
+            [[-0.5, -0.5, 0.0, 1.0, 0.0, 0.0], [r, -0.5, 0.0, 1.0, 1.0, 0.0], [-0.5, b, 0.0, 1.0, 0.0, 1.0], [r, b, 0.0, 1.0, 1.0, 1.0]];
+        device.BeginScene().unwrap();
+        device.DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, quad.as_ptr().cast(), 24).unwrap();
+        device.EndScene().unwrap();
+
+        let mut copy = None;
+        device.CreateOffscreenPlainSurface(w, h, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &mut copy, std::ptr::null_mut()).unwrap();
+        let copy = copy.unwrap();
+        device.GetRenderTargetData(&output, &copy).unwrap();
+        copy.LockRect(&mut rect, std::ptr::null(), D3DLOCK_READONLY as u32).unwrap();
+        image::RgbImage::from_fn(w, h, |x, y| {
+            let p = rect.pBits.cast::<u8>().offset(y as isize * rect.Pitch as isize + x as isize * 4);
+            image::Rgb([*p.add(2), *p.add(1), *p])
+        })
+        .save(&args[1])
+        .unwrap();
+        copy.UnlockRect().unwrap();
+    }
+}
+
+#[cfg(not(windows))]
+fn main() {}

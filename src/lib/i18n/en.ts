@@ -34,6 +34,7 @@ const groups: Record<string, string> = {
   "OSD (画面表示)": "OSD (On-Screen Display)",
   "テープ: フォーマット": "Tape: Format",
   "DV (MiniDV / Digital8)": "DV (MiniDV / Digital8)",
+  "ベータカム (色差トラック)": "Betacam (Chroma Track)",
   "テープ: 輝度 (FM 記録)": "Tape: Luma (FM Recording)",
   "テープ: 色 (低域変換記録)": "Tape: Chroma (Color-Under)",
   "テープ: 磁性体": "Tape: Magnetic Medium",
@@ -87,6 +88,8 @@ const notes: Record<string, string> = {
     "Selecting a format sets the carrier frequencies, color-under frequency, bandwidth and so on together and switches to the FM model (changing the TV system also re-aligns the values for that system).",
   "DV (MiniDV / Digital8)":
     "Used instead of the analog tape path when the format is DV / Digital8. 25 Mbps, 4:1:1 (4:2:0 for PAL) DCT compression with a constant bit budget per 5 macroblocks, so block noise appears around detailed areas. With “Pass the composite signal” off it behaves like FireWire capture (stays digital); on, like the deck's analog output.",
+  "ベータカム (色差トラック)":
+    "A broadcast system that FM-records luma and color difference on two separate tracks. R-Y and B-Y are each compressed to half their duration and placed in the first and second half of a line, time-multiplexed onto one track (CTDM). There is no color-under carrier, so color bandwidth is wide and there is no chroma moiré in luma. The luma track's carrier, bandwidth, noise and dropouts use the “Tape” settings.",
   "テープ: 磁性体":
     "Jiles–Atherton uses coefficients fitted to each tape type's coercivity and squareness, with the recording field given as a multiple of Hc. FM luma RF is solved line by line with state (8× oversampling by default); chroma and audio use a curve built from J-A driven by bias (FM carrier for chroma, AC bias for audio). The coefficients are estimates from nominal coercivity and squareness, not measurements of real tape.",
   "テープ: 傷み": "Creases are band-shaped noise streaming down the picture; head clogs briefly fill the whole screen with snow.",
@@ -303,6 +306,14 @@ const labels: Record<string, string> = {
   "tape.head_spacing_um": "Head dirt (spacing)",
   "tape.color_under_khz": "Color-under frequency",
   "tape.color_under_level": "Color-under recording level",
+  "betacam.c_fm_low_mhz": "Chroma carrier (low end)",
+  "betacam.c_fm_high_mhz": "Chroma carrier (high end)",
+  "betacam.tbc": "Built-in TBC",
+  "betacam.tbc_range_us": "TBC correction range",
+  "betacam.head_jitter_ns": "Per-head jitter",
+  "betacam.track_skew_ns": "Luma-to-chroma track skew",
+  "betacam.gain_mismatch_pct": "B-Y gain error",
+  "betacam.show_ctdm": "Show the chroma track signal on screen",
   "dv.bitrate_scale": "Bit budget (1 = 25 Mbps)",
   "dv.dct_248": "2-4-8 DCT for moving blocks",
   "dv.noise_rate": "Burst noise (data corruption)",
@@ -316,6 +327,7 @@ const labels: Record<string, string> = {
   "dv.burst_length": "Dropout length",
   "dv.head_clog_rate": "Head clogs",
   "dv.head_clog_frames": "Clog length",
+  "dv.edge_loss": "Track-edge read loss",
   "tape.luma_bw_mhz": "Luma bandwidth",
   "tape.luma_noise_ire": "FM noise",
   "tape.emphasis_db": "Emphasis",
@@ -360,6 +372,9 @@ const labels: Record<string, string> = {
   "tbc.residual_samples": "Residual jitter",
   "tbc.bits": "A/D bits (0 = none)",
   "tbc.regenerate_sync": "Regenerate sync",
+  "tbc.switch_lines": "Relock after head switch",
+  "tbc.switch_shift_samples": "Shift until relock",
+  "tbc.switch_streaks": "Head-switch white streaks",
   "rf.enabled": "Receive over RF",
   "rf.snow_ire": "Snow",
   "rf.ghost_gain": "Ghost",
@@ -643,6 +658,8 @@ const options: Record<string, Record<string, string>> = {
     hi8: "Hi8",
     dv: "DV (MiniDV)",
     digital8: "Digital8",
+    betacam: "Betacam",
+    betacam_sp: "Betacam SP",
     custom: "Custom",
   },
   "tape.luma_model": {
@@ -792,6 +809,8 @@ const presets: Record<string, string> = {
   "60 年代の白黒テレビ中継": "1960s Black-and-White Live TV",
   "70 年代のスタジオ (プランビコン 3 管)": "1970s Studio (3-Tube Plumbicon)",
   "80 年代のニュース取材 (サチコン)": "1980s News Gathering (Saticon)",
+  "80 年代のベータカム取材": "1980s Betacam News Gathering",
+  "90 年代のベータカム SP": "1990s Betacam SP",
   "使い古した撮像管カメラ": "Worn-Out Tube Camera",
   "撮像管の効果だけ": "Camera Tube Effect Only",
   "VHS 標準 (SP)": "VHS Standard (SP)",
@@ -882,6 +901,10 @@ const presetNotes: Record<string, string> = {
     "Dubbed three times over. Thick edges and bleeding color",
   "長く放置したテープ。色が褪せ、ノイズバーと画面の揺れが出る":
     "A tape left in storage for years. Faded color, noise bars and an unsteady picture",
+  "撮像管カメラと酸化鉄テープの一体型。色がにじまず、家庭用よりはっきり映る。わずかなざらつきが残る":
+    "A tube camera and oxide tape in one unit. Color stays in place and the picture is much clearer than home video, with slight grain",
+  "メタルテープの放送用デッキ。細部と色の輪郭がほぼそのまま残る":
+    "A broadcast deck using metal tape. Fine detail and color edges survive almost intact",
   "時間軸補正が同期を見失い、ラインの束が横に飛ぶ":
     "The time base corrector loses sync and groups of lines jump sideways",
   "再生時に輪郭を持ち上げるデッキ。縁に白い線が付く":

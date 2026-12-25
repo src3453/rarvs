@@ -3,6 +3,7 @@
 use crate::adjust::InputAdjust;
 use rarvs_tubecam::camera::{CameraInput, CameraSim};
 use rarvs_fx::capture::{CaptureSim, CodecStats};
+use rarvs_betacam::BetacamSim;
 use rarvs_composite::component::ComponentOut;
 use rarvs_composite::decoder::Decoder;
 use rarvs_fx::deinterlace::Deinterlacer;
@@ -14,7 +15,7 @@ use crate::params::{Connection, DecoderParams, OsdMode, OsdParams, Params};
 use rarvs_fx::rf::RfSim;
 use crate::tape::{TapeScan, TapeSim};
 use rarvs_composite::vbi::Timecode;
-use rarvs_fx::tbc::Tbc;
+use rarvs_fx::tbc::{HeadSwitch, Tbc};
 use crate::timing::Standard;
 use rayon::prelude::*;
 use std::time::{Duration, Instant};
@@ -57,6 +58,8 @@ pub struct Pipeline {
     dub_tbcs: Vec<Tbc>,
     /// DV の記録・再生 (デジタルのフォーマットのとき、アナログのテープの代わり)
     dv: DvSim,
+    /// ベータカムのデッキ (ダビングの世代の順。アナログのテープの代わり)
+    betacam: Vec<BetacamSim>,
     tbc: Tbc,
     /// デッキの色復調器 (コンポーネント・ダイレクト出力)
     component: ComponentOut,
@@ -114,6 +117,7 @@ impl Pipeline {
                 frame_rate: std.frame_rate(),
                 pal: std.is_pal(),
             }),
+            betacam: Vec::new(),
             tbc: Tbc::new(std),
             component: ComponentOut::default(),
             rf_broadcast: RfSim::default(),
@@ -356,15 +360,25 @@ impl Pipeline {
         if burn_tcr {
             burn_timecode(&mut self.tcr, p, self.timecode, self.scan.as_ref(), &self.field, &mut self.video);
         }
+        let betacam = p.tape.enabled && p.tape.format.is_betacam();
+        // ベータカムは画像を記録するので、YIQ のテスト信号は R'G'B' に直して渡す (0..1 では切らない)
+        if let Some(yiq) = yiq.filter(|_| betacam) {
+            crate::betacam::yiq_to_rgb(yiq, &mut self.video);
+        }
         let input = match self.camera.output() {
-            Some(cam) if p.camera.enabled && !burn && standby.is_none() => cam,
+            Some(cam) if p.camera.enabled && !burn && standby.is_none() && !(betacam && yiq.is_some()) => cam,
             _ => &self.video,
         };
         // DV: カメラの映像をデジタルのまま記録・再生する (アナログのテープ処理の代わり)
         let digital = p.tape.enabled && p.tape.format.is_digital();
         let t0 = Instant::now();
+        // ベータカム: 輝度と色差をコンポーネントのまま別のトラックに記録・再生する。コンポジットは再生後に作る
         let input = if digital && standby.is_none() {
             self.dv.process(input, self.field.parity, self.field.frame, &p.dv, p.seed)
+        } else if betacam && standby.is_none() {
+            let gens = 1 + p.dubs.min(MAX_DUBS) as usize;
+            let std = self.field.std;
+            crate::betacam::process(&mut self.betacam, gens, input, self.field_index, p, std, self.scan.as_ref(), &self.tracking, DUB_SEED_STEP)
         } else {
             input
         };
@@ -379,8 +393,8 @@ impl Pipeline {
         } else {
             Connection::Composite
         };
-        // DV のダイレクト出力はデジタルの映像をそのまま出す (アナログの信号を作らない)
-        let encoded = p.encoder.enabled && !(digital && connection == Connection::Direct);
+        // DV とベータカムのダイレクト出力は再生した映像をそのまま出す (アナログの信号を作らない)
+        let encoded = p.encoder.enabled && !((digital || betacam) && connection == Connection::Direct);
         if encoded {
             let svideo = connection.separates_yc();
             if standby.is_some() {
@@ -391,6 +405,11 @@ impl Pipeline {
                 // DV デッキはデジタルの映像から直接 Y/C (またはコンポジット) を作る
                 self.field.set_separate(svideo);
                 encode_field_yc_with_signal(input, &mut self.field, &p.encoder, &p.signal, p.seed);
+            } else if betacam {
+                // 再生したコンポーネント信号から、デッキの中で出力端子の信号を作る。帰線区間のデータも通る
+                self.field.set_separate(svideo);
+                let encoder = crate::betacam::output_encoder(&p.encoder, svideo, connection == Connection::Component);
+                encode_field_full(input, &mut self.field, &encoder, &p.signal, &vbi, p.seed);
             } else {
                 // 帰線区間の VBI データ・試験信号も送出側で載せる
                 self.field.set_separate(false);
@@ -402,14 +421,14 @@ impl Pipeline {
             }
             t1 = Instant::now();
             // 放送受信: 受信時の劣化ごとテープに記録される (デッキ→テレビの RF とは独立した雑音)。
-            // DV はカメラの映像を直接記録するので対象外
-            if p.rf.enabled && p.rf.placement.before_tape() && !digital && standby.is_none() {
+            // DV とベータカムはカメラの映像を直接記録するので対象外
+            if p.rf.enabled && p.rf.placement.before_tape() && !digital && !betacam && standby.is_none() {
                 self.rf_broadcast.process(&mut self.field, &p.rf, p.seed ^ RF_BROADCAST_SEED);
             }
             t1r = Instant::now();
             // アナログのテープは再生時に Y/C を分けて出す
             self.field.set_separate(svideo);
-            if p.tape.enabled && !digital && standby.is_none() {
+            if p.tape.enabled && !digital && !betacam && standby.is_none() {
                 // 多重コピー: 再生したコンポジット信号をデコードせず、そのまま次のデッキで録画・再生する。
                 // 同期信号・バースト・時間軸の乱れが世代ごとに積み重なる。途中の世代はコンポジットで受け渡し、
                 // 最後の世代だけ接続 (S 端子など) に従う
@@ -417,6 +436,13 @@ impl Pipeline {
                 let std = self.field.std;
                 self.dub_tapes.resize_with(gens - 1, || TapeSim::new(std));
                 self.dub_tbcs.resize_with(gens - 1, || Tbc::new(std));
+                // TBC 付きのデッキでは切替の広帯域のノイズも曲がりも出ない。残る跡は TBC の側で、
+                // 切替位置のふらつきによらず画面の下端に固定して付ける
+                let mut transport = p.transport.clone();
+                if p.tbc.enabled {
+                    transport.head_switch_noise = 0.0;
+                    transport.head_switch_offset = 0.0;
+                }
                 for g in 0..gens {
                     let last = g + 1 == gens;
                     self.field.set_separate(svideo && last);
@@ -429,10 +455,11 @@ impl Pipeline {
                     };
                     tape.set_scan(if last { self.scan.clone() } else { None });
                     tape.set_tracking(if last { &self.tracking } else { &[] });
-                    tape.process(&mut self.field, &p.tape, &p.transport, seed);
+                    tape.process(&mut self.field, &p.tape, &transport, seed);
                     // 再生機の TBC (デッキの OSD はその後で重ねる)
                     if p.tbc.enabled {
-                        tbc.process(&mut self.field, &p.tbc, seed);
+                        let switch = HeadSwitch::at_bottom(&self.field, &p.tbc, p.transport.head_switch_noise);
+                        tbc.process(&mut self.field, &p.tbc, Some(switch), seed);
                     }
                 }
             }
@@ -454,7 +481,9 @@ impl Pipeline {
             if p.rf.enabled && p.rf.placement.after_tape() {
                 self.rf.process(&mut self.field, &p.rf, p.seed);
             }
-            if matches!(connection, Connection::Component | Connection::Direct) {
+            if betacam && connection == Connection::Component && standby.is_none() {
+                self.component.process_wide(&mut self.field, crate::betacam::COMPONENT_CHROMA_MHZ);
+            } else if matches!(connection, Connection::Component | Connection::Direct) {
                 // デッキの色復調器で Y, Pb, Pr にする
                 self.component.process(&mut self.field);
             }
@@ -469,7 +498,7 @@ impl Pipeline {
             shown_parity = self.decoder.decode_field(
                 &self.field,
                 decoder_params,
-                p.tape.enabled && !digital && standby.is_none(),
+                p.tape.enabled && !digital && !betacam && standby.is_none(),
                 &mut self.output,
             );
             if connection == Connection::Direct {

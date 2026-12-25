@@ -13,7 +13,7 @@ use rarvs_ntsc::params::{Connection, LumaModel, MagneticMedia, Params, TapeForma
 pub struct Knobs {
     /// 0 = NTSC, 1 = PAL.
     pub standard_index: i32,
-    /// VHS, S-VHS, Beta, Super Beta, Video8, Hi8, DV, Digital8.
+    /// VHS, S-VHS, Beta, Super Beta, Video8, Hi8, DV, Digital8, Betacam, Betacam SP.
     pub format_index: i32,
     /// 0..100, as shown in the host UI.
     pub wear: f64,
@@ -42,6 +42,8 @@ pub fn format(index: i32) -> TapeFormat {
         5 => TapeFormat::Hi8,
         6 => TapeFormat::Dv,
         7 => TapeFormat::Digital8,
+        8 => TapeFormat::Betacam,
+        9 => TapeFormat::BetacamSp,
         _ => TapeFormat::Vhs,
     }
 }
@@ -148,6 +150,36 @@ fn format_spec(format: TapeFormat) -> Option<FormatSpec> {
             connection: Connection::SVideo,
             dropout_rate: 0.004,
         },
+        TapeFormat::Betacam => FormatSpec {
+            fm_ntsc: [4.4, 6.4],
+            fm_pal: [4.4, 6.4],
+            // No colour-under carrier: colour has its own track.
+            color_under_ntsc: 688.0,
+            color_under_pal: 685.0,
+            luma_bw_mhz: 4.1,
+            channel_mhz: 10.5,
+            speed_ntsc: 6.9,
+            speed_pal: 5.75,
+            media: MagneticMedia::Cobalt,
+            noise: 0.0075,
+            connection: Connection::Component,
+            dropout_rate: 0.001,
+        },
+        TapeFormat::BetacamSp => FormatSpec {
+            fm_ntsc: [6.8, 8.8],
+            fm_pal: [6.8, 8.8],
+            // No colour-under carrier: colour has its own track.
+            color_under_ntsc: 688.0,
+            color_under_pal: 685.0,
+            luma_bw_mhz: 5.5,
+            channel_mhz: 14.0,
+            speed_ntsc: 6.9,
+            speed_pal: 5.75,
+            media: MagneticMedia::MetalParticle,
+            noise: 0.0045,
+            connection: Connection::Component,
+            dropout_rate: 0.0005,
+        },
         TapeFormat::Custom | TapeFormat::Dv | TapeFormat::Digital8 => return None,
     };
     Some(spec)
@@ -202,6 +234,13 @@ fn retarget(params: &mut Params, tv: TvStandard, format: TapeFormat) {
     params.tape.magnetic_media = spec.media;
     params.tape.dropout_rate = spec.dropout_rate;
     params.output.connection = spec.connection;
+    if format.is_betacam() {
+        // Colour-difference bandwidth and the FM range of the chroma track.
+        let (bw, low, high) = if format == TapeFormat::BetacamSp { (2000.0, 5.6, 7.3) } else { (1500.0, 4.0, 5.7) };
+        params.tape.chroma_bw_khz = bw;
+        params.betacam.c_fm_low_mhz = low;
+        params.betacam.c_fm_high_mhz = high;
+    }
 }
 
 /// Apply one of the simple-mode macros, mirroring `applyMacro()` in

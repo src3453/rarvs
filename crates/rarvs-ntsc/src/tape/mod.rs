@@ -518,7 +518,7 @@ impl SimplePath {
 }
 
 /// FM の RF の伝達特性 (搬送波の振幅 = 1 の尺度)
-fn rf_transfer(tp: &TapeParams) -> MagneticTransfer {
+pub(crate) fn rf_transfer(tp: &TapeParams) -> MagneticTransfer {
     MagneticTransfer::rf(tp.magnetic_model, tp.magnetic_media, tp.rf_saturation.max(0.05), tp.rf_drive_hc, tp.ja_solver)
 }
 
