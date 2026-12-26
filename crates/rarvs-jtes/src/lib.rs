@@ -22,14 +22,20 @@
 //! - [`group`] — データグループ (SOH/STX/ETB/ETX/EOT、CRC-16) の組み立てと受信側の再構成
 //! - [`program`] — 番組データヘッダ・ページデータヘッダ・送出スケジュールと、受信機 ([`program::Receiver`])
 //! - [`code`] — 8 単位符号 (本文・ヘッダ文) の符号化と、受信側の画面 ([`code::Screen`])
+//! - [`sound`] — 付加音の符号の解釈と、演奏する音の列 (発音はしない)
+//! - [`drcs`] — 外字 (DRCS・DJCS) のデータユニットと字形
+//! - [`mosaic`] — モザイク集合 A〜D の形
 //! - [`font`] — JIS C 6226-1983 の 16 ドット字形 (jiskan16)
 
 pub mod code;
+pub mod drcs;
 pub mod fec;
 pub mod font;
 pub mod group;
+pub mod mosaic;
 pub mod packet;
 pub mod program;
+pub mod sound;
 pub mod wave;
 
 pub use packet::{DataLine, Packet, Service};

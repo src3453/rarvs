@@ -945,7 +945,7 @@ mod tests {
         let mut p = Params::default();
         p.vbi.teletext = true;
         p.vbi.teletext_system = params::TeletextSystem::Jtes;
-        p.vbi.jtes_pages = "{red}一ページ目\n---\n二ページ目の本文".into();
+        p.vbi.jtes_pages = "{red}一ページ目\n---\n二ページ目の本文{conceal}答え{/conceal}".into();
         p.decoder.teletext_display = true;
         p.decoder.teletext_page = 2;
         let (w, h) = s.image_size();
@@ -965,6 +965,13 @@ mod tests {
         let text = dec.teletext().screen().unwrap().text();
         assert!(text.contains("ＲＡＲＶＳ文字放送") || text.contains("RARVS 文字放送"), "{text}");
         assert!(text.ends_with("二ページ目の本文"), "{text}");
+        // コンシールで隠した字は、解除のスイッチを入れると次のフィールドから出る
+        p.decoder.teletext_reveal = true;
+        field.set_index(160);
+        encoder::encode_field_full(&video, &mut field, &p.encoder, &p.signal, &p.vbi, 1);
+        dec.decode_field(&field, &p.decoder, false, &mut out);
+        let text = dec.teletext().screen().unwrap().text();
+        assert!(text.ends_with("二ページ目の本文答え"), "{text}");
     }
 }
 

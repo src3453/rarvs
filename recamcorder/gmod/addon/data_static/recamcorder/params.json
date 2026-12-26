@@ -5757,8 +5757,8 @@
      "JTES: pages (separate with --- lines)"
     ],
     "h": [
-     "ページの本文。--- だけの行でページを分け、上から 1, 2, 3… ページになる。標準の文字で 1 行 15 字 × 8 行。\n{red} {green} {yellow} {blue} {magenta} {cyan} {white} {black} で文字色、{dim-red} などで半輝度、{bg:blue} で背景色 ({bg:none} で透明)、{small} {medium} {normal} {wide} {tall} {double} で大きさ、{flash}…{/flash} でフラッシング、{reverse}…{/reverse} で反転。漢字は JIS 第 1・第 2 水準 (1983 年版) の字だけ送れる (ない字は〓)。",
-     "Page body. A line containing only --- starts a new page, numbered 1, 2, 3… from the top. Standard characters give 15 columns × 8 rows.\n{red} {green} {yellow} {blue} {magenta} {cyan} {white} {black} set text color; {dim-red} etc. give half brightness; {bg:blue} sets background ({bg:none} transparent); {small} {medium} {normal} {wide} {tall} {double} set size; {flash}…{/flash} flashes; {reverse}…{/reverse} reverses. Kanji are limited to JIS level 1 & 2 (1983) glyphs (missing ones show as 〓)."
+     "ページの本文。--- だけの行でページを分け、上から 1, 2, 3… ページになる。標準の文字で 1 行 15 字 × 8 行。\n{red} {green} {yellow} {blue} {magenta} {cyan} {white} {black} で文字色、{dim-red} などで半輝度、{bg:blue} で背景色 ({bg:none} で透明)、{small} {medium} {normal} {wide} {tall} {double} で大きさ、{flash}…{/flash} でフラッシング、{reverse}…{/reverse} で反転、{conceal}…{/conceal} で受信側が解除するまで隠す。漢字は JIS 第 1・第 2 水準 (1983 年版) の字だけ送れる (ない字は〓)。",
+     "Page body. A line containing only --- starts a new page, numbered 1, 2, 3… from the top. Standard characters give 15 columns × 8 rows.\n{red} {green} {yellow} {blue} {magenta} {cyan} {white} {black} set text color; {dim-red} etc. give half brightness; {bg:blue} sets background ({bg:none} transparent); {small} {medium} {normal} {wide} {tall} {double} set size; {flash}…{/flash} flashes; {reverse}…{/reverse} reverses; {conceal}…{/conceal} hides text until the receiver reveals it. Kanji are limited to JIS level 1 & 2 (1983) glyphs (missing ones show as 〓)."
     ],
     "k": "multiline"
    },
@@ -6598,6 +6598,18 @@
     "min": 1,
     "max": 99,
     "step": 1
+   },
+   {
+    "p": "decoder.teletext_reveal",
+    "l": [
+     "文字放送: 隠された部分を表示",
+     "Teletext: reveal concealed text"
+    ],
+    "h": [
+     "クイズの答えなど、送出側がコンシールで隠した部分を表示する。番組かページを変えると、隠した状態に戻る。",
+     "Shows text the sender has concealed, such as quiz answers. Changing the program or page conceals it again."
+    ],
+    "k": "bool"
    }
   ]
  },

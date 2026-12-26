@@ -611,6 +611,7 @@ export const controlLabels: Record<string, string> = {
   "decoder.teletext_display": "ﾓｼﾞ ﾎｳｿｳ",
   "decoder.teletext_program": "ﾓｼﾞ ﾊﾞﾝｸﾞﾐ",
   "decoder.teletext_page": "ﾓｼﾞ ﾍﾟｰｼﾞ",
+  "decoder.teletext_reveal": "ﾓｼﾞ ｶｸｼ ｶｲｼﾞｮ",
   "output.screen_aspect": "ｶﾞﾒﾝﾋ",
   "output.aspect_mode": "ｶﾞﾒﾝﾋ ﾍﾝｶﾝ",
 };

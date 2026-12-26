@@ -14,9 +14,11 @@
 
 use std::collections::BTreeMap;
 
-use crate::code::{self, Area, Screen};
+use crate::code::{self, Area, Context, Screen};
+use crate::drcs;
 use crate::group::{self, Assembler, DataGroup, Event};
 use crate::packet::{Packet, Service};
+use crate::sound::{self, Sound};
 
 /// データヘッダパラメタ
 pub const HEADER_PROGRAM: u8 = 0x20;
@@ -24,6 +26,8 @@ pub const HEADER_PAGE: u8 = 0x21;
 /// データユニットパラメタ
 pub const UNIT_BODY: u8 = 0x20;
 pub const UNIT_HEADER_TEXT: u8 = 0x24;
+pub const UNIT_SOUND: u8 = 0x2C;
+pub const UNIT_CONTINUATION: u8 = 0x3B;
 
 /// 送るページ
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -151,8 +155,10 @@ struct Page {
     superimpose: bool,
     header_raster: u8,
     raster: u8,
-    header_text: Vec<u8>,
-    body: Vec<u8>,
+    /// 画面を作るデータユニット (ヘッダ文・本文・外字) のパラメタとデータ。送出順
+    units: Vec<(u8, Vec<u8>)>,
+    /// 付加音データユニットのデータ。1 ページに複数あってよい (別表第二十二号 3(3)ケ)
+    sounds: Vec<Vec<u8>>,
 }
 
 /// 受信の統計
@@ -176,10 +182,16 @@ pub struct Receiver {
     page: u8,
     asm: Assembler,
     pages: BTreeMap<u8, Page>,
+    /// 番組管理データで送られた外字のデータユニット。すべてのページで使う
+    common: Vec<(u8, Vec<u8>)>,
     /// 番組データヘッダから読んだページ総数
     total_pages: Option<u8>,
+    /// コンシールの解除の段 ([`Context::reveal`])
+    reveal: u8,
     /// 画面の内容が変わるたびに増える
     version: u64,
+    /// 選んだページの受信した内容か、選んだページが変わるたびに増える
+    epoch: u64,
     pub stats: Stats,
 }
 
@@ -192,11 +204,23 @@ impl Default for Receiver {
             page: 1,
             asm: Assembler::default(),
             pages: BTreeMap::new(),
+            common: Vec::new(),
             total_pages: None,
+            reveal: 0,
             version: 0,
+            epoch: 0,
             stats: Stats::default(),
         }
     }
+}
+
+/// 画面を作るデータユニットか
+fn is_display(param: u8) -> bool {
+    matches!(param, UNIT_BODY | UNIT_HEADER_TEXT) || is_gaiji(param)
+}
+
+fn is_gaiji(param: u8) -> bool {
+    matches!(param, drcs::UNIT_DRCS1 | drcs::UNIT_DRCS2 | drcs::UNIT_DJCS)
 }
 
 fn from_bcd(b: u8) -> u16 {
@@ -208,9 +232,16 @@ impl Receiver {
     pub fn reset(&mut self) {
         self.asm.reset();
         self.pages.clear();
+        self.common.clear();
         self.total_pages = None;
         self.stats = Stats::default();
+        self.changed();
+    }
+
+    /// 表示するページが変わった
+    fn changed(&mut self) {
         self.version += 1;
+        self.epoch += 1;
     }
 
     /// 番組とページを選ぶ。番組が変わればページの蓄積を捨てる
@@ -219,13 +250,34 @@ impl Receiver {
             self.magazine = magazine;
             self.program = program;
             self.pages.clear();
+            self.common.clear();
             self.total_pages = None;
-            self.version += 1;
+            self.changed();
         }
         if page != self.page {
             self.page = page;
+            self.changed();
+        }
+    }
+
+    /// コンシールを解除する段を選ぶ。0 = 隠す (初期状態)、1 = 単純コンシール・単純差替コンシール・差替コンシール第 1 段、
+    /// 2〜10 = 差替コンシールのその段までも表示する。
+    /// 選んだ段はページが変わっても保つ。別表第三十号の (1) ではページデータヘッダでコンシール状態に戻るので、
+    /// ページを選び直すときは呼び出し側が 0 に戻す
+    pub fn set_reveal(&mut self, stage: u8) {
+        if stage != self.reveal {
+            self.reveal = stage;
             self.version += 1;
         }
+    }
+
+    pub fn reveal(&self) -> u8 {
+        self.reveal
+    }
+
+    /// 表示するページの内容が変わった回数。処理待ち ([`Receiver::screen_at`]) の時刻はここから数える
+    pub fn epoch(&self) -> u64 {
+        self.epoch
     }
 
     pub fn version(&self) -> u64 {
@@ -272,7 +324,16 @@ impl Receiver {
             return;
         }
         match g.header_param {
-            HEADER_PROGRAM if g.header.len() >= 3 => self.total_pages = Some(g.header[2]),
+            HEADER_PROGRAM if g.header.len() >= 3 => {
+                self.total_pages = Some(g.header[2]);
+                let mut common = Vec::new();
+                collect(g.units, &mut common, &mut Vec::new());
+                common.retain(|u| is_gaiji(u.0));
+                if common != self.common {
+                    self.common = common;
+                    self.changed();
+                }
+            }
             HEADER_PAGE if g.header.len() >= 9 => {
                 let h = &g.header;
                 let number = from_bcd(h[2]) as u8;
@@ -282,16 +343,10 @@ impl Receiver {
                     raster: h[8] & 15,
                     ..Page::default()
                 };
-                for (param, data) in g.units {
-                    match param {
-                        UNIT_BODY => page.body = data,
-                        UNIT_HEADER_TEXT => page.header_text = data,
-                        _ => {}
-                    }
-                }
+                collect(g.units, &mut page.units, &mut page.sounds);
                 if self.pages.get(&number) != Some(&page) {
                     if number == self.page {
-                        self.version += 1;
+                        self.changed();
                     }
                     self.pages.insert(number, page);
                 }
@@ -300,16 +355,38 @@ impl Receiver {
         }
     }
 
-    /// 選んだページの画面。まだ受けていなければ None
+    /// 選んだページの、処理待ちがすべて終わった後の画面。まだ受けていなければ None
     pub fn screen(&self) -> Option<Screen> {
+        self.screen_at(u32::MAX).map(|(s, _)| s)
+    }
+
+    /// 選んだページの処理を始めてから `elapsed` [0.1 秒] 後の画面と、処理待ち (TIME 02/0) の途中なら次に画面が変わる時刻
+    pub fn screen_at(&self, elapsed: u32) -> Option<(Screen, Option<u32>)> {
         let page = self.pages.get(&self.page)?;
         let mut s = Screen::new(page.superimpose);
         let raster = |c: u8| if c == code::TRANSPARENT { code::DEFAULT_RASTER } else { c };
         s.header_raster = raster(page.header_raster);
         s.raster = raster(page.raster);
-        code::Decoder::new(&mut s, Area::Header).run(&page.header_text);
-        code::Decoder::new(&mut s, Area::Body).run(&page.body);
-        Some(s)
+        // 外字は前のページの定義を引き継がない。非一括形の番組では、ページの最初の外字のデータユニットがすべてを消す
+        // (別表第二十五号 2(2)) ので、ほかのページの定義に頼る番組は途中のページから受けられない
+        let mut ctx = Context::at(elapsed);
+        ctx.reveal = self.reveal;
+        for (param, data) in self.common.iter().chain(&page.units) {
+            if ctx.resumes_at().is_some() {
+                break;
+            }
+            match *param {
+                UNIT_HEADER_TEXT => code::Decoder::new(&mut s, Area::Header).run_in(data, &mut ctx),
+                UNIT_BODY => code::Decoder::new(&mut s, Area::Body).run_in(data, &mut ctx),
+                _ => ctx.gaiji.load(*param, data),
+            }
+        }
+        Some((s, ctx.resumes_at()))
+    }
+
+    /// 選んだページの付加音。内容が変われば [`Receiver::version`] も増える
+    pub fn sounds(&self) -> Vec<Sound> {
+        self.pages.get(&self.page).map_or(Vec::new(), |p| p.sounds.iter().flat_map(|d| sound::parse(d)).collect())
     }
 
     /// ページを待っている間の表示 (ヘッダ文表示領域に番組・ページ番号を出す。ラスタは透明)
@@ -318,6 +395,24 @@ impl Receiver {
         let text = format!("{{yellow}}{:03}-{:02} {{white}}さがしています", self.program, self.page);
         code::Decoder::new(&mut s, Area::Header).run(&code::encode(&text));
         s
+    }
+}
+
+/// データユニットを、画面を作るものと付加音に分ける。継続のデータユニットは直前のものにつなぐ
+/// (4,095 バイトを超えるデータ、別表第十一号 別記第1「継続」)
+fn collect(from: Vec<(u8, Vec<u8>)>, display: &mut Vec<(u8, Vec<u8>)>, sounds: &mut Vec<Vec<u8>>) {
+    let mut previous = 0;
+    for (param, data) in from {
+        match param {
+            UNIT_SOUND => sounds.push(data),
+            UNIT_CONTINUATION if previous == UNIT_SOUND => sounds.last_mut().unwrap().extend(data),
+            UNIT_CONTINUATION if is_display(previous) => display.last_mut().unwrap().1.extend(data),
+            _ if is_display(param) => display.push((param, data)),
+            _ => {}
+        }
+        if param != UNIT_CONTINUATION {
+            previous = param;
+        }
     }
 }
 
@@ -372,11 +467,110 @@ mod tests {
     }
 
     #[test]
+    fn sound_units_are_kept_with_the_page() {
+        // 音番号 1 (A4 を 8 Tu) を 2 つのデータユニットに分け、音番号 2 を別のデータユニットで送る
+        let one = |n: u8| [&[0x9C, 0x30 + n, 0x9F, 0x80], &b"0;100;\x81100"[..], b"0;\x51\x48\x85\x84"].concat();
+        let (a, b) = (one(1), one(2));
+        let units = |second: &[u8]| {
+            vec![
+                group::data_unit(UNIT_SOUND, &a[..9]),
+                group::data_unit(UNIT_CONTINUATION, &a[9..]),
+                group::data_unit(UNIT_BODY, &code::encode("本文")),
+                // 本文の続きは付加音に混ぜない
+                group::data_unit(UNIT_CONTINUATION, &code::encode("続き")),
+                group::data_unit(UNIT_SOUND, second),
+            ]
+        };
+        let group = |units| DataGroup { id: group::GROUP_PROGRAM, header: page_header(&spec(), 1), units, end: group::EOT };
+        let mut rx = Receiver::default();
+        rx.select(1, 123, 1);
+        assert!(rx.sounds().is_empty());
+        let mut ci = 0;
+        let mut send = |rx: &mut Receiver, g: DataGroup| {
+            for (data, start) in g.blocks() {
+                rx.feed(&Packet { data, crc_section_start: start, ..Packet::empty(Service::Mode1, ci % 16) }, 0);
+                ci += 1;
+            }
+        };
+        send(&mut rx, group(units(&b)));
+        let s = rx.sounds();
+        assert_eq!(s.iter().map(|s| s.number).collect::<Vec<_>>(), [Some(1), Some(2)]);
+        assert_eq!(s[0].notes_until(1000)[0][0].duration_ms, 800);
+        // 同じ内容の再送では変わらず、付加音が変われば変わる
+        let v = rx.version();
+        send(&mut rx, group(units(&b)));
+        assert_eq!(rx.version(), v);
+        send(&mut rx, group(units(&one(3))));
+        assert!(rx.version() > v);
+        rx.select(1, 123, 2);
+        assert!(rx.sounds().is_empty());
+    }
+
+    #[test]
     fn page_interval() {
         // 1 ページ目の送出単位 (番組管理データ + ページ) の後に 3 倍 + 1 秒の空き
         let cyc = cycle(&spec(), 60);
         let second = cyc.iter().enumerate().skip(1).find(|(_, p)| p.transmission_start).unwrap().0;
         let first_len = cyc.iter().skip(1).position(|p| p.data == [0; 22]).unwrap() + 1;
         assert_eq!(second, first_len + 3 * first_len + 60);
+    }
+
+    #[test]
+    fn gaiji_units_are_applied_in_order() {
+        // S9。別表第十一号 別記第2: 1 バイト DRCS は 03/0。同じ符号を定義し直しても、その前に表示した字は変わらない
+        let drcs = |mode: u8, k: u8, n: usize| [&[mode, 0x73, 0x41, 0x21][..], &vec![k; 48 * n]].concat();
+        let text = [code::ESC, 0x29, 0x20, 0x41, code::LS1, 0x21];
+        let long = drcs(1, 0xFF, 90);
+        let units = vec![
+            // 4,095 バイトを超えるデータは継続のデータユニットに分ける (別表第十一号 別記第1)
+            group::data_unit(drcs::UNIT_DRCS1, &long[..4095]),
+            group::data_unit(UNIT_CONTINUATION, &long[4095..]),
+            group::data_unit(UNIT_HEADER_TEXT, &text),
+            group::data_unit(drcs::UNIT_DRCS1, &drcs(1, 0x0F, 1)),
+            group::data_unit(UNIT_BODY, &[&text[..], &[0x7A]].concat()),
+        ];
+        let mut rx = Receiver::default();
+        rx.select(1, 123, 1);
+        let mut ci = 0;
+        let mut send = |rx: &mut Receiver, header: Vec<u8>, units: Vec<Vec<u8>>| {
+            for (data, start) in (DataGroup { id: group::GROUP_PROGRAM, header, units, end: group::ETX }).blocks() {
+                rx.feed(&Packet { data, crc_section_start: start, ..Packet::empty(Service::Mode1, ci % 16) }, 0);
+                ci += 1;
+            }
+        };
+        send(&mut rx, page_header(&spec(), 1), units);
+        assert_eq!(rx.stats.crc_errors, 0);
+        let glyphs = |rx: &Receiver| rx.screen().unwrap().cells.iter().map(|c| c.glyph).collect::<Vec<_>>();
+        // 本文の 7/10 (90 字目) は、送出モードの b1 で消えた後なので空白
+        assert_eq!(glyphs(&rx), [code::Glyph::Gaiji(0), code::Glyph::Gaiji(1), code::Glyph::Space]);
+        // 番組管理データの外字 (別表第十一号 別記第1) は、どのページからも使える
+        let version = rx.version();
+        send(&mut rx, page_header(&spec(), 2), vec![group::data_unit(UNIT_BODY, &text)]);
+        assert_eq!(rx.version(), version);
+        rx.select(1, 123, 2);
+        assert_eq!(glyphs(&rx), [code::Glyph::Space]);
+        send(&mut rx, program_header(&spec(), 1), vec![group::data_unit(drcs::UNIT_DRCS1, &drcs(1, 1, 1))]);
+        assert_eq!(glyphs(&rx), [code::Glyph::Gaiji(0)]);
+    }
+
+    #[test]
+    fn reveal_and_wait() {
+        // S8。別記第11 CDC・TIME 02/0
+        let mut rx = Receiver::default();
+        rx.select(1, 123, 1);
+        let body = [&[code::CDC, 0x40][..], &code::encode("答"), &[code::CDC, 0x4F, code::TIME, 0x20, 0x4A], &code::encode("後")].concat();
+        rx.pages.insert(1, Page { units: vec![(UNIT_BODY, body)], ..Page::default() });
+        let text = |rx: &Receiver, t: u32| rx.screen_at(t).map(|(s, next)| (s.text(), next)).unwrap();
+        assert_eq!(text(&rx, 9), (String::new(), Some(10)));
+        assert_eq!(text(&rx, 10), ("後".into(), None));
+        // 解除しても処理待ちの時刻は数え直さない (epoch は変わらない)
+        let (version, epoch) = (rx.version(), rx.epoch());
+        rx.set_reveal(1);
+        assert_eq!((rx.version(), rx.epoch()), (version + 1, epoch));
+        assert_eq!(text(&rx, 10).0, "答後");
+        // 段は呼び出し側が決めるので、ページを選び直しても変えない
+        rx.select(1, 123, 2);
+        assert_eq!(rx.reveal(), 1);
+        assert!(rx.epoch() > epoch);
     }
 }

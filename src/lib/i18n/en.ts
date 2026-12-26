@@ -482,6 +482,7 @@ const labels: Record<string, string> = {
   "decoder.teletext_display": "Teletext receiver (JTES)",
   "decoder.teletext_program": "Teletext: program number",
   "decoder.teletext_page": "Teletext: page",
+  "decoder.teletext_reveal": "Teletext: reveal concealed text",
   "decoder.clocks.chroma.offset_ppm": "Chrominance VCXO: frequency offset",
   "decoder.clocks.chroma.drift_ppm": "Chrominance VCXO: drift",
   "decoder.clocks.chroma.drift_time_s": "Chrominance VCXO: drift time",

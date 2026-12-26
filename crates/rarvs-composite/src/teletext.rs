@@ -3,7 +3,10 @@
 //! パケットの組み立て・番組選択・8 単位符号の解釈は [`rarvs_jtes::program::Receiver`]。ここでは
 //! ユニットスクリーン (248 × 204、1/256 単位) を画面の中央に写し、16 ドットの漢字 ROM (jiskan16) で文字を描く。
 
-use rarvs_jtes::code::{self, Cell, Glyph, Screen};
+use std::sync::Arc;
+
+use rarvs_jtes::code::{self, Cell, Glyph, Rect, Screen};
+use rarvs_jtes::{drcs, mosaic};
 
 use crate::frame::RgbaFrame;
 
@@ -12,6 +15,9 @@ use crate::frame::RgbaFrame;
 const HEIGHT_FRACTION: f32 = 0.86;
 const WIDTH_FRACTION: f32 = HEIGHT_FRACTION * (code::SCREEN_W as f32 / code::SCREEN_H as f32) / (4.0 / 3.0);
 
+/// 処理待ちの単位 0.1 秒のフィールド数 (59.94 フィールド/秒)
+const FIELDS_PER_TICK: u32 = 6;
+
 #[derive(Default)]
 pub struct TeletextDecoder {
     pub receiver: rarvs_jtes::program::Receiver,
@@ -19,6 +25,11 @@ pub struct TeletextDecoder {
     pub(crate) last: Option<i64>,
     /// 表示する画面 (受信機の版が変わったときだけ組み立て直す)
     screen: Option<(u64, Screen)>,
+    /// 表示中のページの内容 ([`rarvs_jtes::program::Receiver::epoch`]) と、それを受けてからのフィールド数
+    epoch: u64,
+    fields: u32,
+    /// 処理待ち (TIME 02/0) の途中なら、次に画面が変わる時刻 [0.1 秒]
+    resumes_at: Option<u32>,
 }
 
 impl TeletextDecoder {
@@ -26,6 +37,7 @@ impl TeletextDecoder {
         self.receiver.reset();
         self.last = None;
         self.screen = None;
+        self.resumes_at = None;
     }
 
     /// 1 フィールドぶんのパケット (ラインの順) を入れる
@@ -33,10 +45,19 @@ impl TeletextDecoder {
         for (p, n) in packets {
             self.receiver.feed(&p, n);
         }
+        // フィールドごとに 1 回呼ばれるので、その回数で時間を測る
+        if self.epoch != self.receiver.epoch() {
+            self.epoch = self.receiver.epoch();
+            self.fields = 0;
+        } else {
+            self.fields = self.fields.saturating_add(1);
+        }
+        let now = self.fields / FIELDS_PER_TICK;
         let v = self.receiver.version();
-        if self.screen.as_ref().is_none_or(|(k, _)| *k != v) {
-            let s = self.receiver.screen().unwrap_or_else(|| self.receiver.waiting_screen());
+        if self.screen.as_ref().is_none_or(|(k, _)| *k != v) || self.resumes_at.is_some_and(|t| t <= now) {
+            let (s, next) = self.receiver.screen_at(now).unwrap_or_else(|| (self.receiver.waiting_screen(), None));
             self.screen = Some((v, s));
+            self.resumes_at = next;
         }
     }
 
@@ -98,54 +119,116 @@ fn render_screen(s: &Screen, frame: &mut RgbaFrame, field_index: u64) {
             fill(frame, m.rect(0.0, code::HEADER_H as f32, w, (code::SCREEN_H - code::HEADER_H) as f32), c);
         }
     }
+    // 文字の面。書いた順に色 (CMLA) を重ね、最後まで透明の画素にはラスタか映像がそのまま見える
+    let (x0, y0, x1, y1) = m.rect(0.0, 0.0, code::SCREEN_W as f32, code::SCREEN_H as f32);
+    let (x1, y1) = (x1.min(frame.width), y1.min(frame.height));
+    if x0 >= x1 || y0 >= y1 {
+        return;
+    }
+    let mut plane = Plane { x0, y0, w: x1 - x0, h: y1 - y0, colors: vec![code::TRANSPARENT; (x1 - x0) * (y1 - y0)] };
     // フラッシングは 1 秒周期で明 (前半) と滅 (後半)
     let dark = (field_index / 30) % 2 == 1;
-    for c in &s.cells {
-        draw_cell(frame, &m, c, dark);
+    for (i, c) in s.cells.iter().enumerate() {
+        // 後から書いた区画に隠れる部分は描かない
+        for part in s.visible(i) {
+            draw_cell(&mut plane, &m, s, c, part, dark);
+        }
+    }
+    let palette: Vec<Option<[u8; 3]>> = (0..16).map(code::cmla_rgb).collect();
+    for (y, row) in plane.colors.chunks_exact(plane.w).enumerate() {
+        for (x, &c) in row.iter().enumerate() {
+            if let Some(rgb) = palette[c as usize & 15] {
+                let o = ((y0 + y) * frame.width + x0 + x) * 4;
+                frame.data[o..o + 3].copy_from_slice(&rgb);
+            }
+        }
     }
 }
 
-fn draw_cell(frame: &mut RgbaFrame, m: &Map, c: &Cell, dark: bool) {
-    let (x, y, w, h) = (c.x as f32, c.y as f32, c.w as f32, c.h as f32);
-    if let Some(bg) = code::cmla_rgb(c.bg) {
-        fill(frame, m.rect(x, y, w, h), bg);
-    }
-    // 滅: 文字を背景で隠す (逆相は明と滅が逆)
-    if c.flash.is_some_and(|inverse| dark != inverse) {
-        return;
-    }
-    let Some(fg) = code::cmla_rgb(c.fg) else { return };
-    match c.glyph {
-        Glyph::Space => {}
-        Glyph::Jis(r, k) => {
-            let Some(g) = rarvs_jtes::font::glyph16(r, k) else { return };
-            // 16 × 16 の字形を表示区画の横幅いっぱい、縦は区画の 2/3 (標準 24 のうち 16) に置き、上下に行間を残す
-            let gh = h * 2.0 / 3.0;
-            let gy = y + (h - gh) / 2.0;
-            let (px0, py0, px1, py1) = m.rect(x, gy, w, gh);
-            let (fw, fh) = (frame.width, frame.height);
-            let (dw, dh) = ((px1 - px0).max(1) as f32, (py1 - py0).max(1) as f32);
-            for py in py0..py1.min(fh) {
-                let row = g[(((py - py0) as f32 + 0.5) * 16.0 / dh) as usize % 16];
-                if row == 0 {
-                    continue;
-                }
-                for px in px0..px1.min(fw) {
-                    let col = (((px - px0) as f32 + 0.5) * 16.0 / dw) as usize % 16;
-                    if row >> (15 - col) & 1 == 1 {
-                        let o = (py * fw + px) * 4;
-                        frame.data[o..o + 3].copy_from_slice(&fg);
-                    }
-                }
+/// ユニットスクリーンが占める画素の範囲の色 (CMLA)
+struct Plane {
+    x0: usize,
+    y0: usize,
+    w: usize,
+    h: usize,
+    colors: Vec<u8>,
+}
+
+/// 画素に写した字形
+enum Dots {
+    None,
+    Full,
+    /// 16 × 16 の字形と、それを置く画素の範囲 (左上と大きさ)
+    Font { rows: [u16; 16], x: usize, y: usize, w: f32, h: f32 },
+    Mosaic(mosaic::MosaicSet, u8),
+    /// 外字と、表示区画の大きさ
+    Gaiji(Arc<drcs::Pattern>, (i32, i32)),
+}
+
+impl Dots {
+    fn new(g: Glyph, m: &Map, s: &Screen, c: &Cell) -> Dots {
+        match g {
+            Glyph::Space => Dots::None,
+            Glyph::Full => Dots::Full,
+            Glyph::Mosaic(set, code) => Dots::Mosaic(set, code),
+            Glyph::Gaiji(i) => Dots::Gaiji(s.gaiji[i].clone(), (c.w, c.h)),
+            Glyph::Jis(r, k) => {
+                let Some(rows) = rarvs_jtes::font::glyph16(r, k) else { return Dots::None };
+                // 16 × 16 の字形を表示区画の横幅いっぱい、縦は区画の 2/3 (標準 24 のうち 16) に置き、上下に行間を残す
+                let (cy, ch) = (c.y as f32, c.h as f32);
+                let gh = ch * 2.0 / 3.0;
+                let (x0, y0, x1, y1) = m.rect(c.x as f32, cy + (ch - gh) / 2.0, c.w as f32, gh);
+                Dots::Font { rows, x: x0, y: y0, w: (x1 - x0).max(1) as f32, h: (y1 - y0).max(1) as f32 }
             }
         }
-        Glyph::Mosaic(bits) => {
-            // b1..b6 を左上から右下へ 2 × 3 の升に割り当てる (近似)
-            for k in 0..6 {
-                if bits >> k & 1 == 1 {
-                    let (cx, cy) = ((k % 2) as f32, (k / 2) as f32);
-                    fill(frame, m.rect(x + cx * w / 2.0, y + cy * h / 3.0, w / 2.0, h / 3.0), fg);
+    }
+
+    /// 画素 (px, py) が前景か。(u, v) は表示区画の中の位置 (0〜1)
+    fn covers(&self, px: usize, py: usize, u: f32, v: f32) -> bool {
+        match *self {
+            Dots::None => false,
+            Dots::Full => true,
+            Dots::Mosaic(set, code) => mosaic::covers(set, code, u, v),
+            Dots::Gaiji(ref p, cell) => p.covers(cell, u, v),
+            Dots::Font { ref rows, x, y, w, h } => {
+                if px < x || py < y {
+                    return false;
                 }
+                let col = (((px - x) as f32 + 0.5) * 16.0 / w) as usize;
+                let row = (((py - y) as f32 + 0.5) * 16.0 / h) as usize;
+                col < 16 && row < 16 && rows[row] >> (15 - col) & 1 == 1
+            }
+        }
+    }
+}
+
+/// 表示区画 `c` のうち `part` の範囲を描く
+fn draw_cell(plane: &mut Plane, m: &Map, s: &Screen, c: &Cell, part: Rect, dark: bool) {
+    let to_px = |r: Rect| m.rect(r.x as f32, r.y as f32, r.w as f32, r.h as f32);
+    let (cx0, cy0, cx1, cy1) = to_px(c.rect());
+    let (x0, y0, x1, y1) = to_px(part);
+    let dots: Vec<Dots> = c.glyphs().map(|g| Dots::new(g, m, s, c)).collect();
+    // アンダーラインは区画の最下位置、囲みは区画の内側の端。縮小した画面でも消えないよう 1 画素は残す
+    let t = code::UNDERLINE_H;
+    let inner = to_px(Rect { x: c.x + t, y: c.y + t, w: c.w - 2 * t, h: c.h - 2 * t });
+    let (left, top) = (inner.0.max(cx0 + 1), inner.1.max(cy0 + 1));
+    let (right, bottom) = (inner.2.min(cx1.saturating_sub(1)), inner.3.min(cy1.saturating_sub(1)));
+    let side = |b: u8| c.border & b != 0;
+    let line = |px: usize, py: usize| {
+        ((c.underline || side(code::BORDER_BOTTOM)) && py >= bottom)
+            || (side(code::BORDER_TOP) && py < top)
+            || (side(code::BORDER_LEFT) && px < left)
+            || (side(code::BORDER_RIGHT) && px >= right)
+    };
+    let (dw, dh) = ((cx1 - cx0).max(1) as f32, (cy1 - cy0).max(1) as f32);
+    for py in y0..y1.min(plane.y0 + plane.h) {
+        let v = ((py - cy0) as f32 + 0.5) / dh;
+        for px in x0..x1.min(plane.x0 + plane.w) {
+            let u = ((px - cx0) as f32 + 0.5) / dw;
+            let on = line(px, py)
+                || ((!c.separated || mosaic::separated(u, v)) && dots.iter().any(|d| d.covers(px, py, u, v)));
+            if let Some(color) = c.paint(on, u, v, dark) {
+                plane.colors[(py - plane.y0) * plane.w + px - plane.x0] = color;
             }
         }
     }
@@ -180,5 +263,180 @@ mod tests {
         let (x0, y0, x1, y1) = m.rect(0.0, 12.0, 16.0, 24.0);
         let red = (y0..y1).flat_map(|y| (x0..x1).map(move |x| (x, y))).filter(|&(x, y)| px(x, y) == [255, 0, 0]).count();
         assert!(red > 20, "{red}");
+    }
+
+    /// 本文の符号列を 2 倍強の画素の画面に描く
+    fn draw(body: &[u8], superimpose: bool) -> (RgbaFrame, Map) {
+        let mut s = Screen::new(superimpose);
+        code::Decoder::new(&mut s, code::Area::Body).run(body);
+        let mut f = RgbaFrame::new(640, 480);
+        render_screen(&s, &mut f, 0);
+        let m = Map::new(&f);
+        (f, m)
+    }
+
+    /// ユニットスクリーンの点 (画素の中心) の色。y は本文表示領域の上端から
+    fn at(f: &RgbaFrame, m: &Map, x: f32, y: f32) -> [u8; 3] {
+        let px = (m.x0 + x * m.sx) as usize;
+        let py = (m.y0 + (code::HEADER_H as f32 + y) * m.sy) as usize;
+        let o = (py * f.width + px) * 4;
+        [f.data[o], f.data[o + 1], f.data[o + 2]]
+    }
+
+    const RASTER: [u8; 3] = [0, 0, 128];
+    const WHITE: [u8; 3] = [255; 3];
+    const RED: [u8; 3] = [255, 0, 0];
+
+    #[test]
+    fn del_paints_the_whole_cell() {
+        // 告示 別表第二十号 2(3): DEL は表示区画をすべて前景色、SP はすべて背景色
+        let (f, m) = draw(&[code::BKF + 1, code::DEL, code::COL, 0x57, code::SP], false);
+        for (x, y) in [(1.0, 1.0), (15.0, 1.0), (8.0, 12.0), (1.0, 23.0), (15.0, 23.0)] {
+            assert_eq!(at(&f, &m, x, y), RED);
+            assert_eq!(at(&f, &m, x + 16.0, y), WHITE);
+        }
+        // 前景色が透明 (COL 04/8) の DEL は、背景色が白でもラスタが見える
+        let (f, m) = draw(&[code::COL, 0x48, code::COL, 0x57, code::DEL], false);
+        assert_eq!(at(&f, &m, 8.0, 12.0), RASTER);
+    }
+
+    #[test]
+    fn underline_and_separation() {
+        // 告示 別表第二十号 別記第11 STL: アンダーラインは標準の区画の高さの 1/24 で、区画の最下位置。縦倍でも太さは同じ
+        let (f, m) = draw(&[code::STL, code::SP, code::APR, code::APR, code::SZX, 0x41, code::SP], false);
+        for (x, bottom) in [(1.0, 24.0), (15.0, 24.0), (8.0, 72.0)] {
+            assert_eq!(at(&f, &m, x, bottom - 0.5), WHITE);
+            assert_eq!(at(&f, &m, x, bottom - 1.75), RASTER);
+        }
+        // モザイク A の 5/15 (全面) は、2 × 3 の小素片に分かれて周りに間隔ができる
+        let block = [code::ESC, 0x29, 0x32, code::LS1, 0x5F];
+        let (solid, m) = draw(&block, false);
+        let (split, _) = draw(&[&[code::STL][..], &block].concat(), false);
+        for k in 0..6 {
+            let (x, y) = (4.0 + 8.0 * (k % 2) as f32, 4.0 + 8.0 * (k / 2) as f32);
+            assert_eq!(at(&split, &m, x, y), WHITE);
+        }
+        for (x, y) in [(8.0, 4.0), (4.0, 8.0), (0.25, 4.0), (4.0, 23.5)] {
+            assert_eq!(at(&solid, &m, x, y), WHITE);
+            assert_eq!(at(&split, &m, x, y), RASTER);
+        }
+    }
+
+    #[test]
+    fn combined_glyphs_share_one_cell() {
+        // 告示 別表第二十号 1(3): モザイク D の 3/15 (左上の三角) と 4/15 (右下の三角) と SP の合成で全面になる
+        let (f, m) = draw(&[code::ESC, 0x29, 0x35, code::LS1, 0x3F, 0x4F, code::SP], false);
+        for (x, y) in [(2.0, 2.0), (14.0, 22.0), (8.5, 12.5)] {
+            assert_eq!(at(&f, &m, x, y), WHITE);
+        }
+        assert_eq!(at(&f, &m, 24.0, 12.0), RASTER);
+    }
+
+    #[test]
+    fn remainder_of_an_overwritten_glyph_stays_visible() {
+        // 告示 別表第二十号 別記第11 WMM 04/0: 書き込むのは新しい字の表示区画だけ。
+        // 赤い 2 倍の DEL の左下に背景が透明の SP を重ねると、そこだけが透明になる
+        let data = [code::APS, 0x41, 0x40, code::SZX, 0x45, code::BKF + 1, code::DEL, code::NSZ, code::APS, 0x41, 0x40, code::SP];
+        for (superimpose, under) in [(false, RASTER), (true, [0; 3])] {
+            let (f, m) = draw(&data, superimpose);
+            assert_eq!(at(&f, &m, 8.0, 36.0), under);
+            for (x, y) in [(8.0, 12.0), (24.0, 12.0), (24.0, 36.0)] {
+                assert_eq!(at(&f, &m, x, y), RED);
+            }
+        }
+    }
+
+    /// 区画の中の点 (x, y) [1/256] の色を 1 刻みで調べ、`color` の範囲 (左, 上, 右, 下) と数を返す
+    fn extent(f: &RgbaFrame, m: &Map, w: i32, h: i32, color: [u8; 3]) -> (i32, i32, i32, i32, usize) {
+        let hits: Vec<(i32, i32)> = (0..h)
+            .flat_map(|y| (0..w).map(move |x| (x, y)))
+            .filter(|&(x, y)| at(f, m, x as f32 + 0.5, y as f32 + 0.5) == color)
+            .collect();
+        let (xs, ys) = (hits.iter().map(|p| p.0), hits.iter().map(|p| p.1));
+        (xs.clone().min().unwrap(), ys.clone().min().unwrap(), xs.max().unwrap(), ys.max().unwrap(), hits.len())
+    }
+
+    #[test]
+    fn border_lines() {
+        // 告示 別表第二十号 別記第11 HLC: b1 = 次の行 (下)、b2 = 次の字 (右)、b3 = 前の行 (上)、b4 = 前の字 (左)。
+        // 線幅は標準の区画の高さの 1/24 = 1
+        for (n, want) in [(1, (0, 23, 15, 23, 16)), (2, (15, 0, 15, 23, 24)), (4, (0, 0, 15, 0, 16)), (8, (0, 0, 0, 23, 24)), (15, (0, 0, 15, 23, 76))] {
+            let (f, m) = draw(&[code::HLC, 0x40 | n, code::SP], false);
+            assert_eq!(extent(&f, &m, 16, 24, WHITE), want, "{n}");
+        }
+    }
+
+    #[test]
+    fn small_area_colours_on_screen() {
+        // 告示 別表第二十号 別記第11 MCS の図: DEL の区画の 2 段目の 3 つ目だけを赤にする
+        let data = [code::MCS, code::PAPF, 0x46, code::BKF + 1, code::APF, code::BKF + 7, code::DEL, code::MCT];
+        let (f, m) = draw(&data, false);
+        assert_eq!(extent(&f, &m, 16, 24, RED), (8, 4, 11, 7, 16));
+        assert_eq!(extent(&f, &m, 16, 24, WHITE).4, 16 * 24 - 16);
+    }
+
+    #[test]
+    fn write_modes_leave_the_rest() {
+        // 告示 別表第二十号 別記第11 WMM。赤い背景に、モザイク A の 2/1 (左上の升) を重ねる
+        let mosaic = [code::ESC, 0x29, 0x32, code::LS1, 0x21];
+        let over = |mode: u8, fg: u8| {
+            let data = [&[code::COL, 0x51, code::SP, code::APB, code::COL, 0x57, code::COL, fg, code::WMM, mode], &mosaic[..]].concat();
+            let (f, m) = draw(&data, false);
+            (at(&f, &m, 4.0, 4.0), at(&f, &m, 12.0, 20.0))
+        };
+        let dim_red = [128, 0, 0];
+        assert_eq!(over(0x40, 0x49), (dim_red, WHITE));
+        assert_eq!(over(0x44, 0x49), (dim_red, RED));
+        assert_eq!(over(0x45, 0x49), (RED, WHITE));
+        // 前景が透明なら、その部分だけ下の表示が消えてラスタになる
+        assert_eq!(over(0x44, 0x48), (RASTER, RED));
+    }
+
+    #[test]
+    fn waiting_page_changes_with_time() {
+        // 告示 別表第二十号 別記第11 TIME 02/0: 0.5 秒待ってから DEL を表示する
+        use rarvs_jtes::group::{self, DataGroup};
+        use rarvs_jtes::program::{PageSpec, ProgramSpec, Receiver, UNIT_BODY};
+        let page = PageSpec { number: 1, header: String::new(), body: String::new() };
+        let spec = ProgramSpec { magazine: 1, number: 100, superimpose: false, pages: vec![page] };
+        // ページデータヘッダは送出側が作ったものを使い、本文だけを差し替える
+        let mut t = TeletextDecoder::default();
+        let sent = rarvs_jtes::program::cycle(&spec, 60);
+        let start = sent.iter().rposition(|p| p.crc_section_start && p.data[0] == group::SOH).unwrap();
+        let header = sent[start].data[7..7 + 12].to_vec();
+        let units = vec![group::data_unit(UNIT_BODY, &[code::TIME, 0x20, 0x45, code::DEL])];
+        t.receiver = Receiver::default();
+        let packets: Vec<_> = DataGroup { id: group::GROUP_PROGRAM, header, units, end: group::EOT }
+            .blocks()
+            .into_iter()
+            .enumerate()
+            .map(|(k, (data, start))| {
+                let empty = rarvs_jtes::Packet::empty(rarvs_jtes::Service::Mode1, k as u8);
+                (rarvs_jtes::Packet { data, crc_section_start: start, ..empty }, 0)
+            })
+            .collect();
+        t.feed(packets);
+        // 0.5 秒 = 30 フィールド
+        for _ in 0..29 {
+            t.feed([]);
+            assert_eq!(t.screen().unwrap().text(), "");
+        }
+        t.feed([]);
+        assert_eq!(t.screen().unwrap().text(), "█");
+    }
+
+    #[test]
+    fn gaiji_dots_fill_the_cell() {
+        // 告示 別表第二十五号 2(5): 16 × 24 の字形の 1 ライン目の左端と、24 ライン目の右端
+        let mut bits = [0; 48];
+        (bits[0], bits[47]) = (0x80, 0x01);
+        let mut ctx = code::Context::default();
+        ctx.gaiji.load(drcs::UNIT_DRCS1, &[&[0, 0x73, 0x41, 0x21][..], &bits].concat());
+        let mut s = Screen::new(false);
+        code::Decoder::new(&mut s, code::Area::Body).run_in(&[code::ESC, 0x28, 0x20, 0x41, 0x21], &mut ctx);
+        let mut f = RgbaFrame::new(640, 480);
+        render_screen(&s, &mut f, 0);
+        let m = Map::new(&f);
+        assert_eq!(extent(&f, &m, 16, 24, WHITE), (0, 0, 15, 23, 2));
     }
 }

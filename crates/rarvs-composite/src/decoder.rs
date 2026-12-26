@@ -750,6 +750,8 @@ impl Decoder {
         if p.teletext_display && !pal {
             let page = p.teletext_page.clamp(1, 99);
             self.teletext.receiver.select(1, p.teletext_program.min(999), page);
+            // 差替コンシールは最後の段まで一度に解除する
+            self.teletext.receiver.set_reveal(if p.teletext_reveal { 10 } else { 0 });
             let key = (2.0 * retrace).round() as i64;
             if self.teletext.last != Some(key) {
                 self.teletext.last = Some(key);

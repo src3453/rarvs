@@ -424,6 +424,8 @@ pub struct DecoderParams {
     pub teletext_program: u16,
     /// 文字放送受信機で選ぶページ番号 (1〜99)
     pub teletext_page: u8,
+    /// 文字放送受信機: コンシールで隠した部分を表示する
+    pub teletext_reveal: bool,
 }
 
 /// 色副搬送波 PLL と PAL アイデントがバーストを有効とみなす最小の振幅 [IRE]
@@ -478,6 +480,7 @@ impl Default for DecoderParams {
             teletext_display: false,
             teletext_program: 100,
             teletext_page: 1,
+            teletext_reveal: false,
         }
     }
 }

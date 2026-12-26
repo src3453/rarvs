@@ -289,6 +289,7 @@ export type Params = {
     teletext_display: boolean;
     teletext_program: number;
     teletext_page: number;
+    teletext_reveal: boolean;
   };
   capture: {
     enabled: boolean;
@@ -1463,6 +1464,7 @@ export const groups: Group[] = [
       b("decoder.teletext_display", "文字放送受信機 (JTES)"),
       r("decoder.teletext_program", "文字放送: 番組番号", 0, 999, 1),
       r("decoder.teletext_page", "文字放送: ページ", 1, 99, 1),
+      b("decoder.teletext_reveal", "文字放送: 隠された部分を表示"),
     ],
   },
   {
@@ -2093,7 +2095,7 @@ export const help: Record<string, string> = {
   "vbi.teletext_lines": "文字多重に使うライン数 (フィールドあたり)。",
   "vbi.jtes_program": "JTES で送る番組の番号 (マガジン 1)。受像機の文字放送受信機で同じ番号を選ぶと見える。番組は最初のライン対 (例: 14 H / 277 H) で 1 フィールドに 1 パケットずつ送る。",
   "vbi.jtes_header": "各ページの上端 (ヘッダ文表示領域、小形文字) に出す文。後ろに番組・ページ番号が付く。{red} などの色指定が使える。",
-  "vbi.jtes_pages": "ページの本文。--- だけの行でページを分け、上から 1, 2, 3… ページになる。標準の文字で 1 行 15 字 × 8 行。\n{red} {green} {yellow} {blue} {magenta} {cyan} {white} {black} で文字色、{dim-red} などで半輝度、{bg:blue} で背景色 ({bg:none} で透明)、{small} {medium} {normal} {wide} {tall} {double} で大きさ、{flash}…{/flash} でフラッシング、{reverse}…{/reverse} で反転。漢字は JIS 第 1・第 2 水準 (1983 年版) の字だけ送れる (ない字は〓)。",
+  "vbi.jtes_pages": "ページの本文。--- だけの行でページを分け、上から 1, 2, 3… ページになる。標準の文字で 1 行 15 字 × 8 行。\n{red} {green} {yellow} {blue} {magenta} {cyan} {white} {black} で文字色、{dim-red} などで半輝度、{bg:blue} で背景色 ({bg:none} で透明)、{small} {medium} {normal} {wide} {tall} {double} で大きさ、{flash}…{/flash} でフラッシング、{reverse}…{/reverse} で反転、{conceal}…{/conceal} で受信側が解除するまで隠す。漢字は JIS 第 1・第 2 水準 (1983 年版) の字だけ送れる (ない字は〓)。",
   "vbi.jtes_superimpose": "ページデータヘッダのスーパーを立てる。受信機はラスタ (青い背景) を塗らず、テレビ映像に文字を重ねる。",
   "vbi.wss": "PAL はライン 23 前半の WSS、NTSC はライン 20 の CGMS-A (IEC 61880)。",
   "decoder.v_hold_pct": "垂直発振器の自走周波数のずれ。少し負 (自走が遅い) なら垂直同期で引き込まれる。正や大きく負にすると同期が取れず、画面が上下に流れて帰線区間の黒帯が見える。",
@@ -2104,6 +2106,7 @@ export const help: Record<string, string> = {
   "decoder.teletext_display": "受像機の文字放送受信機 (JTES)。14〜16・21 H / 277〜279・284 H のデータラインをスライスし、(272,190) 符号で誤り訂正、CRC で検査したデータグループからページを蓄えて、選んだページを 16 ドット漢字 ROM の字形で画面に出す。ページが届くまでは「さがしています」と出る。VHS の輝度帯域ではデータが潰れるので、テープを通すと受からない。",
   "decoder.teletext_program": "受信する番組番号。送出側の番組番号と合わないと何も受からない。",
   "decoder.teletext_page": "表示するページ。ページは数秒ごとに巡回して送られるので、切り替えてから表示まで少し待つ。",
+  "decoder.teletext_reveal": "クイズの答えなど、送出側がコンシールで隠した部分を表示する。番組かページを変えると、隠した状態に戻る。",
   "decoder.caption_channel": "表示する字幕のチャンネル。CC1 が普通の字幕、CC3 は第 2 フィールドの字幕 (第 2 言語など)。",
   "signal.horizontal_sync.jitter": "ラインごとの水平同期後縁の揺れ (rms)。水平 AFC が追従しきれないと画像が左右に揺れる。",
   "signal.horizontal_sync.attenuation_pct": "水平同期パルスの振幅を下げる。弱すぎると水平 AFC が同期を見失う。",
@@ -2661,6 +2664,7 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
   "decoder.teletext_display": analogRx,
   "decoder.teletext_program": analogRx,
   "decoder.teletext_page": analogRx,
+  "decoder.teletext_reveal": analogRx,
   "decoder.motion_adaptive": comb3d,
   "decoder.motion_fallback": (p) => comb3d(p) && p.decoder.motion_adaptive,
   "decoder.motion_threshold_ire": (p) => comb3d(p) && p.decoder.motion_adaptive,

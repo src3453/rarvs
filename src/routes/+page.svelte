@@ -760,6 +760,15 @@
     };
   });
 
+  // 文字放送の番組かページを変えたら、隠された部分を隠した状態に戻す
+  let teletextPage = "";
+  $effect(() => {
+    if (!params) return;
+    const page = `${params.decoder.teletext_program}-${params.decoder.teletext_page}`;
+    if (teletextPage && page !== teletextPage) params.decoder.teletext_reveal = false;
+    teletextPage = page;
+  });
+
   /** 値を変える。方式・フォーマットの切り替えは、それに合う値 (帯域・搬送波・電源周波数など) もまとめて合わせる */
   function setControl(path: string, v: unknown) {
     if (!params) return;
