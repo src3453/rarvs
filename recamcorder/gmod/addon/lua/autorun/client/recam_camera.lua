@@ -9,6 +9,7 @@ RECAM.METRES = 0.01905 -- per unit
 -- highest, help. A range of 0 to 1 is a switch.
 local SETTINGS = {
     { "shake", "hand_shake", 100, 0, 200, "hand shake in percent" },
+    { "shock", "shock", 100, 0, 200, "how much a hit disturbs the tape in percent (hard landings, crashes, damage, blasts)" },
     { "steady", "steady", 1, 0, 1, "image stabiliser" },
     { "zoom", "zoom_max", 12, 1, 40, "optical zoom at the long end" },
     { "digital_zoom", "digital_zoom", 1, 1, 20, "digital zoom after the optical one; 1 = none" },
@@ -141,6 +142,25 @@ local function Outdoors(eye)
     return sky
 end
 
+-- A hit that the module cannot see from the speeds, 0 to 1: lost health, and
+-- being thrown (a blast). `air` is the velocity of the player or the vehicle.
+local HEALTH = 60 -- lost at once by the hardest hit
+local THROWN, HARDEST = 4, 16 -- more speed at once [m/s]
+local lastHealth, lastAir, lastVehicle
+
+local function Impact(ply, vehicle, air, dt)
+    local health, hit = ply:Health(), 0
+    -- Drowning is no hit.
+    if lastHealth and ply:WaterLevel() < 3 then hit = (lastHealth - health) / HEALTH end
+    -- Getting in and out of a vehicle is none either, and jumping goes up.
+    if lastAir and lastVehicle == vehicle then
+        local more = (air:Length2D() - lastAir:Length2D()) * RECAM.METRES - 60 * dt
+        hit = math.max(hit, (more - THROWN) / (HARDEST - THROWN))
+    end
+    lastHealth, lastAir, lastVehicle = health, air, vehicle
+    return math.Clamp(hit, 0, 1)
+end
+
 local function Flag(v) return v and 1 or 0 end
 
 -- `lever` is the zoom lever, -1 to 1; `recording` and `tape` are those of the weapon.
@@ -149,6 +169,7 @@ function RECAM.Step(ply, aim, dt, lever, recording, tape)
     if RealTime() - lastStep > 0.5 then
         recamcorder.Rest()
         RECAM.Night.Reset()
+        lastHealth, lastAir = nil, nil
     end
     local velocity = ply:GetVelocity()
     local vehicle = ply:GetVehicle()
@@ -159,7 +180,7 @@ function RECAM.Step(ply, aim, dt, lever, recording, tape)
     local new, err = recamcorder.Step(dt, -aim.p, -aim.y,
         velocity:Length2D() * RECAM.METRES, -velocity.z * RECAM.METRES, Flag(ply:OnGround()),
         speed, facing, Flag(ply:WaterLevel() >= 3), Flag(Outdoors(ply:EyePos())),
-        lever, Flag(recording), tape, Clock())
+        lever, Flag(recording), tape, Clock(), Impact(ply, vehicle, air, dt))
     if not new then
         RECAM.Say(err)
         return

@@ -17,7 +17,7 @@ extern "C" {
 #endif
 
 /* Changes when a struct or a function does; compare it with recam_abi_version(). */
-#define RECAM_ABI_VERSION 1
+#define RECAM_ABI_VERSION 2
 
 #define RECAM_ERROR_ARGUMENT (-1)
 #define RECAM_ERROR_SETTINGS (-2)
@@ -50,6 +50,8 @@ typedef struct recam_input {
     float zoom;           /* lever, -1 (wide) .. 1 (long) */
     float level;          /* mean linear brightness of the picture recorded last, with
                              the exposure applied; negative = as pushed to the tape */
+    float impact;         /* a hit that the speeds do not show (damage, a blast), 0..1;
+                             hard landings and crashes are found from the speeds */
     int32_t on_ground;
     int32_t under_water;
     int32_t outdoors;     /* nothing but sky above */
@@ -75,6 +77,8 @@ typedef struct recam_output {
     float smear;          /* 1 = as designed */
     float infrared;       /* lamps, 1 = as designed */
     float light;
+    float shock;          /* how hard the tape was hit in this frame, 0..1, 0 = not. The
+                             tape on the CPU shows it by itself */
     int32_t searching;    /* the autofocus is looking for the subject */
     int32_t night;        /* night vision: one colour */
 } recam_output;

@@ -139,6 +139,8 @@ pub struct Shared {
     pub input: Mutex<Picture>,
     pub output: Mutex<Picture>,
     settings: Mutex<Settings>,
+    /// Hardest hit since the last field.
+    hit: Mutex<f32>,
     error: Mutex<String>,
     pub stats: Stats,
     /// Mean linear brightness of the newest picture; negative = none yet.
@@ -200,7 +202,17 @@ impl Shared {
         }
     }
 
+    /// The camcorder was hit, 0..1 (`camera::Output::shock`): the tape shows it
+    /// from the next field on.
+    pub fn hit(&self, strength: f32) {
+        if strength > 0.0 {
+            let mut hit = lock(&self.hit);
+            *hit = hit.max(strength);
+        }
+    }
+
     pub fn start(&self) {
+        *lock(&self.hit) = 0.0;
         lock(&self.error).clear();
         *lock(&self.input) = Picture::default();
         *lock(&self.output) = Picture::default();
@@ -354,11 +366,13 @@ fn run(shared: &Shared) {
             let mut settings = lock(&shared.settings);
             (std::mem::take(&mut settings.changed).then(|| settings.effective()), shared.size())
         };
+        let hit = std::mem::take(&mut *lock(&shared.hit));
         let result = catch_unwind(AssertUnwindSafe(|| {
             pool.install(|| {
                 if let Some(params) = new_params {
                     machine.set_params(params);
                 }
+                machine.hit(hit);
                 let out = machine.process_field(&rgb);
                 to_bgra(out.width, out.height, &out.data, picture, &mut bgra);
                 picture

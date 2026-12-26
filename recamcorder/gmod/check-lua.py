@@ -15,6 +15,7 @@ here = Path(__file__).parent
 lua = lupa.LuaRuntime()
 lua.execute(r"""
 now, frame, keys, calls, sets = 0, 0, {}, {}, {}
+health, speed = 100, 200
 cvarlist, callbacks, hooks, commands, timers = {}, {}, {}, {}, {}
 -- Anything may be called on a stub, and gives another one.
 local function Stub(name)
@@ -129,9 +130,9 @@ spawnmenu = { AddToolMenuOption = function(tab, category, name, text, _, _, f)
 end }
 
 local player = { Alive = function() return true end, ShouldDrawLocalPlayer = function() return false end,
-    KeyDown = function(_, k) return keys[k] == true end, GetVelocity = function() return Vector(200, 0, 0) end,
+    KeyDown = function(_, k) return keys[k] == true end, GetVelocity = function() return Vector(speed, 0, 0) end,
     GetVehicle = function() return NULL end, GetAimVector = function() return Vector(1, 0, 0) end,
-    OnGround = function() return true end, WaterLevel = function() return 0 end, EyePos = function() return Vector(0, 0, 64) end }
+    OnGround = function() return true end, Health = function() return health end, WaterLevel = function() return 0 end, EyePos = function() return Vector(0, 0, 64) end }
 function LocalPlayer() return player end
 function GetViewEntity() return player end
 holding = true
@@ -147,7 +148,7 @@ function require(name)
     recamcorder.Step = function(...)
         calls.Step = (calls.Step or 0) + 1
         sets.Step = { ... }
-        assert(select("#", ...) == 14)
+        assert(select("#", ...) == 15)
         for i, v in ipairs(sets.Step) do assert(type(v) == "number", "Step " .. i) end
         return state
     end
@@ -197,7 +198,24 @@ assert(view[1].z == 63 and view[2].x == 9 and view[2].y == 18 and view[2].z == 3
 assert(sets.Step[2] == -10 and sets.Step[3] == -20 and math.abs(sets.Step[4] - 3.81) < 1e-6 and sets.Step[10] == 1)
 assert(#sets.SetProbes == 18 and calls.SetProbes > 10 and calls.SetProbes < 25)
 assert(materials["recamcorder/lens"].set["$c0_z"] == 1.5 and math.abs(materials["recamcorder/lens"].set["$c2_x"] - 0.75) < 1e-6)
+assert(materials["recamcorder/noise"].set["$c0_z"] == 0.002 and materials["recamcorder/noise"].set["$c0_w"] == 0)
+assert(materials["recamcorder/noise"].set["$c1_x"] == 754)
 assert(files["recamcorder/mine.json"] == "{}")
+
+-- A hit counts once; healing and running do not count.
+assert(sets.Step[15] == 0)
+health = 70
+Frame(Angle(10, 20, 0))
+assert(sets.Step[15] == 0.5)
+health = 100
+Frame(Angle(10, 20, 0))
+assert(sets.Step[15] == 0)
+speed = 1000
+Frame(Angle(10, 20, 0))
+assert(sets.Step[15] > 0.7 and sets.Step[15] < 1)
+speed = 200
+Frame(Angle(10, 20, 0))
+assert(sets.Step[15] == 0)
 assert(sets.SetSound[1] == 1 and RECAM.ShowsDisplay())
 
 -- Switches: once per press, and the zoom stays where it is.
@@ -219,6 +237,7 @@ assert(cvarlist.recam_light.v == "1" and cvarlist.recam_night.v == "1")
 state.night, state.infrared, state.light = true, 1, 1
 for _ = 1, 10 do Frame(Angle()) end
 assert(lamps == 2 and materials["recamcorder/night"].set["$c0_y"] == 60)
+assert(materials["recamcorder/noise"].set["$c0_w"] == 1)
 settings = sets.SetCamera[1]
 
 -- Put away: the lamps go out and the tape stops.

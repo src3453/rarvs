@@ -186,7 +186,7 @@ unsafe extern "C" fn set_camera(l: State) -> c_int {
 
 /// `recamcorder.Step(dt, aim_pitch, aim_yaw, ground_speed, fall_speed,
 /// on_ground, air_speed, facing, under_water, outdoors, zoom, recording,
-/// tape_seconds, clock)` → table. All are numbers, in the units and directions
+/// tape_seconds, clock, impact)` → table. All are numbers, in the units and directions
 /// of `recam_core::camera::Input`; the table has the fields of `Output`. Also
 /// puts the camcorder's display on the picture.
 unsafe extern "C" fn step(l: State) -> c_int {
@@ -209,10 +209,12 @@ unsafe extern "C" fn step(l: State) -> c_int {
             tape_seconds: Some(number(13)),
             clock: number(14),
             level: shared().level(),
+            impact: number(15) as f32,
         };
         let (o, osd, view) = with_camera(|c| (*c.step(&input), c.osd(shared().size()), c.settings().view()));
         shared().set_view(view);
         shared().set_osd(osd);
+        shared().hit(o.shock);
         let numbers = [
             (c"pitch", o.pitch),
             (c"yaw", o.yaw),

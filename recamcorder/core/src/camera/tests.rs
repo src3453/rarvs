@@ -190,7 +190,7 @@ fn survives_nonsense() {
         c.set_probes(&probes(v, v));
         let all = Input {
             dt: v, aim_pitch: v, aim_yaw: v, ground_speed: v, fall_speed: v, air_speed: v, facing: v, zoom: v,
-            level: Some(v), clock: v as f64, tape_seconds: Some(v as f64), ..Input::default()
+            level: Some(v), impact: v, clock: v as f64, tape_seconds: Some(v as f64), ..Input::default()
         };
         for input in [all, still(), Input { on_ground: true, ..all }] {
             let out = *c.step(&input);
@@ -221,4 +221,37 @@ fn a_full_host_gets_more_and_a_poor_one_less() {
         magnification: 1.0, digital: 1.0, gain: 1.0, ..Output::default() };
     assert_eq!(out, expected);
     assert!(!poor.osd((754, 480)).unwrap().display.contains("LIGHT"));
+}
+
+#[test]
+fn hard_hits_reach_the_tape_once() {
+    // Falls until the ground stops it at this speed [m/s].
+    let land = |shock: f32, speed: f32| {
+        let mut c = camera(|s| s.shock = shock);
+        for i in 0..=20 {
+            let v = speed * i as f32 / 20.0;
+            assert_eq!(c.step(&Input { on_ground: false, fall_speed: v, air_speed: v, ..still() }).shock, 0.0);
+        }
+        let hit = c.step(&still()).shock;
+        assert_eq!(c.step(&still()).shock, 0.0);
+        hit
+    };
+    // A jump on the spot does nothing.
+    assert_eq!(land(100.0, 3.8), 0.0);
+    let (low, high) = (land(100.0, 6.5), land(100.0, 11.0));
+    assert!(low > 0.1 && low < 0.4 && high > 0.5 && high < 0.9, "{low} {high}");
+    assert_eq!((land(0.0, 14.0), land(200.0, 14.0)), (0.0, 1.0));
+
+    let mut c = camera(|_| {});
+    // Braking hard is no crash, a wall is.
+    for i in 0..=30 {
+        assert_eq!(c.step(&Input { air_speed: 20.0 - 0.5 * i as f32, ..still() }).shock, 0.0);
+    }
+    c.step(&Input { air_speed: 20.0, ..still() });
+    assert_eq!(c.step(&still()).shock, 1.0);
+    assert_eq!(c.step(&Input { impact: 0.4, ..still() }).shock, 0.4);
+    // Taken up again elsewhere.
+    c.step(&Input { air_speed: 20.0, ..still() });
+    c.rest();
+    assert_eq!(c.step(&still()).shock, 0.0);
 }

@@ -163,16 +163,20 @@ local function DrawTape()
     render.SetToneMappingScaleLinear(Vector(1, 1, 1))
     render.UpdateScreenEffectTexture()
 
-    -- Halve the picture first where it is large: one bilinear lookup covers
-    -- only 2x2 pixels, and what it skips would shimmer on the tape.
+    -- Shrink the picture in two steps where it is large: one bilinear lookup
+    -- covers only 2x2 pixels, and what it skips would shimmer on the tape. The
+    -- step between has twice the size of the tape's picture, so that the last
+    -- one takes the mean of exactly 2x2 pixels in every row.
     local source, material = render.GetScreenEffectTexture(), screenMaterial
     if filmedW > inW * 1.5 then
-        local halfW, halfH = math.floor(filmedW / 2), math.floor(screenH / 2)
+        local halfW, halfH = inW * 2, inH * 2
         local half = Target("half", halfW, halfH)
         Blit(half, halfW, halfH, screenMaterial, source, u0, 0, u1, 1)
         source, material, u0, u1 = half, halfMaterial, 0, 1
     end
-    Blit(inputTarget, inW, inH, material, source, u0, 0, u1, 1)
+    if not RECAM.Focus.DrawNoise(inputTarget, inW, inH, source, u0, u1) then
+        Blit(inputTarget, inW, inH, material, source, u0, 0, u1, 1)
+    end
 
     -- The module replaces the contents when this target is unbound.
     render.PushRenderTarget(outputTarget, 0, 0, outW, outH)
@@ -394,6 +398,9 @@ hook.Add("PopulateToolMenu", "Recam", function()
         panel:ControlHelp(T("録画しない 2 つでは REC の表示とカウンタだけが動き、映像と音にテープの劣化が出ない。",
             "Without recording only the REC display and the counter run; the tape leaves no trace on picture and sound."))
         panel:NumSlider(T("手ブレ (%)", "Hand shake (%)"), "recam_shake", 0, 200, 0)
+        panel:NumSlider(T("衝撃によるテープの乱れ (%)", "Tape disturbed by hits (%)"), "recam_shock", 0, 200, 0)
+        panel:ControlHelp(T("高い所からの着地、衝突、ダメージ、爆風で、録画した映像が一瞬乱れる。",
+            "Hard landings, crashes, damage and blasts disturb the recorded picture for a moment."))
         panel:CheckBox(T("手振れ補正", "Image stabiliser"), "recam_steady")
         panel:NumSlider(T("最大ズーム (倍)", "Longest zoom (x)"), "recam_zoom", 1, 40, 0)
         panel:NumSlider(T("デジタルズーム (倍)", "Digital zoom (x)"), "recam_digital_zoom", 1, 20, 0)

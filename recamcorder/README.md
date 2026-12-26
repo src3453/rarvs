@@ -24,6 +24,7 @@
 | ナイトビジョン | 赤外線フィルターを外したセンサー | `camera/exposure.rs` |
 | 画面表示 | REC、カウンタ、電池、テープ残量、ズーム、日時など | `camera/display.rs` |
 | マイク | 風切り音、振動、ズームのモーター音、自動録音レベル、音割れ | `mic.rs`, `sound.rs` |
+| 衝撃 | 着地・衝突・ダメージの強さを求め、テープの浮きとサーボの乱れとして録画に出す | `camera/impact.rs`, `shock.rs` |
 | テープ | RARVS を CPU で動かす。GPU で動かすホストは使わない | `engine.rs` |
 | 録画しない表示 | テープを通さず、ファインダーか映像出力の絵を出す (`picture`)。GPU で動かすホストは自分でテープを外す | `engine.rs` |
 
@@ -54,10 +55,12 @@ Garry's Mod は D3D9 で、計算シェーダーも HDR のままの映像も使
 1. `recam_create` に使える機能を渡し、`recam_set_settings` と `recam_set_tape` で設定する
 2. 毎フレーム `recam_step` にプレイヤーの動きを渡し、返ってきた向き・位置・画角でカメラを描く
 3. 1 秒に約 20 回、`recam_probe_place` の 9 方向へレイを飛ばし、距離と明るさを `recam_set_probes` に渡す
-4. 描いた映像に、ボケ → 歪み・周辺減光・スミア → 露出とノイズの順に効果を掛ける
+4. 描いた映像に、ボケ → 歪み・周辺減光・スミア → 露出とノイズの順に効果を掛ける。
+   ノイズはテープに渡す大きさに縮めた後で、1 画素に 1 つずつ加える (先に加えると、縮小で行ごとに強さが変わり横縞になる)
 5. テープに通す
-   - GPU: ホスト側で RARVS の GPU 経路を動かす。画面表示は `recam_osd` の文字列を使い、映像の平均の明るさを `recam_input.level` に渡す
+   - GPU: ホスト側で RARVS の GPU 経路を動かす。画面表示は `recam_osd` の文字列を使い、映像の平均の明るさを `recam_input.level` に渡す。衝撃の強さは `recam_output.shock` に出る
    - CPU: `recam_push_picture` に 4:3 の映像を渡し、`recam_pull_picture` で結果を受け取る。明るさは自動で測る
+   - 速度に表れない衝撃 (ダメージ、爆風) は `recam_input.impact` で知らせる
 6. 音声スレッドで `recam_process_sound` を呼ぶ
 
 | ホスト | 呼び方 |

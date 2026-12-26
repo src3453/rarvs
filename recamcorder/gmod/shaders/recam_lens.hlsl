@@ -1,26 +1,19 @@
 // The camcorder's lens and sensor by day (ps_3_0, for screenspace_general):
-// distortion, dark corners, digital zoom, streaks of the CCD, gain and noise.
+// distortion, dark corners, digital zoom, streaks of the CCD and gain. The noise
+// comes after it, in recam_noise.hlsl.
 // The amounts come from recamcorder/core/src/camera.
 // Build with recamcorder/gmod/build-shader.py.
 
 sampler Picture : register(s0); // linear when read
 
-// x: k of the distortion, y: light missing in the corners, z: gain, w: rms of the noise
+// x: k of the distortion, y: light missing in the corners, z: gain
 float4 Lens : register(c0);
-// x, y: change with every field, z: strength of the streaks, w: digital zoom
+// z: strength of the streaks, w: digital zoom
 float4 Sensor : register(c1);
 // x: filmed part of the screen width, y: width / height of the filmed picture
 float4 Frame : register(c2);
 
-static const float ROWS = 480;
 static const int TAPS = 40;
-
-float Random(float2 at)
-{
-    float3 p = frac(float3(at.xyx) * 0.1031);
-    p += dot(p, p.yzx + 33.33);
-    return frac((p.x + p.y) * p.z);
-}
 
 float4 main(float2 uv : TEXCOORD0) : COLOR
 {
@@ -42,13 +35,5 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
     }
     light += streak / TAPS * 0.12 * Sensor.z;
 
-    light *= Lens.z;
-
-    // Mostly brightness, a little colour.
-    float2 pixel = floor((uv - 0.5) / size * float2(Frame.y, 1) * ROWS / 2) + 1024;
-    float2 seed = Sensor.xy * 977;
-    float3 own = float3(Random(pixel + seed + 11), Random(pixel + seed + 137), Random(pixel + seed + 251)) - 0.5;
-    float common = Random(pixel + seed) + Random(pixel + seed.yx + 71) - 1;
-    light += (common * 2 + own * 1.4) * Lens.w * (1 + sqrt(saturate(light)));
-    return float4(max(light, 0), 1);
+    return float4(max(light * Lens.z, 0), 1);
 }

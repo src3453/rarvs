@@ -6,6 +6,7 @@
 mod display;
 mod exposure;
 mod focus;
+mod impact;
 mod shake;
 mod steady;
 mod zoom;
@@ -23,6 +24,8 @@ use serde::Deserialize;
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     pub hand_shake: f32,
+    /// How much a hit on the camcorder disturbs the tape.
+    pub shock: f32,
     pub steady: bool,
     /// Optical zoom at the long end, and the digital zoom after it (1 = none).
     pub zoom_max: f32,
@@ -85,6 +88,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             hand_shake: 100.0,
+            shock: 100.0,
             steady: true,
             zoom_max: 12.0,
             digital_zoom: 1.0,
@@ -137,6 +141,7 @@ impl Settings {
     fn limit(&mut self) {
         for (value, low, high) in [
             (&mut self.hand_shake, 0.0, 200.0),
+            (&mut self.shock, 0.0, 200.0),
             (&mut self.zoom_max, 1.0, 40.0),
             (&mut self.digital_zoom, 1.0, 20.0),
             (&mut self.fov_wide, 30.0, 100.0),
@@ -248,6 +253,9 @@ pub struct Input {
     /// Mean linear brightness (0..1) of the picture that was recorded last,
     /// with the exposure of [`Output`] applied. None leaves the exposure alone.
     pub level: Option<f32>,
+    /// A hit that the speeds do not show (damage, a blast), 0..1; 0 = none.
+    /// Hard landings and crashes are found from the speeds.
+    pub impact: f32,
 }
 
 /// How to draw this frame.
@@ -291,6 +299,9 @@ pub struct Output {
     /// Strength of the infrared lamp and of the video light, 0 = off.
     pub infrared: f32,
     pub light: f32,
+
+    /// How hard the tape was hit in this frame, 0..1; for `engine::Shared::hit`.
+    pub shock: f32,
 }
 
 pub struct Camera {
@@ -299,6 +310,7 @@ pub struct Camera {
     rng: Rng,
     zoom: zoom::Zoom,
     shake: shake::Shake,
+    impact: impact::Impact,
     steady: steady::Steady,
     focus: focus::Focus,
     exposure: exposure::Exposure,
@@ -340,6 +352,7 @@ impl Camera {
             shake: shake::Shake::new(&mut rng),
             rng,
             zoom: zoom::Zoom::default(),
+            impact: impact::Impact::default(),
             steady: steady::Steady::default(),
             focus: focus::Focus::default(),
             exposure: exposure::Exposure::default(),
@@ -393,6 +406,7 @@ impl Camera {
     pub fn rest(&mut self) {
         self.shake.rest();
         self.steady.rest();
+        self.impact = Default::default();
         self.focus = Default::default();
         self.exposure = Default::default();
         self.recording = None;
@@ -427,6 +441,7 @@ impl Camera {
             air_speed: finite(input.air_speed),
             facing: finite(input.facing).clamp(-1.0, 1.0),
             zoom: finite(input.zoom).clamp(-1.0, 1.0),
+            impact: finite(input.impact),
             ..*input
         };
 
@@ -439,6 +454,7 @@ impl Camera {
         let fov = 2.0 * half.atan().to_degrees();
 
         self.bump += self.shake.step(&input, &mut self.rng);
+        let shock = (self.impact.step(&input) * s.shock / 100.0).min(1.0);
         let held = self.shake.offset(s.hand_shake / 100.0, magnification);
         let steady = self.steady.step(
             s.steady,
@@ -489,6 +505,7 @@ impl Camera {
             night: s.night,
             infrared: if s.night && can(Features::LAMPS) { s.night_lamp / 100.0 } else { 0.0 },
             light: if s.light { s.light_power / 100.0 } else { 0.0 },
+            shock,
         };
         &self.output
     }

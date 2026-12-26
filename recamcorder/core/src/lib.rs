@@ -16,4 +16,5 @@ pub mod machine;
 pub mod mic;
 mod motor;
 pub mod params;
+mod shock;
 pub mod sound;

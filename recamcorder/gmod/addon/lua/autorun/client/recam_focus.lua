@@ -1,7 +1,7 @@
 -- The game's side of the autofocus and the lens. What the lens does is decided
 -- in the module; here it gets to know the scene, and the picture is blurred by
--- its depth (materials/recamcorder/focus.vmt) and goes through the lens and the
--- sensor (lens.vmt). Both shaders are in recamcorder/gmod/shaders.
+-- its depth (materials/recamcorder/focus.vmt) and goes through the lens
+-- (lens.vmt). The noise is added to the picture for the tape (noise.vmt). The shaders are in recamcorder/gmod/shaders.
 
 RECAM = RECAM or {}
 RECAM.Focus = {}
@@ -59,7 +59,7 @@ local function Load(name)
         return not material:IsError() and material or nil
     end
 end
-local Focus, Lens = Load("focus"), Load("lens")
+local Focus, Lens, Noise = Load("focus"), Load("lens"), Load("noise")
 
 -- Blurs what is on the screen. Called before the tape takes the picture.
 function RECAM.Focus.Draw(showDepth)
@@ -88,7 +88,7 @@ function RECAM.FieldSeed()
     return field * 0.7548777 % 1, field * 0.5698403 % 1
 end
 
--- Lens and sensor, after the blur. Night vision has a sensor of its own.
+-- The lens and the gain, after the blur. Night vision has a gain of its own.
 function RECAM.Focus.DrawLens()
     local state, material = RECAM.State(), Lens()
     if not state or not material then return end
@@ -100,10 +100,6 @@ function RECAM.Focus.DrawLens()
     material:SetFloat("$c0_x", state.distortion)
     material:SetFloat("$c0_y", state.vignette)
     material:SetFloat("$c0_z", state.night and 1 or state.gain)
-    material:SetFloat("$c0_w", state.night and 0 or state.noise)
-    local x, y = RECAM.FieldSeed()
-    material:SetFloat("$c1_x", x)
-    material:SetFloat("$c1_y", y)
     material:SetFloat("$c1_z", state.smear)
     material:SetFloat("$c1_w", state.digital)
     material:SetFloat("$c2_x", filmed)
@@ -111,4 +107,35 @@ function RECAM.Focus.DrawLens()
     render.SetMaterial(material)
     render.DrawScreenQuad()
     render.SetToneMappingScaleLinear(tone)
+end
+
+-- Copies the part u0 to u1 of `source` into `target` and adds the noise of the
+-- sensor, one value per pixel of the target. Returns false if there is none to
+-- add; then nothing was drawn.
+function RECAM.Focus.DrawNoise(target, width, height, source, u0, u1)
+    local state = RECAM.State()
+    if not state then return false end
+    local most, average, night = RECAM.Night.Noise(state)
+    if night <= 0 and (state.night or state.noise <= 0) then return false end
+    local material = Noise()
+    if not material then return false end
+    material:SetTexture("$basetexture", source)
+    material:SetTexture("$texture1", average)
+    local x, y = RECAM.FieldSeed()
+    material:SetFloat("$c0_x", x)
+    material:SetFloat("$c0_y", y)
+    material:SetFloat("$c0_z", state.noise)
+    material:SetFloat("$c0_w", night)
+    material:SetFloat("$c1_x", width)
+    material:SetFloat("$c1_y", height)
+    material:SetFloat("$c1_z", u0)
+    material:SetFloat("$c1_w", u1)
+    material:SetFloat("$c2_x", RECAM.Night.LEAST)
+    material:SetFloat("$c2_y", most)
+    material:SetFloat("$c2_z", RECAM.Night.AIM)
+    render.PushRenderTarget(target, 0, 0, width, height)
+        render.SetMaterial(material)
+        render.DrawScreenQuad()
+    render.PopRenderTarget()
+    return true
 end

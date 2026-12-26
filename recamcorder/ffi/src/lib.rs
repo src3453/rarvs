@@ -10,7 +10,7 @@ use std::ffi::{CStr, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Mutex;
 
-pub const ABI_VERSION: u32 = 1;
+pub const ABI_VERSION: u32 = 2;
 pub const ERROR_ARGUMENT: i32 = -1;
 pub const ERROR_SETTINGS: i32 = -2;
 pub const ERROR_PANIC: i32 = -3;
@@ -41,6 +41,7 @@ pub struct RecamInput {
     pub facing: f32,
     pub zoom: f32,
     pub level: f32,
+    pub impact: f32,
     pub on_ground: i32,
     pub under_water: i32,
     pub outdoors: i32,
@@ -68,6 +69,7 @@ pub struct RecamOutput {
     pub smear: f32,
     pub infrared: f32,
     pub light: f32,
+    pub shock: f32,
     pub searching: i32,
     pub night: i32,
 }
@@ -93,6 +95,7 @@ impl From<&Output> for RecamOutput {
             smear: o.smear,
             infrared: o.infrared,
             light: o.light,
+            shock: o.shock,
             searching: o.searching as i32,
             night: o.night as i32,
         }
@@ -287,8 +290,10 @@ pub unsafe extern "C" fn recam_step(handle: *mut Handle, input: *const RecamInpu
                 tape_seconds: (i.tape_seconds >= 0.0).then_some(i.tape_seconds),
                 clock: i.clock,
                 level: if i.level >= 0.0 { Some(i.level) } else { h.recorder.level() },
+                impact: i.impact,
             });
             *output = result.into();
+            h.recorder.hit(result.shock);
             let osd = camera.osd(h.recorder.size());
             let now = camera.take_mic();
             drop(camera);

@@ -1,6 +1,6 @@
 -- The camcorder's lamps, and the sensor for night vision: materials/recamcorder/night.vmt (from
 -- recamcorder/gmod/shaders) turns the picture up until it is bright enough,
--- which also brings up the noise. In daylight it cannot turn down far enough
+-- which also brings up the noise (noise.vmt). In daylight it cannot turn down far enough
 -- and the picture burns out, as on a real one. The brightness is measured on the
 -- GPU here, since the module sees the picture only after it was coloured.
 
@@ -9,6 +9,7 @@ RECAM.Night = {}
 
 -- The gain that is left in full light, the most there is, and the brightness it aims at.
 local LEAST, MOST, AIM = 2.4, 60, 0.17
+RECAM.Night.LEAST, RECAM.Night.AIM = LEAST, AIM
 -- How often the brightness is measured [s], and how much of it is new each time.
 local MEASURE, NEW = 0.04, 0.2
 
@@ -107,6 +108,14 @@ local function Measure(texture)
     fresh = false
 end
 
+local function Most() return math.max(MOST * RECAM.Setting("night_gain"):GetFloat() / 100, LEAST) end
+
+-- For the noise, which is added later (RECAM.Focus.DrawNoise): the most gain,
+-- the measured picture, and the strength of the noise, 0 by day.
+function RECAM.Night.Noise(state)
+    return Most(), Target(8), state.night and RECAM.Setting("night_noise"):GetFloat() / 100 or 0
+end
+
 -- Called after the lens (recam_focus.lua) and before the tape.
 function RECAM.Night.Draw()
     local state = RECAM.State()
@@ -124,9 +133,8 @@ function RECAM.Night.Draw()
     night:SetTexture("$basetexture", picture)
     night:SetTexture("$texture1", Target(8))
     night:SetFloat("$c0_x", LEAST)
-    night:SetFloat("$c0_y", math.max(MOST * RECAM.Setting("night_gain"):GetFloat() / 100, LEAST))
+    night:SetFloat("$c0_y", Most())
     night:SetFloat("$c0_z", AIM)
-    night:SetFloat("$c0_w", RECAM.Setting("night_noise"):GetFloat() / 100)
     local x, y = RECAM.FieldSeed()
     night:SetFloat("$c1_x", x)
     night:SetFloat("$c1_y", y)

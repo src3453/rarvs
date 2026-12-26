@@ -11,6 +11,13 @@
 powershell -ExecutionPolicy Bypass -File recamcorder\gmod\install.ps1
 ```
 
+アプリ側を変えた後の更新は `update.ps1` (PowerShell 7) で行う。パラメータの一覧の作り直し、ビルド、検査、導入、導入後の照合を続けて行い、検査に落ちたら導入しない。
+`-NoInstall` を付けると検査までで止まる。Node.js、Rust、uv が要る。
+
+```powershell
+pwsh -File recamcorder\gmod\update.ps1
+```
+
 `garrysmod/lua/bin/gmcl_recamcorder_win64.dll` と `garrysmod/addons/recamcorder` ができる。消すときはこの 2 つを削除する。
 
 以前の RARVS という名前の版が入っていると、導入は止まる。`gmcl_rarvs_win64.dll` と `addons/rarvs` を先に削除する。
@@ -36,7 +43,7 @@ powershell -ExecutionPolicy Bypass -File recamcorder\gmod\install.ps1
 
 ## 全パラメータ
 
-「VHS テープ」の「全パラメータを開く」か `recam_all_params` で開く。RARVS アプリと同じ名前・範囲・説明の 429 項目を編集できる。
+「VHS テープ」の「全パラメータを開く」か `recam_all_params` で開く。RARVS アプリと同じ名前・範囲・説明の 447 項目を編集できる。
 
 - 変更は `data/recamcorder/<recam_params>.json` に保存され、「VHS テープ」のスライダーより優先される。ファイルを選んでいなければ `custom` を作る
 - 今の設定では効かない項目は灰色になる (値は変えられる)。条件はアプリと同じで、ディスクとカムコーダーの表示の分だけ `recam_active.lua` で足している
@@ -80,6 +87,7 @@ Weapons → reCamcorder → reCamcorder (`weapon_recamcorder`)。手に持って
 | --- | --- |
 | `recam_picture` | 映す絵。0 テープに録画した映像 (既定)、1 ファインダー (カメラの映像そのまま)、2 映像出力 (カメラをテレビにつないだ映像。コンポジットの色にじみやドット妨害は出る)。1 と 2 は録画せず、REC の表示とカウンタだけが動く。音もテープを通らない |
 | `recam_shake` | 手ブレの強さ 0〜200 % |
+| `recam_shock` | 衝撃によるテープの乱れ 0〜200 %。0 でなし |
 | `recam_steady` | 1 で手振れ補正 (既定)。`recam_steady_toggle` で切り替え |
 | `recam_zoom` | 望遠端の倍率 1〜40 |
 | `recam_digital_zoom` | 望遠端の先のデジタルズーム 1〜20 倍。1 でなし (既定) |
@@ -115,6 +123,11 @@ REC・カウンタ・電池・テープ残量・ズームはテープの後の�
 python recamcorder/gmod/build-shader.py
 ```
 
+### 衝撃
+
+高い所からの着地、衝突、ダメージ、爆風でテープがドラムから浮き、録画した映像が一瞬乱れる。強い衝撃ほど長く、最大で 1.5 秒ほど残る。その場のジャンプでは乱れない。
+アナログのテープは砂嵐の帯と横揺れ、DV と Digital8 はブロックの乱れになる。`recam_picture` が 0 のときだけ出る。音は乱れない。
+
 ### 手振れ補正
 
 電子式の補正。カメラの回転を検出し、映像を逆向きにずらして打ち消す。ずらせる範囲は画角の 4 % なので、大きく振ると追いつかずに引きずり、止めた後も少し流れる。
@@ -123,6 +136,7 @@ python recamcorder/gmod/build-shader.py
 ### レンズと露出
 
 歪みと周辺減光は広角側で強い。露出は撮れた映像の明るさを見て動き、暗い所では増感してノイズが増える。
+ノイズはテープに渡す映像に縮めた後で加えるので、画面の解像度によらず同じ粗さになる。
 ゲームの映像は白で飛んでいるので、絞っても白飛びの中身は戻らない。
 
 | 変数 | 内容 |
@@ -204,7 +218,7 @@ DLL はフックを残すため、ゲームを終了するまでアンロード�
 
 ## 確認
 
-`check-lua.py` は、ゲームと DLL の代わりを置いてアドオンの Lua を動かす。`lens` は、レンズのシェーダーを D3D9 で画像に掛ける。
+`check-lua.py` は、ゲームと DLL の代わりを置いてアドオンの Lua を動かす。`lens` は、レンズとノイズのシェーダーを D3D9 で画像に掛ける。`shock` は、衝撃を受けたテープの映像を書き出す。
 
 ```powershell
 uv run --no-project --with lupa recamcorder/gmod/check-lua.py
