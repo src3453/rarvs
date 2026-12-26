@@ -41,8 +41,8 @@
     onApplyPreset: (preset: Preset) => void;
   } = $props();
 
-  /** 代替経路 (MUSE / W-VHS / DVD / LD / VCD) が有効な間は経路をいじらせない */
-  let altPaths = $derived(params.muse.enabled || params.wvhs.enabled || params.dvd.enabled || params.ld.enabled || params.vcd.enabled);
+  /** 代替経路 (MUSE / W-VHS / DVD / LD / CED / VCD) が有効な間は経路をいじらせない */
+  let altPaths = $derived(params.muse.enabled || params.wvhs.enabled || params.dvd.enabled || params.ld.enabled || params.ced.enabled || params.vcd.enabled);
   let stages = $derived(rfStages(params));
   /** 4 本の接続 (入力→放送, 放送→デッキ, デッキ→放送, 放送→テレビ) の信号 */
   let signals = $derived(chainSignals(params));
@@ -75,6 +75,7 @@
       params.wvhs.enabled ? "W-VHS" : "",
       params.dvd.enabled ? "DVD-Video" : "",
       params.ld.enabled ? "LaserDisc" : "",
+      params.ced.enabled ? "CED" : "",
       params.vcd.enabled ? "Video CD" : "",
     ]
       .filter(Boolean)
@@ -134,10 +135,13 @@
   const DECK_FORMATS: { value: TapeFormat; ja: string }[] = [
     { value: "vhs", ja: "VHS" },
     { value: "svhs", ja: "S-VHS" },
+    { value: "vhs_c", ja: "VHS-C" },
+    { value: "svhs_c", ja: "S-VHS-C" },
     { value: "beta", ja: "ベータ (β-II)" },
     { value: "super_beta", ja: "SuperBeta" },
     { value: "video8", ja: "Video8" },
     { value: "hi8", ja: "Hi8" },
+    { value: "hi8_xr", ja: "Hi8 XR" },
     { value: "betacam", ja: "ベータカム" },
     { value: "betacam_sp", ja: "ベータカム SP" },
     { value: "umatic", ja: "U マチック" },

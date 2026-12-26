@@ -107,6 +107,7 @@ impl Settings {
                 let mut params = self.clean.clone();
                 params.tape.enabled = false;
                 params.ld.enabled = false;
+                params.ced.enabled = false;
                 params.dvd.enabled = false;
                 params.vcd.enabled = false;
                 params.rf.enabled = false;

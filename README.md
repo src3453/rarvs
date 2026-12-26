@@ -24,6 +24,7 @@ crates/rarvs-betacam       ベータカム / ベータカム SP (輝度と色差
 crates/rarvs-typec         1 インチ VTR (Type C、コンポジットのダイレクト FM 記録)
 crates/rarvs-dvdvideo      DVD-Video の MPEG-2 記録・再生とプレイヤー接続
 crates/rarvs-ld           LaserDisc (CAV/CLV・ビデオ FM・VBI・ディスク欠陥)
+crates/rarvs-ced           RCA SelectaVision CED (溝と針・静電容量の読み取り・プレイヤー)
 crates/rarvs-tubecam       撮像管カメラ CPU/GPU 経路
 crates/rarvs-muse          MUSE CPU/GPU 経路 (ITU-R BO.786, Slang → wgpu)
 crates/rarvs-wvhs          W-VHS HD モード (rarvs-core / magnetic-core / tape に依存)
@@ -64,13 +65,13 @@ RGB 画像 ─ encoder ─▶ コンポジット信号 (4fsc, 910 サンプル/�
 - 要素ごとに重ねる場所を選ぶ: テープの前 (記録され、テープの劣化を受ける) / テープの後 (デッキの出力) / 取り込みの前 / 最後 (劣化しない)
 - テープの残りとバッテリーはシミュレーション。レベルメーターは処理後の音声に合わせて動き、音声のない入力ではシミュレーションになる
 - 角の補間: SAA5050、EPX (Scale2x / 3x)、MMPX、OmniScale。移植元のライセンスは [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
-- MUSE / W-VHS / DVD-Video / LaserDisc / Video CD の経路では出ない
+- MUSE / W-VHS / DVD-Video / LaserDisc / CED / Video CD の経路では出ない
 
 ### テープモデル (`crates/rarvs-tape/` と `crates/rarvs-ntsc/src/tape/`)
 
 | 経路 | 現在のモデル |
 | --- | --- |
-| 輝度 (FM) | Y/C 分離 → 帯域制限 → エンファシス → ホワイトクリップ → FM 記録 (磁性体は tanh または JA PoC) → 再生帯域・ノイズ → 復調 → ディエンファシス → 再生ピーキング → パラメトリック EQ (4 バンド) |
+| 輝度 (FM) | Y/C 分離 → 帯域制限 → エンファシス → ホワイトクリップ → FM 記録 (磁性体は tanh または JA PoC) → 再生帯域・ノイズ → 復調 (FM を計算するモデルでは[検波方式を選べる](docs/fm-demodulators.md)) → ディエンファシス → 再生ピーキング → パラメトリック EQ (4 バンド) |
 | 色 (低域変換) | 複素包絡線で等価的に処理: 狭帯域化 → 磁気飽和 → AM/位相ノイズ → Y/C 遅延 |
 | 磁性体 | tanh / 線形。Jiles–Atherton は FM 輝度 RF のみ、ラインごとに初期化して 4 倍処理する PoC |
 | 媒体 | ドロップアウト (DOC あり/なし)、縦傷 (同じ高さに残る短い筋)、しわ (流れる帯状ノイズ)、ヘッド目詰まり (一瞬の砂嵐) |
@@ -140,6 +141,15 @@ NTSC 40-bit FM コードとホワイトフラグを実際の波形として作�
 弦長と線速度からドロップアウトの長さを決め、DOC・TBE・TBC を経て受像機に渡す。音声 (AFM/CX/EFM) は作らず、音声モードは
 ステータスコードにだけ反映する。数値は IEC 60857:1986 + Amd 2、IEC 60856:1986 + Amd 2 と金丸「レーザディスクの規格」に基づき、
 GPL の ld-decode / videosynth のコードは使っていない。GUI の「LaserDisc (LD)」で有効にすると、いま開いている入力をこの経路に通す。
+
+### CED (SelectaVision)
+
+`crates/rarvs-ced` は、針で溝をなぞる静電容量方式のビデオディスク RCA SelectaVision を物理モデルで通す。
+450 rpm (PAL は 375 rpm)・1 回転 8 フィールドで外周から内周へ読み、1.53 MHz の埋め込み副搬送波、4.3–6.3 MHz の FM、
+溝の凹凸 (85 nm)、針の接触と跳ね、間隔と波長で決まる高域の減り、アームストレッチャー、1 ライン前の信号への置き換え、
+くし形フィルタ、色の変換までを計算する。ゴミと傷は盤面の固定した位置にあり、溝をまたぐ欠陥は 4 フレームごとに戻ってくる。
+溝飛びは DAXI のフィールド番号で検出して補正する。音声は作らない。
+仕様の出典、仮定した値、実測は [docs/ced.md](docs/ced.md) にまとめてある。
 
 ### 撮像管カメラ、字幕、文字放送
 
@@ -241,13 +251,13 @@ npm run tauri dev -- -- --detail
 | カテゴリ | 内容 |
 | --- | --- |
 | ファウンドフッテージ・ホラー | 学生が残した Hi8、心霊ビデオ、呪いのビデオ、防犯カメラ、暗視カメラなど |
-| 家庭用ビデオカメラ | 80 年代のビジコン・ベータから VHS-C、Hi8、MiniDV、Digital8 まで |
+| 家庭用ビデオカメラ | 80 年代のビジコン・ベータから VHS-C、S-VHS-C、Hi8、Hi8 XR、MiniDV、Digital8 まで |
 | 放送用・スタジオカメラ | 白黒の中継、70 年代のスタジオ、取材用サチコン、劣化した撮像管 |
 | VHS・ベータのビデオデッキ | 標準・3 倍、レンタルビデオ、ダビング、劣化テープ、S-VHS、PAL |
 | テレビ放送 | 室内アンテナ、弱電界の録画、字幕、文字放送 |
 | ゲーム機・パソコン | RF 接続、ビデオ端子、CGA・Apple II |
 | 取り込み・ネット動画 | DVD レコーダー、パソコン取り込み、転載動画 |
-| DV テープ / DVD・Video CD・LaserDisc / アナログハイビジョン | 各フォーマットの標準と劣化 |
+| DV テープ / DVD・Video CD・LaserDisc・CED / アナログハイビジョン | 各フォーマットの標準と劣化 |
 
 選ぶと設定を初期値に戻してから適用する。CRT シェーダー・OSD・画像と映像入力の配置は変わらない。
 かんたんモードとモバイル版には、テープ・放送の経路で動くものだけが出る。

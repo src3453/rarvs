@@ -168,7 +168,17 @@ export const presetCategories: PresetCategory[] = [
         name: "90 年代の VHS-C ホームビデオ",
         note: "運動会や旅行の定番。強い輪郭強調と暖かい色",
         osd: { ja: "90s VHS-C", en: "90S VHS-C" },
-        diff: { input: camcorderLook, audio: camcorderAudio },
+        diff: { input: camcorderLook, tape: { format: "vhs_c" }, audio: camcorderAudio },
+      },
+      {
+        name: "90 年代の S-VHS-C",
+        note: "VHS-C の高画質版。細部は Hi8 に近い",
+        osd: { ja: "90s S-VHS-C", en: "90S S-VHS-C" },
+        diff: {
+          input: { ...camcorderLook, blur_px: 0.6, sharpness: 1.3 },
+          tape: { format: "svhs_c" },
+          audio: camcorderAudio,
+        },
       },
       {
         name: "90 年代の Hi8",
@@ -177,6 +187,16 @@ export const presetCategories: PresetCategory[] = [
         diff: {
           input: { ...camcorderLook, blur_px: 0.6, sharpness: 1.3, color_temp: 0.05 },
           tape: { format: "hi8" },
+          audio: { agc: 0.5, mode: "hifi" },
+        },
+      },
+      {
+        name: "2000 年前後の Hi8 XR",
+        note: "アナログ 8 ミリの最後の世代。Hi8 よりもう少し細かい",
+        osd: { ja: "Hi8 XR", en: "HI8 XR" },
+        diff: {
+          input: { ...camcorderLook, blur_px: 0.4, sharpness: 1.3, color_temp: 0.02 },
+          tape: { format: "hi8_xr" },
           audio: { agc: 0.5, mode: "hifi" },
         },
       },
@@ -561,7 +581,7 @@ export const presetCategories: PresetCategory[] = [
     ],
   },
   {
-    name: "DVD・Video CD・LaserDisc",
+    name: "DVD・Video CD・LaserDisc・CED",
     osd: { ja: "ﾋﾞﾃﾞｵ ﾃﾞｨｽｸ", en: "VIDEO DISC" },
     presets: [
       {
@@ -624,6 +644,26 @@ export const presetCategories: PresetCategory[] = [
           },
         },
       },
+      {
+        name: "CED (SelectaVision)",
+        note: "レコードのように針で溝をなぞるビデオディスク。ときどき短い横筋が出る",
+        osd: { ja: "CED", en: "CED" },
+        diff: { ced: { enabled: true, disc: { start_minutes: 10 } } },
+      },
+      {
+        name: "ゴミの多い CED",
+        note: "針がゴミで跳ねて横筋が続き、溝を飛んで場面が戻る",
+        osd: { ja: "CED ﾖｺﾞﾚ", en: "CED DUSTY" },
+        diff: {
+          ced: {
+            enabled: true,
+            disc: { start_minutes: 45, eccentricity_um: 150, warp_mm: 0.8 },
+            stylus: { wear: 0.2 },
+            channel: { cnr_db: 42 },
+            defects: { dust: 30000, dust_size_um: 9, scratches: 20 },
+          },
+        },
+      },
     ],
   },
   {
@@ -670,11 +710,11 @@ export const presetCategories: PresetCategory[] = [
 
 /**
  * NTSC / PAL・テープの経路で動くプリセットだけのカテゴリ (空になったカテゴリは除く)。
- * MUSE / W-VHS / DVD / LD / VCD の経路を扱わない画面 (かんたんモード・モバイル) 用。
+ * MUSE / W-VHS / DVD / LD / CED / VCD の経路を扱わない画面 (かんたんモード・モバイル) 用。
  */
 export const tapePathCategories: PresetCategory[] = presetCategories
   .map((c) => ({
     ...c,
-    presets: c.presets.filter(({ diff: d }) => !d.muse && !d.wvhs && !d.dvd && !d.ld && !d.vcd),
+    presets: c.presets.filter(({ diff: d }) => !d.muse && !d.wvhs && !d.dvd && !d.ld && !d.ced && !d.vcd),
   }))
   .filter((c) => c.presets.length > 0);

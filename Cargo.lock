@@ -3900,6 +3900,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rarvs-ced"
+version = "0.1.0"
+dependencies = [
+ "rarvs-composite",
+ "rarvs-core",
+ "rayon",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "rarvs-composite"
 version = "0.1.0"
 dependencies = [
@@ -3993,6 +4004,7 @@ dependencies = [
  "objc2-foundation",
  "objc2-screen-capture-kit",
  "pollster",
+ "rarvs-ced",
  "rarvs-composite",
  "rarvs-core",
  "rarvs-decksound",
@@ -4112,6 +4124,7 @@ dependencies = [
  "bytemuck",
  "image",
  "rarvs-betacam",
+ "rarvs-ced",
  "rarvs-composite",
  "rarvs-core",
  "rarvs-dv",
@@ -4243,6 +4256,7 @@ dependencies = [
 name = "recam-core"
 version = "0.1.0"
 dependencies = [
+ "rarvs-ced",
  "rarvs-core",
  "rarvs-dvdvideo",
  "rarvs-ffi",

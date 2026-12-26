@@ -3,6 +3,7 @@
 
 use rarvs_core::video::{RgbFrame, RgbaFrame, VideoFrame};
 use crate::shock::Shock;
+use rarvs_ced::{CedFormat, CedSim};
 use rarvs_dvdvideo::{DvdFormat, DvdSim};
 use rarvs_ld::{LdFormat, LdSim};
 use rarvs_ntsc::{Params, Pipeline};
@@ -10,6 +11,7 @@ use rarvs_vcd::{VcdFormat, VcdSim};
 
 enum Disc {
     Laser(Box<LdSim>),
+    Ced(Box<CedSim>),
     Dvd(Box<DvdSim>),
     Vcd(Box<VcdSim>),
 }
@@ -18,6 +20,7 @@ enum Disc {
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
     Laser,
+    Ced,
     Dvd,
     Vcd,
 }
@@ -25,6 +28,7 @@ enum Kind {
 fn wanted(p: &Params) -> Option<Kind> {
     match () {
         _ if p.ld.enabled => Some(Kind::Laser),
+        _ if p.ced.enabled => Some(Kind::Ced),
         _ if p.dvd.enabled => Some(Kind::Dvd),
         _ if p.vcd.enabled => Some(Kind::Vcd),
         _ => None,
@@ -65,6 +69,7 @@ impl Machine {
         let same = wanted(old) == wanted(&params)
             && std::ptr::eq(old.tv(), params.tv())
             && old.ld == params.ld
+            && old.ced == params.ced
             && old.dvd == params.dvd
             && old.vcd == params.vcd;
         if !same {
@@ -124,6 +129,10 @@ impl Machine {
                 sim.set_decoder_params(&p.decoder);
                 sim.process(&self.input, parity, frame, &p.ld, p.seed)
             }
+            Disc::Ced(sim) => {
+                sim.set_decoder_params(&p.decoder);
+                sim.process(&self.input, parity, frame, &p.ced, p.seed)
+            }
             Disc::Dvd(sim) => {
                 sim.set_decoder_params(&p.decoder);
                 sim.process(&self.input, parity, frame, &p.dvd, p.seed, p.dvd.output)
@@ -150,6 +159,7 @@ fn open(p: &Params) -> Option<Disc> {
         Kind::Laser => {
             Disc::Laser(Box::new(LdSim::new(LdFormat { active_width, frame_lines, field_rate_num, field_rate_den, pal })))
         }
+        Kind::Ced => Disc::Ced(Box::new(CedSim::new(if pal { CedFormat::pal() } else { CedFormat::ntsc() }))),
         Kind::Dvd => {
             Disc::Dvd(Box::new(DvdSim::new(DvdFormat { active_width, frame_lines, field_rate: tv.field_rate, pal })))
         }

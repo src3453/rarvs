@@ -24,6 +24,7 @@ const groups: Record<string, string> = {
   "W-VHS (ハイビジョン VTR)": "W-VHS (HDTV VTR)",
   "DVD-Video": "DVD-Video",
   "LaserDisc (LD)": "LaserDisc (LD)",
+  "CED (SelectaVision)": "CED (SelectaVision)",
   "Video CD (VCD 2.0)": "Video CD (VCD 2.0)",
   "画像入力 (静止画)": "Image Input (Still)",
   "映像入力 (カメラ・動画)": "Video Input (Camera / File)",
@@ -69,6 +70,8 @@ const notes: Record<string, string> = {
     "When enabled, the VHS / NTSC path is replaced by W-VHS HD mode: record HDTV as two-track TCI signals (time-compressed multiplex of 256 chroma → 768 luma) with FM, then play it back. With MUSE also enabled, the MUSE picture is recorded and played back on W-VHS. Tens of milliseconds per frame on the CPU.",
   "DVD-Video":
     "When enabled, the VHS / NTSC path is replaced by a real MPEG-2 or MPEG-1 encode written to disc, read back through scratches and read errors, decoded, and fed to the receiver through the player output (composite / S-Video / component / direct). MUSE / W-VHS take precedence. MPEG-1 selects 352×240/288 (DVD-Video MPEG-1 mode) with the bitrate limited to 1.856 Mbps. Quantizer scale and bit usage appear in the status as q / kbit. Audio and VOB/IFO navigation are not implemented. B frames and field motion compensation are encoded into a real bitstream including reordering (motion search runs in parallel on the CPU for B frames and fields).",
+  "CED (SelectaVision)":
+    "When enabled, the VHS / NTSC path is replaced by RCA SelectaVision, a capacitance video disc read by a stylus riding in a groove at 450 rpm (375 rpm for PAL), four frames per revolution. Groove relief, stylus contact and bounce, capacitance, FM demodulation and the player's correction circuits are computed. Audio is not generated. MUSE / W-VHS / LaserDisc take precedence.",
   "LaserDisc (LD)":
     "When enabled, the VHS / NTSC path is replaced by CAV/CLV disc mechanics → video FM (8.1/7.1 MHz) → 24/40-bit VBI codes → receiver. Disc rot, dust and scratches live at fixed coordinates on the disc and reach the picture through dropout, DOC, TBE and TBC. Audio (AFM/CX/EFM) is not generated. The transmitter uses factory-recording defaults. MUSE / W-VHS take precedence.",
   "Video CD (VCD 2.0)":
@@ -196,6 +199,28 @@ const labels: Record<string, string> = {
   "dvd.dac_bits": "Player DAC bits",
   "dvd.chroma_interpolation": "Interpolate chroma on upsampling",
   "dvd.gpu": "Process pixels on the GPU (including readback)",
+  "ced.enabled": "Use the CED path",
+  "ced.disc.start_minutes": "Playback start position",
+  "ced.disc.eccentricity_um": "Eccentricity",
+  "ced.disc.warp_mm": "Warp height",
+  "ced.disc.waviness_um": "Surface waviness",
+  "ced.stylus.tracking_force_mg": "Tracking force",
+  "ced.stylus.wear": "Stylus wear",
+  "ced.channel.cnr_db": "Carrier-to-noise ratio",
+  "ced.channel.signal_depth_nm": "Signal depth",
+  "ced.channel.audio": "Audio carriers",
+  "ced.player.arm_stretcher": "Arm stretcher",
+  "ced.player.color_pll": "Color phase correction (PLL)",
+  "ced.player.defect_correction": "Defect substitution",
+  "ced.player.defect_threshold_db": "Defect detection level",
+  "ced.player.nlac": "Sound beat cancellation (NLAC)",
+  "ced.player.groove_correction": "Locked-groove correction",
+  "ced.player.coring_ire": "Luma noise reduction (coring)",
+  "ced.defects.dust": "Dust",
+  "ced.defects.dust_size_um": "Dust diameter (mean)",
+  "ced.defects.scratches": "Scratches",
+  "ced.defects.scratch_length_mm": "Scratch length",
+  "ced.defects.scratch_width_um": "Scratch width",
   "ld.enabled": "Use the LaserDisc path",
   "ld.disc.disc_type": "Recording mode",
   "ld.disc.size": "Disc diameter",
@@ -304,6 +329,7 @@ const labels: Record<string, string> = {
   "tape.fm_sync_mhz": "Sync tip frequency",
   "tape.fm_white_mhz": "White peak frequency",
   "tape.fm_channel_mhz": "Playback channel bandwidth",
+  "tape.fm_demod": "FM detector",
   "tape.fm_noise": "RF noise",
   "tape.writing_speed_mps": "Head writing speed",
   "tape.head_spacing_um": "Head dirt (spacing)",
@@ -617,6 +643,11 @@ const options: Record<string, Record<string, string>> = {
     intra_field: "Simplified (all intra-field)",
     inter_frame: "All still (inter-frame)",
   },
+  "ced.channel.audio": {
+    none: "None",
+    mono: "Mono (716 kHz)",
+    stereo: "Stereo (716 / 905 kHz)",
+  },
   "ld.disc.disc_type": {
     cav: "CAV (standard play, one frame = one revolution)",
     clv: "CLV (extended play, constant linear velocity)",
@@ -679,10 +710,13 @@ const options: Record<string, Record<string, string>> = {
   "tape.format": {
     vhs: "VHS",
     svhs: "S-VHS",
+    vhs_c: "VHS-C",
+    svhs_c: "S-VHS-C",
     beta: "Beta (β-II)",
     super_beta: "SuperBeta",
     video8: "Video8",
     hi8: "Hi8",
+    hi8_xr: "Hi8 XR",
     dv: "DV (MiniDV)",
     digital8: "Digital8",
     betacam: "Betacam",
@@ -700,6 +734,12 @@ const options: Record<string, Record<string, string>> = {
   "tape.luma_noise_shape": {
     fm: "FM demodulation (close to measured)",
     flat: "Flat (previous model)",
+  },
+  "tape.fm_demod": {
+    zero_cross: "Zero crossing (period)",
+    delay_line: "Delay line (pulse count)",
+    hilbert: "Hilbert transform (phase difference)",
+    pll: "PLL",
   },
   "tape.luma_model": {
     fm: "Compute FM (modulate, channel, demodulate)",
@@ -826,7 +866,7 @@ const presetCategories: Record<string, string> = {
   "ゲーム機・パソコン": "Game Consoles & Computers",
   "取り込み・ネット動画": "Captures & Web Video",
   "DV テープ": "DV Tape",
-  "DVD・Video CD・LaserDisc": "DVD, Video CD & LaserDisc",
+  "DVD・Video CD・LaserDisc・CED": "DVD, Video CD, LaserDisc & CED",
   "アナログハイビジョン": "Analog HDTV",
 };
 
@@ -843,6 +883,8 @@ const presets: Record<string, string> = {
   "80 年代後半の 8 ミリビデオ": "Late 1980s Video8",
   "90 年代の VHS-C ホームビデオ": "1990s VHS-C Home Video",
   "90 年代の Hi8": "1990s Hi8",
+  "90 年代の S-VHS-C": "1990s S-VHS-C",
+  "2000 年前後の Hi8 XR": "Circa-2000 Hi8 XR",
   "2000 年代の MiniDV": "2000s MiniDV",
   "2000 年代の Digital8": "2000s Digital8",
   "60 年代の白黒テレビ中継": "1960s Black-and-White Live TV",
@@ -887,6 +929,8 @@ const presets: Record<string, string> = {
   "傷だらけの Video CD": "Badly Scratched Video CD",
   "LaserDisc": "LaserDisc",
   "腐食した LaserDisc": "LaserDisc with Disc Rot",
+  "CED (SelectaVision)": "CED (SelectaVision)",
+  "ゴミの多い CED": "Dusty CED",
   "ハイビジョン放送 (MUSE)": "Hi-Vision Broadcast (MUSE)",
   "受信状態の悪い MUSE": "Poor MUSE Reception",
   "ハイビジョン録画 (W-VHS)": "Hi-Vision Recording (W-VHS)",
@@ -894,6 +938,8 @@ const presets: Record<string, string> = {
 };
 
 const presetNotes: Record<string, string> = {
+  "VHS-C の高画質版。細部は Hi8 に近い": "The high-quality VHS-C. Detail comes close to Hi8",
+  "アナログ 8 ミリの最後の世代。Hi8 よりもう少し細かい": "The last generation of analog 8 mm. Slightly finer than Hi8",
   "90 年代の手持ち Hi8。色は浅く、ときどきドロップアウトが走る":
     "Handheld Hi8 from the 1990s. Muted color with occasional dropouts",
   "家庭用カメラの VHS をダビングして送られてきたテープ。にじみと色ノイズが多い":
@@ -1004,6 +1050,10 @@ const presetNotes: Record<string, string> = {
     "Error correction can't keep up and wide blocks fall apart",
   "アナログ記録の光ディスク。VHS より細かく、わずかに粒状のノイズがある":
     "Analog video on an optical disc. Finer than VHS, with slight grain",
+  "レコードのように針で溝をなぞるビデオディスク。ときどき短い横筋が出る":
+    "A video disc read by a stylus riding in a groove, like a record. Short streaks appear now and then",
+  "針がゴミで跳ねて横筋が続き、溝を飛んで場面が戻る":
+    "The stylus bounces over dust, leaving runs of streaks, and skips back to an earlier moment",
   "反射膜の腐食 (Disc Rot) で、白黒の点と筋が画面を覆う":
     "Corrosion of the reflective layer covers the picture in specks and streaks",
   "90 年代の衛星ハイビジョン放送。動く部分だけ解像度が落ちる":
@@ -1041,6 +1091,7 @@ const units: Record<string, string> = {
   "mm": "mm",
   "µs": "µs",
   "個/面": "/side",
+  "分": "min",
   "本/面": "/side",
   "箇所/面": "/side",
 };

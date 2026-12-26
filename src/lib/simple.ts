@@ -42,12 +42,13 @@ export function setTape(p: Params, on: boolean): void {
   if (on && !isDigitalFormat(p.tape.format)) p.encoder.enabled = true;
 }
 
-/** 代替経路 (MUSE / W-VHS / DVD / LD / VCD) を解除する */
+/** 代替経路 (MUSE / W-VHS / DVD / LD / CED / VCD) を解除する */
 export function disableAltPaths(p: Params): void {
   p.muse.enabled = false;
   p.wvhs.enabled = false;
   p.dvd.enabled = false;
   p.ld.enabled = false;
+  p.ced.enabled = false;
   p.vcd.enabled = false;
 }
 

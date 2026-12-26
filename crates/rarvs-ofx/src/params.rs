@@ -120,6 +120,17 @@ mod tests {
     }
 
     #[test]
+    fn later_formats_follow_their_base() {
+        let at = |index| build(&Values { format_index: index, ..Values::default() }).unwrap();
+        let (vhs, svhs, hi8) = (at(0), at(1), at(5));
+        let (xr, vhs_c, svhs_c) = (at(13), at(14), at(15));
+        assert_eq!([xr.tape.format, vhs_c.tape.format, svhs_c.tape.format], [TapeFormat::Hi8Xr, TapeFormat::VhsC, TapeFormat::SvhsC]);
+        assert_eq!((xr.tape.fm_white_mhz, xr.tape.luma_bw_mhz, xr.encoder.luma_bw_mhz), (hi8.tape.fm_white_mhz, 5.3, 6.0));
+        assert_eq!(vhs_c.tape, rarvs_ntsc::params::TapeParams { format: TapeFormat::VhsC, ..vhs.tape });
+        assert_eq!(svhs_c.tape, rarvs_ntsc::params::TapeParams { format: TapeFormat::SvhsC, ..svhs.tape });
+    }
+
+    #[test]
     fn digital_formats_do_not_use_analog_fm_defaults() {
         let mut values = Values::default();
         values.format_index = 7;

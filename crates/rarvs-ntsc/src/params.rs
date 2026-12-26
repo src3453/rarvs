@@ -16,7 +16,9 @@ pub use rarvs_fx::params::{
     AgcMode, AudioMode, AudioParams, CaptureLevels, CaptureParams, ChromaSubsampling, Deinterlace,
     DeinterlaceParams, RfParams, RfPlacement, TbcParams,
 };
+pub use rarvs_ced::CedParams;
 pub use rarvs_ld::LdParams;
+pub use rarvs_tape::FmDemod;
 pub use rarvs_tape::deck::{DeckParams, HeadSet, SearchServo, TapeMode, TapeSpeed};
 pub use rarvs_magnetic_core::{JaSolver, MagneticMedia, MagneticModel};
 pub use rarvs_vcd::{DiscParams as VcdDiscParams, VcdParams};
@@ -56,6 +58,8 @@ pub struct Params {
     pub vcd: rarvs_vcd::VcdParams,
     /// LaserDisc (LaserVision) の CAV/CLV 機構・FM 映像・VBI・ディスク欠陥
     pub ld: LdParams,
+    /// RCA SelectaVision CED の溝・針・静電容量の読み取り・プレイヤー (docs/ced.md)
+    pub ced: CedParams,
     pub transport: TransportParams,
     /// 早送り・巻き戻し・一時停止のときのデッキの動き。動画ファイルのプレビューで GUI 側が使う
     pub deck: DeckParams,
@@ -234,6 +238,12 @@ pub enum TapeFormat {
     UmaticSp,
     /// 1 インチ Type C。コンポジット信号をそのまま FM 記録する ([`rarvs_typec`])
     TypeC,
+    /// Hi8 XR。搬送波は Hi8 のまま、音声 (AFM) の帯域を避けるフィルタを外して輝度の帯域を広げたもの (docs/hi8-xr-vhs-c.md)
+    Hi8Xr,
+    /// VHS-C。トラックは VHS と同じで、小径ドラムの 4 本のヘッドで記録する ([`TapeFormat::is_compact_vhs`])
+    VhsC,
+    /// S-VHS-C
+    SvhsC,
     /// 数値を個別に調整したもの
     Custom,
 }
@@ -247,6 +257,16 @@ impl TapeFormat {
     /// 輝度と色差を別のトラックに記録する (ベータカム) フォーマットか。低域変換クロマのテープ処理は通らない
     pub fn is_betacam(self) -> bool {
         matches!(self, TapeFormat::Betacam | TapeFormat::BetacamSp)
+    }
+
+    /// トラックの並びとアジマスが VHS のフォーマットか (カスタムも VHS として扱う)
+    pub fn is_vhs(self) -> bool {
+        matches!(self, TapeFormat::Vhs | TapeFormat::Svhs | TapeFormat::VhsC | TapeFormat::SvhsC | TapeFormat::Custom)
+    }
+
+    /// 小径ドラム (直径 2/3、巻き付け 270°、4 ヘッド) のカメラで記録・再生するフォーマットか
+    pub fn is_compact_vhs(self) -> bool {
+        matches!(self, TapeFormat::VhsC | TapeFormat::SvhsC)
     }
 
     /// コンポジット信号を Y/C に分けずに FM 記録する (1 インチ Type C) フォーマットか。低域変換クロマのテープ処理は通らない
@@ -275,7 +295,7 @@ pub enum NonlinearEmphasisMode {
 impl NonlinearEmphasisMode {
     pub fn enabled(self, format: TapeFormat, speed: rarvs_tape::deck::TapeSpeed) -> bool {
         match self {
-            Self::Auto => matches!(format, TapeFormat::Vhs | TapeFormat::Custom) && speed != rarvs_tape::deck::TapeSpeed::Sp,
+            Self::Auto => matches!(format, TapeFormat::Vhs | TapeFormat::VhsC | TapeFormat::Custom) && speed != rarvs_tape::deck::TapeSpeed::Sp,
             Self::On => true,
             Self::Off => false,
         }
@@ -393,6 +413,8 @@ pub struct TapeParams {
     pub fm_white_mhz: f32,
     /// 再生伝送路 (ヘッド・テープ・再生アンプ) の帯域 [MHz]。狭いほど白のエッジでベアディングが出る
     pub fm_channel_mhz: f32,
+    /// 再生 RF の検波方式。ベータカムと Type C (包絡線で計算するモデル) には効かない
+    pub fm_demod: FmDemod,
     /// RF ノイズ (伝送路の帯域内の rms、搬送波振幅 1 に対する比)。VHS の既定の帯域では 0.022 が市販の SP テープ 1 本の実測と同じ
     pub fm_noise: f32,
     /// ビデオヘッドとテープの相対速度 (書き込み速度) [m/s]。VHS NTSC ≒ 5.8、PAL ≒ 4.85、8mm NTSC ≒ 3.75。
@@ -524,6 +546,7 @@ impl Default for TapeParams {
             fm_sync_mhz: 3.4,
             fm_white_mhz: 4.4,
             fm_channel_mhz: 5.5,
+            fm_demod: FmDemod::ZeroCross,
             fm_noise: 0.022,
             writing_speed_mps: 5.8,
             head_spacing_um: 0.0,
@@ -1015,6 +1038,18 @@ mod tests {
         let back: Params = serde_json::from_str(&json).unwrap();
         assert_eq!(back.ld, p.ld);
         assert!(json.contains("\"ld\""));
+    }
+
+    #[test]
+    fn params_include_ced_in_serde_roundtrip() {
+        let mut p = Params::default();
+        p.ced.enabled = true;
+        p.ced.disc.start_minutes = 42.0;
+        p.ced.channel.audio = rarvs_ced::CedAudioCarriers::Stereo;
+        let json = serde_json::to_string(&p).unwrap();
+        let back: Params = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.ced, p.ced);
+        assert!(json.contains("\"ced\""));
     }
 
     #[test]

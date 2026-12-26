@@ -36,7 +36,7 @@ pub fn available(p: &Params) -> bool {
         && p.encoder.enabled
         && p.tape.enabled
         && !p.tape.format.is_digital()
-        && !(p.hd() || p.ld.enabled || p.dvd.enabled || p.vcd.enabled)
+        && !(p.hd() || p.ld.enabled || p.ced.enabled || p.dvd.enabled || p.vcd.enabled)
 }
 
 /// 読んだフレーム (トラック番号 = フィールド番号で引く)

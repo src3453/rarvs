@@ -1,0 +1,15 @@
+[package]
+name = "rarvs-ced"
+description = "RCA SelectaVision CED simulation: grooved capacitance disc, stylus contact mechanics, buried-subcarrier video, DAXI, and arm stretcher"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rarvs-core = { path = "../rarvs-core" }
+rarvs-composite = { path = "../rarvs-composite" }
+rayon.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

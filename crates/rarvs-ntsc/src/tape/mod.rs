@@ -31,6 +31,7 @@ use rarvs_composite::frame::Field;
 use crate::params::{LumaModel, LumaNoiseShape, TapeFormat, TapeParams, TransportParams};
 use emphasis::{Emphasis, EmphasisX8, NonlinearEmphasis};
 use fm::{FmChannel, FmConfig};
+use rarvs_tape::FmDemod;
 use crate::rng::Rng;
 use crate::simd::LANES;
 use crate::timing::*;
@@ -75,8 +76,8 @@ fn track_layout(format: TapeFormat, speed: TapeSpeed, pal: bool) -> (f32, f32) {
         // βII / PAL の標準
         (TapeFormat::Beta | TapeFormat::SuperBeta, false) => (0.75, 29.2),
         (TapeFormat::Beta | TapeFormat::SuperBeta, true) => (1.0, 32.8),
-        (TapeFormat::Video8 | TapeFormat::Hi8, false) => (1.0, 20.5),
-        (TapeFormat::Video8 | TapeFormat::Hi8, true) => (2.0, 34.4),
+        (TapeFormat::Video8 | TapeFormat::Hi8 | TapeFormat::Hi8Xr, false) => (1.0, 20.5),
+        (TapeFormat::Video8 | TapeFormat::Hi8 | TapeFormat::Hi8Xr, true) => (2.0, 34.4),
         // 輝度と色差の 1 組で 1 ピッチ
         (TapeFormat::Betacam | TapeFormat::BetacamSp, false) => (4.5, 161.0),
         (TapeFormat::Betacam | TapeFormat::BetacamSp, true) => (5.5, 166.0),
@@ -85,7 +86,16 @@ fn track_layout(format: TapeFormat, speed: TapeSpeed, pal: bool) -> (f32, f32) {
         (TapeFormat::TypeC, false) => (2.5, 182.0),
         (TapeFormat::TypeC, true) => (3.5, 215.0),
         // デジタル記録はこの欠陥を使わない
-        (TapeFormat::Vhs | TapeFormat::Svhs | TapeFormat::Dv | TapeFormat::Digital8 | TapeFormat::Custom, _) => {
+        (
+            TapeFormat::Vhs
+            | TapeFormat::Svhs
+            | TapeFormat::VhsC
+            | TapeFormat::SvhsC
+            | TapeFormat::Dv
+            | TapeFormat::Digital8
+            | TapeFormat::Custom,
+            _,
+        ) => {
             let alpha = speed.alignment();
             (alpha, if pal { 49.0 } else { 58.0 } * alpha / 1.5)
         }
@@ -96,9 +106,9 @@ fn track_layout(format: TapeFormat, speed: TapeSpeed, pal: bool) -> (f32, f32) {
 /// (トラックの間にガードバンドがあり、隣の色は漏れない。デッキのくし形も持たない)
 fn azimuth_tan(format: TapeFormat) -> Option<f32> {
     let degrees: f32 = match format {
-        TapeFormat::Vhs | TapeFormat::Svhs | TapeFormat::Custom => 12.0,
+        f if f.is_vhs() => 12.0,
         TapeFormat::Beta | TapeFormat::SuperBeta => 14.0,
-        TapeFormat::Video8 | TapeFormat::Hi8 => 20.0,
+        TapeFormat::Video8 | TapeFormat::Hi8 | TapeFormat::Hi8Xr => 20.0,
         _ => return None,
     };
     Some(degrees.to_radians().tan())
@@ -125,8 +135,7 @@ impl Crosstalk {
         let tan = azimuth_tan(tp.format).filter(|_| tp.chroma_crosstalk > 0.0)?;
         let (alpha, pitch) = track_layout(tp.format, speed, s.is_pal());
         let wavelength = tp.writing_speed_mps.max(0.1) * 1e6 / (tp.color_under_khz.max(1.0) * 1e3);
-        let vhs = matches!(tp.format, TapeFormat::Vhs | TapeFormat::Svhs | TapeFormat::Custom);
-        let width = if vhs { speed.head_width() } else { 1.0 };
+        let width = if tp.format.is_vhs() { speed.head_width() } else { 1.0 };
         // ヘッドの縁の外も、波長の 1/2π ほどまで読む
         let edge = 0.5 * (width - 1.0).max(0.0) * pitch + wavelength / std::f32::consts::TAU;
         Some(Self { gain: tp.chroma_crosstalk, tan, wavelength, pitch, edge, alpha })
@@ -151,7 +160,7 @@ impl Crosstalk {
 /// 速度を選べない方式は、雑音の値そのものを方式ごとに決めてあるので 1
 fn track_noise(format: TapeFormat, speed: TapeSpeed) -> f32 {
     match format {
-        TapeFormat::Vhs | TapeFormat::Svhs | TapeFormat::Custom => TapeSpeed::Sp.alignment() / speed.alignment(),
+        f if f.is_vhs() => TapeSpeed::Sp.alignment() / speed.alignment(),
         _ => 1.0,
     }
 }
@@ -382,26 +391,54 @@ struct HeadTiming {
     friction: f32,
     /// 走査の始まりのずれ [サンプル]
     entry: f32,
+    /// 巻き付け角 [rad]
+    wrap: f32,
     /// 1 走査のサンプル数
     pass_samples: f32,
 }
 
-/// 摩擦によるずれの計算に使う値: テープの伸び剛性 EA [N]、ドラムに入るところの張力 [N]、摩擦係数、巻き付け角 [rad]
+/// 摩擦によるずれの計算に使う値: テープの伸び剛性 EA [N]、ドラムに入るところの張力 [N]、摩擦係数
 const TAPE_STIFFNESS: f32 = 1200.0;
 const ENTRY_TENSION: f32 = 0.35;
 const DRUM_FRICTION: f32 = 0.1;
-const DRUM_WRAP: f32 = std::f32::consts::PI;
 /// 走査の始まりのずれが消える長さ (1 走査 = 1)
 const ENTRY_DECAY: f32 = 35.0 / 262.5;
+
+/// ヘッドドラムの作り
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Drum {
+    /// 順に 1 走査ずつ受け持つヘッドの数
+    heads: u64,
+    /// 1 走査のあいだにテープが巻き付いている角度 [rad]
+    wrap: f32,
+}
+
+impl Drum {
+    /// 180° 巻きの 2 ヘッド
+    const FULL: Self = Self { heads: 2, wrap: std::f32::consts::PI };
+    /// VHS-C のカメラの小径ドラム: 直径 41.3 mm (62 mm の 2/3) に 270° 巻き、1.5 倍の回転数で 4 本のヘッドを順に使う。
+    /// トラックの長さと書き込み速度は VHS と同じになる
+    const COMPACT: Self = Self { heads: 4, wrap: 1.5 * std::f32::consts::PI };
+
+    fn of(format: TapeFormat) -> Self {
+        if format.is_compact_vhs() { Self::COMPACT } else { Self::FULL }
+    }
+
+    /// `pass` 番目の走査のヘッドの、取付位置の誤差の向き (最大の差が 1)。4 ヘッドの並びは仮定
+    fn mount(self, pass: u64) -> f32 {
+        const SIDES: [f32; 4] = [0.5, -0.5, -0.5, 0.5];
+        SIDES[(pass % self.heads) as usize]
+    }
+}
 
 /// 摩擦係数が `diff` だけ違うときの時間軸のずれ (1 走査の長さに対する比)。`t` は走査の中の位置 (0..1)。
 ///
 /// 張力は巻き付けに沿って T₀ e^{μθ} で増える。録画時と再生時のひずみの差を積分したもので、
 /// 直線ぶん (走査の長さの違い) は `HeadTiming::stretch` が持つので両端が 0 になるように引く
-fn friction_bow(diff: f32, t: f32) -> f32 {
+fn friction_bow(diff: f32, wrap: f32, t: f32) -> f32 {
     // e^{μ W t} の積分 (μ → 0 では t)
     let area = |mu: f32, t: f32| {
-        let k = mu * DRUM_WRAP;
+        let k = mu * wrap;
         if k.abs() < 1e-3 { t + 0.5 * k * t * t } else { ((k * t).exp() - 1.0) / k }
     };
     let e = |t: f32| area(DRUM_FRICTION + diff, t) - area(DRUM_FRICTION, t);
@@ -410,19 +447,19 @@ fn friction_bow(diff: f32, t: f32) -> f32 {
 
 impl HeadTiming {
     /// 通算 `pass` 番目の走査
-    fn new(tr: &TransportParams, s: &Standard, seed: u64, pass: u64) -> Self {
+    fn new(tr: &TransportParams, drum: Drum, s: &Standard, seed: u64, pass: u64) -> Self {
         let mut stretch = tr.head_switch_offset;
         if tr.head_switch_jitter > 0.0 {
             // 飛びは前後の走査の stretch の平均なので、rms が head_switch_jitter になるように √2 倍で引く
             let z = Rng::derive(seed, pass, 0, STREAM_HEAD_PASS).normal();
             stretch += std::f32::consts::SQRT_2 * tr.head_switch_jitter * z;
         }
-        let side = if pass & 1 == 0 { 0.5 } else { -0.5 };
         Self {
             stretch,
-            mount: side * tr.head_switch_alternate,
+            mount: drum.mount(pass) * tr.head_switch_alternate,
             friction: tr.friction_diff,
-            entry: if pass & 1 == 0 { tr.head_entry_samples } else { 0.0 },
+            wrap: drum.wrap,
+            entry: if pass % drum.heads == 0 { tr.head_entry_samples } else { 0.0 },
             pass_samples: 0.5 * (s.frame_total_lines * s.line_samples) as f32,
         }
     }
@@ -431,7 +468,7 @@ impl HeadTiming {
     fn offset(&self, t: f32) -> f32 {
         let mut out = self.stretch * (0.5 - t) + self.mount;
         if self.friction != 0.0 {
-            out += self.pass_samples * friction_bow(self.friction, t.clamp(0.0, 1.0));
+            out += self.pass_samples * friction_bow(self.friction, self.wrap, t.clamp(0.0, 1.0));
         }
         if self.entry != 0.0 {
             out += self.entry * (-t.max(0.0) / ENTRY_DECAY).exp();
@@ -1070,6 +1107,7 @@ impl TapeSim {
                 extra_spacing: tp.head_spacing_um * 1e-6,
                 head_loss: tp.head_loss_um.max(0.0) * 1e-6,
                 ja_oversample: tp.ja_oversample.factor(),
+                demod: tp.fm_demod,
             })
         });
         let drops = &defects.drops;
@@ -1303,7 +1341,7 @@ impl TapeSim {
     }
 
     /// 走行系の時間軸誤差を求める: ラインごとのずれを `self.offsets` に書き、ヘッド切替の位置と垂直揺れの遅れを返す
-    fn transport_plan(&mut self, s: &'static Standard, index: u64, parity: u8, tr: &TransportParams, seed: u64) -> TransportPlan {
+    fn transport_plan(&mut self, s: &'static Standard, index: u64, parity: u8, tr: &TransportParams, drum: Drum, seed: u64) -> TransportPlan {
         let mut rng = Rng::derive(seed, index, 0, STREAM_TRANSPORT);
         let rl = s.raster_lines;
         let rho = tr.jitter_correlation.clamp(0.0, 0.999);
@@ -1320,7 +1358,7 @@ impl TapeSim {
         let at = (nominal + SWITCH_WANDER * rng.normal()).max(0.0);
         let hs_start = (at as usize).min(rl);
         let hs_from = (at.fract() * s.line_samples as f32) as usize;
-        let heads = [HeadTiming::new(tr, s, seed, index), HeadTiming::new(tr, s, seed, index + 1)];
+        let heads = [HeadTiming::new(tr, drum, s, seed, index), HeadTiming::new(tr, drum, s, seed, index + 1)];
         let pass_lines = 0.5 * s.frame_total_lines as f32;
         // ライン l を今のヘッド (0) / 次のヘッド (1) で再生したときのヘッドの時間軸のずれ
         let head_offset = |l: usize, next: usize| heads[next].offset((l as f32 - nominal) / pass_lines + (1 - next) as f32);
@@ -1367,11 +1405,13 @@ impl TapeSim {
 
     /// ヘッド切替の瞬間の FM 搬送波の位相の飛びが、復調・ディエンファシス後の輝度に出すパルス。
     /// 切替のサンプルから先に足す。飛びの大きさは 2 本のヘッドの再生信号の間で決まりがなく、毎回違う。
-    /// 輝度のモデルや GPU によらず同じ波形になるように、中間の明るさを再生しているものとして計算する
+    /// 再生している絵によらず、中間の明るさを再生しているものとして計算する
     fn head_switch_click(s: &Standard, index: u64, tp: &TapeParams, tr: &TransportParams, seed: u64, speed: TapeSpeed) -> Vec<f32> {
         if tr.head_switch_noise <= 0.0 {
             return Vec::new();
         }
+        // 簡易モデル (GPU を含む) では既定の検波方式で計算する
+        let demod = if tp.luma_model == LumaModel::Fm { tp.fm_demod } else { FmDemod::default() };
         let fm = FmChannel::new(&FmConfig {
             fs: s.fs,
             f_sync_hz: tp.fm_sync_mhz * 1e6,
@@ -1387,6 +1427,7 @@ impl TapeSim {
             extra_spacing: 0.0,
             head_loss: 0.0,
             ja_oversample: fm::OVERSAMPLE,
+            demod,
         });
         let mut rng = Rng::derive(seed, index, 0, STREAM_HEAD_CLICK);
         let jump = (rng.uniform() - 0.5) * std::f32::consts::TAU;
@@ -1405,7 +1446,7 @@ impl TapeSim {
     fn transport(&mut self, field: &mut Field, tp: &TapeParams, tr: &TransportParams, seed: u64) {
         let s = field.std;
         let (rl, ls, lv) = (s.raster_lines, s.line_samples, s.ire);
-        let plan = self.transport_plan(s, field.index, field.parity, tr, seed);
+        let plan = self.transport_plan(s, field.index, field.parity, tr, Drum::of(tp.format), seed);
         let TransportPlan { hs_start, hs_from, hs_offset, c_cur, c_next, v_cur, v_next } = plan;
         let click = Self::head_switch_click(s, field.index, tp, tr, seed, self.tape_speed);
         field.chroma_skew = self.chroma_skew(&plan);
@@ -1534,7 +1575,7 @@ mod tests {
         let mut last: Option<f32> = None;
         for index in 0..6u64 {
             let parity = (index & 1) as u8;
-            let plan = sim.transport_plan(s, index, parity, &tr, 1);
+            let plan = sim.transport_plan(s, index, parity, &tr, Drum::FULL, 1);
             let off = &sim.offsets;
             assert_eq!(plan.hs_start, s.active_raster_index(parity) + s.field_lines - tr.head_switch_lines);
             assert!((plan.hs_from as f32 / s.line_samples as f32 - 0.5).abs() < 0.15, "{}", plan.hs_from);
@@ -1557,11 +1598,30 @@ mod tests {
     #[test]
     fn friction_bows_the_time_base() {
         let samples = 262.5 * 910.0;
-        assert!(friction_bow(-0.083, 0.0).abs() < 1e-9 && friction_bow(-0.083, 1.0).abs() < 1e-9);
-        let bow: Vec<f32> = (0..=100).map(|k| samples * friction_bow(-0.083, k as f32 / 100.0) * 69.84).collect();
+        assert!(friction_bow(-0.083, Drum::FULL.wrap, 0.0).abs() < 1e-9 && friction_bow(-0.083, Drum::FULL.wrap, 1.0).abs() < 1e-9);
+        let bow: Vec<f32> = (0..=100).map(|k| samples * friction_bow(-0.083, Drum::FULL.wrap, k as f32 / 100.0) * 69.84).collect();
         let mean = bow.iter().sum::<f32>() / bow.len() as f32;
         let rms = (bow.iter().map(|v| (v - mean).powi(2)).sum::<f32>() / bow.len() as f32).sqrt();
         assert!(bow[50] > 0.0 && (30.0..60.0).contains(&rms), "{} ns, rms {rms}", bow[50]);
+    }
+
+    /// VHS-C の小径ドラムは、トラックが VHS と同じ長さのまま、ヘッドの癖が 4 フィールドで一巡し、摩擦の弓なりが大きい
+    #[test]
+    fn compact_drum_cycles_four_heads() {
+        let (full, compact) = (Drum::of(TapeFormat::Svhs), Drum::of(TapeFormat::VhsC));
+        assert_eq!((full, compact), (Drum::FULL, Drum::of(TapeFormat::SvhsC)));
+        // 走査の長さ = 直径 × 巻き付け角 / 2
+        assert!((62.0 * full.wrap / (41.3 * compact.wrap) - 1.0).abs() < 0.01);
+        let s = &NTSC;
+        let tr = TransportParams { head_switch_alternate: 6.0, ..Default::default() };
+        let start = |drum, pass| HeadTiming::new(&tr, drum, s, 1, pass).offset(0.0);
+        for pass in 0..4 {
+            assert_eq!(start(compact, pass), start(compact, pass + 4));
+            assert_eq!(start(full, pass), start(full, pass + 2));
+        }
+        assert!((0..2).any(|pass| start(compact, pass) != start(compact, pass + 2)));
+        let ratio = friction_bow(-0.06, compact.wrap, 0.5) / friction_bow(-0.06, full.wrap, 0.5);
+        assert!((1.4..1.8).contains(&ratio), "{ratio}");
     }
 
     fn color_field(s: &'static Standard, index: u64, rgb: impl Fn(usize) -> [f32; 3]) -> Field {

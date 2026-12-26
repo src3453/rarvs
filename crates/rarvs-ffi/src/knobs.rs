@@ -14,7 +14,7 @@ pub struct Knobs {
     /// 0 = NTSC, 1 = PAL.
     pub standard_index: i32,
     /// VHS, S-VHS, Beta, Super Beta, Video8, Hi8, DV, Digital8, Betacam, Betacam SP,
-    /// U-matic, U-matic SP, 1-inch Type C.
+    /// U-matic, U-matic SP, 1-inch Type C, Hi8 XR, VHS-C, S-VHS-C.
     pub format_index: i32,
     /// 0..100, as shown in the host UI.
     pub wear: f64,
@@ -48,6 +48,9 @@ pub fn format(index: i32) -> TapeFormat {
         10 => TapeFormat::Umatic,
         11 => TapeFormat::UmaticSp,
         12 => TapeFormat::TypeC,
+        13 => TapeFormat::Hi8Xr,
+        14 => TapeFormat::VhsC,
+        15 => TapeFormat::SvhsC,
         _ => TapeFormat::Vhs,
     }
 }
@@ -70,7 +73,7 @@ struct FormatSpec {
 
 fn format_spec(format: TapeFormat) -> Option<FormatSpec> {
     let spec = match format {
-        TapeFormat::Vhs => FormatSpec {
+        TapeFormat::Vhs | TapeFormat::VhsC => FormatSpec {
             fm_ntsc: [3.4, 4.4],
             fm_pal: [3.8, 4.8],
             color_under_ntsc: 629.0,
@@ -85,7 +88,7 @@ fn format_spec(format: TapeFormat) -> Option<FormatSpec> {
             dropout_rate: 0.00028,
             dropout_length: 400.0,
         },
-        TapeFormat::Svhs => FormatSpec {
+        TapeFormat::Svhs | TapeFormat::SvhsC => FormatSpec {
             fm_ntsc: [5.4, 7.0],
             fm_pal: [5.4, 7.0],
             color_under_ntsc: 629.0,
@@ -161,6 +164,8 @@ fn format_spec(format: TapeFormat) -> Option<FormatSpec> {
             dropout_rate: 0.00095,
             dropout_length: 200.0,
         },
+        // Hi8 without the filter that keeps the luma out of the FM sound.
+        TapeFormat::Hi8Xr => FormatSpec { luma_bw_mhz: 5.3, ..format_spec(TapeFormat::Hi8)? },
         TapeFormat::Betacam => FormatSpec {
             fm_ntsc: [4.4, 6.4],
             fm_pal: [4.4, 6.4],
@@ -253,7 +258,12 @@ fn clamp01(value: f64) -> f32 {
 /// `retarget()` in `src/lib/params.ts`.
 fn retarget(params: &mut Params, tv: TvStandard, format: TapeFormat) {
     params.standard = tv;
-    params.encoder.luma_bw_mhz = if tv == TvStandard::Pal { 5.0 } else { 4.2 };
+    params.encoder.luma_bw_mhz = match (format, tv) {
+        // The camera feeds the recorder directly, without the broadcast limit.
+        (TapeFormat::Hi8Xr, _) => 6.0,
+        (_, TvStandard::Pal) => 5.0,
+        _ => 4.2,
+    };
     if tv == TvStandard::Pal {
         params.audio.hum_hz = 50.0;
     }

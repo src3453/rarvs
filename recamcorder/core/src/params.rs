@@ -41,8 +41,8 @@ fn audio(knobs: &Knobs) -> AudioParams {
         ..AudioParams::default()
     };
     match knobs.format_index {
-        // Video8 and Hi8 record FM sound with the video heads.
-        4 | 5 => p.mode = AudioMode::Hifi,
+        // Video8 and Hi8 (XR too) record FM sound with the video heads.
+        4 | 5 | 13 => p.mode = AudioMode::Hifi,
         // The long-play sound mode of DV: 32 kHz, 12 bits.
         6 | 7 => (p.mode, p.sample_rate_hz, p.bits) = (AudioMode::Digital, 32000.0, 12),
         // Betacam runs its tape three times as fast as VHS.

@@ -11,6 +11,7 @@ rarvs-ntsc = { path = "../../crates/rarvs-ntsc", default-features = false }
 rarvs-dvdvideo = { path = "../../crates/rarvs-dvdvideo", default-features = false }
 rarvs-vcd = { path = "../../crates/rarvs-vcd" }
 rarvs-ld = { path = "../../crates/rarvs-ld" }
+rarvs-ced = { path = "../../crates/rarvs-ced" }
 rarvs-ffi = { path = "../../crates/rarvs-ffi" }
 rarvs-fx = { path = "../../crates/rarvs-fx" }
 rayon.workspace = true

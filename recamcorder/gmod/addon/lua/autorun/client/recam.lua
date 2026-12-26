@@ -10,7 +10,7 @@
 RECAM = RECAM or {}
 
 local STANDARDS = { "NTSC", "PAL" }
-local FORMATS = { "VHS", "S-VHS", "Beta", "Super Beta", "Video8", "Hi8", "DV", "Digital8", "Betacam", "Betacam SP", "U-matic", "U-matic SP", "1-inch Type C" }
+local FORMATS = { "VHS", "S-VHS", "Beta", "Super Beta", "Video8", "Hi8", "DV", "Digital8", "Betacam", "Betacam SP", "U-matic", "U-matic SP", "1-inch Type C", "Hi8 XR", "VHS-C", "S-VHS-C" }
 
 local CV = {}
 local function Var(name, default, help, min, max)
@@ -18,7 +18,7 @@ local function Var(name, default, help, min, max)
 end
 Var("enable", "0", "Send the picture through the tape", 0, 1)
 Var("standard", "0", "0 = NTSC, 1 = PAL", 0, 1)
-Var("format", "0", "0 VHS, 1 S-VHS, 2 Beta, 3 Super Beta, 4 Video8, 5 Hi8, 6 DV, 7 Digital8, 8 Betacam, 9 Betacam SP, 10 U-matic, 11 U-matic SP, 12 1-inch Type C", 0, 12)
+Var("format", "0", "0 VHS, 1 S-VHS, 2 Beta, 3 Super Beta, 4 Video8, 5 Hi8, 6 DV, 7 Digital8, 8 Betacam, 9 Betacam SP, 10 U-matic, 11 U-matic SP, 12 1-inch Type C, 13 Hi8 XR, 14 VHS-C, 15 S-VHS-C", 0, 15)
 Var("wear", "20", "Tape wear", 0, 100)
 Var("noise", "20", "Tape noise", 0, 100)
 Var("shake", "15", "Transport instability", 0, 100)

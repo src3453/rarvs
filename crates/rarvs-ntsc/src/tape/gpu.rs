@@ -276,7 +276,7 @@ impl GpuTape {
         }
 
         // ---- 走行系 ----
-        let plan = sim.transport_plan(s, index, parity, tr, seed);
+        let plan = sim.transport_plan(s, index, parity, tr, super::Drum::of(tp.format), seed);
         // シェーダーはライン末尾までパルスを足すので、残りは 0 で埋める
         let mut hs_noise = TapeSim::head_switch_click(s, index, tp, tr, seed, sim.tape_speed);
         hs_noise.resize(ls, 0.0);

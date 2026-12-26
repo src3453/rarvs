@@ -61,6 +61,50 @@ export const help1: Record<string, string> = {
   "vcd.disc.scratch_density": "Fraction of bits actually corrupted inside a burst.",
   "vcd.disc.error_correction": "Applies CD error correction (CIRC / EDC). Short errors are corrected; long ones are detected and sent to concealment. Off decodes every error corrupted.",
   "vcd.disc.ecc_miss": "Probability of missing an uncorrectable error. Missed errors decode corrupted packs as-is, producing block noise and color shifts.",
+  "ced.enabled":
+    "Uses the RCA SelectaVision CED path. The input is converted to a buried-subcarrier signal (1.53 MHz), cut into the groove as relief, and followed through stylus motion, capacitive readout, FM demodulation, the player's correction circuits and the receiver. Audio is not generated. MUSE / W-VHS / LaserDisc take precedence.",
+  "ced.disc.start_minutes":
+    "Where playback starts. The disc plays from the outside in; towards the center the groove runs slower and the recorded wavelength shrinks, so noise rises. 60 minutes is the end of a side.",
+  "ced.disc.eccentricity_um":
+    "Offset between the center of rotation and the center of the groove. It stretches and squeezes time once per revolution (4 frames). The arm stretcher normally cancels it.",
+  "ced.disc.warp_mm":
+    "Disc warp, peak to valley. As the arm rides up and down, the tip also moves along the groove and shifts the timing. The specification allows 0.5 mm.",
+  "ced.disc.waviness_um":
+    "Fine waviness of the surface (rms). When it is too large for the stylus to follow, the stylus lifts and bands of noise appear. Lower tracking force lifts more easily.",
+  "ced.stylus.tracking_force_mg":
+    "Force holding the stylus in the groove. The standard is 65 mg. A lighter stylus lifts over waviness and dust more easily and skips more often.",
+  "ced.stylus.wear":
+    "How far the worn electrode sits away from the groove. Short wavelengths weaken first, so the inner grooves and bright areas sink into noise first.",
+  "ced.channel.cnr_db":
+    "Noise from surface roughness, given at the innermost radius, 5 MHz, in a 30 kHz band. The standard is 44.5 dB.",
+  "ced.channel.signal_depth_nm":
+    "Height of the relief cut into the groove, peak to valley. The standard is 85 nm. Shallower relief also lets the stylus ride closer, which changes the high-frequency loss.",
+  "ced.channel.audio":
+    "Audio carriers cut together with the picture. No sound is played, but with NLAC off they leak into the picture as a fine pattern (sound beat).",
+  "ced.player.arm_stretcher":
+    "Moves the stylus arm along the groove to cancel timing errors from eccentricity and warp. With it off, the comb filter no longer lines up with the previous line and color leaks into luma.",
+  "ced.player.color_pll":
+    "Steers the color conversion oscillator to follow the remaining timing error. With it off, hues drift down the screen and over time.",
+  "ced.player.defect_correction":
+    "Replaces gaps in the carrier with the previous line. When a gap lasts more than a few lines, the picture shifts right by 0.3 µs with each repeat.",
+  "ced.player.defect_threshold_db":
+    "A carrier weaker than this counts as a defect. A frequency outside 2.5–8.3 MHz always does.",
+  "ced.player.nlac":
+    "Cancels the phase wobble that the audio carriers put on the video carrier by changing the gap between stylus and groove.",
+  "ced.player.groove_correction":
+    "Reads the field number on the disc (DAXI) and pushes the stylus two grooves ahead when it falls back. With it off, the same moment may repeat.",
+  "ced.player.coring_ire":
+    "Removes fine luma detail smaller than this. Noise drops, and so do faint textures such as grass and cloth.",
+  "ced.defects.dust":
+    "Dust in the grooves. Small grains make short streaks; grains of 2–5 µm can lodge under the stylus and disturb many lines. Grains wider than the groove pitch return at the same place every 4 frames.",
+  "ced.defects.dust_size_um":
+    "Mean dust diameter, exponentially distributed so small grains are the most common. Above 8 µm the stylus bounces; above 15 µm it can skip grooves.",
+  "ced.defects.scratches":
+    "Number of scratches. A scratch across the grooves shows as a short streak that creeps a little every 4 frames.",
+  "ced.defects.scratch_length_mm":
+    "Scratch length. A longer scratch crosses more grooves and stays on screen longer.",
+  "ced.defects.scratch_width_um":
+    "Scratch width. A wider scratch throws the stylus harder and the disturbance runs on for more lines.",
   "ld.enabled":
     "Uses the LaserDisc (LaserVision) path. The input is placed on the disc as a factory-recording composite; CAV/CLV rotation, radius and linear velocity select the read position; video FM (NTSC 8.1 MHz / PAL 7.1 MHz) and 24/40-bit VBI codes are written, then disc rot, dust and scratches cause dropouts before DOC, TBE, TBC and the receiver. Audio (AFM/CX/EFM) is not generated. MUSE / W-VHS take precedence.",
   "ld.disc.disc_type":

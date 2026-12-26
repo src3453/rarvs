@@ -5,7 +5,7 @@ import type { EqBand } from "#lib/lumaEq.ts";
 import type { OsdParams } from "#lib/osd.ts";
 
 export type Standard = "ntsc" | "pal";
-export type TapeFormat = "vhs" | "svhs" | "beta" | "super_beta" | "video8" | "hi8" | "dv" | "digital8" | "betacam" | "betacam_sp" | "umatic" | "umatic_sp" | "type_c" | "custom";
+export type TapeFormat = "vhs" | "svhs" | "beta" | "super_beta" | "video8" | "hi8" | "hi8_xr" | "vhs_c" | "svhs_c" | "dv" | "digital8" | "betacam" | "betacam_sp" | "umatic" | "umatic_sp" | "type_c" | "custom";
 /** DV 方式 (デジタル記録) のフォーマット */
 type DigitalFormat = "dv" | "digital8";
 export const isDigitalFormat = (f: TapeFormat): f is DigitalFormat => f === "dv" || f === "digital8";
@@ -117,6 +117,7 @@ export type Params = {
     fm_sync_mhz: number;
     fm_white_mhz: number;
     fm_channel_mhz: number;
+    fm_demod: "zero_cross" | "delay_line" | "hilbert" | "pll";
     fm_noise: number;
     writing_speed_mps: number;
     head_spacing_um: number;
@@ -508,6 +509,23 @@ export type Params = {
       rot_severity: number;
     };
   };
+  /** RCA SelectaVision CED。溝・針・静電容量の読み取り・プレイヤー (docs/ced.md) */
+  ced: {
+    enabled: boolean;
+    disc: { start_minutes: number; eccentricity_um: number; warp_mm: number; waviness_um: number };
+    stylus: { tracking_force_mg: number; wear: number };
+    channel: { cnr_db: number; signal_depth_nm: number; audio: "none" | "mono" | "stereo" };
+    player: {
+      arm_stretcher: boolean;
+      color_pll: boolean;
+      defect_correction: boolean;
+      defect_threshold_db: number;
+      nlac: boolean;
+      groove_correction: boolean;
+      coring_ire: number;
+    };
+    defects: { dust: number; dust_size_um: number; scratches: number; scratch_length_mm: number; scratch_width_um: number };
+  };
   /** Video CD 2.0。有効にすると MPEG-1 System / CD-ROM XA の経路を通す */
   vcd: {
     enabled: boolean;
@@ -765,6 +783,42 @@ export const groups: Group[] = [
     ],
   },
   {
+    title: "CED (SelectaVision)",
+    note:
+      "有効にすると VHS / NTSC の経路の代わりに、針で溝をなぞる静電容量方式のビデオディスク RCA SelectaVision を通す。450 rpm (PAL は 375 rpm) で 1 回転に 4 フレーム。溝の凹凸、針の接触と跳ね、静電容量、FM 復調、プレイヤーの補正回路を計算する。音声は作らない。MUSE / W-VHS / LaserDisc が有効なときはそちらが優先。",
+    controls: [
+      b("ced.enabled", "CED の経路を通す"),
+      r("ced.disc.start_minutes", "再生の開始位置", 0, 60, 0.5, "分"),
+      r("ced.disc.eccentricity_um", "芯ずれ", 0, 500, 5, "µm"),
+      r("ced.disc.warp_mm", "反りの高さ", 0, 3, 0.05, "mm"),
+      r("ced.disc.waviness_um", "表面のうねり", 0, 1, 0.01, "µm"),
+      r("ced.stylus.tracking_force_mg", "針圧", 15, 150, 1, "mg"),
+      r("ced.stylus.wear", "針の摩耗", 0, 1, 0.01),
+      r("ced.channel.cnr_db", "搬送波対雑音比", 25, 60, 0.5, "dB"),
+      r("ced.channel.signal_depth_nm", "信号の深さ", 30, 120, 1, "nm"),
+      {
+        kind: "select", path: "ced.channel.audio", label: "音声搬送波",
+        options: [
+          { value: "none", label: "なし" },
+          { value: "mono", label: "モノラル (716 kHz)" },
+          { value: "stereo", label: "ステレオ (716 / 905 kHz)" },
+        ],
+      },
+      b("ced.player.arm_stretcher", "アームストレッチャー"),
+      b("ced.player.color_pll", "色の位相の補正 (PLL)"),
+      b("ced.player.defect_correction", "欠陥の置き換え"),
+      r("ced.player.defect_threshold_db", "欠陥とみなす搬送波の低下", 3, 30, 0.5, "dB"),
+      b("ced.player.nlac", "サウンドビートの打ち消し (NLAC)"),
+      b("ced.player.groove_correction", "溝の戻りの補正"),
+      r("ced.player.coring_ire", "輝度のノイズ低減 (コアリング)", 0, 8, 0.1, "IRE"),
+      r("ced.defects.dust", "ゴミ", 0, 50000, 100, "個/面"),
+      r("ced.defects.dust_size_um", "ゴミの直径 (平均)", 1.5, 40, 0.5, "µm"),
+      r("ced.defects.scratches", "傷", 0, 100, 1, "本/面"),
+      r("ced.defects.scratch_length_mm", "傷の長さ", 0.5, 50, 0.5, "mm"),
+      r("ced.defects.scratch_width_um", "傷の幅", 1, 60, 1, "µm"),
+    ],
+  },
+  {
     title: "Video CD (VCD 2.0)",
     note:
       "有効にすると VHS / NTSC の経路の代わりに、入力映像を MPEG-1 (352×240/288、1152 kbps) で符号化し、" +
@@ -966,10 +1020,13 @@ export const groups: Group[] = [
         options: [
           { value: "vhs", label: "VHS" },
           { value: "svhs", label: "S-VHS" },
+          { value: "vhs_c", label: "VHS-C" },
+          { value: "svhs_c", label: "S-VHS-C" },
           { value: "beta", label: "ベータ (β-II)" },
           { value: "super_beta", label: "SuperBeta" },
           { value: "video8", label: "Video8" },
           { value: "hi8", label: "Hi8" },
+          { value: "hi8_xr", label: "Hi8 XR" },
           { value: "dv", label: "DV (MiniDV)" },
           { value: "digital8", label: "Digital8" },
           { value: "betacam", label: "ベータカム" },
@@ -990,6 +1047,15 @@ export const groups: Group[] = [
       r("tape.fm_sync_mhz", "シンクチップ周波数", 2, 8, 0.05, "MHz"),
       r("tape.fm_white_mhz", "ホワイトピーク周波数", 2.5, 12, 0.05, "MHz"),
       r("tape.fm_channel_mhz", "再生伝送路の帯域", 2.5, 20, 0.1, "MHz"),
+      {
+        kind: "select", path: "tape.fm_demod", label: "FM の検波方式",
+        options: [
+          { value: "zero_cross", label: "ゼロ交差 (周期計測)" },
+          { value: "delay_line", label: "遅延線 (パルスカウント)" },
+          { value: "hilbert", label: "ヒルベルト変換 (位相差)" },
+          { value: "pll", label: "PLL" },
+        ],
+      },
       r("tape.fm_noise", "RF ノイズ", 0, 0.5, 0.0005),
       r("tape.writing_speed_mps", "ヘッドの書き込み速度", 2, 30, 0.01, "m/s"),
       r("tape.head_spacing_um", "ヘッドの汚れ (スペーシング)", 0, 1, 0.01, "µm"),
@@ -1674,7 +1740,7 @@ const pathSwitch = (path: string): PathSwitch => ({
 
 /** 詳細モードの先頭に並べる経路スイッチ (処理の流れの順) */
 export const pathSwitches: PathSwitch[] = [
-  ...["muse.enabled", "wvhs.enabled", "dvd.enabled", "ld.enabled", "vcd.enabled"].map(pathSwitch).map((s) => ({ ...s, alt: true })),
+  ...["muse.enabled", "wvhs.enabled", "dvd.enabled", "ld.enabled", "ced.enabled", "vcd.enabled"].map(pathSwitch).map((s) => ({ ...s, alt: true })),
   ...["input.enabled", "camera.enabled", "encoder.enabled", "vbi.enabled", "tape.enabled", "tbc.enabled", "rf.enabled", "osd.enabled", "capture.enabled", "audio.enabled", "crt.enabled"].map(pathSwitch),
 ];
 
@@ -1785,6 +1851,51 @@ export const help: Record<string, string> = {
   "ld.defects.rot_areas": "Disc Rot の領域の数。領域内は反射率が下がり、多数の微小ピンホールがスパークルになる。",
   "ld.defects.rot_size_mm": "Rot 領域の半径。領域内のピンホール密度は面積に比例する。",
   "ld.defects.rot_severity": "Rot の進行度。反射率低下 (最大 30%) とピンホール密度 (2000 個/cm²) に比例する。",
+  // CED
+  "ced.enabled":
+    "RCA SelectaVision CED の経路を通す。入力映像を 1.53 MHz の埋め込み副搬送波の信号に直して溝の凹凸として刻み、針の動きと静電容量の読み取り、FM 復調、プレイヤーの補正回路、受像機まで計算する。音声は作らない。MUSE / W-VHS / LaserDisc が有効なときはそちらが優先。",
+  "ced.disc.start_minutes":
+    "再生を始める位置。外周から始まり、内周ほど溝の速度が落ちて信号の波長が短くなるので、ノイズが増える。60 分が片面の終わり。",
+  "ced.disc.eccentricity_um":
+    "回転の中心と溝の中心のずれ。1 回転 (4 フレーム) に 1 回、時間軸が伸び縮みする。普段はアームストレッチャーが打ち消す。",
+  "ced.disc.warp_mm":
+    "ディスクの反りの山から谷まで。針のアームが上下すると針先が前後にも動き、時間軸の揺れになる。規格は 0.5 mm 以下。",
+  "ced.disc.waviness_um":
+    "盤面の細かい凹凸 (rms)。針が追いつけないほど大きいと針が浮き、横縞のノイズになる。針圧が軽いほど浮きやすい。",
+  "ced.stylus.tracking_force_mg":
+    "針を溝に押さえる力。標準は 65 mg。軽いと、うねりやゴミで浮きやすく、溝飛びも増える。",
+  "ced.stylus.wear":
+    "電極の先が減って溝から離れる度合い。短い波長ほど弱くなるので、内周や明るい部分からノイズに埋もれる。",
+  "ced.channel.cnr_db":
+    "盤面の粗さによる雑音の量 (最内周・5 MHz・30 kHz 帯域での値)。標準は 44.5 dB。",
+  "ced.channel.signal_depth_nm":
+    "溝に刻む信号の凹凸の山から谷まで。標準は 85 nm。浅いと針が溝に近づき、高い周波数の減りも変わる。",
+  "ced.channel.audio":
+    "映像と一緒に刻む音声の搬送波。音声は再生しないが、NLAC を切ると映像に細かい縦縞 (サウンドビート) として漏れる。",
+  "ced.player.arm_stretcher":
+    "針のアームを溝の方向に動かして、芯ずれや反りによる時間軸の揺れを打ち消す。切ると、くし形フィルタの 1 ライン前の信号と位置が合わず、色が輝度に漏れる。",
+  "ced.player.color_pll":
+    "残った時間軸の揺れに合わせて色副搬送波の変換周波数を動かす。切ると色相が画面の上下や時間で流れる。",
+  "ced.player.defect_correction":
+    "搬送波が途切れたところを 1 ライン前の信号で置き換える。数ラインを超えて続くと、置き換えるたびに 0.3 µs ずつ右へずれる。",
+  "ced.player.defect_threshold_db":
+    "搬送波がこれより弱くなった区間を欠陥とみなす。周波数が 2.5〜8.3 MHz を外れたときは、強さにかかわらず欠陥とみなす。",
+  "ced.player.nlac":
+    "音声搬送波で針と溝の間隔が変わり、映像の搬送波の位相が揺れる分を打ち消す。",
+  "ced.player.groove_correction":
+    "ディスクに記録されたフィールド番号 (DAXI) を読み、針が前の溝に戻ったら 2 本先へ進める。切ると、同じ場面を繰り返すことがある。",
+  "ced.player.coring_ire":
+    "これより小さい輝度の細かい変化を消す。ノイズが減るが、草や布の淡い模様も消える。",
+  "ced.defects.dust":
+    "溝に付いたゴミ。小さい粒は短い横筋になり、2〜5 µm の粒は針の下に挟まって長い乱れを作る。溝の間隔より大きい粒は、4 フレームごとに画面の同じ位置に戻ってくる。",
+  "ced.defects.dust_size_um":
+    "ゴミの平均の直径。小さい粒ほど多い指数分布。8 µm を超えると針が跳ね、15 µm を超えると溝飛びが起きる。",
+  "ced.defects.scratches":
+    "盤面の傷の本数。溝を横切る傷は、4 フレームごとに少しずつ動く短い筋になる。",
+  "ced.defects.scratch_length_mm":
+    "傷の長さ。長いほど多くの溝にかかり、画面に出続ける時間が延びる。",
+  "ced.defects.scratch_width_um":
+    "傷の幅。広いほど針が強く跳ね、乱れが下のラインまで続く。",
   // Video CD
   "vcd.enabled":
     "Video CD 2.0 の経路を通す。入力映像を MPEG-1 (352×240/288、1152 kbps) で符号化し、" +
@@ -2234,18 +2345,25 @@ export const help: Record<string, string> = {
   "tape.format":
     "テープのフォーマット。VHS / ベータ / Video8 は同じ方式 (FM 輝度 + 低域変換クロマ) で、搬送波周波数と帯域が違う。" +
     "S-VHS / Hi8 は搬送波を上げて輝度帯域を広げた高画質版で、S 映像でつなぐのが普通。" +
+    "Hi8 XR は音声の帯域を避けるフィルタを外して細部を 1 割ほど増やしたもの。" +
+    "VHS-C / S-VHS-C は小型カセットで、画質は VHS / S-VHS と同じ。小さいドラムの 4 本のヘッドで記録するので、画面の横ずれの癖が 4 フィールドで一巡する。" +
     "DV (MiniDV) / Digital8 はデジタル記録で、アナログのテープ処理の代わりに「DV」の設定で処理する。" +
     "ベータカム (酸化鉄テープ) / ベータカム SP (メタルテープ) は放送用で、輝度と色差を別のトラックに記録する。カセットの形は近いがベータとは互換性がない。" +
     "U マチック (3/4 インチ) は業務用の低域変換方式で、家庭用より書き込み速度が速く雑音が少ない。SP は搬送波を上げた高画質版。" +
     "1 インチ (Type C) は放送局の編集用で、コンポジット信号をそのまま記録する。",
   "tape.luma_model":
-    "FM を計算: 輝度で搬送波を周波数変調し、ヘッド・テープの伝送路とノイズを通して、ゼロ交差の間隔から復調する。" +
+    "FM を計算: 輝度で搬送波を周波数変調し、ヘッド・テープの伝送路とノイズを通して、選んだ検波方式で復調する。" +
     "ベアディング・砂嵐・RF レベルの低下が自然に出る (重い)。簡易: 帯域制限と加算ノイズで近似する (軽い)。",
   "tape.fm_sync_mhz": "シンクチップ (同期の先端) を記録する搬送波周波数。VHS 3.4 MHz、Hi8 5.7 MHz など。",
   "tape.fm_white_mhz": "ホワイトピークを記録する搬送波周波数。シンクチップとの差が周波数偏移。",
   "tape.fm_channel_mhz":
     "再生伝送路 (ヘッド・テープ・再生アンプ) の帯域。狭いと白のエッジで搬送波が弱まり、" +
     "ゼロ交差を見落として白の右に黒い筋 (ベアディング) が出る。ヘッドの摩耗の目安。",
+  "tape.fm_demod":
+    "再生した FM を輝度に戻す回路の方式。普通の画では差は小さく、RF が弱いときに違いが出る。" +
+    "ゼロ交差: 交差の間隔から周期を測る。細部が少し甘く、雑音は少ないが、RF が弱いと振り切れた鋭い点が出る。" +
+    "遅延線: 振幅を揃えた信号と遅らせた信号を掛ける。ヒルベルト変換: 位相の進みを直接求める。この 2 つの画はほぼ同じ。" +
+    "PLL: 発振器を搬送波に追従させる。細部は最も出るが、雑音も多い。",
   "tape.writing_speed_mps":
     "ビデオヘッドとテープの相対速度。フォーマットとテレビ方式で決まる (VHS NTSC ≒ 5.8 m/s、PAL ≒ 4.85、ベータとベータカム ≒ 6.9 / 5.8、8mm ≒ 3.75 / 3.1)。" +
     "記録波長は 速度 / 周波数 なので、遅いほど同じ汚れでも損失が大きい。",
@@ -2495,6 +2613,13 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
   "ld.defects.scratch_length_mm": (p) => p.ld.enabled && p.ld.defects.scratches > 0,
   "ld.defects.scratch_width_um": (p) => p.ld.enabled && p.ld.defects.scratches > 0,
   "ld.defects.scratch_radial": (p) => p.ld.enabled && p.ld.defects.scratches > 0,
+  // CED
+  "ced.": (p) => p.ced.enabled,
+  "ced.player.defect_threshold_db": (p) => p.ced.enabled && p.ced.player.defect_correction,
+  "ced.player.nlac": (p) => p.ced.enabled && p.ced.channel.audio !== "none",
+  "ced.defects.dust_size_um": (p) => p.ced.enabled && p.ced.defects.dust > 0,
+  "ced.defects.scratch_length_mm": (p) => p.ced.enabled && p.ced.defects.scratches > 0,
+  "ced.defects.scratch_width_um": (p) => p.ced.enabled && p.ced.defects.scratches > 0,
   // Video CD
   "vcd.": (p) => p.vcd.enabled,
   // W-VHS
@@ -2561,6 +2686,7 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
   "tape.doc_gray_ire": (p) => docLong(p) && p.tape.doc_gray,
   "tape.chroma_delay_samples": colorUnder,
   "tape.fm_channel_mhz": fmModel,
+  "tape.fm_demod": (p) => colorUnder(p) && p.tape.luma_model === "fm",
   "tape.fm_noise": fmModel,
   // FM を計算するモデルではノイズ・ベアディングは伝送路から自然に出る
   "tape.luma_noise_ire": (p) => !fmModel(p),
@@ -2760,6 +2886,7 @@ const ignoreGroup = new Set([
   "muse.enabled",
   "dvd.enabled",
   "ld.enabled",
+  "ced.enabled",
   "vcd.enabled",
   "wvhs.enabled",
   "input.enabled",
@@ -2838,6 +2965,8 @@ type FormatSpec = {
   media: MagneticMedia;
   noise: number;
   connection: Connection;
+  /// 記録する前の輝度の帯域 [MHz]。省くとテレビ方式の値 (standardDiffs)
+  inputBw?: number;
   extra?: DeepPartial<Params>;
 };
 // DV 方式のフォーマットの値。デッキのアナログ出力は S 映像が普通
@@ -2854,15 +2983,26 @@ const digitalSpecs: Record<DigitalFormat, DeepPartial<Params>> = {
 /** TBC を内蔵する業務用デッキの補償: ノイズバーも前のラインと灰色で埋める (docs/vcr-dropout-compensation.md) */
 const studioDoc = { doc_noise_bars: true, doc_gray: true, doc_max_lines: 8 };
 
+const vhsSpec: FormatSpec = {
+  fm: { ntsc: [3.4, 4.4], pal: [3.8, 4.8] }, colorUnder: { ntsc: 629, pal: 627 },
+  lumaBw: 3.0, channel: 5.5, noise: 0.022, connection: "composite", speed: { ntsc: 5.8, pal: 4.85 }, media: "cobalt",
+};
+const svhsSpec: FormatSpec = {
+  fm: { ntsc: [5.4, 7.0], pal: [5.4, 7.0] }, colorUnder: { ntsc: 629, pal: 627 },
+  lumaBw: 5.0, channel: 8.5, noise: 0.0175, connection: "s_video", speed: { ntsc: 5.8, pal: 4.85 }, media: "high_cobalt",
+};
+const hi8Spec: FormatSpec = {
+  fm: { ntsc: [5.7, 7.7], pal: [5.7, 7.7] }, colorUnder: { ntsc: 743, pal: 732 },
+  lumaBw: 4.8, channel: 9.5, noise: 0.0175, connection: "s_video", speed: { ntsc: 3.75, pal: 3.12 }, media: "metal_particle",
+  extra: { tape: { dropout_rate: 0.00095, dropout_length: 200 } },
+};
+
 const formatSpecs: Record<Exclude<TapeFormat, "custom" | DigitalFormat>, FormatSpec> = {
-  vhs: {
-    fm: { ntsc: [3.4, 4.4], pal: [3.8, 4.8] }, colorUnder: { ntsc: 629, pal: 627 },
-    lumaBw: 3.0, channel: 5.5, noise: 0.022, connection: "composite", speed: { ntsc: 5.8, pal: 4.85 }, media: "cobalt",
-  },
-  svhs: {
-    fm: { ntsc: [5.4, 7.0], pal: [5.4, 7.0] }, colorUnder: { ntsc: 629, pal: 627 },
-    lumaBw: 5.0, channel: 8.5, noise: 0.0175, connection: "s_video", speed: { ntsc: 5.8, pal: 4.85 }, media: "high_cobalt",
-  },
+  vhs: vhsSpec,
+  svhs: svhsSpec,
+  // トラックは VHS と同じ。小径ドラムの違いは rarvs-ntsc がフォーマットから決める (docs/hi8-xr-vhs-c.md)
+  vhs_c: vhsSpec,
+  svhs_c: svhsSpec,
   beta: {
     fm: { ntsc: [3.6, 4.8], pal: [3.8, 5.2] }, colorUnder: { ntsc: 688, pal: 685 },
     lumaBw: 3.2, channel: 6.0, noise: 0.022, connection: "composite", speed: { ntsc: 6.9, pal: 5.83 }, media: "cobalt",
@@ -2879,11 +3019,9 @@ const formatSpecs: Record<Exclude<TapeFormat, "custom" | DigitalFormat>, FormatS
     // 薄いメタル (蒸着) テープはドロップアウトが多い
     extra: { tape: { dropout_rate: 0.00095, dropout_length: 200 } },
   },
-  hi8: {
-    fm: { ntsc: [5.7, 7.7], pal: [5.7, 7.7] }, colorUnder: { ntsc: 743, pal: 732 },
-    lumaBw: 4.8, channel: 9.5, noise: 0.0175, connection: "s_video", speed: { ntsc: 3.75, pal: 3.12 }, media: "metal_particle",
-    extra: { tape: { dropout_rate: 0.00095, dropout_length: 200 } },
-  },
+  hi8: hi8Spec,
+  // 帯域は水平解像度 400 → 440 本の比。カメラの中の信号をそのまま記録するので、放送の帯域では切らない (docs/hi8-xr-vhs-c.md)
+  hi8_xr: { ...hi8Spec, lumaBw: 5.3, inputBw: 6.0 },
   // 輝度と色差が別のトラックなので低域変換はない (colorUnder はベータの値のまま使わない)。
   // 帯域と雑音は EBU I18-1992 の受け渡し時の性能に合わせた値 (docs/betacam.md)
   betacam: {
@@ -2927,9 +3065,11 @@ export function formatDiff(format: TapeFormat, standard: Standard, full = true):
   }
   const f = formatSpecs[format];
   const [sync, white] = f.fm[standard];
-  if (!full) return { tape: { fm_sync_mhz: sync, fm_white_mhz: white, color_under_khz: f.colorUnder[standard], writing_speed_mps: f.speed[standard] } };
+  const input: DeepPartial<Params> = f.inputBw ? { encoder: { luma_bw_mhz: f.inputBw } } : {};
+  if (!full) return { ...input, tape: { fm_sync_mhz: sync, fm_white_mhz: white, color_under_khz: f.colorUnder[standard], writing_speed_mps: f.speed[standard] } };
   return applyDiff(
     {
+      ...input,
       tape: {
         format, luma_model: "fm", fm_sync_mhz: sync, fm_white_mhz: white, fm_channel_mhz: f.channel,
         fm_noise: f.noise, color_under_khz: f.colorUnder[standard], luma_bw_mhz: f.lumaBw,

@@ -15,10 +15,11 @@
 //!    RF レベル (トラッキング・しわ・ドロップアウト) は搬送波の振幅として効く。
 //!    ローパスは再生 EQ で補った後の正味の特性で、EQ が想定していない余分なスペーシング (ヘッドの汚れ・
 //!    テープの浮き) は [`super::head`] のスペーシング損失 e^{-kd} として記録信号にだけ掛ける (ノイズは後から足す)
-//! 5. リミッタ + 周期計測型の復調: ゼロ交差の間隔から瞬時周波数を求めて輝度に戻す。
+//! 5. 検波: 瞬時周波数を求めて輝度に戻す。方式は [`FmDemod`] で選ぶ。既定はリミッタ + 周期計測型で、ゼロ交差の間隔から求める。
 //!    高い周波数ほど伝送路で搬送波が弱まり、下側波帯が勝つとゼロ交差を見落として周波数が落ちる
 //!    (白のエッジの右に黒い筋 = ベアディング)。搬送波が消えるとノイズのゼロ交差を拾い、白黒の砂嵐になる
 
+use super::demod::{DelayLine, FmDemod, Hilbert, Pll};
 use crate::filter::Cascade;
 use crate::simd::LANES;
 use crate::magnetic::MagneticTransfer;
@@ -70,6 +71,40 @@ pub struct FmChannel {
     spacing_half: usize,
     /// 2π / 書き込み速度 [s/m]。周波数 f、スペーシング d の損失は e^{-spacing_k f d}
     spacing_k: f32,
+    detector: Detector,
+}
+
+/// 検波器 ([`FmDemod`] の方式ごとの係数)
+#[derive(Clone)]
+enum Detector {
+    ZeroCross,
+    DelayLine(DelayLine),
+    Hilbert(Hilbert),
+    Pll(Pll),
+}
+
+impl Detector {
+    fn new(kind: FmDemod, f_sync: f32, f_white: f32, luma_bw: f32, fs: f32) -> Self {
+        match kind {
+            FmDemod::ZeroCross => Self::ZeroCross,
+            FmDemod::DelayLine => Self::DelayLine(DelayLine::new(f_sync, f_white, luma_bw, fs)),
+            FmDemod::Hilbert => Self::Hilbert(Hilbert::new(fs)),
+            FmDemod::Pll => Self::Pll(Pll::new(f_sync, f_white, luma_bw, fs)),
+        }
+    }
+
+    /// 検波の遅れとして打ち消す量 [サンプル]
+    fn delay(&self, f_sync: f32, luma_bw: f32, fs: f32) -> f32 {
+        // 周期計測では 1/4 周期を見込む。値は測った区間そのものに書くので実際には遅れず、画はこの分だけ左に出る。
+        // 色との位置 (Y/C 遅延) はこの位置で合わせてあるので、ほかの方式も同じ位置に揃える
+        let base = 0.25 * fs / f_sync;
+        base + match self {
+            Self::ZeroCross => 0.0,
+            Self::DelayLine(d) => d.delay(),
+            Self::Hilbert(_) => Hilbert::DELAY,
+            Self::Pll(p) => p.delay(0.5 * luma_bw),
+        }
+    }
 }
 
 /// `x[m-1]` と `x[m]` の間のゼロ交差の位置 (0..1)。
@@ -413,7 +448,7 @@ const COS_N: usize = 4096;
 
 /// 1 周期分の cos の表 (最後に 1 点余分に持ち、線形補間する)。
 /// 搬送波・低域変換クロマでサンプルごとに 3 回三角関数を使うので表引きにする (誤差 < 1e-6)
-fn cos_table() -> &'static [f32] {
+pub(super) fn cos_table() -> &'static [f32] {
     use std::sync::OnceLock;
     static T: OnceLock<Vec<f32>> = OnceLock::new();
     T.get_or_init(|| (0..=COS_N).map(|i| (std::f64::consts::TAU * i as f64 / COS_N as f64).cos() as f32).collect())
@@ -421,7 +456,7 @@ fn cos_table() -> &'static [f32] {
 
 /// cos(phase)。phase は 0..2π
 #[inline(always)]
-fn fast_cos(table: &[f32], phase: f32) -> f32 {
+pub(super) fn fast_cos(table: &[f32], phase: f32) -> f32 {
     let pos = phase * (COS_N as f32 / std::f32::consts::TAU);
     let i = (pos as usize).min(COS_N - 1);
     let fr = pos - i as f32;
@@ -430,9 +465,15 @@ fn fast_cos(table: &[f32], phase: f32) -> f32 {
 
 /// sin(phase) = cos(phase - π/2)。phase は 0..2π
 #[inline(always)]
-fn fast_sin(table: &[f32], phase: f32) -> f32 {
+pub(super) fn fast_sin(table: &[f32], phase: f32) -> f32 {
     let p = phase - std::f32::consts::FRAC_PI_2;
     fast_cos(table, if p < 0.0 { p + std::f32::consts::TAU } else { p })
+}
+
+/// 1 サンプル進めた位相を 0..2π に戻す
+#[inline(always)]
+pub(super) fn wrap_phase(p: f32) -> f32 {
+    if p >= std::f32::consts::TAU { p - std::f32::consts::TAU } else { p }
 }
 
 /// Lanczos 窓の半幅 (タップ数はこの 2 倍)
@@ -475,6 +516,8 @@ pub struct FmConfig {
     pub head_loss: f32,
     /// J-A の記録を計算するオーバーサンプリング倍率 ([`OVERSAMPLE`] の倍数に丸め、上限 [`MAX_JA_OVERSAMPLE`])
     pub ja_oversample: usize,
+    /// 検波方式
+    pub demod: FmDemod,
 }
 
 impl FmChannel {
@@ -494,7 +537,10 @@ impl FmChannel {
         // 低域変換クロマ (〜1.2 MHz) と搬送波の下側波帯の間で切る
         let hp = (0.4 * c.f_sync_hz).clamp(0.3e6, 0.4 * bw);
         let rf_lp = Cascade::butter_lowpass_at(4, bw, fs2);
-        let post_lp = Cascade::butter_lowpass_at(4, c.luma_bw_hz.clamp(0.3e6, 0.4 * c.fs), fs2);
+        let luma_bw = c.luma_bw_hz.clamp(0.3e6, 0.4 * c.fs);
+        let post_lp = Cascade::butter_lowpass_at(4, luma_bw, fs2);
+        let f_white = c.f_white_hz.max(c.f_sync_hz + 0.1e6);
+        let detector = Detector::new(c.demod, c.f_sync_hz, f_white, luma_bw, fs2);
         // e^{-k d} = e^{-2π f d / v} → 離散時間では e^{-|ω| τ}、τ = d / v · fs2 [サンプル]
         let mut spacing = [0f32; 2 * SPACING_HALF_MAX + 1];
         let tau = c.extra_spacing.max(0.0) / c.writing_speed.max(0.1) * fs2;
@@ -516,13 +562,12 @@ impl FmChannel {
             decimate,
             fs2,
             f_sync: c.f_sync_hz,
-            f_white: c.f_white_hz.max(c.f_sync_hz + 0.1e6),
+            f_white,
             lv: c.levels,
             rf_lp,
             rf_hp: Cascade::butter_highpass_at(2, hp, fs2),
             post_lp,
-            // 周期計測の復調は直前の半周期の平均を出すので、さらに約 1/4 周期遅れる
-            delay: dc_delay(rf_lp) + dc_delay(post_lp) + 0.25 * fs2 / c.f_sync_hz + decimate_delay,
+            delay: dc_delay(rf_lp) + dc_delay(post_lp) + detector.delay(c.f_sync_hz, luma_bw, fs2) + decimate_delay,
             // 白色雑音を帯域 bw で切ると rms は sqrt(2 bw / fs2) 倍になるので戻しておく
             noise: c.noise * (0.5 * fs2 / bw).sqrt(),
             noise_eq,
@@ -532,6 +577,7 @@ impl FmChannel {
             spacing,
             spacing_half,
             spacing_k: std::f32::consts::TAU / c.writing_speed.max(0.1),
+            detector,
         }
     }
 
@@ -885,24 +931,33 @@ impl FmChannel {
         }
     }
 
-    /// リミッタ + 周期計測型の復調: ゼロ交差 (両方向) の間隔 Δt から f = 1 / (2Δt)。
-    /// 区間内のサンプルにはその区間の周波数を入れる
+    /// 伝送路を通った RF から瞬時周波数 [Hz] を求める
     fn demodulate(&self, rf: &[f32], freq: &mut [f32]) {
         let len = rf.len();
+        match &self.detector {
+            Detector::ZeroCross => self.demodulate_period(rf, freq),
+            Detector::DelayLine(d) => {
+                let (mut at, mut t) = ([0usize; MAX_LEN], [0f32; MAX_LEN]);
+                let n = zero_crossings(rf, &mut at, &mut t);
+                for (t, &m) in t[..n].iter_mut().zip(&at[..n]) {
+                    *t += (m - 1) as f32;
+                }
+                d.demodulate(&t[..n], freq);
+            }
+            Detector::Hilbert(d) => d.demodulate(rf, &mut [0f32; MAX_LEN][..len], freq),
+            Detector::Pll(d) => d.demodulate(rf, &mut [0f32; MAX_LEN][..len], freq),
+        }
+    }
+
+    /// リミッタ + 周期計測型の復調: ゼロ交差 (両方向) の間隔 Δt から f = 1 / (2Δt)。
+    /// 区間内のサンプルにはその区間の周波数を入れる
+    fn demodulate_period(&self, rf: &[f32], freq: &mut [f32]) {
         let mut last_cross = 0f32;
         let mut filled = 0usize;
         let mut f_prev = self.f_sync;
-        // 交差の位置を先に集め、交差ごとに独立な小数位置の計算をまとめて行う (8 交差ずつ SIMD のレーンに並べる)
         let mut crosses = [0usize; MAX_LEN];
-        let mut n_cross = 0;
-        for m in 1..len {
-            if (rf[m - 1] < 0.0) != (rf[m] < 0.0) {
-                crosses[n_cross] = m;
-                n_cross += 1;
-            }
-        }
         let mut fracs = [0f32; MAX_LEN];
-        cross_fractions(rf, &crosses[..n_cross], &mut fracs[..n_cross]);
+        let n_cross = zero_crossings(rf, &mut crosses, &mut fracs);
         for (&m, &frac) in crosses[..n_cross].iter().zip(&fracs[..n_cross]) {
             let t = (m - 1) as f32 + frac;
             let dt = (t - last_cross).max(1e-3);
@@ -931,6 +986,20 @@ impl FmChannel {
             *o = self.level_of(freq[i0] + (freq[i0 + 1] - freq[i0]) * fr);
         }
     }
+}
+
+/// ゼロ交差 (両方向) を集める。交差は `at[k] - 1` から `frac[k]` サンプル進んだところ。返り値は個数。
+/// 位置を先に集め、交差ごとに独立な小数位置の計算をまとめて行う (8 交差ずつ SIMD のレーンに並べる)
+fn zero_crossings(rf: &[f32], at: &mut [usize], frac: &mut [f32]) -> usize {
+    let mut n = 0;
+    for m in 1..rf.len() {
+        if (rf[m - 1] < 0.0) != (rf[m] < 0.0) {
+            at[n] = m;
+            n += 1;
+        }
+    }
+    cross_fractions(rf, &at[..n], &mut frac[..n]);
+    n
 }
 
 /// 搬送波と低域変換クロマの初期位相 (ラインの乱数から最初に引く)
@@ -993,6 +1062,10 @@ mod tests {
     }
 
     fn channel_with_spacing(noise: f32, extra_spacing: f32) -> FmChannel {
+        channel_with(noise, extra_spacing, FmDemod::ZeroCross)
+    }
+
+    fn channel_with(noise: f32, extra_spacing: f32, demod: FmDemod) -> FmChannel {
         FmChannel::new(&FmConfig {
             fs: NTSC.fs,
             f_sync_hz: 3.4e6,
@@ -1008,7 +1081,50 @@ mod tests {
             extra_spacing,
             head_loss: 0.0,
             ja_oversample: 4,
+            demod,
         })
+    }
+
+    /// どの検波方式でも平坦な画のレベルが保たれ、縁の位置も揃う (方式を替えても画が横にずれない)
+    #[test]
+    fn demodulators_agree_on_levels_and_position() {
+        let edge = |demod: FmDemod| {
+            let ch = channel_with(0.0, 0.0, demod);
+            for level in [-40.0f32, 7.5, 50.0, 100.0] {
+                let mut out = vec![0f32; 910];
+                ch.process_line(&[level; 910], &[], &[], 1.0, 0.0, &[], &mut Rng::new(1), &mut out);
+                let (mean, sd, _, _) = stats(&out[100..800]);
+                assert!((mean - level).abs() < 0.2 && sd < 0.3, "{demod:?} level {level}: mean {mean} sd {sd}");
+            }
+            // なだらかな縁 (約 1 µs) が 50 IRE を横切る位置。搬送波の位相を変えて平均する
+            let luma: Vec<f32> = (0..910).map(|i| 50.0 + 40.0 * ((i as f32 - 450.0) / 8.0).tanh()).collect();
+            (0..16)
+                .map(|seed| {
+                    let mut out = vec![0f32; 910];
+                    ch.process_line(&luma, &[], &[], 1.0, 0.0, &[], &mut Rng::new(seed), &mut out);
+                    let i = (400..500).find(|&i| out[i] < 50.0 && out[i + 1] >= 50.0).unwrap();
+                    i as f32 + (50.0 - out[i]) / (out[i + 1] - out[i])
+                })
+                .sum::<f32>()
+                / 16.0
+        };
+        let base = edge(FmDemod::ZeroCross);
+        for demod in FmDemod::ALL {
+            let at = edge(demod);
+            assert!((at - base).abs() < 0.5, "{demod:?}: edge at {at}, zero-cross {base}");
+        }
+    }
+
+    /// 搬送波が消えても、どの方式の出力も有限の値にとどまる
+    #[test]
+    fn demodulators_survive_lost_carrier() {
+        for demod in FmDemod::ALL {
+            for noise in [0.0, 0.05] {
+                let mut out = vec![0f32; 910];
+                channel_with(noise, 0.0, demod).process_line(&[50.0; 910], &[], &[], 0.0, 0.0, &[], &mut Rng::new(2), &mut out);
+                assert!(out.iter().all(|v| v.is_finite()), "{demod:?} noise {noise}");
+            }
+        }
     }
 
     /// 余分なスペーシングでは信号だけが弱まるので、高い搬送波 (白) ほど S/N が落ちる。
@@ -1069,7 +1185,9 @@ mod tests {
             return;
         }
         let n = 910;
-        for model in [MagneticModel::Linear, MagneticModel::Tanh, MagneticModel::JilesAtherton] {
+        let models = [MagneticModel::Linear, MagneticModel::Tanh, MagneticModel::JilesAtherton].map(|m| (m, FmDemod::ZeroCross));
+        let demods = FmDemod::ALL.map(|d| (MagneticModel::Linear, d));
+        for (model, demod) in models.into_iter().chain(demods) {
             let ch = FmChannel::new(&FmConfig {
                 fs: NTSC.fs,
                 f_sync_hz: 3.4e6,
@@ -1085,6 +1203,7 @@ mod tests {
                 extra_spacing: 0.05e-6,
                 head_loss: 0.0,
                 ja_oversample: 4,
+                demod,
             });
             let luma: Vec<f32> = (0..LANES * n).map(|i| 50.0 + 45.0 * ((i % n) as f32 * 0.013 * (1 + i / n) as f32).sin()).collect();
             let cu_i: Vec<f32> = (0..LANES * n).map(|i| 20.0 * (i as f32 * 0.002).cos()).collect();
@@ -1105,7 +1224,7 @@ mod tests {
             let mut got = vec![0f32; LANES * n];
             ch.process_lines_x8(n, &luma, &cu_i, &cu_q, &amp, &spacing, &dr, &mut rngs, &mut got);
             for (i, (a, b)) in want.iter().zip(&got).enumerate() {
-                assert_eq!(a.to_bits(), b.to_bits(), "{model:?}: line {} sample {}", i / n, i % n);
+                assert_eq!(a.to_bits(), b.to_bits(), "{model:?} {demod:?}: line {} sample {}", i / n, i % n);
             }
         }
     }
@@ -1156,6 +1275,7 @@ mod tests {
                 extra_spacing: 0.0,
                 head_loss: 0.0,
                 ja_oversample: os,
+                demod: FmDemod::ZeroCross,
             });
             for level in [7.5f32, 50.0, 100.0] {
                 let input = vec![level; 910];
@@ -1192,6 +1312,7 @@ mod tests {
                 extra_spacing: 0.0,
                 head_loss,
                 ja_oversample: OVERSAMPLE,
+                demod: FmDemod::ZeroCross,
             })
         };
         // 復調した雑音の 0.4 MHz の成分 [dB]

@@ -20,7 +20,7 @@ use rarvs_core::rng::Rng;
 use rarvs_core::simd::LANES;
 use rarvs_core::timing::Levels;
 use rarvs_magnetic_core::{MagneticModel, MagneticTransfer};
-use rarvs_tape::{Dropout, tape::fm::{FmChannel, FmConfig}};
+use rarvs_tape::{Dropout, FmDemod, tape::fm::{FmChannel, FmConfig}};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TapeConfig {
@@ -106,6 +106,7 @@ impl Tape {
             extra_spacing: 0.0,
             head_loss: 0.0,
             ja_oversample: 2,
+            demod: FmDemod::ZeroCross,
         });
         Self { cfg, fm, walk: 0.0, clog_left: [0.0; 2] }
     }

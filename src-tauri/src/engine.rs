@@ -17,6 +17,7 @@ use rarvs_decksound::deck::{DeckState, Mechanism, seconds_to_settle};
 use rarvs_decksound::layers::Motion;
 use rarvs_dvdvideo::{DvdFormat, DvdSim};
 use rarvs_fx::audio::AudioProcessor;
+use rarvs_ced::{CedFormat, CedSim, CedStats};
 use rarvs_ld::{LdFormat, LdSim};
 use rarvs_ntsc::adjust::InputAdjust;
 use rarvs_ntsc::params::{InputParams, SourceFit};
@@ -268,7 +269,7 @@ fn output_format(base: VideoFormat, source_aspect: (u32, u32), p: &Params) -> Vi
 fn source_aspect(p: &Params) -> (u32, u32) {
     if p.hd() {
         aspect::SIXTEEN_NINE
-    } else if p.ld.enabled {
+    } else if p.ld.enabled || p.ced.enabled {
         aspect::FOUR_THREE
     } else if p.dvd.enabled {
         p.dvd.aspect.ratio()
@@ -329,6 +330,15 @@ pub struct Stats {
     pub ld_label: String,
     /// 直前に再生したフィールドのドロップアウト数
     pub ld_dropouts: u32,
+    /// CED の経路を通している
+    pub ced: bool,
+    /// CED の再生時間の表示 (分だけ。実機の LED と同じ)
+    pub ced_label: String,
+    /// 直前に再生したフィールドで、1 ライン前の信号に置き換えた割合 [%]
+    pub ced_substituted: f32,
+    /// 溝飛びの回数と、DAXI による補正の回数
+    pub ced_skips: u32,
+    pub ced_kicks: u32,
     /// MUSE の復号フレーム数 [フレーム/s] (処理が重いので入力より少ない)
     pub muse_fps: f32,
     /// MUSE を GPU で処理している
@@ -929,7 +939,10 @@ fn export(
         return export_muse(app, stream, output, audio, params, total, cancel);
     }
     if params.ld.enabled {
-        return export_ld(app, stream, output, audio, params, total, cancel);
+        return export_ld(stream, output, audio, params, cancel, |done| emit_progress(app, done, total));
+    }
+    if params.ced.enabled {
+        return export_ced(stream, output, audio, params, cancel, |done| emit_progress(app, done, total));
     }
     if params.dvd.enabled {
         return export_dvd(app, stream, output, audio, params, total, cancel);
@@ -1204,16 +1217,65 @@ fn export_vcd(
 
 /// LaserDisc の経路で全フィールドを処理して動画に書き出す。
 fn export_ld(
-    app: &AppHandle,
     stream: FrameStream,
     output: &Path,
     audio: Option<AudioTrack>,
     params: Params,
-    total: Option<u64>,
     cancel: &AtomicBool,
+    progress: impl Fn(u64),
 ) -> Result<(), String> {
     let tv = params.tv();
-    let out_fmt = output_format(VideoFormat::of(tv), aspect::FOUR_THREE, &params);
+    let mut sim = LdSim::new(ld_format(tv));
+    sim.set_decoder_params(&params.decoder);
+    export_disc(stream, output, audio, &params, cancel, progress, |input, parity, frame, out| {
+        video_to_rgba(sim.process(input, parity, frame, &params.ld, params.seed), out)
+    })
+}
+
+/// CED の経路で全フィールドを処理して動画に書き出す。
+fn export_ced(
+    stream: FrameStream,
+    output: &Path,
+    audio: Option<AudioTrack>,
+    params: Params,
+    cancel: &AtomicBool,
+    progress: impl Fn(u64),
+) -> Result<(), String> {
+    let mut sim = CedSim::new(ced_format(params.tv()));
+    sim.set_decoder_params(&params.decoder);
+    export_disc(stream, output, audio, &params, cancel, progress, |input, parity, frame, out| {
+        video_to_rgba(sim.process(input, parity, frame, &params.ced, params.seed), out)
+    })
+}
+
+fn ld_format(tv: &rarvs_ntsc::Standard) -> LdFormat {
+    let (active_width, frame_lines) = tv.image_size();
+    LdFormat {
+        active_width,
+        frame_lines,
+        field_rate_num: if tv.is_pal() { 50 } else { 60_000 },
+        field_rate_den: if tv.is_pal() { 1 } else { 1001 },
+        pal: tv.is_pal(),
+    }
+}
+
+fn ced_format(tv: &rarvs_ntsc::Standard) -> CedFormat {
+    if tv.is_pal() { CedFormat::pal() } else { CedFormat::ntsc() }
+}
+
+/// 1 フィールドずつ再生するディスク (LaserDisc・CED) を動画に書き出す。
+/// `play` は (入力, フィールドの偶奇, フレーム番号) から出力の画を作る。
+fn export_disc(
+    stream: FrameStream,
+    output: &Path,
+    audio: Option<AudioTrack>,
+    params: &Params,
+    cancel: &AtomicBool,
+    progress: impl Fn(u64),
+    mut play: impl FnMut(&rarvs_ntsc::VideoFrame, u8, u64, &mut RgbaFrame),
+) -> Result<(), String> {
+    let tv = params.tv();
+    let out_fmt = output_format(VideoFormat::of(tv), aspect::FOUR_THREE, params);
     let mut crt = Crt::new(false);
     let square = if crt.prepare(&params.crt)? {
         Some(Crt::output_size(params.crt.height, out_fmt.aspect))
@@ -1223,15 +1285,6 @@ fn export_ld(
     let rec = Recorder::start(output, audio, out_fmt, square)?;
     let crt_params = params.crt.clone();
     let (w, h) = tv.image_size();
-    let fmt = LdFormat {
-        active_width: w,
-        frame_lines: h,
-        field_rate_num: if tv.is_pal() { 50 } else { 60_000 },
-        field_rate_den: if tv.is_pal() { 1 } else { 1001 },
-        pal: tv.is_pal(),
-    };
-    let mut sim = LdSim::new(fmt);
-    sim.set_decoder_params(&params.decoder);
     let mut rgba = RgbaFrame::new(w, h);
     let mut aspect_rgba = RgbaFrame::new(0, 0);
     let mut input = rarvs_ntsc::VideoFrame::new(w, h);
@@ -1246,8 +1299,7 @@ fn export_ld(
         let parity = (n & 1) as u8;
         let frame_no = n / 2;
         n += 1;
-        let out = sim.process(&input, parity, frame_no, &params.ld, params.seed);
-        video_to_rgba(out, &mut rgba);
+        play(&input, parity, frame_no, &mut rgba);
         let conv = aspect::convert(
             &rgba,
             aspect::FOUR_THREE,
@@ -1271,15 +1323,7 @@ fn export_ld(
             return Err("エンコーダへの書き込みに失敗しました".into());
         }
         if n % 30 == 0 {
-            let _ = app.emit(
-                "export-progress",
-                ExportProgress {
-                    done: n,
-                    total,
-                    finished: false,
-                    error: None,
-                },
-            );
+            progress(n);
         }
     }
     drop(stream);
@@ -1401,9 +1445,9 @@ fn export_raw(
     cancel: &AtomicBool,
 ) -> Result<(), String> {
     use std::io::Write;
-    if params.dvd.enabled || params.vcd.enabled || params.ld.enabled {
+    if params.dvd.enabled || params.vcd.enabled || params.ld.enabled || params.ced.enabled {
         return Err(
-            "DVD-Video / Video CD / LaserDisc では raw コンポジット出力に対応していません".into(),
+            "DVD-Video / Video CD / LaserDisc / CED では raw コンポジット出力に対応していません".into(),
         );
     }
     if !params.encoder.enabled {
@@ -1758,6 +1802,13 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
     let mut ld_field = 0u64;
     let mut ld_ms = 0.0f32;
     let mut ld_stats = rarvs_ld::LdStats::default();
+    let mut ced_on = pipeline.params().ced.enabled;
+    let mut ced_sim: Option<CedSim> = None;
+    let mut ced_rgba = RgbaFrame::new(0, 0);
+    let mut ced_input = rarvs_ntsc::VideoFrame::new(0, 0);
+    let mut ced_field = 0u64;
+    let mut ced_ms = 0.0f32;
+    let mut ced_stats = CedStats::default();
     let mut muse_worker: Option<MuseWorker> = None;
     // 最後に復号した MUSE のフレーム (RGBA)。復号が入力より遅いので、届くまでこれを出し続ける
     let mut muse_rgba: Vec<u8> = Vec::new();
@@ -2188,6 +2239,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             let new_vcd = p.vcd.enabled;
             let new_vcd_coding = (p.vcd.b_frames, p.vcd.gop_frames, p.vcd.motion_search);
             let new_ld = p.ld.enabled;
+            let new_ced = p.ced.enabled;
             // 映像入力の配置 (引き伸ばし / アスペクト比維持 / オリジナルサイズ) が変わったら開き直す
             let new_fit = p.source.fit;
             let mut fit_changed = false;
@@ -2214,6 +2266,11 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                 ld_sim = None;
                 ld_field = 0;
             }
+            if new_ced != ced_on {
+                ced_on = new_ced;
+                ced_sim = None;
+                ced_field = 0;
+            }
             if !new_muse {
                 // MUSE の処理スレッドと最後のフレームを捨てる
                 muse_worker = None;
@@ -2230,6 +2287,8 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                 vcd_field = 0;
                 ld_sim = None;
                 ld_field = 0;
+                ced_sim = None;
+                ced_field = 0;
                 let mut st = shared.stats.lock().unwrap();
                 st.muse = muse_on;
                 if let Some(r) = recorder.take() {
@@ -2741,10 +2800,11 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
         // MUSE / W-VHS が有効なときはそちらを優先する。
         // 停止中の画面はプレイヤーが作るので、ディスクを通さない。
         let standby = shared.playback.lock().unwrap().mode() == TapeMode::Stop;
-        let dvd_shape = dvd_on && !ld_on;
+        let dvd_shape = dvd_on && !ld_on && !ced_on;
         let ld = ld_on && !standby;
+        let ced = ced_on && !ld_on && !standby;
         let dvd = dvd_shape && !standby;
-        let vcd = vcd_on && !ld && !dvd && !standby;
+        let vcd = vcd_on && !ld && !ced && !dvd && !standby;
         // 経路の縦横比と最終画面の設定は、`process_field` の可変借用より前に控える
         let output_params = pipeline.params().output.clone();
         let dvd_aspect = pipeline.params().dvd.aspect;
@@ -2783,6 +2843,30 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             video_to_rgba(frame, &mut ld_rgba);
             ld_stats = sim.stats();
             &ld_rgba
+        } else if ced {
+            let p = pipeline.params();
+            let owned: RgbFrame;
+            let rgb: &RgbFrame = match input {
+                EngineInput::Rgb(f) => f,
+                EngineInput::Linear(f) => {
+                    owned = f.to_rgb();
+                    &owned
+                }
+                EngineInput::Yiq(f) => {
+                    owned = yiq_to_rgb(f);
+                    &owned
+                }
+            };
+            let sim = ced_sim.get_or_insert_with(|| CedSim::new(ced_format(tv)));
+            sim.set_decoder_params(&p.decoder);
+            rgb_to_video(rgb, &mut ced_input);
+            let t = Instant::now();
+            let frame = sim.process(&ced_input, (ced_field & 1) as u8, ced_field / 2, &p.ced, p.seed);
+            ced_field += 1;
+            ced_ms = t.elapsed().as_secs_f32() * 1e3;
+            video_to_rgba(frame, &mut ced_rgba);
+            ced_stats = sim.stats();
+            &ced_rgba
         } else if dvd {
             let p = pipeline.params();
             let owned: RgbFrame;
@@ -2943,11 +3027,14 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
         }
 
         // オシロスコープ・生信号ビュー: 開いているときだけ最新フィールドの信号を写す
-        if !ld && !dvd && !vcd && shared.scope_active.load(Ordering::Relaxed) != 0 {
+        if !ld && !ced && !dvd && !vcd && shared.scope_active.load(Ordering::Relaxed) != 0 {
             let f = ScopeField::from_field(frame_id, pipeline.composite());
             shared.scope.lock().unwrap().push(f);
         } else if ld && shared.scope_active.load(Ordering::Relaxed) != 0 {
             let f = ScopeField::from_field(frame_id, ld_sim.as_ref().unwrap().composite());
+            shared.scope.lock().unwrap().push(f);
+        } else if ced && shared.scope_active.load(Ordering::Relaxed) != 0 {
+            let f = ScopeField::from_field(frame_id, ced_sim.as_ref().unwrap().composite());
             shared.scope.lock().unwrap().push(f);
         }
 
@@ -2964,6 +3051,8 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             let t = pipeline.timings;
             if ld {
                 stage_sum[1] += ld_ms as f64;
+            } else if ced {
+                stage_sum[1] += ced_ms as f64;
             } else if dvd {
                 stage_sum[1] += dvd_ms as f64;
             } else if vcd {
@@ -3000,6 +3089,13 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                 };
                 st.ld_dropouts = ld_stats.dropouts;
             }
+            st.ced = ced;
+            if ced {
+                st.ced_label = format!("{:02}", (ced_stats.seconds / 60.0) as u32);
+                st.ced_substituted = ced_stats.substituted_percent;
+                st.ced_skips = ced_stats.skips;
+                st.ced_kicks = ced_stats.kicks;
+            }
             st.fields_per_sec = window_count as f32 / el.as_secs_f32();
             // 区間の積算を 1 フィールドあたりの平均へ。MPEG の経路は符号化する
             // フィールドと表示だけのフィールドで時間が大きく違うため、瞬時値は使わない。
@@ -3012,7 +3108,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             st.decode_ms = avg[4];
             st.capture_ms = avg[5];
             st.crt_ms = avg[6];
-            if ld {
+            if ld || ced {
                 st.codec_q = None;
                 st.codec_kbit = None;
             } else if dvd {
@@ -3300,6 +3396,33 @@ mod tests {
         assert_eq!(wait_size(&engine, (922, 576)), (922, 576));
         let st = engine.shared.stats.lock().unwrap().clone();
         assert!(st.ld);
+        assert_eq!(st.error, None);
+    }
+
+    /// CED を有効にすると CED の経路に切り替わり、再生時間の分が出る。
+    #[test]
+    fn switching_ced_uses_ced_path() {
+        let engine = Engine::start();
+        assert_eq!(wait_size(&engine, (754, 480)), (754, 480));
+
+        let mut p = Params::default();
+        p.ced.enabled = true;
+        p.ced.disc.start_minutes = 12.0;
+        engine.set_params(p.clone());
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !engine.shared.stats.lock().unwrap().ced && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let st = engine.shared.stats.lock().unwrap().clone();
+        assert!(st.ced, "CED path did not start: {st:?}");
+        assert_eq!(st.error, None);
+        assert_eq!(st.ced_label, "12");
+
+        p.standard = rarvs_ntsc::TvStandard::Pal;
+        engine.set_params(p);
+        assert_eq!(wait_size(&engine, (922, 576)), (922, 576));
+        let st = engine.shared.stats.lock().unwrap().clone();
+        assert!(st.ced);
         assert_eq!(st.error, None);
     }
 
@@ -4247,6 +4370,51 @@ mod tests {
 
     fn level(x: &[f32]) -> f32 {
         (x.iter().map(|v| v * v).sum::<f32>() / x.len().max(1) as f32).sqrt()
+    }
+
+    /// LaserDisc と CED の書き出しで、長さと色が保たれることを確かめる。
+    /// `cargo test -p rarvs-gui disc_exports -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn disc_exports() {
+        use rarvs_ntsc::TvStandard;
+        let name = |s: &str| std::env::temp_dir().join(format!("vhs_test_disc_{s}_{}.mp4", std::process::id()));
+        let (input, out) = (name("in"), name("out"));
+        ffmpeg("-f lavfi -i color=0x3060c0:size=640x480:rate=30:duration=1 -c:v mpeg4 -q:v 2 -pix_fmt yuv420p", &input, "");
+        for (ced, standard) in [(false, TvStandard::Ntsc), (true, TvStandard::Ntsc), (true, TvStandard::Pal)] {
+            let mut p = Params { standard, ..Default::default() };
+            (p.ld.enabled, p.ced.enabled) = (!ced, ced);
+            let fmt = video_format(p.tv(), false);
+            let spec = StreamSpec::File { path: input.clone(), looped: false, realtime: false, start: 0.0, fit: Default::default() };
+            let stream = FrameStream::open(&spec, false, fmt).unwrap();
+            let cancel = AtomicBool::new(false);
+            // 同じ色の画をシミュレーターに直接通した、画面全体の平均
+            let (w, h) = p.tv().image_size();
+            let mut flat = rarvs_ntsc::VideoFrame::new(w, h);
+            flat.data.chunks_exact_mut(3).for_each(|c| c.copy_from_slice(&[0x30, 0x60, 0xc0].map(|v| v as f32 / 255.0)));
+            let mut direct = RgbaFrame::new(w, h);
+            let mut ced_sim = CedSim::new(ced_format(p.tv()));
+            let mut ld_sim = LdSim::new(ld_format(p.tv()));
+            for n in 0..10 {
+                let (parity, frame) = ((n & 1) as u8, n / 2);
+                video_to_rgba(if ced { ced_sim.process(&flat, parity, frame, &p.ced, p.seed) } else { ld_sim.process(&flat, parity, frame, &p.ld, p.seed) }, &mut direct);
+            }
+            let want: [i32; 3] = std::array::from_fn(|i| {
+                (direct.data.chunks_exact(4).map(|c| c[i] as u64).sum::<u64>() / (w * h) as u64) as i32
+            });
+            if ced {
+                export_ced(stream, &out, None, p, &cancel, |_| ()).unwrap();
+            } else {
+                export_ld(stream, &out, None, p, &cancel, |_| ()).unwrap();
+            }
+            let video = read_colors(&out);
+            let seconds = video.len() as f64 * fmt.rate.1 as f64 / fmt.rate.0 as f64;
+            let c = video[video.len() / 2];
+            println!("CED {ced} {standard:?}: {seconds:.3} 秒 {c:?} (直接 {want:?})");
+            assert!((seconds - 1.0).abs() < 0.05);
+            assert!(c.iter().zip(want).all(|(a, b)| (*a as i32 - b).abs() < 8), "{c:?} {want:?}");
+        }
+        let _ = [&input, &out].map(|p| std::fs::remove_file(p).unwrap());
     }
 
     /// 書き出したファイルで、動作音と、挿入から始めたときの映像と音声のずれを確かめる。

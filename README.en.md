@@ -24,6 +24,7 @@ crates/rarvs-betacam       Betacam / Betacam SP (separate luma and chroma tracks
 crates/rarvs-typec         1-inch VTR (Type C, direct composite FM recording)
 crates/rarvs-dvdvideo      DVD-Video MPEG-2 recording/playback and player connections
 crates/rarvs-ld           LaserDisc (CAV/CLV, video FM, VBI, disc defects)
+crates/rarvs-ced           RCA SelectaVision CED (groove and stylus, capacitive pickup, player)
 crates/rarvs-tubecam       Camera-tube camera CPU/GPU paths
 crates/rarvs-muse          MUSE CPU/GPU paths (ITU-R BO.786, Slang → wgpu)
 crates/rarvs-wvhs          W-VHS HD mode (depends on rarvs-core / magnetic-core / tape)
@@ -62,7 +63,7 @@ Combines text, level meter and dot-art elements (`crates/rarvs-composite/src/osd
 - Each element chooses where it is added: before tape (recorded, so it degrades with the tape) / after tape (deck output) / before capture / last (not degraded)
 - Tape remaining and battery are simulated. Level meters follow the processed audio, or a simulation when the input has no sound
 - Corner smoothing: SAA5050, EPX (Scale2x / 3x), MMPX, OmniScale. Licenses of the ported code are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
-- Not shown on the MUSE / W-VHS / DVD-Video / LaserDisc / Video CD routes
+- Not shown on the MUSE / W-VHS / DVD-Video / LaserDisc / CED / Video CD routes
 
 ### Tape model (`crates/rarvs-tape/` and `crates/rarvs-ntsc/src/tape/`)
 
@@ -142,6 +143,15 @@ coordinates; chord length and linear velocity determine dropout duration, which 
 Audio (AFM/CX/EFM) is not generated, and the audio mode only appears in the status code. Values follow IEC 60857:1986 + Amd 2,
 IEC 60856:1986 + Amd 2 and Kanamaru, "Laser Disc Standards" (J. ITE 45-12); no GPL ld-decode / videosynth code is used.
 Enabling "LaserDisc (LD)" in the GUI routes the currently open input through this path.
+
+### CED (SelectaVision)
+
+`crates/rarvs-ced` is a physical model of RCA SelectaVision, the capacitance video disc read by a stylus riding in a groove.
+It plays from the outside in at 450 rpm (375 rpm for PAL), eight fields per revolution, and computes the 1.53 MHz buried subcarrier,
+the 4.3–6.3 MHz FM carrier, the 85 nm relief, stylus contact and bounce, high-frequency loss set by gap and wavelength, the arm stretcher,
+substitution with the previous line, the comb filter and the color conversion. Dust and scratches sit at fixed places on the disc,
+so a defect that spans several grooves returns every four frames. Groove skips are detected and corrected from the DAXI field numbers. Audio is not generated.
+Sources, assumed values and measurements are in [docs/ced.md](docs/ced.md) (Japanese).
 
 ### Camera-tube camera, captions, teletext
 
@@ -226,13 +236,13 @@ Send the processed picture to other apps ("Output"), or use other apps' video as
 | Category | Contents |
 | --- | --- |
 | Found Footage & Horror | Missing students' Hi8, ghost video, cursed videotape, security camera, night vision and more |
-| Home Camcorders | From 1980s vidicon and Beta to VHS-C, Hi8, MiniDV and Digital8 |
+| Home Camcorders | From 1980s vidicon and Beta to VHS-C, S-VHS-C, Hi8, Hi8 XR, MiniDV and Digital8 |
 | Broadcast & Studio Cameras | Black-and-white live TV, 1970s studio, Saticon news camera, worn-out tubes |
 | VHS & Beta Decks | SP and EP, rental tape, multi-generation dubs, degraded tape, S-VHS, PAL |
 | TV Broadcasts | Indoor antenna, weak-signal recording, closed captions, teletext |
 | Game Consoles & Computers | RF, composite, CGA / Apple II |
 | Captures & Web Video | DVD recorder, PC capture, reuploaded video |
-| DV Tape / DVD, Video CD & LaserDisc / Analog HDTV | Standard and degraded versions of each format |
+| DV Tape / DVD, Video CD, LaserDisc & CED / Analog HDTV | Standard and degraded versions of each format |
 
 Choosing one resets the settings to their defaults first. The CRT shader, OSD, and image and video input placement stay as they are.
 Simple mode and the mobile app list only the presets that use the tape and broadcast path.

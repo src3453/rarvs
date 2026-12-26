@@ -94,6 +94,9 @@ const FORMAT_LABELS: &[&str] = &[
     "U-matic",
     "U-matic SP",
     "1-inch Type C",
+    "Hi8 XR",
+    "VHS-C",
+    "S-VHS-C",
 ];
 const TRANSFER_LABELS: &[&str] = &["Video (sRGB)", "Linear"];
 

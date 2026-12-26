@@ -78,7 +78,7 @@ folder for a permanent installation.
 | Parameter | Meaning |
 | --- | --- |
 | TV standard | NTSC (525/59.94) or PAL (625/50). Changes the simulation clock and the tape FM defaults. |
-| Tape format | VHS, S-VHS, Beta, Super Beta, Video8, Hi8, DV, Digital8, Betacam, Betacam SP, U-matic, U-matic SP, 1-inch Type C. Sets the FM carriers, colour-under frequency, head speed, tape media and default output connection from the same table as the app. |
+| Tape format | VHS, S-VHS, Beta, Super Beta, Video8, Hi8, DV, Digital8, Betacam, Betacam SP, U-matic, U-matic SP, 1-inch Type C, Hi8 XR, VHS-C, S-VHS-C. Sets the FM carriers, colour-under frequency, head speed, tape media and default output connection from the same table as the app. |
 | Wear | Lowers luma/chroma bandwidth, adds dropouts, creases and head clogging. |
 | Noise | Adds tape noise, FM noise, chroma phase noise and sync noise. |
 | Shake / tracking | Adds time-base jitter, wow, vertical jitter, head-switch offset, skew and tracking error (noise bar). |

@@ -34,6 +34,9 @@ function control(c) {
         out.cv = convars[c.path];
         // The convar counts the options; "custom" is not one of its values.
         out.o = out.o.filter((o) => o.v !== "custom");
+        // Formats added later keep the numbers of the older ones (knobs.rs), so they go last.
+        const added = ["hi8_xr", "vhs_c", "svhs_c"];
+        out.o.sort((a, b) => added.indexOf(a.v) - added.indexOf(b.v));
       }
       break;
     default:

@@ -1,3 +1,4 @@
+pub mod demod;
 pub mod fm;
 pub mod head;
 

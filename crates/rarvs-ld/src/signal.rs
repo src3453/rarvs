@@ -18,7 +18,7 @@ use rarvs_core::rng::Rng;
 use rarvs_fx::params::TbcParams;
 use rarvs_fx::tbc::Tbc;
 use rarvs_tape::magnetic::{MagneticModel, MagneticTransfer};
-use rarvs_tape::{Dropout, FmChannel, FmConfig};
+use rarvs_tape::{Dropout, FmChannel, FmConfig, FmDemod};
 use rayon::prelude::*;
 
 const STREAM_FM: u64 = 0x4C44_0006;
@@ -187,6 +187,7 @@ fn fm_channel(s: &Standard, p: &LdChannelParams) -> FmChannel {
         extra_spacing: 0.0,
         head_loss: 0.0,
         ja_oversample: 2,
+        demod: FmDemod::ZeroCross,
     })
 }
 

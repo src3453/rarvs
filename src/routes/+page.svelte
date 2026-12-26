@@ -59,6 +59,15 @@
     ld_label: string;
     /** 直前に再生したフィールドのドロップアウト数 */
     ld_dropouts: number;
+    /** CED の経路を通している */
+    ced: boolean;
+    /** CED の再生時間 [分] */
+    ced_label: string;
+    /** 1 ライン前の信号に置き換えた割合 [%] */
+    ced_substituted: number;
+    /** 溝飛びの回数と、DAXI による補正の回数 */
+    ced_skips: number;
+    ced_kicks: number;
     codec_q: number | null;
     codec_kbit: number | null;
     recording: string | null;
@@ -347,7 +356,7 @@
     const codec = params?.dvd.video === "mpeg1" ? "MPEG-1" : "MPEG-2";
     return [
       { key: "camera", label: t("perf.camera", "入力・カメラ"), ms: stats.camera_ms },
-      { key: "encode", label: stats.ld ? t("perf.encode.ld", "LaserDisc (CAV/CLV)") : stats.dvd ? t("perf.encode.dvd", "DVD ({codec} → 接続)", { codec }) : stats.vcd ? t("perf.encode.vcd", "Video CD (MPEG-1)") : t("perf.encode", "エンコード"), ms: stats.encode_ms },
+      { key: "encode", label: stats.ld ? t("perf.encode.ld", "LaserDisc (CAV/CLV)") : stats.ced ? t("perf.encode.ced", "CED (溝 → 針 → プレイヤー)") : stats.dvd ? t("perf.encode.dvd", "DVD ({codec} → 接続)", { codec }) : stats.vcd ? t("perf.encode.vcd", "Video CD (MPEG-1)") : t("perf.encode", "エンコード"), ms: stats.encode_ms },
       { key: "tape", label: t("perf.tape", "テープ"), ms: stats.tape_ms },
       { key: "rf", label: "RF", ms: stats.rf_ms },
       { key: "decode", label: t("perf.decode", "デコード"), ms: stats.decode_ms },
@@ -596,7 +605,7 @@
   const toggleSearch = (mode: TapeMode) => setTapeMode(playback?.mode === mode ? "play" : mode);
   /** 早送り・巻き戻しが使えるか (VHS のアナログ記録の経路だけ) */
   const canSearch = $derived(
-    !!params && isActive(params, "deck.search_speed") && !params.dvd.enabled && !params.ld.enabled && !params.vcd.enabled,
+    !!params && isActive(params, "deck.search_speed") && !params.dvd.enabled && !params.ld.enabled && !params.ced.enabled && !params.vcd.enabled,
   );
   async function seekTo(seconds: number) {
     // エンジンがシークを終えるまでスライダーをつまんだ位置のままにする (位置の跳ね返りを防ぐ)
@@ -627,10 +636,11 @@
     const wvhs = !!params?.wvhs.enabled;
     const dvd = !!params?.dvd.enabled;
     const ld = !!params?.ld.enabled;
+    const ced = !!params?.ced.enabled;
     const vcd = !!params?.vcd.enabled;
     const output = await save({
       title: t("dialog.export.output", "書き出し 2/2: 保存先のファイル名を指定"),
-      defaultPath: input.replace(/\.[^.\\/]+$/, "") + (muse ? "_muse.mp4" : wvhs ? "_wvhs.mp4" : ld ? "_ld.mp4" : dvd ? (params?.dvd.video === "mpeg1" ? "_dvd-mpeg1.mp4" : "_dvd.mp4") : vcd ? "_vcd.mp4" : "_vhs.mp4"),
+      defaultPath: input.replace(/\.[^.\\/]+$/, "") + (muse ? "_muse.mp4" : wvhs ? "_wvhs.mp4" : ld ? "_ld.mp4" : ced ? "_ced.mp4" : dvd ? (params?.dvd.video === "mpeg1" ? "_dvd-mpeg1.mp4" : "_dvd.mp4") : vcd ? "_vcd.mp4" : "_vhs.mp4"),
       filters: wvhs && !muse
         ? [{ name: t("dialog.mp4", "MP4"), extensions: ["mp4"] }]
         : muse
@@ -639,7 +649,7 @@
             // MUSE 信号 (museld の muse-16 形式: u16 LE、1 フレーム 1125 ライン × 480 サンプル)
             { name: t("dialog.museSignal", "MUSE 信号 (museld muse-16)"), extensions: ["u16"] },
           ]
-        : ld
+        : ld || ced
         ? [{ name: t("dialog.mp4", "MP4"), extensions: ["mp4"] }]
         : [
             { name: t("dialog.mp4", "MP4"), extensions: ["mp4"] },
@@ -813,6 +823,7 @@
       ["W-VHS", params.wvhs.enabled],
       ["DVD-Video", params.dvd.enabled],
       ["LaserDisc", params.ld.enabled],
+      ["CED", params.ced.enabled],
       ["Video CD", params.vcd.enabled],
     ].find((r) => r[1]);
     return route ? t("osdEd.warn.route", "{name} の経路では OSD は出ない", { name: String(route[0]) }) : "";
@@ -1402,13 +1413,14 @@
         {:else}
           {#if stats.dvd}<span data-tip={t("status.dvd.title", "{codec} の符号化 → ディスク → 復号 → プレイヤー接続", { codec: params?.dvd.video === "mpeg1" ? "MPEG-1" : "MPEG-2" })}>DVD-Video ({params?.dvd.video === "mpeg1" ? "MPEG-1" : "MPEG-2"}{stats.dvd_gpu ? " / GPU" : ""})</span>{/if}
           {#if stats.ld}<span data-tip={t("status.ld.title", "CAV/CLV の読み出し → ビデオ FM → VBI → 欠陥 → 受像機")}>LaserDisc ({stats.ld_label}) · {stats.ld_dropouts} {t("status.ld.dropouts", "dropouts")}</span>{/if}
+          {#if stats.ced}<span data-tip={t("status.ced.title", "溝 → 針 → 静電容量 → FM 復調 → プレイヤー → 受像機。再生時間 (分)、1 ライン前の信号に置き換えた割合、溝飛び (補正 / 発生)")}>CED ({t("status.ced.minutes", "{min} 分", { min: stats.ced_label })}) · {t("status.ced.substituted", "置き換え {pct}%", { pct: stats.ced_substituted.toFixed(1) })} · {t("status.ced.skips", "溝飛び {kicks}/{skips}", { kicks: stats.ced_kicks, skips: stats.ced_skips })}</span>{/if}
           {#if stats.vcd}<span data-tip={t("status.vcd.title", "MPEG-1 の符号化 → System 多重化 → CD-ROM XA セクター → 復号")}>Video CD (MPEG-1)</span>{/if}
           <span>{stats.fields_per_sec.toFixed(1)} {t("status.fields", "fields/s")}</span>
         {/if}
         <div class="perf-display">
           <span class="perf-summary">
             {t("status.processing", "処理 {ms} ms", { ms: (stats.camera_ms + stats.encode_ms + stats.tape_ms + stats.rf_ms + stats.decode_ms + stats.capture_ms).toFixed(2) })}
-            ({stats.camera_ms > 0.01 ? `cam ${stats.camera_ms.toFixed(2)} / ` : ""}{stats.ld ? "ld" : stats.dvd ? "dvd" : stats.vcd ? "vcd" : "enc"} {stats.encode_ms.toFixed(2)} / tape {stats.tape_ms.toFixed(2)}{stats.rf_ms > 0.01
+            ({stats.camera_ms > 0.01 ? `cam ${stats.camera_ms.toFixed(2)} / ` : ""}{stats.ld ? "ld" : stats.ced ? "ced" : stats.dvd ? "dvd" : stats.vcd ? "vcd" : "enc"} {stats.encode_ms.toFixed(2)} / tape {stats.tape_ms.toFixed(2)}{stats.rf_ms > 0.01
               ? ` / rf ${stats.rf_ms.toFixed(2)}`
               : ""} / dec {stats.decode_ms.toFixed(2)}{stats.capture_ms > 0.01 ? ` / cap ${stats.capture_ms.toFixed(2)}` : ""}{stats.crt_ms > 0.01
               ? ` / crt ${stats.crt_ms.toFixed(2)}`

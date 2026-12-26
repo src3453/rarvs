@@ -25,6 +25,7 @@
 | `rarvs-dvdvideo` | DVD-Video MPEG-2/MPEG-1 encoder/decoder, disc error model, and player output connection | Implemented in `crates/rarvs-dvdvideo`; depends on `rarvs-mpeg2`/`rarvs-mpeg1` and `rarvs-composite` for the composite/S-Video/component path. Optional GPU path (`gpu` feature) covers RGB→YUV, player output, and MPEG-2 motion search |
 | `rarvs-vcd` | Video CD 2.0: MPEG-1 system stream muxing, CD-ROM XA Form 2 sectors, disc errors, and player output | Implemented in `crates/rarvs-vcd`; depends on `rarvs-mpeg1` and `rarvs-core`. Audio is pass-through (no MPEG audio encoder) |
 | `rarvs-ld` | LaserDisc/LaserVision: CAV/CLV mechanics, video FM, 24/40-bit VBI, disc defects, DOC/TBE/TBC | Implemented in `crates/rarvs-ld`; depends on `rarvs-composite`, `rarvs-tape`, and `rarvs-fx` for the shared FM channel and TBC |
+| `rarvs-ced` | RCA SelectaVision CED: buried-subcarrier mastering, DAXI codes, groove defects, stylus contact dynamics, capacitive FM pickup, arm stretcher, defect substitution and comb/colour conversion | Implemented in `crates/rarvs-ced`; depends on `rarvs-core` and `rarvs-composite`. The app and `recam-core` call it directly. See [ced.md](ced.md) |
 | `rarvs-fx` | Optional RF, TBC, capture, deinterlace, and audio effects | Implemented in `crates/rarvs-fx`; depends on `rarvs-composite` for `Field` |
 | `rarvs-magnetic-core` | Magnetic material transfer models, including tanh and Jiles–Atherton models | Implemented in `crates/rarvs-magnetic-core` |
 | `rarvs-tape` | Format-neutral FM recording/channel, head-spacing loss, and dropout primitives | Implemented in `crates/rarvs-tape` |
@@ -99,4 +100,5 @@ Keep changes behavior-preserving at each stage. Public JSON parameter shapes, C 
 - Tube-camera CPU/GPU code is in `rarvs-tubecam`; the camera GPU uses caller-owned wgpu device and queue handles so it does not depend on the composite host.
 - EIA-608 caption logic and JTES are separate concerns: `rarvs-cc` owns caption coding/state, and `rarvs-jtes` owns teletext coding/state; the VBI integration in `rarvs-composite` connects them to their line timings.
 - LaserDisc uses `rarvs-composite` for encoding/decoding, `rarvs-tape` for the FM channel, and `rarvs-fx` for TBC; it does not depend on `rarvs-ntsc`.
+- CED uses `rarvs-composite` only for the input picture and the receiver. Its FM pickup is not the `rarvs-tape` channel: the loss depends on the gap at each instant (stylus bounce), and the output is the logarithm of the gap.
 - MUSE CPU and GPU code form one package (`rarvs-muse`) with the GPU implementation feature-gated.

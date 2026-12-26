@@ -89,7 +89,7 @@ fn main() {
 
     // One at a time, with the threads the game leaves to RARVS.
     let pool = rayon::ThreadPoolBuilder::new().num_threads(6).build().unwrap();
-    for name in ["tape", "ld", "dvd", "vcd"] {
+    for name in ["tape", "ld", "ced", "dvd", "vcd"] {
         let text = if name == "tape" { String::new() } else { edit("", &format!("{name}.enabled"), Some("true")).unwrap() };
         let mut machine = Machine::new(effective("{}", &text).unwrap());
         let mut input = RgbFrame::new(754, 480);

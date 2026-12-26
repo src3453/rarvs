@@ -71,8 +71,8 @@ export const engine: [ja: string, en: string][] = [
     "Raw composite export isn't available with MUSE / W-VHS (with MUSE, use .u16 to export the MUSE signal)",
   ],
   [
-    "DVD-Video / Video CD / LaserDisc では raw コンポジット出力に対応していません",
-    "Raw composite export isn't available with DVD-Video / Video CD / LaserDisc",
+    "DVD-Video / Video CD / LaserDisc / CED では raw コンポジット出力に対応していません",
+    "Raw composite export isn't available with DVD-Video / Video CD / LaserDisc / CED",
   ],
   ["エンコーダが無効なのでコンポジット信号がありません", "There is no composite signal because the encoder is off"],
   [
