@@ -1,0 +1,18 @@
+screenspace_general
+{
+    $pixshader "recam_motion_blur_v1_ps30"
+    $vertexshader "recam_focus_v1_vs30"
+    $basetexture "_rt_FullFrameFB"
+    $texture1 "_rt_FullFrameFB"
+    $texture2 "_rt_FullFrameFB"
+    $vertextransform 1
+    $model 1
+    $ignorez 1
+    $linearread_texture1 1
+    $linearread_texture2 1
+
+    $c0_x 0.0
+    $c0_y 0.0
+    $c0_z 0.0
+    $c0_w 0.0
+}

@@ -20,6 +20,7 @@ local fresh = true
 function RECAM.Night.Reset() fresh = true end
 
 cvars.AddChangeCallback("recam_night", RECAM.Night.Reset, "Recam_Night")
+cvars.AddChangeCallback("recam_ae_whole", RECAM.Night.Reset, "Recam_Night")
 
 -- A lamp next to the lens. Only this player's game has it.
 local function Lamp(reach, angle, colour)
@@ -76,7 +77,8 @@ local function Target(size)
         bit.bor(4, 8, 256, 512), 0, IMAGE_FORMAT_BGRA8888)
 end
 
-local function Shrink(texture, target, size, material, alpha)
+-- `u` and `v` are the edges of the part that is taken, left and top; 0 = all.
+local function Shrink(texture, target, size, material, alpha, u, v)
     render.PushRenderTarget(target, 0, 0, size, size)
     -- The alpha of the screen is almost nothing, which would keep the last step from blending.
     if alpha == 255 then render.Clear(0, 0, 0, 255) end
@@ -85,7 +87,7 @@ local function Shrink(texture, target, size, material, alpha)
         material:SetTexture("$basetexture", texture)
         surface.SetMaterial(material)
         surface.SetDrawColor(255, 255, 255, alpha)
-        surface.DrawTexturedRectUV(0, 0, size, size, 0, 0, 1, 1)
+        surface.DrawTexturedRectUV(0, 0, size, size, u, v, 1 - u, 1 - v)
     cam.End2D()
     render.OverrideAlphaWriteEnable(false)
     render.PopRenderTarget()
@@ -99,12 +101,15 @@ local function Measure(texture)
         blendMaterial = CreateMaterial("recam_blend_v1", "UnlitGeneric",
             { ["$basetexture"] = "_rt_FullFrameFB", ["$ignorez"] = "1", ["$translucent"] = "1", ["$vertexalpha"] = "1", ["$vertexcolor"] = "1" })
     end
+    -- The spot is the middle fifth of the filmed picture, as in recamcorder/core/src/engine.rs.
+    local u, v = 0, 0
+    if not RECAM.Setting("ae_whole"):GetBool() then u, v = 0.5 - RECAM.Filmed() / 10, 0.4 end
     for _, size in ipairs({ 256, 128, 64, 32, 16 }) do
         local target = Target(size)
-        Shrink(texture, target, size, shrinkMaterial, 255)
-        texture = target
+        Shrink(texture, target, size, shrinkMaterial, 255, u, v)
+        texture, u, v = target, 0, 0
     end
-    Shrink(texture, Target(8), 8, blendMaterial, fresh and 255 or 255 * NEW)
+    Shrink(texture, Target(8), 8, blendMaterial, fresh and 255 or 255 * NEW, 0, 0)
     fresh = false
 end
 

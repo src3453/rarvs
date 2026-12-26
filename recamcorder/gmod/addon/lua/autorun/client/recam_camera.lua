@@ -16,13 +16,20 @@ local SETTINGS = {
     { "fov", "fov_wide", 60, 30, 100, "field of view at the wide end" },
 
     { "af", "autofocus", 1, 0, 1, "autofocus; 0 = everything is sharp" },
+    { "af_whole", "af_whole", 0, 0, 1, "what the autofocus looks at: 0 = spot in the middle, 1 = whole picture" },
     { "af_blur", "blur", 100, 0, 200, "strength of the blur in percent" },
     { "af_hunt", "hunt", 100, 0, 300, "how easily the autofocus loses the subject in percent; 0 = only when it has to" },
     { "breathing", "breathing", 100, 0, 300, "how much the angle of view changes with the focus in percent" },
     { "distortion", "distortion", 100, 0, 300, "distortion of the lens in percent" },
     { "vignette", "vignette", 100, 0, 200, "dark corners in percent" },
-    { "smear", "smear", 100, 0, 300, "streaks of the CCD at bright spots in percent" },
+    { "glare", "glare", 100, 0, 300, "glare around bright spots, in the shape of the iris, in percent" },
+    { "ccd_smear", "smear", 100, 0, 300, "vertical streaks of the CCD at bright spots in percent" },
+    { "ccd_smear_threshold", "smear_threshold", 90, 0, 95, "light from which the streaks start, in percent of white" },
+    { "ccd_smear_length", "smear_length", 20, 1, 100, "how far the streaks reach up and down, in percent of the picture height" },
+    { "motion_blur", "motion_blur", 100, 0, 400, "blur of what moves in percent; 100 = shutter open for 1/60 s" },
     { "exposure", "auto_exposure", 1, 0, 1, "automatic exposure" },
+    { "ae_whole", "ae_whole", 1, 0, 1, "what the automatic exposure and night vision measure: 0 = spot in the middle, 1 = whole picture" },
+    { "iris", "iris", 0, 0, 22, "iris as f-number, 1.6 (open) to 22; 0 = automatic" },
 
     { "light", "light", 0, 0, 1, "video light" },
     { "light_power", "light_power", 100, 0, 200, "video light in percent" },
@@ -109,6 +116,19 @@ for _, name in ipairs({ "night", "light" }) do
     end, "Recam_Click")
 end
 
+-- The settings of the iris: automatic, then from open to closed.
+RECAM.STOPS = { "0", "1.6", "2", "2.8", "4", "5.6", "8", "11", "16", "22" }
+
+local function TurnIris(way)
+    local now, at = CV.iris:GetFloat(), 1
+    for i, stop in ipairs(RECAM.STOPS) do
+        if now >= tonumber(stop) - 0.01 then at = i end
+    end
+    RunConsoleCommand("recam_iris", RECAM.STOPS[math.Clamp(at + way, 1, #RECAM.STOPS)])
+end
+concommand.Add("recam_iris_close", function() TurnIris(1) end, nil, "Camcorder: close the iris by one stop; from automatic it starts open")
+concommand.Add("recam_iris_open", function() TurnIris(-1) end, nil, "Camcorder: open the iris by one stop; after F1.6 it is automatic")
+
 concommand.Add("recam_focus", function()
     if RECAM.State() then recamcorder.Refocus() end
 end, nil, "Camcorder: focus again")
@@ -169,6 +189,7 @@ function RECAM.Step(ply, aim, dt, lever, recording, tape)
     if RealTime() - lastStep > 0.5 then
         recamcorder.Rest()
         RECAM.Night.Reset()
+        RECAM.Motion.Reset()
         lastHealth, lastAir = nil, nil
     end
     local velocity = ply:GetVelocity()

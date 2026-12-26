@@ -3,7 +3,9 @@
 //! steps of recam.lua and goes through recam_noise.hlsl, which gives the 754x480
 //! picture for the tape. Night vision expects a picture that already looks like it.
 //!
-//!   cargo run -p recam-gmod --example lens -- <in.png> <out.png> [distortion vignette gain noise smear digital filmed night]
+//!   cargo run -p recam-gmod --example lens -- <in.png> <out.png> [distortion vignette gain noise smear digital filmed night glare blur corner threshold length]
+//!
+//! `blur` is the radius of recam_focus.hlsl, the same everywhere, in screen widths.
 
 #[cfg(windows)]
 fn main() {
@@ -14,6 +16,8 @@ fn main() {
     use windows::core::s;
 
     const LENS: &str = include_str!("../shaders/recam_lens.hlsl");
+    const FOCUS: &str = include_str!("../shaders/recam_focus.hlsl");
+    const GLOW: &str = include_str!("../shaders/recam_glow.hlsl");
     const NOISE: &str = include_str!("../shaders/recam_noise.hlsl");
     const COPY: &str = "sampler P : register(s0); float4 C : register(c0);
         float4 main(float2 uv : TEXCOORD0) : COLOR { return tex2Dlod(P, float4(lerp(C.x, C.y, uv.x), uv.y, 0, 0)); }";
@@ -21,11 +25,11 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let picture = image::open(&args[0]).unwrap().to_rgb8();
     let (w, h) = picture.dimensions();
-    let mut v = [0.07f32, 0.3, 1.0, 0.0, 1.0, 1.0, 1.0, 0.0];
+    let mut v = [0.07f32, 0.3, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0, 0.0, 1.16, 0.9, 0.2];
     for (value, text) in v.iter_mut().zip(&args[2..]) {
         *value = text.parse().unwrap();
     }
-    let lens = [v[0], v[1], v[2], 0.0, 0.0, 0.0, v[4], v[5], v[6], v[6] * w as f32 / h as f32, 0.0, 0.0];
+    let lens = [v[0], v[1], v[2], 0.0, v[8], v[12], v[4], v[5], v[6], v[6] * w as f32 / h as f32, v[11], 0.0];
 
     unsafe {
         let window =
@@ -66,12 +70,13 @@ fn main() {
             (D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP.0 as u32),
         ] {
             device.SetSamplerState(0, state, value).unwrap();
+            device.SetSamplerState(1, state, value).unwrap();
         }
         device.SetRenderState(D3DRS_SRGBWRITEENABLE, 1).unwrap();
         device.SetRenderState(D3DRS_ZENABLE, 0).unwrap();
         device.SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE.0 as u32).unwrap();
         device.SetFVF(D3DFVF_XYZRHW | D3DFVF_TEX1).unwrap();
-        let draw = |source: &str, input: &IDirect3DTexture9, (w, h): (u32, u32), constants: [f32; 12]| {
+        let draw = |source: &str, input: &IDirect3DTexture9, second: &IDirect3DTexture9, (w, h): (u32, u32), constants: [f32; 12]| {
             let mut code = None;
             D3DCompile(source.as_ptr().cast(), source.len(), None, None, None, s!("main"), s!("ps_3_0"), 0, 0, &mut code, None).unwrap();
             let shader = device.CreatePixelShader(code.unwrap().GetBufferPointer().cast()).unwrap();
@@ -80,7 +85,7 @@ fn main() {
             device.SetPixelShader(&shader).unwrap();
             device.SetPixelShaderConstantF(0, constants.as_ptr(), 3).unwrap();
             device.SetTexture(0, input).unwrap();
-            device.SetTexture(1, input).unwrap();
+            device.SetTexture(1, second).unwrap();
             let (r, b) = (w as f32 - 0.5, h as f32 - 0.5);
             let quad: [[f32; 6]; 4] =
                 [[-0.5, -0.5, 0.0, 1.0, 0.0, 0.0], [r, -0.5, 0.0, 1.0, 1.0, 0.0], [-0.5, b, 0.0, 1.0, 0.0, 1.0], [r, b, 0.0, 1.0, 1.0, 1.0]];
@@ -89,15 +94,33 @@ fn main() {
             device.EndScene().unwrap();
             output
         };
-        let (mut output, mut w, mut h) = (draw(LENS, &input, (w, h), lens), w, h);
+        let mut input = input;
+        if v[9] > 0.0 {
+            // As Blades in recam_focus.lua.
+            let area: f32 = (0..64)
+                .map(|i| {
+                    let (y, x) = (std::f32::consts::TAU * i as f32 / 64.0).sin_cos();
+                    (1.0 / (x.abs() + y.abs() / 1.27)).min(v[10]).min(0.8 / (-x).max(0.001)).powi(2) / 64.0
+                })
+                .sum();
+            let size = 1.0 / area.sqrt();
+            let focus = [1000.0, 1e6, v[9], 1.0, w as f32 / h as f32, 1.0 / w as f32, 0.0, v[10], size, 0.0, 0.0, 0.0];
+            input = draw(FOCUS, &input, &input, (w, h), focus);
+        }
+        let mut small = [0.0; 12];
+        (small[0], small[1], small[3]) = (160.0, 120.0, w as f32 / h as f32);
+        let glow = draw(GLOW, &input, &input, (160, 120), small);
+        small[2] = 1.0;
+        let glow = draw(GLOW, &glow, &glow, (160, 120), small);
+        let (mut output, mut w, mut h) = (draw(LENS, &input, &glow, (w, h), lens), w, h);
         if v[3] > 0.0 || v[7] > 0.0 {
             let (mut left, mut right) = ((1.0 - v[6]) / 2.0, (1.0 + v[6]) / 2.0);
             if w as f32 * v[6] > TAPE.0 as f32 * 1.5 {
-                output = draw(COPY, &output, (TAPE.0 * 2, TAPE.1 * 2), [left, right, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+                output = draw(COPY, &output, &output, (TAPE.0 * 2, TAPE.1 * 2), [left, right, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
                 (left, right) = (0.0, 1.0);
             }
             (w, h) = TAPE;
-            output = draw(NOISE, &output, TAPE, [0.37, 0.71, v[3], v[7], w as f32, h as f32, left, right, 2.4, 60.0, 0.17, 0.0]);
+            output = draw(NOISE, &output, &output, TAPE, [0.37, 0.71, v[3], v[7], w as f32, h as f32, left, right, 2.4, 60.0, 0.17, 0.0]);
         }
         let output = output.GetSurfaceLevel(0).unwrap();
 

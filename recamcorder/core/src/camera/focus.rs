@@ -3,7 +3,7 @@
 //! The lens is focused on one distance; everything else is blurred by how far
 //! it is from that, the aperture and the zoom. The camcorder does not know
 //! distances. Like a real one it only sees how sharp the middle of the picture
-//! is: when that drops it drives the lens one way until the sharpness falls
+//! is, or the whole of it if set so: when that drops it drives the lens one way until the sharpness falls
 //! again, comes back slower, and stops at the best point.
 //!
 //! Focus is counted in dioptres (1 / metres), blur in picture widths.
@@ -11,7 +11,7 @@
 use super::{approach, lerp};
 use rarvs_core::rng::Rng;
 
-/// What the autofocus frame looks at: right, up, weight.
+/// What the autofocus looks at: right, up, weight.
 pub const PROBES: [(f32, f32, f32); 9] = [
     (0.0, 0.0, 2.0),
     (-1.0, 0.0, 1.0),
@@ -23,8 +23,10 @@ pub const PROBES: [(f32, f32, f32); 9] = [
     (-0.6, 0.6, 1.0),
     (0.6, 0.6, 1.0),
 ];
-/// Size of that frame, of half the picture width.
-pub const PROBE_REACH: f32 = 0.12;
+/// How far that reaches, of half the picture width: the frame in the middle, and
+/// the whole picture (whose upper edge is at 0.75).
+pub const SPOT: f32 = 0.12;
+pub const WHOLE: f32 = 0.65;
 
 /// Blur at which the autofocus sees half the sharpness.
 const HALF: f32 = 0.012;
@@ -60,6 +62,8 @@ pub struct Focus {
     state: State,
     /// Dioptres and contrast.
     points: Option<[(f32, f32); PROBES.len()]>,
+    /// They are spread over the whole picture.
+    pub whole: bool,
     /// Blur of one dioptre.
     scale: f32,
     time: f32,
@@ -94,6 +98,7 @@ impl Default for Focus {
             lens: 1.0 / 3.0,
             state: State::Hold,
             points: None,
+            whole: false,
             scale: 0.0,
             time: 0.0,
             seen: None,
@@ -156,7 +161,10 @@ impl Focus {
     }
 
     fn middle_blur(&self) -> f32 {
-        self.points.map_or(0.0, |p| (p[0].0 - self.lens).abs() * self.scale)
+        // Of the whole picture, what is sharpest counts.
+        let seen = if self.whole { PROBES.len() } else { 1 };
+        let off = self.points.iter().flat_map(|p| &p[..seen]).map(|p| (p.0 - self.lens).abs());
+        off.reduce(f32::min).unwrap_or(0.0) * self.scale
     }
 
     pub fn search_again(&mut self, rng: &mut Rng) {

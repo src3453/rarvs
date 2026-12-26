@@ -11,7 +11,7 @@ mod shake;
 mod steady;
 mod zoom;
 
-pub use focus::{PROBE_REACH, PROBES, Probe};
+pub use focus::{PROBES, Probe};
 
 use crate::engine::View;
 use crate::mic::{MicInput, MicParams};
@@ -34,6 +34,8 @@ pub struct Settings {
     pub fov_wide: f32,
 
     pub autofocus: bool,
+    /// It looks at the whole picture instead of a frame in the middle.
+    pub af_whole: bool,
     pub blur: f32,
     /// How easily the autofocus loses its subject.
     pub hunt: f32,
@@ -41,9 +43,22 @@ pub struct Settings {
     pub breathing: f32,
     pub distortion: f32,
     pub vignette: f32,
+    /// Light around bright spots, in the shape of the iris.
+    pub glare: f32,
     /// Vertical streaks of the CCD through bright spots.
     pub smear: f32,
+    /// Light from which they start, in percent of white (linear).
+    pub smear_threshold: f32,
+    /// How far they reach up and down, in percent of the picture height.
+    pub smear_length: f32,
+    /// Blur of what moves, in percent of that of the real shutter time.
+    pub motion_blur: f32,
     pub auto_exposure: bool,
+    /// It measures the whole picture instead of a spot in the middle.
+    pub ae_whole: bool,
+    /// f-number of an iris set by hand, 1.6 (open) to 22; 0 = automatic. Closing it
+    /// makes more of the scene sharp.
+    pub iris: f32,
 
     pub light: bool,
     pub light_power: f32,
@@ -94,13 +109,20 @@ impl Default for Settings {
             digital_zoom: 1.0,
             fov_wide: 60.0,
             autofocus: true,
+            af_whole: false,
             blur: 100.0,
             hunt: 100.0,
             breathing: 100.0,
             distortion: 100.0,
             vignette: 100.0,
+            glare: 100.0,
             smear: 100.0,
+            smear_threshold: 90.0,
+            smear_length: 20.0,
+            motion_blur: 100.0,
             auto_exposure: true,
+            ae_whole: true,
+            iris: 0.0,
             light: false,
             light_power: 100.0,
             night: false,
@@ -150,7 +172,12 @@ impl Settings {
             (&mut self.breathing, 0.0, 300.0),
             (&mut self.distortion, 0.0, 300.0),
             (&mut self.vignette, 0.0, 200.0),
+            (&mut self.glare, 0.0, 300.0),
             (&mut self.smear, 0.0, 300.0),
+            (&mut self.smear_threshold, 0.0, 95.0),
+            (&mut self.smear_length, 1.0, 100.0),
+            (&mut self.motion_blur, 0.0, 400.0),
+            (&mut self.iris, 0.0, 22.0),
             (&mut self.light_power, 0.0, 200.0),
             (&mut self.night_lamp, 0.0, 200.0),
             (&mut self.night_gain, 10.0, 300.0),
@@ -206,7 +233,7 @@ pub struct Features(pub u32);
 impl Features {
     /// Blur by the depth of each pixel.
     pub const DEPTH_BLUR: u32 = 1;
-    /// Distortion, dark corners and digital zoom.
+    /// Distortion, dark corners, digital zoom and glare.
     pub const LENS: u32 = 2;
     /// Gain and noise.
     pub const EXPOSURE: u32 = 4;
@@ -250,7 +277,8 @@ pub struct Input {
     pub tape_seconds: Option<f64>,
     /// Local time as seconds since 1970, for the clock on the display.
     pub clock: f64,
-    /// Mean linear brightness (0..1) of the picture that was recorded last,
+    /// Mean linear brightness (0..1) of the picture that was recorded last (of the
+    /// middle fifth of its width and height without `Settings::ae_whole`),
     /// with the exposure of [`Output`] applied. None leaves the exposure alone.
     pub level: Option<f32>,
     /// A hit that the speeds do not show (damage, a blast), 0..1; 0 = none.
@@ -280,6 +308,11 @@ pub struct Output {
     /// Diameter of the blur in widths of the 4:3 picture for each 1/m out of
     /// focus; 0 = everything is sharp.
     pub blur: f32,
+    /// How far the iris is open, 0..1 (its diameter; `blur` has it already). Two
+    /// blades make it a diamond, whose corners the round lens cuts when it is open.
+    pub iris: f32,
+    /// How far the points of the autofocus reach, of half the picture width.
+    pub af_reach: f32,
     pub searching: bool,
 
     /// Factor for the linear picture, and rms of the noise to add after it.
@@ -292,7 +325,11 @@ pub struct Output {
     pub distortion: f32,
     /// Part of the light missing in the corners; it grows with r².
     pub vignette: f32,
+    pub glare: f32,
     pub smear: f32,
+    /// 0..1 of white, and 0..1 of the picture height to each side.
+    pub smear_threshold: f32,
+    pub smear_length: f32,
 
     /// Night vision: show one colour, with the gain and noise above.
     pub night: bool,
@@ -379,7 +416,7 @@ impl Camera {
             new.autofocus = false;
         }
         if !self.features.has(Features::EXPOSURE) {
-            (new.auto_exposure, new.night) = (false, false);
+            (new.auto_exposure, new.night, new.iris) = (false, false, 0.0);
         }
         if !self.features.has(Features::LENS) {
             new.digital_zoom = 1.0;
@@ -395,6 +432,8 @@ impl Camera {
         }
         if new.autofocus && !self.settings.autofocus {
             self.focus = Default::default();
+        } else if new.af_whole != self.settings.af_whole {
+            self.focus.search_again(&mut self.rng);
         }
         self.settings = new;
         if self.output.fov == 0.0 {
@@ -419,7 +458,7 @@ impl Camera {
 
     /// What is in the autofocus frame, about 20 times a second. Point `i` is in
     /// the direction forward + (right * PROBES[i].0 + up * PROBES[i].1) * reach,
-    /// reach = PROBE_REACH * tan(fov / 2).
+    /// reach = Output::af_reach * tan(fov / 2).
     pub fn set_probes(&mut self, probes: &[Probe; PROBES.len()]) {
         let (infrared, light) = (self.output.infrared, self.output.light);
         self.focus.look(probes, |metres| {
@@ -466,6 +505,7 @@ impl Camera {
 
         self.exposure.step(s, can(Features::HDR), input.level, dt);
         if s.autofocus {
+            self.focus.whole = s.af_whole;
             let aperture = self.exposure.iris();
             self.focus.step(dt, half, self.zoom.optical(s), aperture, moving, s.hunt / 100.0, &mut self.rng);
         }
@@ -495,13 +535,18 @@ impl Camera {
             zoom_at: self.zoom.at,
             focus: self.focus.lens(),
             blur: if s.autofocus { self.focus.blur() * s.blur / 100.0 } else { 0.0 },
+            iris: self.exposure.iris(),
+            af_reach: if s.af_whole { focus::WHOLE } else { focus::SPOT } / self.zoom.digital(s),
             searching: s.autofocus && self.focus.searching(),
             gain: self.exposure.gain(),
             noise: self.exposure.noise(s),
-            shutter: part(Features::MOTION_BLUR, self.exposure.shutter()),
+            shutter: part(Features::MOTION_BLUR, self.exposure.shutter() * s.motion_blur / 100.0),
             distortion: part(Features::LENS, s.distortion / 100.0 * lerp(wide * wide, -0.012, 0.07)),
             vignette: part(Features::LENS, (s.vignette / 100.0 * lerp(wide, 0.14, 0.3)).min(1.0)),
+            glare: part(Features::LENS, s.glare / 100.0),
             smear: part(Features::SMEAR, s.smear / 100.0),
+            smear_threshold: part(Features::SMEAR, s.smear_threshold / 100.0),
+            smear_length: part(Features::SMEAR, s.smear_length / 100.0),
             night: s.night,
             infrared: if s.night && can(Features::LAMPS) { s.night_lamp / 100.0 } else { 0.0 },
             light: if s.light { s.light_power / 100.0 } else { 0.0 },

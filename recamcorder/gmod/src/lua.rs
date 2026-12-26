@@ -158,9 +158,8 @@ unsafe extern "C" fn edit_params(l: State) -> c_int {
     })
 }
 
-/// What the game cannot give: its picture is clipped at white, and it does not
-/// tell how each pixel moves.
-const FEATURES: Features = Features(Features::ALL.0 & !(Features::HDR | Features::MOTION_BLUR));
+/// What the game cannot give: its picture is clipped at white.
+const FEATURES: Features = Features(Features::ALL.0 & !Features::HDR);
 
 static CAMERA: Mutex<Option<Camera>> = Mutex::new(None);
 
@@ -208,7 +207,7 @@ unsafe extern "C" fn step(l: State) -> c_int {
             recording: number(12) != 0.0,
             tape_seconds: Some(number(13)),
             clock: number(14),
-            level: shared().level(),
+            level: shared().level(with_camera(|c| c.settings().ae_whole)),
             impact: number(15) as f32,
         };
         let (o, osd, view) = with_camera(|c| (*c.step(&input), c.osd(shared().size()), c.settings().view()));
@@ -227,9 +226,15 @@ unsafe extern "C" fn step(l: State) -> c_int {
             (c"blur", o.blur),
             (c"gain", o.gain),
             (c"noise", o.noise),
+            (c"shutter", o.shutter),
             (c"distortion", o.distortion),
             (c"vignette", o.vignette),
+            (c"iris", o.iris),
+            (c"af_reach", o.af_reach),
+            (c"glare", o.glare),
             (c"smear", o.smear),
+            (c"smear_threshold", o.smear_threshold),
+            (c"smear_length", o.smear_length),
             (c"infrared", o.infrared),
             (c"light", o.light),
         ];

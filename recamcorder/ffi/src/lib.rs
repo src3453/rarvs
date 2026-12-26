@@ -10,7 +10,7 @@ use std::ffi::{CStr, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Mutex;
 
-pub const ABI_VERSION: u32 = 2;
+pub const ABI_VERSION: u32 = 3;
 pub const ERROR_ARGUMENT: i32 = -1;
 pub const ERROR_SETTINGS: i32 = -2;
 pub const ERROR_PANIC: i32 = -3;
@@ -61,12 +61,17 @@ pub struct RecamOutput {
     pub zoom_at: f32,
     pub focus: f32,
     pub blur: f32,
+    pub iris: f32,
+    pub af_reach: f32,
     pub gain: f32,
     pub noise: f32,
     pub shutter: f32,
     pub distortion: f32,
     pub vignette: f32,
+    pub glare: f32,
     pub smear: f32,
+    pub smear_threshold: f32,
+    pub smear_length: f32,
     pub infrared: f32,
     pub light: f32,
     pub shock: f32,
@@ -87,12 +92,17 @@ impl From<&Output> for RecamOutput {
             zoom_at: o.zoom_at,
             focus: o.focus,
             blur: o.blur,
+            iris: o.iris,
+            af_reach: o.af_reach,
             gain: o.gain,
             noise: o.noise,
             shutter: o.shutter,
             distortion: o.distortion,
             vignette: o.vignette,
+            glare: o.glare,
             smear: o.smear,
+            smear_threshold: o.smear_threshold,
+            smear_length: o.smear_length,
             infrared: o.infrared,
             light: o.light,
             shock: o.shock,
@@ -274,6 +284,7 @@ pub unsafe extern "C" fn recam_step(handle: *mut Handle, input: *const RecamInpu
                 return argument("input and output must not be null");
             };
             let mut camera = lock(&h.camera);
+            let whole = camera.settings().ae_whole;
             let result = camera.step(&Input {
                 dt: i.dt,
                 aim_pitch: i.aim_pitch,
@@ -289,7 +300,7 @@ pub unsafe extern "C" fn recam_step(handle: *mut Handle, input: *const RecamInpu
                 recording: i.recording != 0,
                 tape_seconds: (i.tape_seconds >= 0.0).then_some(i.tape_seconds),
                 clock: i.clock,
-                level: if i.level >= 0.0 { Some(i.level) } else { h.recorder.level() },
+                level: if i.level >= 0.0 { Some(i.level) } else { h.recorder.level(whole) },
                 impact: i.impact,
             });
             *output = result.into();

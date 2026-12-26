@@ -298,6 +298,7 @@ end
 hook.Add("RenderScreenspaceEffects", "Recam", function()
     if running and Camera() then
         RECAM.Focus.Draw()
+        RECAM.Motion.Draw()
         RECAM.Focus.DrawLens()
         RECAM.Night.Draw()
     end
@@ -408,6 +409,8 @@ hook.Add("PopulateToolMenu", "Recam", function()
 
         panel:Help(T("オートフォーカス", "Autofocus"))
         panel:CheckBox(T("オートフォーカスとピンぼけ", "Autofocus and blur"), "recam_af")
+        local AREAS = { T("スポット (中央)", "Spot (middle)"), T("画面全体", "Whole picture") }
+        Combo(panel, T("ピントを測る範囲", "Focus area"), "recam_af_whole", AREAS)
         panel:NumSlider(T("ぼけの強さ (%)", "Strength of the blur (%)"), "recam_af_blur", 0, 200, 0)
         panel:NumSlider(T("迷いやすさ (%)", "Loses the subject (%)"), "recam_af_hunt", 0, 300, 0)
         panel:ControlHelp(T("0 % では、被写体の距離が変わったときだけピントを探す。",
@@ -416,9 +419,21 @@ hook.Add("PopulateToolMenu", "Recam", function()
 
         panel:Help(T("レンズと露出", "Lens and exposure"))
         panel:CheckBox(T("自動露出", "Automatic exposure"), "recam_exposure")
+        Combo(panel, T("明るさを測る範囲", "Metering area"), "recam_ae_whole", AREAS)
+        local iris = panel:ComboBox(T("絞り", "Iris"), "recam_iris")
+        iris:SetSortItems(false)
+        for _, stop in ipairs(RECAM.STOPS) do iris:AddChoice(stop == "0" and T("自動", "Automatic") or "F" .. stop, stop) end
+        panel:ControlHelp(T("数字が小さいほど開き、ボケが大きくなる。大きいほど奥までピントが合い、暗くなった分を増感で補うのでノイズが増える。自動露出を切ると明るさも絞りで決まる。",
+            "Small numbers open it and blur more. Large ones keep more in focus; the amplifier makes up for the light, with noise. Without automatic exposure the iris sets the brightness."))
         panel:NumSlider(T("歪み (%)", "Distortion (%)"), "recam_distortion", 0, 300, 0)
         panel:NumSlider(T("周辺減光 (%)", "Dark corners (%)"), "recam_vignette", 0, 200, 0)
-        panel:NumSlider(T("スミア (%)", "Smear (%)"), "recam_smear", 0, 300, 0)
+        panel:NumSlider(T("グレア (%)", "Glare (%)"), "recam_glare", 0, 300, 0)
+        panel:NumSlider(T("スミア (縦の帯) (%)", "Smear, vertical (%)"), "recam_ccd_smear", 0, 300, 0)
+        panel:NumSlider(T("スミアの閾値 (%)", "Smear threshold (%)"), "recam_ccd_smear_threshold", 0, 95, 0)
+        panel:NumSlider(T("スミアの長さ (%)", "Smear length (%)"), "recam_ccd_smear_length", 1, 100, 0)
+        panel:NumSlider(T("モーションブラー (%)", "Motion blur (%)"), "recam_motion_blur", 0, 400, 0)
+        panel:ControlHelp(T("100 % は実機と同じ 1/60 秒のシャッター、200 % は 1/30 秒。",
+            "100 % is a shutter of 1/60 s as on a real one, 200 % is 1/30 s."))
         panel:NumSlider(T("ピントによる画角の変化 (%)", "Focus breathing (%)"), "recam_breathing", 0, 300, 0)
 
         panel:Help(T("ライト", "Video light"))

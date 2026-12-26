@@ -5,6 +5,9 @@
 //! which brings up the noise. Night vision takes the infrared filter away: the
 //! amplifier goes much further, but in daylight it cannot turn down far enough
 //! and the picture burns out.
+//!
+//! The iris can be set by hand, too. Then the amplifier and the shutter make up
+//! for it as far as they go; without automatic exposure nothing does.
 
 use super::{Settings, lerp};
 
@@ -20,6 +23,10 @@ const HDR_RANGE: (f32, f32) = (1.0 / 64.0, 8.0);
 /// because the iris is closed as far as it goes.
 const SHUTTER: f32 = 1.0 / 60.0;
 const IRIS_LEAST: f32 = 1.0 / 16.0;
+/// Most gain of the amplifier behind an iris set by hand (24 dB).
+const AMPLIFIER: f32 = 16.0;
+/// f-number of the open iris.
+pub const OPEN: f32 = 1.6;
 const NIGHT_LEAST: f32 = 2.4;
 const NIGHT_MOST: f32 = 60.0;
 /// Time to turn down and up [s].
@@ -48,6 +55,8 @@ pub struct Exposure {
     stops: f32,
     /// Set after the first measurement, which is taken over at once.
     seen: bool,
+    /// Light that the iris lets through if it is set by hand, 1 = open.
+    fixed: Option<f32>,
 }
 
 fn range(s: &Settings, hdr: bool) -> (f32, f32) {
@@ -60,11 +69,22 @@ fn range(s: &Settings, hdr: bool) -> (f32, f32) {
 
 impl Exposure {
     pub fn step(&mut self, s: &Settings, hdr: bool, level: Option<f32>, dt: f32) {
+        // Infrared light is scarce: night vision opens the iris.
+        let fixed = (s.iris > 0.0 && !s.night).then(|| (OPEN / s.iris.max(OPEN)).powi(2));
+        if fixed != self.fixed {
+            // The picture changes at once, and what is automatic follows.
+            self.stops += (fixed.unwrap_or(1.0) / self.fixed.unwrap_or(1.0)).log2();
+            self.fixed = fixed;
+        }
         if !s.night && !s.auto_exposure {
-            self.stops = 0.0;
+            self.stops = fixed.unwrap_or(1.0).log2();
             return;
         }
-        let (least, most) = range(s, hdr);
+        let (mut least, mut most) = range(s, hdr);
+        if let Some(light) = fixed {
+            most = most.min(light * AMPLIFIER);
+            least = least.min(most);
+        }
         let (least, most) = (least.log2(), most.log2());
         if let Some(level) = level.filter(|v| v.is_finite()) {
             let scene = level.max(1e-5) / self.gain();
@@ -87,11 +107,20 @@ impl Exposure {
 
     /// Diameter of the iris, 1 = open. Closing it makes more of the scene sharp.
     pub fn iris(&self) -> f32 {
-        self.gain().clamp(IRIS_LEAST, 1.0).sqrt()
+        self.light().sqrt()
+    }
+
+    fn light(&self) -> f32 {
+        self.fixed.unwrap_or(self.gain().clamp(IRIS_LEAST, 1.0))
+    }
+
+    /// Gain behind the iris; less than 1 is done by the shutter.
+    fn amplifier(&self) -> f32 {
+        self.gain() / self.light()
     }
 
     pub fn shutter(&self) -> f32 {
-        SHUTTER * (self.gain() / IRIS_LEAST).min(1.0)
+        SHUTTER * self.amplifier().min(1.0)
     }
 
     /// rms of the noise after the gain, for a dark picture (linear).
@@ -99,7 +128,7 @@ impl Exposure {
         if s.night {
             s.night_noise / 100.0 * (0.005 + 0.031 * self.gain() / range(s, false).1)
         } else {
-            0.004 * (self.gain() - 1.0).max(0.0)
+            0.004 * (self.amplifier() - 1.0).max(0.0)
         }
     }
 }

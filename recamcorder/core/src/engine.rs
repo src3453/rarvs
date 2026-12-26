@@ -143,8 +143,10 @@ pub struct Shared {
     hit: Mutex<f32>,
     error: Mutex<String>,
     pub stats: Stats,
-    /// Mean linear brightness of the newest picture; negative = none yet.
+    /// Mean linear brightness of the newest picture and of the spot in its middle;
+    /// negative = none yet.
     level: AtomicU32,
+    spot: AtomicU32,
     wake: Condvar,
     closed: AtomicBool,
 }
@@ -217,6 +219,7 @@ impl Shared {
         *lock(&self.input) = Picture::default();
         *lock(&self.output) = Picture::default();
         self.level.store((-1.0f32).to_bits(), Relaxed);
+        self.spot.store((-1.0f32).to_bits(), Relaxed);
         self.enabled.store(true, Relaxed);
     }
 
@@ -225,8 +228,10 @@ impl Shared {
     }
 
     /// How bright the newest picture is, for the exposure of the camera.
-    pub fn level(&self) -> Option<f32> {
-        Some(f32::from_bits(self.level.load(Relaxed))).filter(|v| *v >= 0.0)
+    /// `whole` as in [`crate::camera::Settings::ae_whole`].
+    pub fn level(&self, whole: bool) -> Option<f32> {
+        let level = if whole { &self.level } else { &self.spot };
+        Some(f32::from_bits(level.load(Relaxed))).filter(|v| *v >= 0.0)
     }
 
     /// Hand over a captured picture (render thread).
@@ -285,6 +290,13 @@ impl Drop for Recorder {
 pub fn shared() -> &'static Shared {
     static SHARED: OnceLock<Recorder> = OnceLock::new();
     SHARED.get_or_init(Recorder::new)
+}
+
+/// The same for the middle fifth of the width and height.
+fn spot(bgra: &[u8], (w, h): (usize, usize)) -> f32 {
+    let rows = bgra.chunks_exact(w * 4).skip(h * 2 / 5).take((h / 5).max(1));
+    let middle: Vec<u8> = rows.flat_map(|row| &row[w * 2 / 5 * 4..][..(w / 5).max(1) * 4]).copied().collect();
+    brightness(&middle)
 }
 
 /// Mean linear brightness of a BGRA picture, from every 7th pixel.
@@ -358,6 +370,7 @@ fn run(shared: &Shared) {
                     d.copy_from_slice(&[s[2], s[1], s[0]]);
                 }
                 shared.level.store(brightness(&input.bgra).to_bits(), Relaxed);
+                shared.spot.store(spot(&input.bgra, (w, h)).to_bits(), Relaxed);
             }
         }
 
@@ -414,6 +427,15 @@ fn run(shared: &Shared) {
 mod tests {
     use super::*;
     use crate::params;
+
+    #[test]
+    fn the_spot_is_in_the_middle() {
+        let (w, h) = (100, 50);
+        let lit = |i: usize| (40..60).contains(&(i % w)) && (20..30).contains(&(i / w));
+        let picture: Vec<u8> = (0..w * h).flat_map(|i| [if lit(i) { 255 } else { 0 }; 4]).collect();
+        assert!((spot(&picture, (w, h)) - 1.0).abs() < 1e-4 && (brightness(&picture) - 0.04).abs() < 0.01);
+        assert_eq!(spot(&[0; 4], (1, 1)), 0.0);
+    }
 
     /// The worst tape there is, seen in each of the views.
     fn film(view: View, knobs: &str, overrides: &str, osd: Option<Osd>) -> (RgbFrame, Vec<u8>) {

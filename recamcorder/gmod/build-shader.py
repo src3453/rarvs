@@ -51,10 +51,15 @@ def build(name, version, entry, profile):
     print(f"{target.name}: {len(shader)} bytes")
 
 
-build("recam_focus", 1, b"main", b"ps_3_0")
+build("recam_focus", 2, b"main", b"ps_3_0")
 build("recam_night", 1, b"main", b"ps_3_0")
-build("recam_lens", 1, b"main", b"ps_3_0")
+build("recam_lens", 2, b"main", b"ps_3_0")
+build("recam_glow", 1, b"main", b"ps_3_0")
 build("recam_noise", 1, b"main", b"ps_3_0")
+build("recam_motion_data", 1, b"main", b"ps_3_0")
+build("recam_motion", 1, b"main", b"ps_3_0")
+build("recam_motion_tile", 1, b"main", b"ps_3_0")
+build("recam_motion_blur", 1, b"main", b"ps_3_0")
 # The game's own vertex shader is vs_2_0, which draws nothing with ps_3_0.
 # All materials use this one.
 build("recam_focus", 1, b"vertex", b"vs_3_0")

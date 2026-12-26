@@ -7,6 +7,8 @@ use crate::engine::Osd;
 /// The coordinates below are for a picture of this size.
 const LAYOUT: (u32, u32) = (754, 480);
 const ZOOM_CELLS: usize = 10;
+/// How long the iris stays in the middle after it was changed [s].
+const IRIS_SHOWN: f64 = 2.0;
 /// How long the zoom scale stays [s].
 const ZOOM_SHOWN: f32 = 2.0;
 /// The video light takes this much of the battery on top.
@@ -18,6 +20,9 @@ pub struct Display {
     /// Battery used, in seconds of plain filming.
     used: f64,
     time: f64,
+    /// The iris as it was set last, and when that was changed.
+    iris: Option<f32>,
+    iris_at: Option<f64>,
     recording: bool,
     tape: f64,
     /// Local time of the host, and the seconds since the own clock was set.
@@ -75,6 +80,9 @@ impl Display {
         let dt = input.dt as f64;
         self.time += dt;
         self.since_set += dt;
+        if self.iris.replace(s.iris).is_some_and(|before| before != s.iris) {
+            self.iris_at = Some(self.time);
+        }
         self.used += dt * (1.0 + if s.light { LIGHT_DRAIN * s.light_power as f64 / 100.0 } else { 0.0 });
         self.recording = input.recording;
         self.tape = match input.tape_seconds {
@@ -132,13 +140,24 @@ impl Display {
             put(98, 72, "left", "{icon:af}");
         }
         let mut line = 104;
-        for (on, text) in [(s.night, "{icon:nightvision} NIGHTVISION"), (s.light, "LIGHT")] {
+        let spot = !s.ae_whole && (s.auto_exposure || s.night);
+        let iris = format!("F{:.1}", s.iris.max(super::exposure::OPEN));
+        for (on, text) in [(s.night, "{icon:nightvision} NIGHTVISION"), (s.light, "LIGHT"), (s.iris > 0.0 && !s.night, iris.as_str()), (spot, "SPOT AE")] {
             if on {
                 put(56, line, "left", text);
                 line += 32;
             }
         }
 
+        if self.iris_at.is_some_and(|at| self.time - at < IRIS_SHOWN) {
+            let now = match s.iris {
+                _ if s.night => "OPEN",
+                0.0 => "AUTO",
+                _ => &iris,
+            };
+            put(377, line + 8, "center", &format!("IRIS {now}"));
+            line += 32;
+        }
         if zoom.idle < ZOOM_SHOWN {
             // 1.0x to 9.9x, then 10x; always as wide, so that the scale stands still.
             let times = out.magnification;

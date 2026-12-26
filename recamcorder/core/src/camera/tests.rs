@@ -107,6 +107,25 @@ fn focuses_on_what_is_there() {
 }
 
 #[test]
+fn the_autofocus_can_look_at_everything() {
+    // Something near in the middle of a wall far behind it.
+    let mut scene = probes(5.0, 0.5);
+    scene[0].metres = 0.6;
+    for (whole, wanted) in [(false, 1.0 / 0.6), (true, 0.2)] {
+        // The nine points of the frame in the middle all see what is near.
+        let seen = if whole { scene } else { probes(0.6, 0.5) };
+        let mut c = camera(|s| (s.af_whole, s.hunt) = (whole, 0.0));
+        c.set_probes(&seen);
+        for _ in 0..900 {
+            c.step(&still());
+        }
+        let out = c.output();
+        assert!(!out.searching && (out.focus - wanted).abs() * out.blur < 0.004, "{out:?}");
+        assert!((out.af_reach > 0.5) == whole);
+    }
+}
+
+#[test]
 fn lamps_help_the_autofocus() {
     let contrast = |change: fn(&mut Settings)| {
         let mut c = camera(change);
@@ -207,6 +226,8 @@ fn survives_nonsense() {
 fn a_full_host_gets_more_and_a_poor_one_less() {
     let mut full = Camera::new(Settings::default(), Features::ALL, 1);
     assert!((full.step(&still()).shutter - 1.0 / 60.0).abs() < 1e-6);
+    let slow = Settings { motion_blur: 200.0, ..Settings::default() };
+    assert!((Camera::new(slow, Features::ALL, 1).step(&still()).shutter - 1.0 / 30.0).abs() < 1e-6);
     // The sun outside: the iris closes, then the shutter gets shorter.
     let mut gain = 1.0;
     for _ in 0..900 {
@@ -218,9 +239,55 @@ fn a_full_host_gets_more_and_a_poor_one_less() {
     let mut poor = Camera::new(s, Features(0), 1);
     let out = *poor.step(&still());
     let expected = Output { pitch: out.pitch, yaw: out.yaw, roll: out.roll, fov: out.fov, focus: out.focus,
-        magnification: 1.0, digital: 1.0, gain: 1.0, ..Output::default() };
+        magnification: 1.0, digital: 1.0, gain: 1.0, iris: 1.0, af_reach: out.af_reach, ..Output::default() };
     assert_eq!(out, expected);
     assert!(!poor.osd((754, 480)).unwrap().display.contains("LIGHT"));
+}
+
+#[test]
+fn the_iris_can_be_set() {
+    let run = |iris: f32, auto: bool, scene: f32| {
+        let s = Settings { iris, auto_exposure: auto, ..Settings::default() };
+        let mut c = Camera::new(s, Features(Features::ALL.0 & !Features::HDR), 1);
+        c.set_probes(&probes(3.0, 0.5));
+        film(&mut c, scene, 600);
+        (*c.output(), c.osd((754, 480)).unwrap().display)
+    };
+    // By hand alone: two stops, a quarter of the light and half the blur.
+    let ((open, _), (closed, text)) = (run(1.6, false, 0.2), run(3.2, false, 0.2));
+    assert!((open.gain - 1.0).abs() < 1e-6 && (closed.gain - 0.25).abs() < 1e-6 && closed.noise == 0.0);
+    assert!(closed.iris == 0.5 && text.contains("F3.2"), "{closed:?} {text}");
+    // The focus differs a little, and the angle of view with it.
+    assert!((closed.blur / open.blur - 0.5).abs() < 0.02, "{open:?} {closed:?}");
+    // The amplifier makes up for it, with noise, and the shutter for too much light.
+    let ((auto, text), (kept, _)) = (run(0.0, true, 0.2), run(5.6, true, 0.2));
+    assert!((kept.gain / auto.gain - 1.0).abs() < 0.02 && kept.noise > auto.noise && !text.contains('F'), "{auto:?} {kept:?}");
+    let (bright, _) = run(1.6, true, 0.9);
+    assert!(bright.gain < 0.8 && bright.iris == 1.0 && (bright.shutter * 60.0 - bright.gain).abs() < 1e-3);
+    // As far as it goes.
+    assert!(run(16.0, true, 0.05).0.gain < 0.17);
+    // Night vision needs all the light.
+    let mut night = camera(|s| (s.iris, s.night) = (16.0, true));
+    assert_eq!(night.step(&still()).iris, 1.0);
+}
+
+#[test]
+fn a_new_iris_is_shown_for_a_moment() {
+    let mut c = camera(|_| {});
+    let mut shown = |iris: f32, frames: usize| {
+        c.set_settings(Settings { iris, ..Settings::default() });
+        for _ in 0..frames {
+            c.step(&still());
+        }
+        c.osd((754, 480)).unwrap().display
+    };
+    assert!(!shown(0.0, 10).contains("IRIS"));
+    assert!(shown(2.8, 5).contains("IRIS F2.8"));
+    // Then only the small sign is left.
+    let later = shown(2.8, 180);
+    assert!(!later.contains("IRIS") && later.contains("F2.8"));
+    assert!(shown(0.0, 5).contains("IRIS AUTO"));
+    assert!(!shown(0.0, 180).contains("IRIS"));
 }
 
 #[test]

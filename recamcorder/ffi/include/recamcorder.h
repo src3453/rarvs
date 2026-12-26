@@ -17,7 +17,7 @@ extern "C" {
 #endif
 
 /* Changes when a struct or a function does; compare it with recam_abi_version(). */
-#define RECAM_ABI_VERSION 2
+#define RECAM_ABI_VERSION 3
 
 #define RECAM_ERROR_ARGUMENT (-1)
 #define RECAM_ERROR_SETTINGS (-2)
@@ -25,7 +25,7 @@ extern "C" {
 
 /* What the host can draw. The camera leaves out what is missing. */
 #define RECAM_DEPTH_BLUR 1u  /* blur by the depth of each pixel */
-#define RECAM_LENS 2u        /* distortion, dark corners, digital zoom */
+#define RECAM_LENS 2u        /* distortion, dark corners, digital zoom, glare */
 #define RECAM_EXPOSURE 4u    /* gain and noise */
 #define RECAM_SMEAR 8u       /* streaks of the CCD */
 #define RECAM_LAMPS 16u      /* infrared lamp and video light */
@@ -49,7 +49,8 @@ typedef struct recam_input {
     float facing;         /* how far that is forwards, -1..1 */
     float zoom;           /* lever, -1 (wide) .. 1 (long) */
     float level;          /* mean linear brightness of the picture recorded last, with
-                             the exposure applied; negative = as pushed to the tape */
+                             the exposure applied; negative = as pushed to the tape.
+                             Of its middle fifth each way if the setting ae_whole is off */
     float impact;         /* a hit that the speeds do not show (damage, a blast), 0..1;
                              hard landings and crashes are found from the speeds */
     int32_t on_ground;
@@ -69,12 +70,18 @@ typedef struct recam_output {
     float zoom_at;        /* 0..1 optical, above 1 digital */
     float focus;          /* distance in focus, 1/m */
     float blur;           /* diameter in 4:3 picture widths per 1/m out of focus */
+    float iris;           /* how far it is open, 0..1; its two blades make the blur a
+                             diamond, with corners cut by the round lens when open */
+    float af_reach;       /* how far the points of the autofocus reach, see recam_probe_place */
     float gain;           /* factor for the linear picture */
     float noise;          /* rms to add after it */
     float shutter;        /* s; 0 = no motion blur */
     float distortion;     /* k of r (1 + k r^2) / (1 + k), r = 1 in the corners */
     float vignette;       /* light missing in the corners, grows with r^2 */
-    float smear;          /* 1 = as designed */
+    float glare;          /* around bright spots, in the shape of the iris; 1 = as designed */
+    float smear;          /* vertical streaks of the CCD, 1 = as designed */
+    float smear_threshold; /* linear light from which they start, 1 = white */
+    float smear_length;   /* how far they reach up and down, in picture heights */
     float infrared;       /* lamps, 1 = as designed */
     float light;
     float shock;          /* how hard the tape was hit in this frame, 0..1, 0 = not. The
@@ -119,7 +126,7 @@ int32_t recam_refocus(recam_camera *camera);
 int32_t recam_step(recam_camera *camera, const recam_input *input, recam_output *output);
 
 /* Point i of the autofocus frame lies in the direction
- *   forward + right * x * reach + up * y * reach, reach = tan(fov / 2) * 0.12
+ *   forward + right * x * reach + up * y * reach, reach = tan(fov / 2) * af_reach
  * with x and y from recam_probe_place(). Send all RECAM_PROBES points about 20
  * times a second. */
 int32_t recam_probe_place(uint32_t index, float *x, float *y);

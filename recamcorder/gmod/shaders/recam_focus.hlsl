@@ -1,4 +1,7 @@
 // Depth of field of the camcorder's lens (ps_3_0, for screenspace_general).
+// The iris has two L-shaped blades, which leave a diamond: what is out of focus
+// gets that shape. It is the one of a Sony DCR-TRV20, measured on a photo: higher
+// than wide, and blunt on the right.
 // Build with recamcorder/gmod/build-shader.py.
 
 sampler Picture : register(s0);
@@ -7,15 +10,31 @@ sampler Depth : register(s1); // view depth / 4000 units
 // x: radius of the blur, in screen widths per dioptre out of focus
 // y: focus of the lens in dioptres, z: largest radius, w: 1 / (4000 units in metres)
 float4 Lens : register(c0);
-// x: width / height, y: width of a pixel, z: 1 shows the depth (for tests)
+// x: width / height, y: width of a pixel, z: 1 shows the depth (for tests),
+// w: radius at which the round lens cuts the upper and lower corner
 float4 Screen : register(c1);
 
-static const int TAPS = 72;
+// x: size of the iris that lets as much light in as a circle of 1
+float4 Iris : register(c2);
+
+static const int TAPS = 96;
+// How much brighter than white a clipped spot is taken for.
+static const float CLIPPED = 2.5;
+// Height / width of the iris, and the part of its width that is left on the blunt side.
+static const float TALL = 1.27;
+static const float BLUNT = 0.8;
 static const int PROBES = 16;
 // Golden angle
 static const float2 TURN = float2(-0.7373688, 0.6754903);
 
 float2 Rotate(float2 v) { return float2(v.x * TURN.x - v.y * TURN.y, v.x * TURN.y + v.y * TURN.x); }
+
+// How far the edge of the iris is in a direction. A spot appears as its mirror image.
+float Edge(float2 direction)
+{
+    float edge = min(1 / (abs(direction.x) + abs(direction.y) / TALL), Screen.w);
+    return min(edge, BLUNT / max(-direction.x, 0.001)) * Iris.x;
+}
 
 // Depth, and the radius of the blur at that depth. The far end counts as infinity.
 float2 Lookup(float2 uv)
@@ -41,14 +60,19 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
     if (Screen.z > 0)
         return float4(here.x, here.x, here.x, 1);
 
+    // Each pixel starts elsewhere, so that small spots do not fall apart into dots.
+    float start = frac(52.9829189 * frac(dot(floor(uv / float2(Screen.y, Screen.y * Screen.x)), float2(0.06711056, 0.00583715))));
+    float2 first;
+    sincos(start * 6.2831853, first.y, first.x);
+
     // The blur of something nearer reaches over this point.
     float reach = here.y;
-    float2 turn = float2(1, 0);
+    float2 turn = first;
     for (int p = 1; p <= PROBES; p++)
     {
         turn = Rotate(turn);
         float distance = Lens.z * sqrt(p / (float)PROBES);
-        float2 there = Lookup(uv + turn * float2(distance, distance * Screen.x));
+        float2 there = Lookup(uv + turn * Edge(turn) * float2(distance, distance * Screen.x));
         if (there.x < here.x && there.y > distance * 0.7)
             reach = max(reach, there.y);
     }
@@ -58,18 +82,26 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
     if (reach > Screen.y * 0.5)
     {
         float edge = max(reach * 0.12, Screen.y);
-        turn = float2(1, 0);
+        turn = first;
+        // The brightness that the game has cut off comes back as the blur grows.
+        float more = CLIPPED * saturate(reach / Screen.y / 4 - 0.25);
+        sum *= 1 + more * smoothstep(0.7, 1, dot(sum, float3(0.2126, 0.7152, 0.0722)));
         for (int i = 0; i < TAPS; i++)
         {
             turn = Rotate(turn);
             float distance = reach * sqrt((i + 0.5) / TAPS);
-            float2 at = uv + turn * float2(distance, distance * Screen.x);
+            float reached = Edge(turn);
+            float2 at = uv + turn * reached * float2(distance, distance * Screen.x);
             float2 there = Lookup(at);
             // What is behind must not spread over something sharp in front.
             float size = there.x > here.x ? min(there.y, here.y * 1.5) : there.y;
             float covers = smoothstep(distance - edge, distance + edge, size);
-            sum += lerp(sum / count, tex2Dlod(Picture, float4(at, 0, 0)).rgb, covers);
-            count += 1;
+            float3 light = tex2Dlod(Picture, float4(at, 0, 0)).rgb;
+            light *= 1 + more * smoothstep(0.7, 1, dot(light, float3(0.2126, 0.7152, 0.0722)));
+            // The points lie further apart towards the corners and stand for more.
+            float weight = reached * reached;
+            sum += lerp(sum / count, light, covers) * weight;
+            count += weight;
         }
     }
     return float4(sum / count, 1);

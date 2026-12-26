@@ -138,6 +138,7 @@ function SWEP:CalcView(ply, origin, angles, fov)
     if fresh then
         RECAM.Night.Update(eye, view, state)
         RECAM.Focus.Update(ply, eye, view, state)
+        RECAM.Motion.Update(ply, eye, view, state)
     end
     return eye, view, state.fov
 end

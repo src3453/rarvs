@@ -6,6 +6,7 @@ Finds typos, names that do not exist, and values that do not reach the module.
 How it looks can only be seen in the game.
 """
 import json
+import math
 import re
 from pathlib import Path
 
@@ -36,12 +37,24 @@ function V:Length() return math.sqrt(self:Dot(self)) end
 function V:Length2D() return math.sqrt(self.x ^ 2 + self.y ^ 2) end
 function V:Dot(b) return self.x * b.x + self.y * b.y + self.z * b.z end
 function V:GetNormalized() return self * (1 / math.max(self:Length(), 1e-9)) end
-function V:Forward() return Of(1, 0, 0) end
-function V:Right() return Of(0, -1, 0) end
-function V:Up() return Of(0, 0, 1) end
+-- Pitch down, yaw to the left, roll to the right, in degrees.
+local function Turned(a)
+    local p, y, r = math.rad(a.x), math.rad(a.y), math.rad(a.z)
+    return math.sin(p), math.cos(p), math.sin(y), math.cos(y), math.sin(r), math.cos(r)
+end
+function V:Forward() local sp, cp, sy, cy = Turned(self) return Of(cp * cy, cp * sy, -sp) end
+function V:Right()
+    local sp, cp, sy, cy, sr, cr = Turned(self)
+    return Of(-sr * sp * cy + cr * sy, -sr * sp * sy - cr * cy, -sr * cp)
+end
+function V:Up()
+    local sp, cp, sy, cy, sr, cr = Turned(self)
+    return Of(cr * sp * cy + sr * sy, cr * sp * sy - sr * cy, cr * cp)
+end
 
 function math.Clamp(v, a, b) return math.min(math.max(v, a), b) end
 function math.Round(v) return math.floor(v + 0.5) end
+function table.Empty(t) for k in pairs(t) do t[k] = nil end end
 unpack = unpack or table.unpack
 CLIENT, SERVER = true, false
 IN_ATTACK, IN_ATTACK2, IN_RELOAD, IN_USE = 1, 2048, 8192, 32
@@ -57,7 +70,7 @@ function ScrH() return 1080 end
 function IsValid(v) return v ~= nil and v ~= NULL and v ~= false end
 function isnumber(v) return type(v) == "number" end
 function isstring(v) return type(v) == "string" end
-for _, name in ipairs({ "MASK_SHOT", "MASK_SOLID_BRUSHONLY", "RT_SIZE_LITERAL", "MATERIAL_RT_DEPTH_NONE", "IMAGE_FORMAT_BGRA8888", "RENDERGROUP_OPAQUE" }) do _G[name] = 0 end
+for _, name in ipairs({ "MASK_SHOT", "MASK_SOLID_BRUSHONLY", "RT_SIZE_LITERAL", "MATERIAL_RT_DEPTH_NONE", "IMAGE_FORMAT_BGRA8888", "IMAGE_FORMAT_RGBA16161616F", "RENDERGROUP_OPAQUE" }) do _G[name] = 0 end
 
 local C = {}
 C.__index = C
@@ -105,11 +118,21 @@ util = { IsBinaryModuleInstalled = function(n) return n == "recamcorder" end,
 render = setmetatable({
     GetLightColor = function() return Vector(0.5, 0.5, 0.5) end,
 }, { __index = Stub("render") })
+-- A box of 80 x 40 x 60 that moves by itself.
+block = { pos = Vector(300, 60, 40), angles = Vector(0, 30, 0) }
+for name, value in pairs({ IsWorld = false, IsWeapon = false, GetNoDraw = false, IsDormant = false, GetParent = false, GetModelRadius = 50,
+    IsPlayer = false, IsNPC = false, IsNextBot = false, IsRagdoll = false, OBBMins = Vector(-40, -20, 0), OBBMaxs = Vector(40, 20, 60) }) do
+    block[name] = function() return value end
+end
+function block:GetPos() return self.pos end
+function block:GetAngles() return self.angles end
+ents = { FindInSphere = function() return { LocalPlayer(), block } end }
+render.SetMaterial = function(m) if m.set then local copy = {} for k, v in pairs(m.set) do copy[k] = v end table.insert(m.drawn, copy) end end
 surface, cam, gui = Stub("surface"), Stub("cam"), Stub("gui")
 vgui = { CursorVisible = function() return false end, Register = function() end }
 materials = {}
 function Material(name)
-    local m = { set = {}, name = name }
+    local m = { set = {}, name = name, drawn = {} }
     function m:IsError() return false end
     function m:SetTexture(k, v) assert(v ~= nil) end
     function m:SetFloat(k, v) assert(type(v) == "number" and v == v, name .. " " .. k) self.set[k] = v end
@@ -179,17 +202,22 @@ module = (here / "src/lua.rs").read_text("utf8")
 block = module[module.index("let numbers = ["):module.index("/// `recamcorder.SetProbes")]
 fields = set(re.findall(r'\(c"(\w+)", o\.', block))
 read = set(re.findall(r"\bstate\.(\w+)", source + "".join(
-    (here / f"addon/lua/autorun/client/recam_{n}.lua").read_text("utf8") for n in ("focus", "night"))))
+    (here / f"addon/lua/autorun/client/recam_{n}.lua").read_text("utf8") for n in ("focus", "night", "motion"))))
 assert read <= fields, read - fields
 
 lua.execute("""
 weapon = SWEP
+function Moved() -- the block and the camera, and what the shaders are told of it
+    local last = {}
+    for _, name in ipairs({ "motion_data", "motion", "motion_blur" }) do last[name] = materials["recamcorder/" .. name].drawn end
+    return last
+end
 function weapon:GetClass() return "weapon_recamcorder" end
 function weapon:GetRecording() return true end
 function weapon:GetTapeBefore() return 5 end
 function weapon:GetRecordStart() return 0 end
 state = { pitch = 1, yaw = 2, roll = 3, down = 0.01905, fov = 50, digital = 1, magnification = 1, focus = 0.4, blur = 0.02,
-    gain = 1.5, noise = 0.002, distortion = 0.07, vignette = 0.3, smear = 1, infrared = 0, light = 0, searching = false, night = false }
+    gain = 1.5, noise = 0.002, shutter = 1 / 60, distortion = 0.07, vignette = 0.3, iris = 1, af_reach = 0.12, glare = 1, smear = 1, smear_threshold = 0.9, smear_length = 0.2, infrared = 0, light = 0, searching = false, night = false }
 hooks.PopulateToolMenu.Recam()
 for _ = 1, 60 do Frame(Angle(10, 20, 0)) end
 assert(calls.Step == 59 or calls.Step == 60, calls.Step)
@@ -200,7 +228,14 @@ assert(#sets.SetProbes == 18 and calls.SetProbes > 10 and calls.SetProbes < 25)
 assert(materials["recamcorder/lens"].set["$c0_z"] == 1.5 and math.abs(materials["recamcorder/lens"].set["$c2_x"] - 0.75) < 1e-6)
 assert(materials["recamcorder/noise"].set["$c0_z"] == 0.002 and materials["recamcorder/noise"].set["$c0_w"] == 0)
 assert(materials["recamcorder/noise"].set["$c1_x"] == 754)
+local focus = materials["recamcorder/focus"].set
+assert(math.abs(focus["$c1_w"] - 1.16) < 1e-9 and focus["$c2_x"] > 1 and focus["$c2_x"] < 1.3)
+assert(materials["recamcorder/lens"].set["$c1_x"] == 1 and materials["recamcorder/glow"].set["$c0_z"] == 0
+    and materials["recamcorder/glow_spread"].set["$c0_z"] == 1)
+local lens = materials["recamcorder/lens"].set
+assert(lens["$c1_y"] == 0.2 and lens["$c1_z"] == 1 and lens["$c2_z"] == 0.9)
 assert(files["recamcorder/mine.json"] == "{}")
+assert(select("#", hooks.GetMotionBlurValues.Recam_Motion()) == 4 and hooks.NeedsDepthPass.Recam_Motion())
 
 -- A hit counts once; healing and running do not count.
 assert(sets.Step[15] == 0)
@@ -239,6 +274,27 @@ for _ = 1, 10 do Frame(Angle()) end
 assert(lamps == 2 and materials["recamcorder/night"].set["$c0_y"] == 60)
 assert(materials["recamcorder/noise"].set["$c0_w"] == 1)
 settings = sets.SetCamera[1]
+for _, step in ipairs({ { "close", "1.6" }, { "close", "2" }, { "open", "1.6" }, { "open", "0" }, { "open", "0" } }) do
+    commands["recam_iris_" .. step[1]]()
+    assert(cvarlist.recam_iris.v == step[2])
+end
+RunConsoleCommand("recam_iris", "2.8")
+for _ = 1, 10 do Frame(Angle()) end
+assert(sets.SetCamera[1]:find('"iris":2.800', 1, true))
+RunConsoleCommand("recam_iris", "0")
+
+-- Night vision measures the middle fifth of the filmed 3/4 of the screen, then all of that.
+local parts = {}
+surface.DrawTexturedRectUV = function(x, y, w, h, u0, v0, u1, v1) if w == h then parts[w] = { u0, v0, u1, v1 } end end
+local function Near(a, b) for i = 1, 4 do assert(math.abs(a[i] - b[i]) < 1e-9, a[i]) end end
+RunConsoleCommand("recam_ae_whole", "0")
+for _ = 1, 10 do Frame(Angle()) end
+Near(parts[256], { 0.425, 0.4, 0.575, 0.6 })
+Near(parts[8], { 0, 0, 1, 1 })
+assert(sets.SetCamera[1]:find('"ae_whole":false', 1, true) and sets.SetCamera[1]:find('"af_whole":false', 1, true))
+RunConsoleCommand("recam_ae_whole", "1")
+for _ = 1, 10 do Frame(Angle()) end
+Near(parts[256], { 0, 0, 1, 1 })
 
 -- Put away: the lamps go out and the tape stops.
 holding = false
@@ -248,6 +304,67 @@ RunConsoleCommand("recam_tape_enable", "1")
 for _ = 1, 30 do Frame(Angle()) end
 assert(calls.Start == 2 and not RECAM.ShowsDisplay())
 """)
+
+# The way of points by the numbers for the shader, and by where they really were.
+g.holding = True
+lua.execute("""
+health, keys = 100, {}
+state.night, state.infrared, state.light, state.pitch, state.yaw, state.roll, state.down = false, 0, 0, 0, 0, 0, 0
+at = Vector(0, 0, 64)
+function Shot(i) -- frame i of a pan with a step to the side, past a turning block
+    block.pos, block.angles = Vector(300 + 5 * i, 60 - 8 * i, 40), Vector(0, 30 + 4 * i, 2 * i)
+    state.fov = 60 - i
+    now, frame = now + 1 / 60, frame + 1
+    weapon:CalcView(LocalPlayer(), Vector(3 * i, -4 * i, 64 + i), Angle(2 * i, -3 * i, i), 75)
+end
+for i = -9, 0 do Shot(i) end
+for _, m in pairs(Moved()) do for k in pairs(m) do m[k] = nil end end
+RECAM.Motion.Draw()
+""")
+drawn = g.Moved()
+
+
+def rows(set, count=3, flip=False):
+    names = "xyzw"
+    if flip:
+        return [[set[f"$c{c}_{names[r]}"] for c in range(4)] for r in range(3)]
+    return [[set[f"$c{r}_{c}"] for c in names] for r in range(count)]
+
+
+def dot(a, b):
+    return sum(p * q for p, q in zip(a, b))
+
+
+def seen(i, point):
+    """Where a point is in the picture of frame i, and how deep."""
+    lua.execute(f"local a = Angle({2 * i}, {-3 * i}, {i}) f, r, u = a:Forward(), a:Right(), a:Up()")
+    up = math.tan(math.radians(60 - i) / 2) * 3 / 4
+    away = [p - q for p, q in zip(point, (3 * i, -4 * i, 64 + i))]
+    f, r, u = (dot((v.x, v.y, v.z), away) for v in (g.f, g.r, g.u))
+    return r / f / (up * 16 / 9), u / f / up, f
+
+
+def block(i, local):
+    lua.execute(f"local a = Vector(0, {30 + 4 * i}, {2 * i}) f, r, u = a:Forward(), a:Right(), a:Up()")
+    return [p + v * local[0] - w * local[1] + z * local[2] for p, v, w, z in zip(
+        (300 + 5 * i, 60 - 8 * i, 40), (g.f.x, g.f.y, g.f.z), (g.r.x, g.r.y, g.r.z), (g.u.x, g.u.y, g.u.z))]
+
+
+assert len(drawn.motion) == 1 and drawn.motion[1]["$c3_x"] == 1 and len(drawn.motion_data) == 2
+camera, thing, box = rows(drawn.motion[1]), rows(drawn.motion_data[1], flip=True), rows(drawn.motion_data[2], flip=True)
+assert [drawn.motion_data[i]["$c0_w"] for i in (1, 2)] == [0, 1]
+for table, was, now, inside in (
+    (camera, (500, 100, 0), (500, 100, 0), False),
+    (camera, (250, -80, 130), (250, -80, 130), False),
+    (thing, block(-1, (39, 19, 59)), block(0, (39, 19, 59)), True),
+    (thing, block(-1, (-39, -10, 1)), block(0, (-39, -10, 1)), True),
+):
+    x, y, depth = seen(0, now)
+    place = (1, x, y, 4000 / depth)
+    assert (max(abs(dot(row, place)) for row in box) <= place[3]) == inside
+    before = [dot(row, place) + p for row, p in zip(table, place)]
+    true = seen(-1, was)
+    assert abs(before[1] / before[0] - true[0]) < 1e-6 and abs(before[2] / before[0] - true[1]) < 1e-6, (before, true)
 
 # Every setting of the core can be set, and nothing else is sent.
 core = (here.parent / "core/src/camera/mod.rs").read_text("utf8")

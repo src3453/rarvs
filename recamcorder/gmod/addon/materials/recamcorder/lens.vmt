@@ -1,8 +1,9 @@
 screenspace_general
 {
-    $pixshader "recam_lens_v1_ps30"
+    $pixshader "recam_lens_v2_ps30"
     $vertexshader "recam_focus_v1_vs30"
     $basetexture "_rt_FullFrameFB"
+    $texture1 "_rt_FullFrameFB"
     $vertextransform 1
     $model 1
     $ignorez 1
