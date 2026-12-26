@@ -42,6 +42,8 @@ fn config(s: &Standard) -> (TapeConfig, TypeCParams) {
         },
         doc: true,
         doc_threshold_db: 20.0,
+        noise_bars: None,
+        gray_ire: 50.0,
         jitter: 0.4,
         jitter_correlation: 0.9,
         wow: 1.0,

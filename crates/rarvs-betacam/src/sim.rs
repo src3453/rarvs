@@ -19,6 +19,7 @@ use rarvs_core::rng::Rng;
 use rarvs_core::timing::{MAX_LINE_SAMPLES, Standard};
 use rarvs_core::video::VideoFrame;
 use rarvs_tape::defects::{DefectConfig, DefectTimeline};
+use rarvs_tape::doc::{self, Doc, Fill};
 use rarvs_tape::envelope::{Channel, TrackFm, convolve, lowpass, settled};
 use rarvs_tape::{Dropout, spacing_loss};
 use rayon::prelude::*;
@@ -68,6 +69,10 @@ pub struct TapeConfig {
     pub defects: DefectConfig,
     pub doc: bool,
     pub doc_threshold_db: f32,
+    /// トラッキングずれ・特殊再生のノイズバーの補償 (None = しない)
+    pub noise_bars: Option<Doc>,
+    /// 補償で埋める灰色の明るさ [IRE]
+    pub gray_ire: f32,
     /// ジッタ (rms) [サンプル] とライン間の相関、ワウ [サンプル, Hz]、画面上部のスキュー [サンプル]
     pub jitter: f32,
     pub jitter_correlation: f32,
@@ -260,11 +265,11 @@ impl BetacamSim {
         let c_center = 0.5e6 * (p.c_fm_low_mhz + p.c_fm_high_mhz);
         let y_center = 0.5 * (c.y_fm_hz[0] + c.y_fm_hz[1]);
         let tracks = [
-            (&mut self.y_play, &self.y_defects, STREAM_Y, 0, 0.0, y_center),
-            (&mut self.c_play, &self.c_defects, STREAM_C, C_DELAY_LINES, p.track_skew_ns * ns, c_center),
+            (&mut self.y_play, &self.y_defects, STREAM_Y, 0, 0.0, y_center, s.ire.black + c.gray_ire / 100.0 * s.ire.span()),
+            (&mut self.c_play, &self.c_defects, STREAM_C, C_DELAY_LINES, p.track_skew_ns * ns, c_center, level::ZERO),
         ];
         let rf_track = &self.y_defects.rf_level;
-        for (play, defects, stream, delay, skew, center) in tracks {
+        for (play, defects, stream, delay, skew, center, gray) in tracks {
             // ラインごとに残る時間軸のずれ (TBC の補正は前のラインの値を引き継ぐので逐次)
             let mut held = skew;
             let shifts: Vec<f32> = play
@@ -294,9 +299,17 @@ impl BetacamSim {
                 continue;
             }
             // ドロップアウト補償: エンベロープの落ちた区間を、1H 前のラインメモリの内容で埋める
-            for l in 1..s.field_lines {
-                let r = first + delay + l;
-                for &(a, b, depth) in &defects.drops[r] {
+            let r0 = first + delay;
+            let bars = c.noise_bars.map_or_else(Vec::new, |d| {
+                let lost = doc::envelope_drops(rf_track, r0..r0 + s.field_lines, ls, c.doc_threshold_db, seed, index);
+                d.plan(&doc::merge(lost), (r0 + s.field_lines) * ls, ls, r0 * ls..(r0 + 1) * ls, 0..ls)
+            });
+            let mut bars = bars.iter().peekable();
+            for l in 0..s.field_lines {
+                let r = r0 + l;
+                // 最初のラインには、置き換える前のラインがない
+                let drops = if l > 0 { defects.drops[r].as_slice() } else { &[] };
+                for &(a, b, depth) in drops {
                     let rf = rf_track[r] * spacing_loss(center, c.writing_speed, depth);
                     if -20.0 * rf.max(1e-9).log10() < c.doc_threshold_db {
                         continue;
@@ -307,6 +320,15 @@ impl BetacamSim {
                     if a < b {
                         let (prev, cur) = play.lines.split_at_mut(l * ls);
                         cur[a..b].copy_from_slice(&prev[(l - 1) * ls + a..(l - 1) * ls + b]);
+                    }
+                }
+                // ノイズバー: 前のラインは補償した後のものなので、同じ画が縦に続く
+                while let Some(d) = bars.next_if(|d| d.line == r) {
+                    let at = l * ls + d.start..l * ls + d.end;
+                    match d.fill {
+                        Fill::Previous if l > 0 => play.lines.copy_within(at.start - ls..at.end - ls, at.start),
+                        Fill::Gray => play.lines[at].fill(gray),
+                        _ => {}
                     }
                 }
             }

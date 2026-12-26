@@ -294,6 +294,11 @@ fn retarget(params: &mut Params, tv: TvStandard, format: TapeFormat) {
     params.tape.dropout_rate = spec.dropout_rate;
     params.tape.dropout_length = spec.dropout_length;
     params.output.connection = spec.connection;
+    // Studio decks also conceal noise bars, with the previous line and then gray.
+    let studio = format.is_betacam() || format == TapeFormat::TypeC;
+    params.tape.doc_noise_bars = studio;
+    params.tape.doc_gray = studio;
+    params.tape.doc_max_lines = if studio { 8.0 } else { 20.0 };
     if format.is_betacam() {
         // Colour-difference bandwidth and the FM range of the chroma track.
         let (bw, low, high) = if format == TapeFormat::BetacamSp { (2000.0, 5.6, 7.3) } else { (1500.0, 4.0, 5.7) };

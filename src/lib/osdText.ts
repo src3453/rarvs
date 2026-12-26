@@ -290,6 +290,9 @@ export const controlLabels: Record<string, string> = {
   "tape.doc_delay_samples": "DOC ｵｸﾚ",
   "tape.doc_hold_samples": "DOC ﾓﾄﾞﾘ",
   "tape.doc_max_lines": "DOC ｼﾞｮｳｹﾞﾝ",
+  "tape.doc_noise_bars": "DOC ﾉｲｽﾞﾊﾞｰ",
+  "tape.doc_gray": "DOC ﾊｲｲﾛ",
+  "tape.doc_gray_ire": "ﾊｲｲﾛ ﾉ ｱｶﾙｻ",
   "tape.dropout_compensation": "DOC",
 
   "tape.crease_rate": "ｼﾜ",

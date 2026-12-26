@@ -64,6 +64,8 @@ pub use rarvs_tape::tape::DROPOUT_EDGE;
 pub use rarvs_tape::Dropout;
 pub use rarvs_tape::deck::{self, TapeScan, TapeSpeed};
 pub use rarvs_tape::tracking;
+pub use rarvs_tape::doc::{self, Doc};
+use rarvs_tape::doc::Fill;
 pub use rarvs_tape::defects::{DefectConfig, DefectReader, DefectTimeline};
 
 /// トラックの並び: 隣り合うトラックの長手方向のずれ α [H] と、トラックピッチ [µm]。
@@ -225,6 +227,7 @@ struct DropSpan {
     start: usize,
     end: usize,
     mode: DropMode,
+    /// スペーシング [m] (`Shallow`)
     depth: f32,
 }
 
@@ -236,68 +239,59 @@ enum DropMode {
     Raw,
     /// DOC が前のラインで置き換える
     Replaced,
+    /// DOC が灰色で埋める (`DropSpan::depth` がその明るさ [IRE])
+    Gray,
+}
+
+/// 映像のテープ設定から、DOC の動きの設定を作る
+pub fn doc_config(tp: &TapeParams, ls: usize) -> Doc {
+    Doc {
+        enabled: tp.dropout_compensation,
+        delay: tp.doc_delay_samples.max(0.0) as usize,
+        hold: tp.doc_hold_samples.max(0.0) as usize,
+        limit: doc::limit_samples(tp.doc_max_lines, ls),
+        gray: tp.doc_gray,
+    }
 }
 
 /// 1 フィールドの欠落を、DOC の動きを入れた区間に分ける (ライン順。同じラインでは後のものが上書きする)。
 ///
-/// - RF レベルが DOC のしきい値 (中心搬送波で `doc_threshold_db`) より落ちたところを検出する
+/// - RF レベルが DOC のしきい値 (中心搬送波で `doc_threshold_db`) より落ちたところを検出する。
+///   `doc_noise_bars` なら、トラッキングずれや特殊再生のノイズバーも検出する
 /// - 検出から `doc_delay_samples` だけ遅れて置き換え始め、RF が戻っても `doc_hold_samples` のあいだ続ける
-/// - 続けて `doc_max_lines` を超えると置き換えをやめる (同じラインが縦に伸び続けるのを防ぐ回路)
-fn doc_spans(defects: &DefectTimeline, tp: &TapeParams, sm: &SpacingModel, ls: usize) -> Vec<DropSpan> {
+/// - 続けて `doc_max_lines` を超えると前のラインを使うのをやめ、`doc_gray` なら灰色、そうでなければ砂嵐にする
+fn doc_spans(defects: &DefectTimeline, tp: &TapeParams, sm: &SpacingModel, s: &Standard, seed: u64, index: u64) -> Vec<DropSpan> {
+    let ls = s.line_samples;
     let mut out = Vec::new();
-    // 検出した区間 (フィールドの頭からのサンプル)。つながったものは 1 つにまとめる
+    // 検出した区間 (フィールドの頭からのサンプル)
     let mut lost: Vec<(usize, usize)> = Vec::new();
     for (l, drops) in defects.drops.iter().enumerate() {
-        let mut found: Vec<(usize, usize)> = Vec::new();
         for &(start, end, depth) in drops {
             let level = defects.rf_level[l] * sm.loss(sm.f_mid, depth);
             if -20.0 * level.max(1e-9).log10() >= tp.doc_threshold_db {
-                found.push((l * ls + start, l * ls + end));
+                lost.push((l * ls + start, l * ls + end));
             } else {
                 out.push(DropSpan { line: l, start, end, mode: DropMode::Shallow, depth });
             }
         }
-        found.sort_unstable();
-        for (a, b) in found {
-            match lost.last_mut() {
-                Some(last) if a <= last.1 => last.1 = last.1.max(b),
-                _ => lost.push((a, b)),
-            }
-        }
     }
-    let mut put = |mut a: usize, b: usize, mode: DropMode| {
-        let b = b.min(defects.drops.len() * ls);
-        while a < b {
-            let (line, start) = (a / ls, a % ls);
-            let end = (start + b - a).min(ls);
+    let mut no_source = 0..0;
+    if tp.dropout_compensation && tp.doc_noise_bars {
+        // 垂直帰線区間は、画の縦の位置を決める信号を壊さないように触らない
+        let first = s.active_raster_index((index & 1) as u8);
+        lost.extend(doc::envelope_drops(&defects.rf_level, first..first + s.field_lines, ls, tp.doc_threshold_db, seed, index));
+        no_source = first * ls..(first + 1) * ls;
+    }
+    let picture = s.active_start..s.active_start + s.active_width;
+    for d in doc_config(tp, ls).plan(&doc::merge(lost), defects.drops.len() * ls, ls, no_source, picture) {
+        let (mode, depth) = match d.fill {
             // 最初のラインには、置き換える前のラインがない
-            let mode = if line == 0 { DropMode::Raw } else { mode };
-            out.push(DropSpan { line, start, end, mode, depth: 0.0 });
-            a += end - start;
-        }
-    };
-    let (delay, hold) = (tp.doc_delay_samples.max(0.0) as usize, tp.doc_hold_samples.max(0.0) as usize);
-    let limit = if tp.doc_max_lines > 0.0 { (tp.doc_max_lines * ls as f32) as usize } else { usize::MAX };
-    // 置き換えを始めた位置と、終わった位置
-    let (mut since, mut until) = (0, 0);
-    for (a, b) in lost {
-        if !tp.dropout_compensation {
-            put(a, b, DropMode::Raw);
-            continue;
-        }
-        let from = if a < until { a } else { (a + delay).min(b) };
-        if a >= until {
-            since = from;
-        }
-        put(a, from, DropMode::Raw);
-        if from == b {
-            // DOC が動き出す前に RF が戻った
-            continue;
-        }
-        let stop = (b + hold).min(since.saturating_add(limit)).max(from);
-        put(from, stop, DropMode::Replaced);
-        put(stop, b, DropMode::Raw);
-        until = stop;
+            Fill::Previous if d.line == 0 => (DropMode::Raw, 0.0),
+            Fill::Previous => (DropMode::Replaced, 0.0),
+            Fill::Raw => (DropMode::Raw, 0.0),
+            Fill::Gray => (DropMode::Gray, tp.doc_gray_ire),
+        };
+        out.push(DropSpan { line: d.line, start: d.start, end: d.end, mode, depth });
     }
     out.sort_by_key(|d| d.line);
     out
@@ -1203,7 +1197,8 @@ impl TapeSim {
     /// - DOC が検出しない浅さ: そのまま再生される。Fm モデルでは RF の損失がすでに復調に効いている
     ///   (白い部分だけノイズ・黒い筋が出る)。Simple モデルでは搬送波周波数ごとのノイズの増加で近似する。
     ///   低域変換クロマは損失のぶん薄くなる
-    /// - DOC が置き換えるところ: 1H 前のラインにし、色は止める
+    /// - DOC が置き換えるところ: 1H 前のラインにし、色は止める。前のラインも置き換えたものなら、同じ画が縦に続く
+    /// - DOC が灰色で埋めるところ: 一定の明るさにし、色は止める
     /// - 深いのに補償しないところ: FM 復調器がノイズのゼロ交差を拾った砂嵐になる (Fm モデルでは計算済み)
     fn apply_dropouts(&mut self, field: &Field, tp: &TapeParams, seed: u64, sm: &SpacingModel) {
         let ls = field.std.line_samples;
@@ -1211,7 +1206,7 @@ impl TapeSim {
         let noise = tp.luma_noise_ire * track_noise(tp.format, self.tape_speed);
         let mut rng = Rng::derive(seed, field.index, 0, STREAM_DROPOUT_NOISE);
         let mut line = 0;
-        for d in doc_spans(&self.defects, tp, sm, ls) {
+        for d in doc_spans(&self.defects, tp, sm, field.std, seed, field.index) {
             if d.line != line {
                 line = d.line;
                 rng = Rng::derive(seed, field.index, line as u64, STREAM_DROPOUT_NOISE);
@@ -1227,6 +1222,10 @@ impl TapeSim {
                         // RF が途切れると FM 復調器はリミッタ雑音を出す (白っぽいスパークル)
                         self.y_buf[range.clone()].fill_with(|| 75.0 + 30.0 * rng.normal());
                     }
+                    self.c_buf[range].fill(0.0);
+                }
+                DropMode::Gray => {
+                    self.y_buf[range.clone()].fill(d.depth);
                     self.c_buf[range].fill(0.0);
                 }
                 DropMode::Shallow => {
@@ -1743,7 +1742,7 @@ mod tests {
         }
         let tp = TapeParams { doc_delay_samples: 10.0, doc_hold_samples: 20.0, doc_max_lines: 3.0, ..Default::default() };
         let sm = SpacingModel::new(&tp, &NTSC);
-        let spans = doc_spans(&defects, &tp, &sm, ls);
+        let spans = doc_spans(&defects, &tp, &sm, &NTSC, 1, 0);
         let at = |line: usize| -> Vec<(usize, usize, DropMode)> {
             spans.iter().filter(|d| d.line == line).map(|d| (d.start, d.end, d.mode)).collect()
         };
@@ -1755,7 +1754,7 @@ mod tests {
         assert_eq!(at(23), [(0, ls - 40, Replaced), (ls - 40, ls, Raw)]);
         assert_eq!(at(24), [(0, ls, Raw)]);
         let off = TapeParams { dropout_compensation: false, ..tp };
-        assert!(doc_spans(&defects, &off, &sm, ls).iter().all(|d| d.mode != Replaced));
+        assert!(doc_spans(&defects, &off, &sm, &NTSC, 1, 0).iter().all(|d| d.mode != Replaced));
     }
 
     /// 切替のパルスは短く、フィールドごとに形が変わる。量を 0 にすると出ない

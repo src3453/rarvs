@@ -4215,8 +4215,8 @@
      "DOC limit"
     ],
     "h": [
-     "DOC が続けて埋める長さの上限。これより長い欠落は、途中から砂嵐になる。0 で上限なし。",
-     "Longest stretch DOC fills in continuously. Longer dropouts turn to snow partway through. 0 means no limit."
+     "DOC が前のラインで続けて埋める長さの上限。これより長い欠落は、途中から砂嵐か灰色になる。0 で上限なし。",
+     "Longest stretch DOC fills in with the previous line. Longer dropouts turn to snow or gray partway through. 0 means no limit."
     ],
     "k": "range",
     "min": 0,
@@ -4225,6 +4225,48 @@
     "u": [
      "ライン",
      "lines"
+    ]
+   },
+   {
+    "p": "tape.doc_noise_bars",
+    "l": [
+     "ノイズバーも補償",
+     "Compensate noise bars"
+    ],
+    "h": [
+     "トラッキングのずれや、早送り・巻き戻し・一時停止で出るノイズバーも、RF の低下から検出して補償する (業務用デッキの動作)。最後に読めたラインがバーの中で縦に伸び、上限を超えたところから砂嵐か灰色になる。",
+     "Also detects the noise bars of mistracking, cue, review, and still from the RF drop and compensates them, as studio decks do. The last readable line stretches down through the bar, then turns to snow or gray past the DOC limit."
+    ],
+    "k": "bool"
+   },
+   {
+    "p": "tape.doc_gray",
+    "l": [
+     "長い欠落を灰色で埋める",
+     "Fill long dropouts with gray"
+    ],
+    "h": [
+     "前のラインで埋められないところ (上限を超えた欠落、画面の上端から始まるノイズバー) を、砂嵐の代わりに灰色で埋める。",
+     "Fills what the previous line cannot cover (dropouts past the DOC limit, noise bars starting at the top of the picture) with gray instead of snow."
+    ],
+    "k": "bool"
+   },
+   {
+    "p": "tape.doc_gray_ire",
+    "l": [
+     "灰色の明るさ",
+     "Gray level"
+    ],
+    "h": [
+     "埋める灰色の明るさ。",
+     "Brightness of the gray fill."
+    ],
+    "k": "range",
+    "min": 0,
+    "max": 100,
+    "step": 1,
+    "u": [
+     "IRE"
     ]
    }
   ]
@@ -5805,8 +5847,8 @@
      "YNR (line correlation)"
     ],
     "h": [
-     "高級 VHS の YNR を模した再生輝度ノイズ低減。1H 遅延線の再帰的なライン相関で平坦部のノイズを抑え、差が大きい縦エッジでは効きを弱める。",
-     "Playback luma noise reduction modeled on high-end VHS YNR. Recursive 1H line correlation suppresses noise in flat areas and backs off at strong vertical edges."
+     "再生輝度のノイズ低減。1H 遅延線の巡回ローパスで上下のラインと揃わない成分を取り出し、小さい分だけを引く。上下のラインが大きく違う所では働かない。3 倍モードの実機は 0.55 前後から、標準モードは 0.35 前後から。強いほど縦方向の細かい模様が甘くなる。",
+     "Playback luma noise reduction. A recursive low-pass on a 1H delay line isolates what does not match the lines above, and only a small amount of it is subtracted. It does not act where neighboring lines differ strongly. Real decks sit at about 0.55 or more in EP and 0.35 or more in SP. Higher settings soften fine vertical detail."
     ],
     "k": "range",
     "min": 0,
@@ -5820,8 +5862,8 @@
      "Digital 3D-DNR"
     ],
     "h": [
-     "デッキ側のデジタル 3D-DNR。約 1 フレーム前の同じフィールド位相と輝度・色差を比べ、静止部分を時間方向に平均する。動きの誤判定や強い設定では残像が出る。",
-     "Deck-side digital 3D-DNR. Compares luma and chroma with the same field phase about one frame back and averages still areas temporally. False motion detection or strong settings leave trails."
+     "デッキ側のデジタル 3D-DNR。1 フレーム前の NR 後の画と輝度・色差を別々に比べ、小さい差だけをノイズとして引く。1 で巡回係数 7/8。強いほど静止部分のノイズは減るが、淡い動きに残像が出る。",
+     "Deck-side digital 3D-DNR. Compares luma and each color difference separately with the noise-reduced picture one frame back, and subtracts only small differences as noise. 1 is a recursion coefficient of 7/8. Higher settings clean still areas more but leave trails on faint motion."
     ],
     "k": "range",
     "min": 0,
@@ -5835,8 +5877,8 @@
      "DNR: motion threshold"
     ],
     "h": [
-     "DNR の動き判定しきい値。大きくすると動きを静止とみなしてノイズは減るが残像が増え、小さくすると残像は減るが動き部での NR が弱くなる。",
-     "DNR motion threshold. Large treats motion as still: less noise but more trails. Small reduces trails but weakens NR in moving areas."
+     "フレーム間の差がこれ以上なら動きとみなして補正をやめる。補正量の上限もこの 3/8 になる。実機の LSI は約 4〜5.5 IRE。大きくするとノイズは減るが残像が増える。",
+     "Frame differences of this size or more count as motion and are not corrected. The correction is also limited to 3/8 of this. A real chip used about 4 to 5.5 IRE. Higher values reduce more noise but leave more trails."
     ],
     "k": "range",
     "min": 0.5,
@@ -5853,8 +5895,8 @@
      "NR ADC/DAC bits (0 = no quantization)"
     ],
     "h": [
-     "再生 NR 回路の ADC と DAC のビット数。JVC の資料に沿った初期値は 6 bit。少ないほど量子化段差が見え、0 は量子化なし。NR を両方 0 にすると量子化も通らない。",
-     "ADC and DAC bits of the playback NR circuit. JVC's reference initial value is 6 bit. Fewer shows quantization steps; 0 disables quantization. With both NR strengths at 0, the quantizer is bypassed too."
+     "3D-DNR の前後の ADC・DAC のビット数。実機は 8〜10 bit。少ないほど量子化段差が見え、0 は量子化なし。3D-DNR が 0 なら量子化も通らない。",
+     "Bits of the ADC and DAC around the 3D-DNR. Real decks used 8 to 10 bit. Fewer bits show quantization steps; 0 disables quantization. With 3D-DNR at 0 the quantizer is bypassed too."
     ],
     "k": "range",
     "min": 0,
@@ -5866,8 +5908,8 @@
    }
   ],
   "n": [
-   "YNR は 1H のライン相関を使う HQ 回路、3D-DNR は約 1 フレームの映像メモリを使うデジタル再生回路の近似。動き部では残像を避けるため効きを下げる。",
-   "YNR approximates the HQ circuit using 1H line correlation; 3D-DNR approximates a digital playback circuit using about one frame of video memory. Both reduce their effect in moving areas to avoid smearing."
+   "YNR は 1H 遅延線を使うアナログの HQ 回路、3D-DNR はフレームメモリを使うデジタル回路。どちらも差の小さい成分だけをノイズとして引く。",
+   "YNR is the analog HQ circuit with a 1H delay line; 3D-DNR is a digital circuit with a frame memory. Both subtract only small differences as noise."
   ]
  },
  {

@@ -162,6 +162,15 @@ fn tape_nonlinear_emphasis() {
     check(TvStandard::Pal, &tp, &TransportParams { head_switch_noise: 1.0, ..Default::default() });
 }
 
+/// ノイズバーを前のラインと灰色で埋める
+#[test]
+fn tape_noise_bar_compensation() {
+    let tp = TapeParams { dropout_rate: 0.005, doc_noise_bars: true, doc_gray: true, doc_max_lines: 8.0, ..Default::default() };
+    let tr = TransportParams { tracking_error: 0.98, ..Default::default() };
+    check(TvStandard::Ntsc, &tp, &tr);
+    check(TvStandard::Pal, &TapeParams { doc_gray: false, ..tp }, &tr);
+}
+
 /// ドロップアウト・しわ・目詰まり・トラッキングずれ・垂直揺れ・ヘッド切替ノイズを強めにかける
 #[test]
 fn tape_defects() {

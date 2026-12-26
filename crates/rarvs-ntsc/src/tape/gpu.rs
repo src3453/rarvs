@@ -245,7 +245,7 @@ impl GpuTape {
         let mut drops = Vec::new();
         let mut rng = Rng::derive(seed, index, 0, STREAM_DROPOUT_NOISE);
         let mut last = 0;
-        for d in doc_spans(&sim.defects, tp, &sm, ls) {
+        for d in doc_spans(&sim.defects, tp, &sm, s, seed, index) {
             if d.line != last {
                 last = d.line;
                 rng = Rng::derive(seed, index, last as u64, STREAM_DROPOUT_NOISE);
@@ -260,6 +260,7 @@ impl GpuTape {
                         DropMode::Shallow => 0,
                         DropMode::Raw => 1,
                         DropMode::Replaced => 2,
+                        DropMode::Gray => 3,
                     },
                     depth: d.depth,
                     cu_loss: sm.loss(sm.f_cu, d.depth),
@@ -267,7 +268,7 @@ impl GpuTape {
                     rng_hi,
                 });
             }
-            if d.mode != DropMode::Replaced {
+            if matches!(d.mode, DropMode::Shallow | DropMode::Raw) {
                 for _ in d.start..d.end {
                     rng.next_u64();
                 }

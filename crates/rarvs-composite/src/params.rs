@@ -393,13 +393,15 @@ pub struct DecoderParams {
     /// PAL: 1H 遅延線で前のラインと色差を平均する (位相誤差が色相ずれではなく彩度低下になる)。
     /// 切ると「シンプル PAL」になり、位相誤差がハノーバーバー (ライン交互の色相ずれ) として見える
     pub pal_delay_line: bool,
-    /// VHS HQ playback YNR strength (0 = bypass, 1 = strongest limited setting).
+    /// VHS HQ playback YNR: gain of the 1H-uncorrelated residual that is subtracted (0 = bypass).
+    /// About 0.35 / 0.55 reach the SP / LP-EP minimum of a period IC (1.5 / 2.5 dB)
     pub ynr_strength: f32,
-    /// Frame-cyclic playback DNR strength (0 = bypass, 1 = strongest setting).
+    /// Frame-recursive playback DNR strength (0 = bypass, 1 = recursion coefficient 7/8)
     pub dnr_strength: f32,
-    /// Motion threshold for the digital frame-cyclic DNR [IRE].
+    /// Frame difference from which the DNR treats a sample as motion and stops correcting [IRE].
+    /// The correction itself is limited to 3/8 of this
     pub dnr_motion_threshold_ire: f32,
-    /// ADC/DAC resolution around playback NR (0 = ideal / no quantization).
+    /// ADC/DAC resolution around the playback DNR (0 = no quantization)
     pub nr_bits: u32,
     pub contrast: f32,
     pub brightness: f32,
@@ -465,8 +467,8 @@ impl Default for DecoderParams {
             pal_delay_line: true,
             ynr_strength: 0.0,
             dnr_strength: 0.0,
-            dnr_motion_threshold_ire: 6.0,
-            nr_bits: 6,
+            dnr_motion_threshold_ire: 5.5,
+            nr_bits: 8,
             contrast: 1.0,
             brightness: 0.0,
             saturation: 1.0,

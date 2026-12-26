@@ -58,7 +58,7 @@ impl Settings {
         let noise = self.noise.clamp(0, NOISE.len() as i32 - 1) as f32 / (NOISE.len() - 1) as f32;
         // 走査線間の YNR も掛けると、1 フィールドの時間に収まりにくい
         d.dnr_strength = noise * 0.8;
-        // 量子化すると色差の 0 がわずかにずれて、暗い所が紫に寄る。処理も 1 フィールドに収まらなくなる
+        // 量子化の処理まで入れると 1 フィールドの時間に収まりにくい
         d.nr_bits = 0;
         p.tape.sharpness_db += v(self.sharpness) * 0.8;
         p.deck.auto_tracking = self.auto_tracking;

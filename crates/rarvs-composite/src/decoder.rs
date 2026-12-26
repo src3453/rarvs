@@ -23,7 +23,7 @@
 
 use rarvs_core::filter::{Biquad, Cascade, fractional_shift};
 use crate::frame::{Field, RgbaFrame};
-use crate::nr::NoiseReduction;
+use crate::nr::{NoiseReduction, NrSettings};
 use crate::params::{BURST_LOCK_IRE, ChromaDemod, DecoderParams, MotionFallback, YcSeparation};
 use crate::raster;
 use crate::timing::*;
@@ -688,14 +688,16 @@ impl Decoder {
             self.noise_reduction.process(
                 field.index,
                 aw,
-                fl,
-                &mut self.nr_y,
-                &mut self.nr_u,
-                &mut self.nr_v,
-                p.ynr_strength,
-                p.dnr_strength,
-                p.dnr_motion_threshold_ire,
-                p.nr_bits,
+                &mut self.nr_y[..fl * aw],
+                &mut self.nr_u[..fl * aw],
+                &mut self.nr_v[..fl * aw],
+                &NrSettings {
+                    ynr_strength: p.ynr_strength,
+                    dnr_strength: p.dnr_strength,
+                    motion_threshold_ire: p.dnr_motion_threshold_ire,
+                    adc_dac_bits: p.nr_bits,
+                    chroma_per_ire: p.saturation.abs() / lv.span(),
+                },
             );
         } else {
             self.noise_reduction.reset();

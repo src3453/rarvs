@@ -262,7 +262,11 @@ export const help1: Record<string, string> = {
   "tape.doc_hold_samples":
     "Delay after RF returns until DOC stops filling in. The previous line's picture continues past the right end of the dropout.",
   "tape.doc_max_lines":
-    "Longest stretch DOC fills in continuously. Longer dropouts turn to snow partway through. 0 means no limit.",
+    "Longest stretch DOC fills in with the previous line. Longer dropouts turn to snow or gray partway through. 0 means no limit.",
+  "tape.doc_noise_bars":
+    "Also detects the noise bars of mistracking, cue, review, and still from the RF drop and compensates them, as studio decks do. The last readable line stretches down through the bar, then turns to snow or gray past the DOC limit.",
+  "tape.doc_gray": "Fills what the previous line cannot cover (dropouts past the DOC limit, noise bars starting at the top of the picture) with gray instead of snow.",
+  "tape.doc_gray_ire": "Brightness of the gray fill.",
   "tape.crease_rate": "Frequency of tape creases and folds; band-shaped noise streams down the picture. The tape lifts off the head at crease ridges (spacing), so high-carrier whites break up first.",
   "tape.crease_fields": "How long one crease stays on screen (fields; 60 ≈ 1 second).",
   "tape.scratch_rate": "Frequency of scratches running along the tape. They cross every track at the same height, so a short horizontal streak keeps flickering at the same height of the picture. Depth follows Tape lift.",

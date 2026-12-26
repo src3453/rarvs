@@ -2,6 +2,7 @@
 
 pub mod deck;
 pub mod defects;
+pub mod doc;
 pub mod envelope;
 pub mod tape;
 pub mod tracking;

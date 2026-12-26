@@ -132,8 +132,9 @@ public struct Drop
     public uint line;
     public uint start;
     public uint end;
-    /// 1: DOC が検出する深さ、2: 検出して前のラインで置き換える
+    /// 0: DOC が検出しない浅さ、1: RF が途切れたまま、2: 前のラインで置き換える、3: 灰色で埋める
     public uint mode;
+    /// スペーシング [m] (0)、灰色の明るさ [IRE] (3)
     public float depth;
     public float cuLoss;
     public uint rngLo;
@@ -457,6 +458,11 @@ void tapeDropouts(uint3 tid : SV_DispatchThreadID)
             if (drop.mode == 2u)
             {
                 tapeY[i] = tapeY[i - ls];
+                tapeC[i] = 0.0;
+            }
+            else if (drop.mode == 3u)
+            {
+                tapeY[i] = drop.depth;
                 tapeC[i] = 0.0;
             }
             else if (drop.mode == 1u)

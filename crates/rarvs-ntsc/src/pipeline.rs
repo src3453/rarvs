@@ -791,6 +791,59 @@ mod standby_tests {
         assert!(down.1 > 3.0 * none.1 && down.1 > 2.0 * down.0, "{none:?} {down:?}");
         assert!(up.0 > 3.0 * none.0 && up.0 > 2.0 * up.1, "{none:?} {up:?}");
     }
+
+    /// 業務用デッキの補償: ノイズバーの中は、バーのすぐ上のラインの縦縞が続いてから灰色になり、砂嵐が残らない
+    #[test]
+    fn noise_bars_are_filled_with_the_last_line_then_gray() {
+        use crate::params::TapeFormat;
+        for format in [TapeFormat::Vhs, TapeFormat::BetacamSp, TapeFormat::TypeC] {
+            let run = |bars: bool| {
+                let mut p = Params::default();
+                (p.encoder.enabled, p.tape.enabled, p.tape.format) = (true, true, format);
+                if format == TapeFormat::BetacamSp {
+                    (p.tape.fm_sync_mhz, p.tape.fm_white_mhz, p.tape.fm_channel_mhz) = (6.8, 8.8, 14.0);
+                }
+                if format == TapeFormat::TypeC {
+                    (p.tape.fm_sync_mhz, p.tape.fm_white_mhz, p.tape.fm_channel_mhz) = (7.06, 10.0, 16.0);
+                    p.tape.writing_speed_mps = 25.59;
+                    p.tape.luma_bw_mhz = 5.5;
+                }
+                p.tape.dropout_rate = 0.0;
+                (p.tape.doc_noise_bars, p.tape.doc_gray, p.tape.doc_max_lines) = (bars, true, 10.0);
+                let mut pipe = Pipeline::new(p);
+                let (w, h) = pipe.input_size();
+                let mut img = RgbFrame::new(w, h);
+                // 左が黒、右が白
+                img.data.chunks_exact_mut(3).enumerate().for_each(|(i, px)| px.fill(if i % w < w / 2 { 20 } else { 230 }));
+                let rl = pipe.standard().raster_lines;
+                // ライン 100..150 で RF がない
+                pipe.set_tracking((0..rl).map(|l| if (100..150).contains(&l) { 0.02 } else { 1.0 }).collect());
+                for _ in 0..6 {
+                    pipe.process_field(&img);
+                }
+                let s = pipe.standard();
+                let first = s.active_raster_index(0);
+                let out = pipe.output().data.clone();
+                // ラスタのライン l の、左右それぞれの平均と標準偏差
+                move |l: usize, right: bool| {
+                    let x0 = if right { w * 6 / 10 } else { w / 10 };
+                    let row = 2 * (l - first) * w;
+                    let v: Vec<f32> = (x0..x0 + w * 3 / 10).map(|x| out[(row + x) * 4 + 1] as f32).collect();
+                    let m = v.iter().sum::<f32>() / v.len() as f32;
+                    (m, (v.iter().map(|x| (x - m).powi(2)).sum::<f32>() / v.len() as f32).sqrt())
+                }
+            };
+            let (on, off) = (run(true), run(false));
+            let (held, gray, after) = ((on(105, false), on(105, true)), (on(130, false), on(130, true)), (on(170, false), on(170, true)));
+            eprintln!("{format:?}: held {held:?} gray {gray:?} after {after:?} / off {:?}", off(130, false));
+            assert!(held.1.0 - held.0.0 > 120.0, "{format:?}: {held:?}");
+            // 雑音の乗ったラインを引き伸ばしていない
+            assert!(held.0.1 < 15.0 && held.1.1 < 15.0, "{format:?}: {held:?}");
+            assert!((gray.1.0 - gray.0.0).abs() < 12.0 && (90.0..170.0).contains(&gray.0.0), "{format:?}: {gray:?}");
+            assert!(after.1.0 - after.0.0 > 120.0, "{format:?}: {after:?}");
+            assert!(off(130, false).1 > 4.0 * gray.0.1.max(1.0), "{format:?}: {:?} {gray:?}", off(130, false));
+        }
+    }
 }
 
 #[cfg(test)]

@@ -2,7 +2,7 @@
 //! デッキの出力端子に渡す信号の帯域。
 
 use crate::params::{EncoderParams, Params};
-use crate::tape::{TapeScan, defect_config, rf_transfer};
+use crate::tape::{Doc, TapeScan, defect_config, doc_config, rf_transfer};
 use crate::timing::Standard;
 use rarvs_betacam::{BetacamSim, TapeConfig};
 use rarvs_composite::frame::{VideoFrame, YiqFrame};
@@ -30,6 +30,9 @@ fn tape_config(p: &Params, s: &Standard) -> TapeConfig {
         defects: defect_config(t, tr, p.deck.tape_speed, s),
         doc: t.dropout_compensation,
         doc_threshold_db: t.doc_threshold_db,
+        // 検出の遅れはラインメモリで吸収する
+        noise_bars: t.doc_noise_bars.then(|| Doc { delay: 0, ..doc_config(t, s.line_samples) }),
+        gray_ire: t.doc_gray_ire,
         jitter: tr.jitter_samples,
         jitter_correlation: tr.jitter_correlation,
         wow: tr.wow_samples,

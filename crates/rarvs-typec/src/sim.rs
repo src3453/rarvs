@@ -12,6 +12,7 @@ use rarvs_core::rng::Rng;
 use rarvs_core::sync::find_sync_edge;
 use rarvs_core::timing::{MAX_LINE_SAMPLES, Standard};
 use rarvs_tape::defects::{DefectConfig, DefectTimeline};
+use rarvs_tape::doc::{self, Doc, Fill};
 use rarvs_tape::envelope::{Channel, TrackFm, convolve, lowpass, settled};
 use rarvs_tape::spacing_loss;
 use rayon::prelude::*;
@@ -54,6 +55,10 @@ pub struct TapeConfig {
     pub defects: DefectConfig,
     pub doc: bool,
     pub doc_threshold_db: f32,
+    /// トラッキングずれ・特殊再生のノイズバーの補償 (None = しない)
+    pub noise_bars: Option<Doc>,
+    /// 補償で埋める灰色の明るさ [IRE]
+    pub gray_ire: f32,
     /// ジッタ (rms) [サンプル] とライン間の相関、ワウ [サンプル, Hz]、画面上部のスキュー [サンプル]
     pub jitter: f32,
     pub jitter_correlation: f32,
@@ -106,7 +111,7 @@ impl TypeCSim {
         self.tape(field, c, seed);
         let time = self.time_base(field.index, c, extra_time, seed);
         self.correct(field, p, &time, seed);
-        self.conceal(field, c);
+        self.conceal(field, c, seed);
         self.blanking(field, p);
     }
 
@@ -217,7 +222,7 @@ impl TypeCSim {
     }
 
     /// ドロップアウト補償: 副搬送波の位相 (PAL はバーストの向きも) が合うラインの内容で埋める
-    fn conceal(&self, field: &mut Field, c: &TapeConfig) {
+    fn conceal(&self, field: &mut Field, c: &TapeConfig, seed: u64) {
         if !c.doc {
             return;
         }
@@ -225,6 +230,14 @@ impl TypeCSim {
         let ls = s.line_samples;
         let back = doc_lines(s);
         let center = 0.5 * (c.fm_hz[0] + c.fm_hz[1]);
+        let first = s.active_raster_index(field.parity);
+        let bars = c.noise_bars.map_or_else(Vec::new, |d| {
+            let lines = first..first + s.field_lines;
+            let lost = doc::envelope_drops(&self.defects.rf_level, lines.clone(), ls, c.doc_threshold_db, seed, field.index);
+            let picture = s.active_start..s.active_start + s.active_width;
+            d.plan(&doc::merge(lost), lines.end * ls, ls, first * ls..(first + back) * ls, picture)
+        });
+        let mut bars = bars.iter().peekable();
         for l in back..s.raster_lines {
             for &(a, b, depth) in &self.defects.drops[l] {
                 let rf = self.defects.rf_level[l] * spacing_loss(center, c.writing_speed, depth);
@@ -234,6 +247,15 @@ impl TypeCSim {
                 // ディエンファシスの尾を引くので、後ろは少し長めに置き換える
                 let (a, b) = (a.saturating_sub(6), (b + 36).min(ls));
                 field.data.copy_within((l - back) * ls + a..(l - back) * ls + b, l * ls + a);
+            }
+            // ノイズバー: 元のラインは補償した後のものなので、同じ画が縦に続く
+            while let Some(d) = bars.next_if(|d| d.line == l) {
+                let at = l * ls + d.start..l * ls + d.end;
+                match d.fill {
+                    Fill::Previous => field.data.copy_within(at.start - back * ls..at.end - back * ls, at.start),
+                    Fill::Gray => field.data[at].fill(c.gray_ire),
+                    Fill::Raw => {}
+                }
             }
         }
     }

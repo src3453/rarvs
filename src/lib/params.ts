@@ -157,6 +157,9 @@ export type Params = {
     doc_delay_samples: number;
     doc_hold_samples: number;
     doc_max_lines: number;
+    doc_noise_bars: boolean;
+    doc_gray: boolean;
+    doc_gray_ire: number;
     dropout_compensation: boolean;
     crease_rate: number;
     crease_fields: number;
@@ -1163,6 +1166,9 @@ export const groups: Group[] = [
       r("tape.doc_delay_samples", "DOC の遅れ", 0, 60, 1, "smp"),
       r("tape.doc_hold_samples", "DOC の戻りの遅れ", 0, 120, 1, "smp"),
       r("tape.doc_max_lines", "DOC の上限", 0, 100, 1, "ライン"),
+      b("tape.doc_noise_bars", "ノイズバーも補償"),
+      b("tape.doc_gray", "長い欠落を灰色で埋める"),
+      r("tape.doc_gray_ire", "灰色の明るさ", 0, 100, 1, "IRE"),
     ],
   },
   {
@@ -1377,7 +1383,7 @@ export const groups: Group[] = [
   },
   {
     title: "再生 NR (高級 VCR)",
-    note: "YNR は 1H のライン相関を使う HQ 回路、3D-DNR は約 1 フレームの映像メモリを使うデジタル再生回路の近似。動き部では残像を避けるため効きを下げる。",
+    note: "YNR は 1H 遅延線を使うアナログの HQ 回路、3D-DNR はフレームメモリを使うデジタル回路。どちらも差の小さい成分だけをノイズとして引く。",
     controls: [
       r("decoder.ynr_strength", "YNR (ライン相関)", 0, 1, 0.01),
       r("decoder.dnr_strength", "デジタル 3D-DNR", 0, 1, 0.01),
@@ -1995,7 +2001,12 @@ export const help: Record<string, string> = {
   "tape.doc_threshold_db": "DOC がドロップアウトとみなす RF レベルの低下 (中心搬送波で)。大きくすると浅いドロップアウトは補償されずにそのまま見える。",
   "tape.doc_delay_samples": "ドロップアウトが始まってから DOC が埋め始めるまでの遅れ。そのあいだは砂嵐が見えるので、欠落の左端に短い点が残る。",
   "tape.doc_hold_samples": "RF が戻ってから DOC が埋めるのをやめるまでの遅れ。欠落の右側まで前のラインの映像が続く。",
-  "tape.doc_max_lines": "DOC が続けて埋める長さの上限。これより長い欠落は、途中から砂嵐になる。0 で上限なし。",
+  "tape.doc_max_lines": "DOC が前のラインで続けて埋める長さの上限。これより長い欠落は、途中から砂嵐か灰色になる。0 で上限なし。",
+  "tape.doc_noise_bars":
+    "トラッキングのずれや、早送り・巻き戻し・一時停止で出るノイズバーも、RF の低下から検出して補償する (業務用デッキの動作)。" +
+    "最後に読めたラインがバーの中で縦に伸び、上限を超えたところから砂嵐か灰色になる。",
+  "tape.doc_gray": "前のラインで埋められないところ (上限を超えた欠落、画面の上端から始まるノイズバー) を、砂嵐の代わりに灰色で埋める。",
+  "tape.doc_gray_ire": "埋める灰色の明るさ。",
 
   // テープ: 傷み
   "tape.crease_rate": "テープのしわ・折れ目が現れる頻度。画面を帯状のノイズが流れる。しわの山でテープがヘッドから浮く (スペーシング) ので、搬送波の高い白い部分から崩れる。",
@@ -2140,13 +2151,13 @@ export const help: Record<string, string> = {
   "decoder.frame_buffer_bits":
     "3 次元 Y/C 分離の画面バッファのビット数 (同期先端〜ピークを量子化)。少ないと静止部分にも量子化雑音や色の等高線が乗る。0 で量子化しない。",
   "decoder.ynr_strength":
-    "高級 VHS の YNR を模した再生輝度ノイズ低減。1H 遅延線の再帰的なライン相関で平坦部のノイズを抑え、差が大きい縦エッジでは効きを弱める。",
+    "再生輝度のノイズ低減。1H 遅延線の巡回ローパスで上下のラインと揃わない成分を取り出し、小さい分だけを引く。上下のラインが大きく違う所では働かない。3 倍モードの実機は 0.55 前後から、標準モードは 0.35 前後から。強いほど縦方向の細かい模様が甘くなる。",
   "decoder.dnr_strength":
-    "デッキ側のデジタル 3D-DNR。約 1 フレーム前の同じフィールド位相と輝度・色差を比べ、静止部分を時間方向に平均する。動きの誤判定や強い設定では残像が出る。",
+    "デッキ側のデジタル 3D-DNR。1 フレーム前の NR 後の画と輝度・色差を別々に比べ、小さい差だけをノイズとして引く。1 で巡回係数 7/8。強いほど静止部分のノイズは減るが、淡い動きに残像が出る。",
   "decoder.dnr_motion_threshold_ire":
-    "DNR の動き判定しきい値。大きくすると動きを静止とみなしてノイズは減るが残像が増え、小さくすると残像は減るが動き部での NR が弱くなる。",
+    "フレーム間の差がこれ以上なら動きとみなして補正をやめる。補正量の上限もこの 3/8 になる。実機の LSI は約 4〜5.5 IRE。大きくするとノイズは減るが残像が増える。",
   "decoder.nr_bits":
-    "再生 NR 回路の ADC と DAC のビット数。JVC の資料に沿った初期値は 6 bit。少ないほど量子化段差が見え、0 は量子化なし。NR を両方 0 にすると量子化も通らない。",
+    "3D-DNR の前後の ADC・DAC のビット数。実機は 8〜10 bit。少ないほど量子化段差が見え、0 は量子化なし。3D-DNR が 0 なら量子化も通らない。",
   "decoder.chroma_bw_mhz": "受像機で復調した後の色差の帯域。小さいほど色がにじむ。I/Q (I 広帯域) 方式では I の帯域。",
   "encoder.setup":
     "送り側の黒レベル。北米の NTSC (RS-170A / SMPTE 170M) は 7.5 IRE、法令改正前の日本の NTSC-J は 0 IRE (セットアップなし)。" +
@@ -2436,6 +2447,8 @@ const typeC = (p: Params) => composite(p) && p.tape.enabled && isDirectComposite
 const analogTape = (p: Params) => (composite(p) || betacamTape(p)) && p.tape.enabled && !isDigitalFormat(p.tape.format);
 /** 低域変換クロマのテープ処理 (外付けの TBC を含む) を通すか */
 const colorUnder = (p: Params) => analogTape(p) && !betacamTape(p) && !typeC(p);
+/** 長い欠落の扱い。ベータカムと Type C ではノイズバーだけに効く */
+const docLong = (p: Params) => analogTape(p) && p.tape.dropout_compensation && (colorUnder(p) || p.tape.doc_noise_bars);
 /** DV の記録・再生を通すか (コンポジットを通さなくても FireWire 取り込みとして効く) */
 const dvTape = (p: Params) => p.tape.enabled && isDigitalFormat(p.tape.format);
 const fmModel = (p: Params) => p.tape.luma_model === "fm" || betacamTape(p) || typeC(p);
@@ -2542,7 +2555,10 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
   "tape.chroma_comb": (p) => colorUnder(p) && !p.tape.format.startsWith("umatic"),
   "tape.doc_delay_samples": (p) => colorUnder(p) && p.tape.dropout_compensation,
   "tape.doc_hold_samples": (p) => colorUnder(p) && p.tape.dropout_compensation,
-  "tape.doc_max_lines": (p) => colorUnder(p) && p.tape.dropout_compensation,
+  "tape.doc_max_lines": docLong,
+  "tape.doc_noise_bars": (p) => analogTape(p) && p.tape.dropout_compensation,
+  "tape.doc_gray": docLong,
+  "tape.doc_gray_ire": (p) => docLong(p) && p.tape.doc_gray,
   "tape.chroma_delay_samples": colorUnder,
   "tape.fm_channel_mhz": fmModel,
   "tape.fm_noise": fmModel,
@@ -2672,7 +2688,7 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
   "decoder.ynr_strength": analogTape,
   "decoder.dnr_strength": analogTape,
   "decoder.dnr_motion_threshold_ire": (p) => analogTape(p) && p.decoder.dnr_strength > 0,
-  "decoder.nr_bits": analogTape,
+  "decoder.nr_bits": (p) => analogTape(p) && p.decoder.dnr_strength > 0,
   "decoder.pal_delay_line": (p) => chromaDemod(p) && p.standard === "pal",
   "decoder.luma_shelf_mhz": (p) => analogRx(p) && p.decoder.luma_shelf_db !== 0,
   "decoder.chroma_shelf_mhz": (p) => analogRx(p) && p.decoder.chroma_shelf_db !== 0,
@@ -2835,6 +2851,9 @@ const digitalSpecs: Record<DigitalFormat, DeepPartial<Params>> = {
 // 欠落 (dropout_*) の長さは、テープ上でトラックの幅の約 3 倍 (VHS の SP・EP の実測の比、docs/artifact-realism.md) を
 // サンプルに直したもの。発生率は、欠ける量が方式どうしで釣り合うように決めた
 // 家庭用の方式の雑音 (noise) は、VHS を市販の SP テープ 1 本の実測に合わせ、ほかは VHS との比で決めた (実測はない)
+/** TBC を内蔵する業務用デッキの補償: ノイズバーも前のラインと灰色で埋める (docs/vcr-dropout-compensation.md) */
+const studioDoc = { doc_noise_bars: true, doc_gray: true, doc_max_lines: 8 };
+
 const formatSpecs: Record<Exclude<TapeFormat, "custom" | DigitalFormat>, FormatSpec> = {
   vhs: {
     fm: { ntsc: [3.4, 4.4], pal: [3.8, 4.8] }, colorUnder: { ntsc: 629, pal: 627 },
@@ -2870,12 +2889,12 @@ const formatSpecs: Record<Exclude<TapeFormat, "custom" | DigitalFormat>, FormatS
   betacam: {
     fm: { ntsc: [4.4, 6.4], pal: [4.4, 6.4] }, colorUnder: { ntsc: 688, pal: 685 },
     lumaBw: 4.1, channel: 10.5, noise: 0.0075, connection: "component", speed: { ntsc: 6.9, pal: 5.75 }, media: "cobalt",
-    extra: { tape: { chroma_bw_khz: 1500, dropout_rate: 0.00011, dropout_length: 500 }, betacam: { c_fm_low_mhz: 4.0, c_fm_high_mhz: 5.7 } },
+    extra: { tape: { chroma_bw_khz: 1500, dropout_rate: 0.00011, dropout_length: 500, ...studioDoc }, betacam: { c_fm_low_mhz: 4.0, c_fm_high_mhz: 5.7 } },
   },
   betacam_sp: {
     fm: { ntsc: [6.8, 8.8], pal: [6.8, 8.8] }, colorUnder: { ntsc: 688, pal: 685 },
     lumaBw: 5.5, channel: 14, noise: 0.0045, connection: "component", speed: { ntsc: 6.9, pal: 5.75 }, media: "metal_particle",
-    extra: { tape: { chroma_bw_khz: 2000, dropout_rate: 0.00005, dropout_length: 500 }, betacam: { c_fm_low_mhz: 5.6, c_fm_high_mhz: 7.3 } },
+    extra: { tape: { chroma_bw_khz: 2000, dropout_rate: 0.00005, dropout_length: 500, ...studioDoc }, betacam: { c_fm_low_mhz: 5.6, c_fm_high_mhz: 7.3 } },
   },
   // 帯域と雑音は、水平解像度 250 / 330 本・S/N 46 dB の公称値に合わせた (docs/umatic.md)
   umatic: {
@@ -2893,7 +2912,7 @@ const formatSpecs: Record<Exclude<TapeFormat, "custom" | DigitalFormat>, FormatS
   type_c: {
     fm: { ntsc: [7.06, 10.0], pal: [7.16, 8.9] }, colorUnder: { ntsc: 688, pal: 685 },
     lumaBw: 5.5, channel: 16, noise: 0.007, connection: "composite", speed: { ntsc: 25.59, pal: 21.39 }, media: "cobalt",
-    extra: { tape: { emphasis_db: 8, emphasis_mhz: 0.42, white_clip_ire: 250, dropout_rate: 0.00008, dropout_length: 200 } },
+    extra: { tape: { emphasis_db: 8, emphasis_mhz: 0.42, white_clip_ire: 250, dropout_rate: 0.00008, dropout_length: 200, ...studioDoc } },
   },
 };
 
@@ -2916,6 +2935,7 @@ export function formatDiff(format: TapeFormat, standard: Standard, full = true):
         fm_noise: f.noise, color_under_khz: f.colorUnder[standard], luma_bw_mhz: f.lumaBw,
         writing_speed_mps: f.speed[standard], magnetic_media: f.media,
         chroma_bw_khz: 500, dropout_rate: 0.00028, dropout_length: 400,
+        doc_noise_bars: false, doc_gray: false, doc_max_lines: 20,
         // 一部のフォーマットだけが変える値 (選び直したときに残らないよう、ここで家庭用の値に戻す)
         emphasis_db: 10, emphasis_mhz: 0.6, white_clip_ire: 150, chroma_noise_ire: 1, chroma_phase_noise_deg: 3, rf_saturation: 1.5,
       },

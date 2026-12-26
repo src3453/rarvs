@@ -107,7 +107,7 @@ const notes: Record<string, string> = {
   "VBI (帰線区間のデータ・試験信号)":
     "Signals superimposed in the vertical blanking interval. Visible when the receiver's vertical hold slips and the picture rolls, when the vertical position is raised, or when a comb filter or dropout compensation uses neighboring lines. Recorded onto tape as-is.",
   "再生 NR (高級 VCR)":
-    "YNR approximates the HQ circuit using 1H line correlation; 3D-DNR approximates a digital playback circuit using about one frame of video memory. Both reduce their effect in moving areas to avoid smearing.",
+    "YNR is the analog HQ circuit with a 1H delay line; 3D-DNR is a digital circuit with a frame memory. Both subtract only small differences as noise.",
   "受像機: 発振器 (クロック)":
     "Frequency errors of the receiver's crystal or ceramic resonators. ppm is relative to the nominal frequency (1 ppm ≈ 3.58 Hz for the NTSC color subcarrier, ≈ 0.016 Hz for horizontal). Offset, drift, wow and flutter affect frequency; jitter affects line-by-line timing.",
   "出力 (インターレース解除)":
@@ -369,6 +369,9 @@ const labels: Record<string, string> = {
   "tape.doc_delay_samples": "DOC delay",
   "tape.doc_hold_samples": "DOC release delay",
   "tape.doc_max_lines": "DOC limit",
+  "tape.doc_noise_bars": "Compensate noise bars",
+  "tape.doc_gray": "Fill long dropouts with gray",
+  "tape.doc_gray_ire": "Gray level",
   "tape.crease_rate": "Creases (per minute)",
   "tape.crease_fields": "Crease length",
   "tape.scratch_rate": "Scratches (per minute)",

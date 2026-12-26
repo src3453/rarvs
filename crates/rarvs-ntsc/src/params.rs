@@ -492,8 +492,14 @@ pub struct TapeParams {
     pub doc_delay_samples: f32,
     /// RF が戻ってから DOC が置き換えをやめるまでの遅れ [サンプル]
     pub doc_hold_samples: f32,
-    /// DOC が続けて置き換える長さの上限 [ライン]。これより長い欠落は砂嵐になる。0 で上限なし
+    /// DOC が前のラインで続けて置き換える長さの上限 [ライン]。これより長い欠落は砂嵐か灰色 (`doc_gray`) になる。0 で上限なし
     pub doc_max_lines: f32,
+    /// トラッキングずれや特殊再生のノイズバーも、ドロップアウトとして補償する (業務用デッキ)
+    pub doc_noise_bars: bool,
+    /// 前のラインで置き換えられないところを灰色で埋める
+    pub doc_gray: bool,
+    /// 灰色の明るさ [IRE]
+    pub doc_gray_ire: f32,
 
     // --- テープの物理的な傷み ---
     /// しわ・折れ目 (クリース) の発生頻度 [回/分]
@@ -559,6 +565,9 @@ impl Default for TapeParams {
             doc_delay_samples: 7.0,
             doc_hold_samples: 14.0,
             doc_max_lines: 20.0,
+            doc_noise_bars: false,
+            doc_gray: false,
+            doc_gray_ire: 50.0,
             crease_rate: 0.0,
             crease_fields: 20.0,
             scratch_rate: 0.0,

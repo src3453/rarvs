@@ -1,27 +1,62 @@
 # VCR playback noise reduction
 
-## What the references describe
+Code: `crates/rarvs-composite/src/nr.rs`. The controls are in **再生 NR (高級 VCR)**. Both strengths default to zero, which leaves the picture untouched.
 
-- JVC's VTG82063 Section 3 describes HQ YNR as a recursive comb filter built from 1H delay elements. The playback circuit makes a low-pass reference from correlated scanlines, extracts the difference, limits it to protect edges, and subtracts the noise component. The guide explicitly calls out the tradeoff: unprotected vertical averaging softens edges, so the limiter preserves vertical detail.
-- The same guide's digital-video section describes synchronized sampling and field memory. It gives 10.7 MHz and 6–7 bit as common home-video values, and describes a Y/C-separated implementation using 6-bit digitization with separate Y and colour memories. The 6-bit ADC discussion is an example architecture, not a claim that every high-end VCR used the same converter.
-- Toshiba's 1995 3DNR paper describes a one-frame DRAM delay, cyclic comparison of current and delayed Y, and similar processing on demodulated colour differences. It says motion adaptation is needed to avoid residual images. Its implementation used 8-bit samples and a 2 Mbit DRAM, showing that the exact precision and memory varied by product and generation.
-- JVC's later HR-S9500 technical guide describes 3DYNR as frame-cyclic luminance NR, with Hadamard conversion and dynamic-vector correction to reduce residual images. The reduction amount was selectable, and NR was disabled in digital trick-play modes.
-- The supplied Section 5 is about VCR microprocessors, mechacon and timer control. It explains device control and serial data transfer, but does not specify the pixel-level YNR/DNR algorithm.
+## What the sources say
 
-## Implementation in this simulator
+### YNR (analog, 1H)
 
-The controls are in **再生 NR (高級 VCR)**. Both strengths default to zero, so existing output stays unchanged until one is enabled.
+- **JVC VTG82063, Fig. 3-4-9** gives the playback circuit. The input feeds a loop (adder, 1H delay, gain *k*) whose output is scaled by *1 − k*. That low-pass is subtracted from the input, and the residual goes through a gain *g* and a limiter before being subtracted from the input. The loop runs on the input, not on the limited output. The guide gives no value for *k*, *g* or the limiter.
+- **Panasonic AN3501NFBP**: the YNR limiter output is 110 mVp-p for a 100 mVp-p input and falls to 25–40 mVp-p for 300–800 mVp-p. The video output is 2.1 Vp-p at 100% white.
+- **Sanyo LA7386**: S/N improvement of at least 2.5 dB in LP/EP and 1.5 dB in SP, for noise at −30 dB. "Noncorrelation detection level" is 22 IRE (typ.).
 
-- **YNR** is a recursive low-pass along field scanlines (the 1H-correlated direction) applied to recovered luminance. A soft edge gate and a bounded correction preserve strong vertical edges.
-- **Digital 3D-DNR** compares Y, U and V with the same field parity from two fields earlier (one frame). A cross-shaped low-pass of the luma difference estimates motion; temporal averaging fades out as measured motion rises. Filtered results are fed back into field memory for cyclic noise reduction.
-- **NR ADC/DAC bit depth** quantizes the Y/C planes on both sides of the digital processing. It defaults to 6 bits based on the JVC example, supports 0–10 bits, and uses 0 for no quantization. The model maps Y to -40..120 IRE and U/V to ±0.5 white-level units before quantizing. It does not reproduce the source guide's 10.7 MHz sampling clock or its exact memory wiring.
+### 3D-DNR (digital, one frame)
 
-This is a software model of the published signal path, not a cycle-accurate copy of a particular VCR's IC. In particular, motion detection approximates the cited Hadamard/vector-correction approach with a local luma-difference measure, and stronger temporal settings can still leave trails around fast motion. The current pipeline applies this filter at the recovered Y/C boundary in the decoder; when post-tape RF is enabled, that RF noise is also downstream of NR and can be reduced.
+- **NEC µPD64083**, chapter 7 and register 06h: current field minus the noise-reduced field one frame earlier → nonlinear filter → subtracted from the current field, for Y and C separately. The filter has slope *k* = 6/8 or 7/8, a limit of 0–3 LSB, and returns to zero at 6 or 8 LSB with slope −1 (LSB at 8 bits). The standard setting is 6/8, 1 LSB, 6 LSB. 140 IRE is 820 of 1024 codes with the pedestal at 256, so 1 LSB at 8 bits is 0.68 IRE. NR stops for signals with non-standard vertical or frame sync.
+- **Toshiba TC9098F** (*Toshiba Review*, 1995; used in the A-BV3): 8-bit converters, a 2 Mbit frame memory for Y and R−Y/B−Y, motion detection from both Y and C. The Y noise is taken from a low-passed Y and subtracted from the full-band Y. Measured improvement: luma about 1 dB (SP) and 2 dB (EP) at the best input S/N, more for noisier input; chroma about 2–3 dB (SP) and 4 dB (EP).
+
+### Corrections to earlier notes
+
+- The 6-bit, 10.7 MHz digitizer in VTG82063 section 3.6 belongs to the still / multi-screen field memory. It is not a noise reducer, so it no longer sets the default bit depth.
+- The notes on JVC's HR-S9500 (Hadamard transform, dynamic vector correction) could not be checked again: the linked transcription was not accessible. Nothing in the model depends on them.
+
+## Model
+
+| Part | Value | Basis |
+| --- | --- | --- |
+| YNR topology | Fig. 3-4-9 | JVC |
+| YNR *k* | 0.5 | assumption, fits the LA7386 figures |
+| YNR *g* | strength 0–1 | 0.35 ≈ 1.6 dB, 0.55 ≈ 2.6 dB, 1 ≈ 4.8 dB on white noise |
+| YNR limiter | ±3.7 IRE | AN3501, converted with 2.1 Vp-p = 140 IRE |
+| YNR off, loop restarted | line difference > 22 IRE | level from LA7386; what the chip does then is an assumption |
+| DNR *k* | strength × 7/8 | µPD64083 |
+| DNR zero level | motion threshold, default 5.5 IRE | 8 LSB of the µPD64083 |
+| DNR limit | 3/8 of the threshold | 3 of 8 LSB |
+| DNR converters | 8 bits by default, 0–10 | Toshiba 8, NEC 10; range from the NEC levels |
+
+The YNR comes first and is not quantized, since it is analog. The colour differences already carry the receiver's saturation here, so the DNR levels for them are scaled by it.
+
+Measured through the whole tape model (default parameters, flat grey, 60 fields, standard deviation in 8-bit output codes):
+
+| Setting | Y | R−Y | B−Y |
+| --- | --- | --- | --- |
+| off | 3.97 | 5.04 | 8.92 |
+| YNR 0.55 | 2.94 | 5.04 | 8.91 |
+| YNR 1 | 2.29 | 5.04 | 8.91 |
+| DNR 0.5 | 2.87 | 3.68 | 6.45 |
+| DNR 1 | 2.30 | 3.13 | 5.55 |
+| both 1 | 1.05 | 3.13 | 5.54 |
+
+## Not modelled
+
+- The recording side of the HQ YNR, which raises small vertical detail to make up for the playback loss. Playback YNR alone therefore softens faint vertical detail.
+- Toshiba's low-pass in the luma noise path (cutoff not published), its separate motion detector, and NEC's stop on non-standard sync.
+- Post-tape RF noise is added before this block, so NR reduces it too.
 
 ## References
 
-- JVC, *Video Technical Guide VTG82063*, [Section 3 — Video Circuit](https://decode-orc.github.io/analogue-video-specifications/vhs/JVC-Video-Technical-Guide-VTG82063/section-3/), especially 3.3.6, 3.4 and 3.6.
-- JVC, *Video Technical Guide VTG82063*, [Section 4 — Servo Circuit](https://decode-orc.github.io/analogue-video-specifications/vhs/JVC-Video-Technical-Guide-VTG82063/section-4/), YNR pulse timing.
-- JVC, *Video Technical Guide VTG82063*, [Section 5 — Microprocessor Systems](https://decode-orc.github.io/analogue-video-specifications/vhs/JVC-Video-Technical-Guide-VTG82063/section-5/), included to distinguish control firmware from the video NR datapath.
-- M. Takahashi, “Three-Dimensional Digital Noise Reduction System for Home Hi-Fi VCRs,” *Toshiba Review* 50(8), 1995, [article PDF](https://www.global.toshiba/content/dam/toshiba/migration/corp/techReviewAssets/tech/review/1995/08/50_08pdf/f03.pdf).
-- JVC, *HR-S9500 Video Technical Guide* (1999), [technical guide transcription](https://studylib.net/doc/25695121/jvc-hr-s9500u-english), Section 2.2.2, playback-mode video processor.
+- JVC, *Video Technical Guide VTG82063*, [Section 3 — Video Circuit](https://decode-orc.github.io/analogue-video-specifications/vhs/JVC-Video-Technical-Guide-VTG82063/section-3/), 3.4.2, 3.4.3 and 3.6.
+- NEC, *µPD64083 data sheet* S15849JJ2V0DS (Japanese), [PDF](https://www.renesas.cn/zh/document/dst/upd64083), chapters 3, 7, 8 and table 15-2.
+- M. Takahashi, "Three-Dimensional Digital Noise Reduction System for Home Hi-Fi VCRs", *Toshiba Review* 50(8), 1995, [PDF](https://www.global.toshiba/content/dam/toshiba/migration/corp/techReviewAssets/tech/review/1995/08/50_08pdf/f03.pdf).
+- Panasonic, *AN3501NFBP data sheet*, [PDF](https://static.chipdip.ru/lib/648/DOC049648764.pdf), p. 7.
+- Sanyo, *LA7386 data sheet* No. 5472, [PDF](https://www.radioland.net.ua/data/la7386.pdf), p. 4.

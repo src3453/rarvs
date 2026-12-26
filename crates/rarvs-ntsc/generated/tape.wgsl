@@ -907,18 +907,26 @@ fn tapeDropouts(@builtin(global_invocation_id) tid_1 : vec3<u32>)
             }
             else
             {
-                if((drop_0.mode_0) == u32(1))
+                if((drop_0.mode_0) == u32(3))
                 {
-                    var _S85 : f32 = Rng_normal_0(&(rng_1), p_6.normScale_0);
-                    tapeY_0[i_0] = 75.0f + 30.0f * _S85;
+                    tapeY_0[i_0] = drop_0.depth_0;
                     tapeC_0[i_0] = 0.0f;
                 }
                 else
                 {
-                    var _S86 : f32 = p_6.lumaNoiseIre_0 * (1.0f / max(spacingLoss_0(carrier_0(tapeY_0[i_0]), drop_0.depth_0), 0.019999999552965164f) - 1.0f);
-                    var _S87 : f32 = Rng_normal_0(&(rng_1), p_6.normScale_0);
-                    tapeY_0[i_0] = tapeY_0[i_0] + _S86 * _S87;
-                    tapeC_0[i_0] = tapeC_0[i_0] * drop_0.cuLoss_0;
+                    if((drop_0.mode_0) == u32(1))
+                    {
+                        var _S85 : f32 = Rng_normal_0(&(rng_1), p_6.normScale_0);
+                        tapeY_0[i_0] = 75.0f + 30.0f * _S85;
+                        tapeC_0[i_0] = 0.0f;
+                    }
+                    else
+                    {
+                        var _S86 : f32 = p_6.lumaNoiseIre_0 * (1.0f / max(spacingLoss_0(carrier_0(tapeY_0[i_0]), drop_0.depth_0), 0.019999999552965164f) - 1.0f);
+                        var _S87 : f32 = Rng_normal_0(&(rng_1), p_6.normScale_0);
+                        tapeY_0[i_0] = tapeY_0[i_0] + _S86 * _S87;
+                        tapeC_0[i_0] = tapeC_0[i_0] * drop_0.cuLoss_0;
+                    }
                 }
             }
             n_1 = n_1 + u32(1);
