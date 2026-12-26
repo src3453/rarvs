@@ -42,7 +42,7 @@ const words: Record<string, string> = {
   "template.camcorder": "Camcorder playback (date recorded on tape)", "template.recording": "Camcorder recording", "template.deck": "Home deck playback",
   text: "Text", "text.title": "Line breaks are allowed. <color=#f00>…</color> <size=3>…</size> <blink>…</blink> change only a part",
   "token.battery": "Battery remaining (%)", "token.counter": "Counter (H:MM:SS)", "token.date": "Date (AUG.12 1995)", "token.dateParts": "Date (AUG 12.1995)",
-  "token.remain": "Tape remaining (H:MM)", "token.remainMin": "Tape remaining (minutes)", "token.tc": "Timecode", "token.time": "Time (24-hour)", "token.time12": "Time (AM / PM)",
+  "token.remain": "Tape remaining (H:MM)", "token.remainMin": "Tape remaining (minutes)", "token.tc": "Timecode", "token.tcHms": "Timecode (1:02:03)", "token.tcShort": "Timecode (1:02:03;04)", "token.frame": "Total frames (6 digits)", "token.time": "Time (24-hour)", "token.time12": "Time (AM / PM)",
   tools: "Tools", "tool.pen": "Pen", "tool.erase": "Eraser", "tool.line": "Line", "tool.fill": "Fill",
   "unit.dot": "dots", "unit.fps": "fps", "unit.min": "min", "unit.perSecond": "Hz",
   "warn.disabled": "“Show the OSD” is off", "warn.route": "The {name} route has no OSD",

@@ -171,6 +171,9 @@ export function graphicUse(graphic: string, over: Partial<OsdGraphicUse> = {}): 
 export const TOKENS: { token: string; key: string; ja: string }[] = [
   { token: "{counter}", key: "osdEd.token.counter", ja: "カウンタ (H:MM:SS)" },
   { token: "{tc}", key: "osdEd.token.tc", ja: "タイムコード" },
+  { token: "{hh:1}:{mm}:{ss}", key: "osdEd.token.tcHms", ja: "タイムコード (1:02:03)" },
+  { token: "{hh:1}:{mm}:{ss}{sep}{ff}", key: "osdEd.token.tcShort", ja: "タイムコード (1:02:03;04)" },
+  { token: "{frame:6}", key: "osdEd.token.frame", ja: "通しのフレーム数 (6 桁)" },
   { token: "{date}", key: "osdEd.token.date", ja: "日付 (AUG.12 1995)" },
   { token: "{MON} {D}.{Y}", key: "osdEd.token.dateParts", ja: "日付 (AUG 12.1995)" },
   { token: "{time}", key: "osdEd.token.time", ja: "時刻 (24 時間)" },

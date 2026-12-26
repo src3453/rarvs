@@ -167,7 +167,9 @@ It does not reproduce vertical sync waveforms or real vertical lock behavior.
 
 Every path's final picture can be converted to 4:3 or 16:9 with the output's Final screen aspect.
 Stretch (anamorphic) widens a 4:3 picture like a 4:3 source on a 16:9 TV; Keep aspect preserves the shape
-and fills the remainder with black (letterbox for 16:9 on 4:3, pillarbox for 4:3 on 16:9).
+and fills the remainder with bars (letterbox for 16:9 on 4:3, pillarbox for 4:3 on 16:9).
+Crop keeps the shape, fills the screen and discards the overflow (sides for 16:9 to 4:3, top and bottom for 4:3 to 16:9).
+Bars can be any color, or the same picture enlarged and blurred, with adjustable blur, brightness, saturation, hue and color temperature.
 The reverse (16:9 to 4:3) uses the same setting. For a 16:9 DVD, set the disc aspect to 16:9 so the
 conversion input is 16:9. Preview, recording and export share the conversion, and export passes the
 resulting aspect to ffmpeg's `aspect`.
@@ -208,7 +210,7 @@ npm run tauri dev
 
 Inputs are test patterns, cameras (DirectShow on Windows, AVFoundation on macOS; OBS virtual camera works too), windows (Windows / macOS), NDI, Spout, videos and still images.
 macOS (12.3 or later) needs the Camera and Screen Recording permissions under System Settings > Privacy & Security (restart the app after allowing screen recording). Windows are captured with their title bar and without audio.
-Camera, video and window inputs can use the "Video Input (Camera / File)" scaling: stretch, keep aspect ratio (black borders) or original size (keep pixels). Changing it reopens the open input (a video resumes from its current position).
+Camera, video and window inputs can use the "Video Input (Camera / File)" scaling: stretch, keep aspect ratio (with bars), crop to fill the screen, or original size (keep pixels). The bar color or blur is set there too, separately from the final screen bars, and also applies around still images; these bars go through the tape and receiver. Changing it reopens the open input (a video resumes from its current position).
 Opening a video file runs its picture through the tape chain and its audio through the tape audio track (linear/Hi-Fi, hiss, wow/flutter, ...), played on the default output device; while recording, that audio is recorded with the picture.
 Video files have a seek bar below the screen and play / pause / restart buttons (playback stops at the end). When the picture goes through a VHS tape, pause becomes a tape still and fast forward / rewind with picture are available (Shift+→ / Shift+←; [details and sources](docs/vcr-trick-play.md), in Japanese). Space also toggles play/pause, and parameter changes apply to the picture while paused.
 With a VHS tape in the path, "Deck mechanism sounds" in the Search & Still settings plays the sounds of the deck itself (cassette insert, tape loading, drum, search) through the speakers. On by default, and playback waits for the loading sounds unless you turn that off in the same section; an optional low-pass filter keeps them out of the way of the video's audio, and recordings and exports leave the sounds out by default, with options to include them and to start exports from the tape insert ([design](docs/deck-sound-design.md), in Japanese).

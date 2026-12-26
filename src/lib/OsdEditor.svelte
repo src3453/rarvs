@@ -19,6 +19,7 @@
     osd = $bindable(),
     standard,
     pillarbox = false,
+    cropped = false,
     aspect,
     warning = "",
     onclose,
@@ -27,6 +28,8 @@
     standard: Standard;
     /** 4:3 の映像を 16:9 の中央に置いている (映像の幅は画面の 3/4) */
     pillarbox?: boolean;
+    /** 4:3 の画面の上下を切り落として 16:9 にしている */
+    cropped?: boolean;
     /** 画面の縦横比 (CSS の値) */
     aspect: string;
     /** 今の設定で OSD が出ない理由 */
@@ -415,6 +418,7 @@
         <div
           class="area"
           class:pillarbox
+          class:cropped
           class:grab={drag?.kind === "move"}
           bind:this={area}
           onpointerdown={(e) => down(e, "move")}
@@ -628,6 +632,9 @@
   }
   .area.pillarbox {
     inset: 0 12.5%;
+  }
+  .area.cropped {
+    inset: -16.667% 0;
   }
   .area.grab {
     cursor: grabbing;

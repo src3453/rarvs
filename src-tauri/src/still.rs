@@ -3,7 +3,8 @@
 
 use image::DynamicImage;
 use std::path::Path;
-use rarvs_ntsc::params::{ImageFit, ImageParams};
+use rarvs_core::aspect::{Backdrop, Matrix3};
+use rarvs_ntsc::params::{BarFill, BarParams, ImageFit, ImageParams};
 use rarvs_ntsc::{LinearFrame, RgbFrame, Standard};
 
 /// 1 フィールドぶんの入力
@@ -120,6 +121,8 @@ pub struct Still {
     last_pan: [f32; 2],
     out_rgb: RgbFrame,
     out_linear: LinearFrame,
+    /// 余白に敷く画像 (画面の大きさ)
+    back: Option<((BarParams, (usize, usize)), Pixels)>,
 }
 
 /// 画像の拡大率の上限 (拡大後の画像をメモリに持つため)
@@ -144,7 +147,41 @@ impl Still {
             last_pan: [f32::NAN; 2],
             out_rgb: RgbFrame::new(0, 0),
             out_linear: LinearFrame::new(0, 0),
+            back: None,
         })
+    }
+
+    /// 余白に敷く画像 (単色か、画像を画面いっぱいに広げてぼかしたもの)。型は元の画像と同じ
+    fn backdrop(&self, bars: &BarParams, tv: &Raster) -> Pixels {
+        let (fw, fh) = tv.size;
+        let (w, h) = self.original.size();
+        // リニア光の画像には、色も明るさもリニア光にして掛ける
+        let linear = |v: f32| v.powf(2.2);
+        let blurred = |tone: Matrix3, pixel: &(dyn Fn(usize, usize) -> [f32; 3] + Sync)| {
+            let screen = fw as f32 / tv.sample_aspect / fh as f32;
+            let b = Backdrop::new((w, h), w as f32 / h as f32, screen, bars.sigma(), tone, pixel);
+            (0..fw * fh)
+                .flat_map(|i| b.sample(((i % fw) as f32 + 0.5) / fw as f32, ((i / fw) as f32 + 0.5) / fh as f32))
+                .collect::<Vec<f32>>()
+        };
+        let at = |x: usize, y: usize, c: usize| (y * w + x) * 3 + c;
+        match (&self.original, bars.fill) {
+            (Pixels::Rgb(_), BarFill::Color) => {
+                Pixels::Rgb(RgbFrame::from_raw(fw, fh, bars.color.0.repeat(fw * fh)).unwrap())
+            }
+            (Pixels::Linear(_), BarFill::Color) => {
+                let c = bars.color.0.map(|v| linear(v as f32 / 255.0));
+                Pixels::Linear(LinearFrame::from_raw(fw, fh, c.repeat(fw * fh)).unwrap())
+            }
+            (Pixels::Rgb(f), BarFill::Blur) => {
+                let px = blurred(bars.tone(bars.gain()), &|x, y| std::array::from_fn(|c| f.data[at(x, y, c)] as f32));
+                Pixels::Rgb(RgbFrame::from_raw(fw, fh, px.into_iter().map(u8::from_f).collect()).unwrap())
+            }
+            (Pixels::Linear(f), BarFill::Blur) => {
+                let px = blurred(bars.tone(linear(bars.gain())), &|x, y| std::array::from_fn(|c| f.data[at(x, y, c)]));
+                Pixels::Linear(LinearFrame::from_raw(fw, fh, px).unwrap())
+            }
+        }
     }
 
     /// 画面上での画像の大きさ [画素] (画面の画素は正方でない)
@@ -179,11 +216,11 @@ impl Still {
     /// 1 フィールドぶんの入力を作る。`dt` はフィールドの時間 [s] (パンを進める)
     #[cfg(test)]
     pub fn render(&mut self, p: &ImageParams, tv: &Standard, dt: f32) -> StillFrame<'_> {
-        self.render_on(p, &Raster::of(tv), dt)
+        self.render_on(p, &BarParams::default(), &Raster::of(tv), dt)
     }
 
-    /// 任意の画面 `tv` に置いた 1 フィールド (フレーム) ぶんの入力を作る
-    pub fn render_on(&mut self, p: &ImageParams, tv: &Raster, dt: f32) -> StillFrame<'_> {
+    /// 任意の画面 `tv` に置いた 1 フィールド (フレーム) ぶんの入力を作る。余白は `bars` で塗る
+    pub fn render_on(&mut self, p: &ImageParams, bars: &BarParams, tv: &Raster, dt: f32) -> StillFrame<'_> {
         let frame = tv.size;
         let key = ScaleKey {
             fit: p.fit,
@@ -200,6 +237,11 @@ impl Still {
             };
             self.scaled = Some((key, scaled));
         }
+        let back_key = (*bars, frame);
+        if self.back.as_ref().is_none_or(|(k, _)| *k != back_key) {
+            self.back = Some((back_key, self.backdrop(bars, tv)));
+        }
+        let back = &self.back.as_ref().unwrap().1;
         let scaled = &self.scaled.as_ref().unwrap().1;
         let (sw, sh) = scaled.size();
 
@@ -240,8 +282,8 @@ impl Still {
             origin[1] = (origin[1] / 2.0).floor() * 2.0;
         }
 
-        match scaled {
-            Pixels::Rgb(src) => {
+        match (scaled, back) {
+            (Pixels::Rgb(src), Pixels::Rgb(back)) => {
                 if (self.out_rgb.width, self.out_rgb.height) != frame {
                     self.out_rgb = RgbFrame::new(frame.0, frame.1);
                 }
@@ -252,14 +294,17 @@ impl Still {
                     frame,
                     origin,
                     1.0,
+                    (&back.data, 1.0),
                 );
                 StillFrame::Rgb(&self.out_rgb)
             }
-            Pixels::Linear(src) => {
+            (Pixels::Linear(src), Pixels::Linear(back)) => {
                 if (self.out_linear.width, self.out_linear.height) != frame {
                     self.out_linear = LinearFrame::new(frame.0, frame.1);
                 }
                 let gain = 2f32.powf(p.exposure_ev);
+                // ぼかした画像には露出も掛け、選んだ色はそのまま出す
+                let back_gain = if bars.fill == BarFill::Blur { gain } else { 1.0 };
                 place(
                     &src.data,
                     (sw, sh),
@@ -267,21 +312,21 @@ impl Still {
                     frame,
                     origin,
                     gain,
+                    (&back.data, back_gain),
                 );
                 StillFrame::Linear(&self.out_linear)
             }
+            _ => unreachable!("余白の型は元の画像と同じ"),
         }
     }
 }
 
 trait Sample: Copy {
-    const ZERO: Self;
     fn to_f(self) -> f32;
     fn from_f(v: f32) -> Self;
 }
 
 impl Sample for u8 {
-    const ZERO: Self = 0;
     fn to_f(self) -> f32 {
         self as f32
     }
@@ -291,7 +336,6 @@ impl Sample for u8 {
 }
 
 impl Sample for f32 {
-    const ZERO: Self = 0.0;
     fn to_f(self) -> f32 {
         self
     }
@@ -300,7 +344,8 @@ impl Sample for f32 {
     }
 }
 
-/// `src` (RGB) を左上が `origin` に来るように `dst` へ置く (はみ出しは黒、端数はバイリニア補間)。`gain` を掛ける
+/// `src` (RGB) を左上が `origin` に来るように `dst` へ置く (端数はバイリニア補間)。`gain` を掛ける。
+/// 画像の外は `back` (画面と同じ大きさの画像と、それに掛ける倍率) を出す
 fn place<T: Sample>(
     src: &[T],
     (sw, sh): (usize, usize),
@@ -308,23 +353,25 @@ fn place<T: Sample>(
     (dw, dh): (usize, usize),
     origin: [f32; 2],
     gain: f32,
+    (back, back_gain): (&[T], f32),
 ) {
     let (ox, oy) = (origin[0], origin[1]);
     // 整数位置で倍率 1 なら行ごとにコピーする (止めている引き伸ばし表示は元と同じ画素になる)
-    if ox.fract() == 0.0 && oy.fract() == 0.0 && gain == 1.0 {
+    if ox.fract() == 0.0 && oy.fract() == 0.0 && gain == 1.0 && back_gain == 1.0 {
         let (ox, oy) = (ox as isize, oy as isize);
         for y in 0..dh {
             let row = &mut dst[y * dw * 3..(y + 1) * dw * 3];
+            let back = &back[y * dw * 3..(y + 1) * dw * 3];
             let sy = y as isize - oy;
             if sy < 0 || sy >= sh as isize {
-                row.fill(T::ZERO);
+                row.copy_from_slice(back);
                 continue;
             }
             for x in 0..dw {
                 let sx = x as isize - ox;
                 let px = &mut row[x * 3..x * 3 + 3];
                 if sx < 0 || sx >= sw as isize {
-                    px.fill(T::ZERO);
+                    px.copy_from_slice(&back[x * 3..x * 3 + 3]);
                 } else {
                     px.copy_from_slice(&src[(sy as usize * sw + sx as usize) * 3..][..3]);
                 }
@@ -332,12 +379,12 @@ fn place<T: Sample>(
         }
         return;
     }
-    // 画像の外は黒として補間する
-    let get = |x: isize, y: isize, c: usize| -> f32 {
+    // 画像の外は、その画素に敷く余白の色として補間する
+    let get = |x: isize, y: isize, c: usize, outside: f32| -> f32 {
         if x < 0 || y < 0 || x >= sw as isize || y >= sh as isize {
-            0.0
+            outside
         } else {
-            src[(y as usize * sw + x as usize) * 3 + c].to_f()
+            src[(y as usize * sw + x as usize) * 3 + c].to_f() * gain
         }
     };
     for y in 0..dh {
@@ -351,9 +398,11 @@ fn place<T: Sample>(
             let wx = fx - x0;
             let x0 = x0 as isize;
             for c in 0..3 {
-                let top = get(x0, y0, c) * (1.0 - wx) + get(x0 + 1, y0, c) * wx;
-                let bot = get(x0, y0 + 1, c) * (1.0 - wx) + get(x0 + 1, y0 + 1, c) * wx;
-                dst[(y * dw + x) * 3 + c] = T::from_f((top * (1.0 - wy) + bot * wy) * gain);
+                let i = (y * dw + x) * 3 + c;
+                let out = back[i].to_f() * back_gain;
+                let top = get(x0, y0, c, out) * (1.0 - wx) + get(x0 + 1, y0, c, out) * wx;
+                let bot = get(x0, y0 + 1, c, out) * (1.0 - wx) + get(x0 + 1, y0 + 1, c, out) * wx;
+                dst[i] = T::from_f(top * (1.0 - wy) + bot * wy);
             }
         }
     }
@@ -411,13 +460,38 @@ mod tests {
     fn place_integer_and_fractional() {
         let src: Vec<u8> = (0..2 * 2 * 3).map(|i| i as u8 * 10).collect();
         let mut dst = vec![0u8; 3 * 2 * 3];
-        place(&src, (2, 2), &mut dst, (3, 2), [1.0, 0.0], 1.0);
+        let black = [0u8; 3 * 2 * 3];
+        place(&src, (2, 2), &mut dst, (3, 2), [1.0, 0.0], 1.0, (&black, 1.0));
         assert_eq!(&dst[0..3], &[0, 0, 0]);
         assert_eq!(&dst[3..9], &src[0..6]);
-        place(&src, (2, 2), &mut dst, (3, 2), [0.5, 0.0], 1.0);
+        place(&src, (2, 2), &mut dst, (3, 2), [0.5, 0.0], 1.0, (&black, 1.0));
         // 左端は黒と最初の画素の中間
         assert_eq!(dst[0], 0);
         assert_eq!(dst[3], ((0.0 + 30.0) / 2.0 + 0.5) as u8);
+    }
+
+    /// 横長の画像を収めたときの上下の余白が、選んだ色・ぼかした画像になる
+    #[test]
+    fn bars_are_painted_around_the_image() {
+        let img = image::RgbImage::from_pixel(320, 180, image::Rgb([200, 100, 50]));
+        let path = std::env::temp_dir().join(format!("vhs_still_bars_{}.png", std::process::id()));
+        DynamicImage::ImageRgb8(img).save(&path).unwrap();
+        let mut still = Still::load(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        let tv = Raster::of(rarvs_ntsc::TvStandard::Ntsc.spec());
+        let p = ImageParams { fit: ImageFit::Contain, ..Default::default() };
+        let mut at = |bars: &BarParams, y: usize| -> [u8; 3] {
+            let StillFrame::Rgb(f) = still.render_on(&p, bars, &tv, 0.0) else { panic!() };
+            f.data[(y * f.width + f.width / 2) * 3..][..3].try_into().unwrap()
+        };
+        let mut bars = BarParams::default();
+        assert_eq!(at(&bars, 5), [0, 0, 0]);
+        bars.color.0 = [10, 20, 30];
+        assert_eq!(at(&bars, 5), [10, 20, 30]);
+        assert_eq!(at(&bars, tv.size.1 / 2), [200, 100, 50]);
+        bars.fill = BarFill::Blur;
+        bars.brightness = 0.5;
+        assert_eq!(at(&bars, 5), [100, 50, 25]);
     }
 
     #[test]

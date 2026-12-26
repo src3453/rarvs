@@ -161,7 +161,7 @@ export const help1: Record<string, string> = {
   "wvhs.show_blanking": "Shows the vertical-blanking DATA line (a 128-bit NRZ timecode) as a single row at the top of the picture, like a monitor where the blanking data is visible. DATA sends white for 1 and black for 0, with an 8-bit tick pattern and the frame number (bit rate and position are assumptions). Only the top row is replaced; the rest of the picture is unchanged.",
   "image.fit": "How the image is fitted to the 4:3 screen. “Original size” keeps image pixels and pans to see beyond the screen. “Dot-clock locked” places each pixel at an integer number of 4fsc samples × integer lines without interpolation (640 wide → 1 sample, 320 wide → 2 samples) and aligns horizontal position to the subcarrier period; for CGA / Apple II artifact colors.",
   "source.fit":
-    "How camera, video file and window capture are fitted to the screen. Stretch ignores the aspect ratio and fills the screen; Keep aspect preserves the source shape and fills the rest with black; Original size keeps the source pixels, crops the overflow at the center and surrounds a smaller picture with black. Changing it reopens the open input (a video resumes from its current position).",
+    "How camera, video file and window capture are fitted to the screen. Stretch ignores the aspect ratio and fills the screen; Keep aspect preserves the source shape and fills the rest with bars; Crop to fill keeps the shape, fills the screen and discards the overflow (the sides when 16:9 goes to 4:3); Original size keeps the source pixels, crops the overflow at the center and surrounds a smaller picture with bars. Changing it reopens the open input (a video resumes from its current position).",
   dubs:
     "Repeats record and playback on another deck, passing the composite signal straight through without decoding. 0 is normal (one generation). The random state differs per generation, so dropouts and jitter vary, and sync, burst, resolution and color losses accumulate. Has no effect on digital (DV) recording.",
   ntsc_228:
@@ -223,7 +223,9 @@ export const help1: Record<string, string> = {
   "camera.camera_gamma": "Camera gamma correction. Target γ × gamma correction ≈ 0.45 restores the original tone.",
   "timecode.enabled": "Shows the timecode on screen. Normally superimposed on the deck output, with the value read from VITC in the playback signal when present (turn on VITC under VBI to record it). Without VITC, or when noise makes it unreadable, it is derived from the playback position. Works even when the OSD is off.",
   "timecode.burn": "Burns the text into the recorded picture. The text degrades with the tape, and in search it changes to another frame's text at each noise bar. The value comes directly from the playback position, not from VITC. When off, the text is superimposed on the deck output after playback.",
-  "timecode.format": "Text to show. {tc} is 00:00:00;00; {hh} {mm} {ss} {ff} are hours, minutes, seconds and frames. Example: TCR {tc}.",
+  "timecode.format": "Text to show. {tc} is 00:00:00;00; {hh} {mm} {ss} {ff} are hours, minutes, seconds and frames; {frame} is the total frame count and {field} the field (1 / 2). {hh:1} drops the leading zero and {frame:6} pads to 6 digits. Example: TCR {tc}.",
+  "timecode.drop_frame": "Skips the numbers 00 and 01 at the start of every minute except each tenth, so that 29.97 fps NTSC stays in step with real time. When off, no numbers are skipped and the count falls about 3.6 seconds behind per hour. No effect with PAL. Also applies to VITC and OSD elements.",
+  "timecode.start": "Value of the first frame, written as hours:minutes:seconds:frames. Example: 01:00:00:00. Also applies to VITC and OSD elements.",
   "timecode.margin_x": "Distance from the left or right edge to the text box. Not used when centered.",
   "timecode.margin_y": "Distance from the top or bottom edge to the text box.",
   "timecode.position": "Where the timecode appears.",

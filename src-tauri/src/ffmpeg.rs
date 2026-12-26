@@ -10,9 +10,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
+use rarvs_core::aspect::{Backdrop, Matrix3};
 use rarvs_hdr::{HdrConfig, HdrConverter, HdrFormat};
 use rarvs_ntsc::{LinearFrame, RgbFrame, Standard};
-use rarvs_ntsc::params::SourceFit;
+use rarvs_ntsc::params::{BarColor, BarFill, SourceFit, SourceParams};
 
 /// 入出力する映像の形式 (画像サイズ・周波数・表示の縦横比)。
 /// テレビ方式 ([`Standard`]) のフィールドのほか、MUSE (ハイビジョン) のフレームにも使う
@@ -358,7 +359,7 @@ pub enum StreamSpec {
         #[serde(default)]
         scaling: ScalingMethod,
         #[serde(default)]
-        fit: SourceFit,
+        fit: SourceParams,
     },
     Window {
         title: String,
@@ -378,7 +379,7 @@ pub enum StreamSpec {
         #[serde(default)]
         scaling: ScalingMethod,
         #[serde(default)]
-        fit: SourceFit,
+        fit: SourceParams,
     },
     /// NDI のソース (ネットワーク)
     Ndi {
@@ -390,7 +391,7 @@ pub enum StreamSpec {
         #[serde(default)]
         scaling: ScalingMethod,
         #[serde(default)]
-        fit: SourceFit,
+        fit: SourceParams,
     },
     /// Spout の送信元 (同じ PC のアプリ。Windows のみ)
     Spout {
@@ -398,7 +399,7 @@ pub enum StreamSpec {
         #[serde(default)]
         scaling: ScalingMethod,
         #[serde(default)]
-        fit: SourceFit,
+        fit: SourceParams,
     },
     File {
         path: PathBuf,
@@ -410,7 +411,7 @@ pub enum StreamSpec {
         #[serde(default)]
         start: f64,
         #[serde(default)]
-        fit: SourceFit,
+        fit: SourceParams,
     },
 }
 
@@ -443,28 +444,80 @@ impl ScalingMethod {
 /// 目標の画素は正方ではない (NTSC 754×480 で 4:3)。縦横比を保つときは、画素の縦横比
 /// `p = aspect_w × h / (aspect_h × w)` を使って、入力の表示の縦横比 (`dar`) が目標の画素でも
 /// 同じに見える大きさに収める。
+///
+/// 帯は `placement.bars` の色か、映像を画面いっぱいに広げてぼかしたもので塗る。`hdr` は HDR の入力の形式
+/// (フィルタは PQ / HLG の符号のまま扱うので、帯の色と明るさも符号に直して渡す)。
 pub(crate) fn scale_filter(
-    fit: SourceFit,
+    placement: SourceParams,
     (w, h): (usize, usize),
     aspect: (u32, u32),
     scaling: ScalingMethod,
+    hdr: Option<HdrFormat>,
 ) -> String {
     let flags = scaling.ffmpeg_flags();
-    match fit {
-        SourceFit::Stretch => format!("scale={w}:{h}:flags={flags}"),
-        SourceFit::Contain => {
-            let p = aspect.0 as f64 * h as f64 / (aspect.1 as f64 * w as f64);
-            format!(
-                "scale=w='if(lte({h}*dar/{p:.6},{w}),{h}*dar/{p:.6},{w})':\
-                 h='if(lte({h}*dar/{p:.6},{w}),{h},{w}*{p:.6}/dar)':flags={flags},\
-                 pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black"
-            )
+    let p = aspect.0 as f64 * h as f64 / (aspect.1 as f64 * w as f64);
+    let bars = placement.bars;
+    // 帯より前の、映像を画面より小さく (同じ大きさまでに) するところ
+    let picture = match placement.fit {
+        SourceFit::Stretch => return format!("scale={w}:{h}:flags={flags}"),
+        SourceFit::Cover => {
+            return format!(
+                "scale=w='max({w},round({h}*dar/{p:.6}))':h='max({h},round({w}*{p:.6}/dar))':flags={flags},\
+                 crop={w}:{h}"
+            );
         }
-        SourceFit::Original => format!(
-            "crop=w='min(iw,{w})':h='min(ih,{h})':x='max(0,(iw-{w})/2)':y='max(0,(ih-{h})/2)',\
-             pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black"
+        SourceFit::Contain => format!(
+            "scale=w='if(lte({h}*dar/{p:.6},{w}),{h}*dar/{p:.6},{w})':\
+             h='if(lte({h}*dar/{p:.6},{w}),{h},{w}*{p:.6}/dar)':flags={flags}"
         ),
+        SourceFit::Original => format!(
+            "crop=w='min(iw,{w})':h='min(ih,{h})':x='max(0,(iw-{w})/2)':y='max(0,(ih-{h})/2)'"
+        ),
+    };
+    let code = |rgb: [f64; 3]| match hdr {
+        Some(f) => f.encode_rgb(rgb, &HdrConfig::default()),
+        None => rgb,
+    };
+    if bars.fill == BarFill::Color {
+        let pad = format!("pad={w}:{h}:(ow-iw)/2:(oh-ih)/2");
+        if bars.color == BarColor::default() {
+            return format!("{picture},{pad}:color=black");
+        }
+        // YUV のまま塗ると行列の違いで色がずれるので、RGB にしてから塗る
+        let format = if hdr.is_some() { "gbrp16le" } else { "gbrp" };
+        let [r, g, b] = code(bars.color.0.map(|v| v as f64 / 255.0)).map(|v| (v * 255.0).round() as u8);
+        return format!("{picture},format={format},{pad}:color=0x{r:02x}{g:02x}{b:02x}");
     }
+    // ぼかしは正方画素の小さい画像で掛ける (大きくぼかすので見た目は変わらず、軽い)
+    let bh = Backdrop::HEIGHT;
+    let bw = (bh as f64 * aspect.0 as f64 / aspect.1 as f64).round() as usize;
+    let sigma = bars.sigma() * bh as f32;
+    // 明るさは、中間の灰色が狙いどおりになる符号の比にして掛ける
+    let gain = code([bars.gain() as f64 * 0.5; 3])[0] / code([0.5; 3])[0];
+    let [r, g, b] = bars.temp_gains().map(|t| t as f64 * gain);
+    let mixer = |m: Matrix3| {
+        let row = |out: char, m: [f32; 3]| format!("{out}r={:.4}:{out}g={:.4}:{out}b={:.4}", m[0], m[1], m[2]);
+        format!("colorchannelmixer={}:{}:{}", row('r', m[0]), row('g', m[1]), row('b', m[2]))
+    };
+    // 係数の上限 (±2) を超えないように、色相と彩度は分けて掛ける
+    let tone = format!(
+        "{},{},lutrgb=r='clip(val*{r:.4},0,maxval)':g='clip(val*{g:.4},0,maxval)':b='clip(val*{b:.4},0,maxval)'",
+        mixer(bars.hue_matrix()),
+        mixer(bars.saturation_matrix()),
+    );
+    // overlay が 10 bit で扱えるのは YUV だけなので、HDR は両方を同じ行列で YUV にして重ねる
+    let (rgb, join, overlay) = if hdr.is_some() {
+        ("gbrp12le", ",scale=out_color_matrix=bt2020:out_range=tv,format=yuv444p10le", "yuv444p10")
+    } else {
+        ("gbrp", "", "gbrp")
+    };
+    format!(
+        "split[pic][src];\
+         [src]scale=w='max({bw},round({bh}*dar))':h='max({bh},round({bw}/dar))':flags=area,\
+         crop={bw}:{bh},format={rgb},gblur=sigma={sigma:.3}:steps=3,{tone},scale={w}:{h}:flags=bicubic{join}[back];\
+         [pic]{picture},format={rgb}{join}[front];\
+         [back][front]overlay=(W-w)/2:(H-h)/2:format={overlay}"
+    )
 }
 
 fn yes() -> bool {
@@ -735,7 +788,7 @@ impl FrameStream {
         let vf = format!(
             "fps={},{}",
             fmt.rate_arg(),
-            scale_filter(fit, fmt.size, fmt.aspect, scaling)
+            scale_filter(fit, fmt.size, fmt.aspect, scaling, hdr)
         );
         cmd.args([
             "-an",
@@ -1216,7 +1269,7 @@ mod tests {
                 looped: false,
                 realtime: false,
                 start: 0.0,
-                fit,
+                fit: fit.into(),
             };
             let stream = FrameStream::open(&spec, false, fmt).unwrap();
             let f = stream
@@ -1247,6 +1300,82 @@ mod tests {
         assert!(mid(&original) > 200, "中央が白でない");
         let _ = std::fs::remove_file(&wide);
         let _ = std::fs::remove_file(&small);
+    }
+
+    /// 帯の色・ぼかし・切り落としのフィルタが、通常の映像でも HDR の符号でも同じ見た目になる。ffmpeg が必要:
+    /// `cargo test -p rarvs-gui input_bars -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn input_bars_and_crop() {
+        use rarvs_hdr::{Primaries, Transfer};
+        let fmt = VideoFormat::of(rarvs_ntsc::TvStandard::Ntsc.spec());
+        let (w, h) = fmt.size;
+        // 16:9 の映像: 左右 1/16 が赤、残りが灰色 (符号は形式ごとに同じ色になる値)
+        let run = |p: SourceParams, hdr: Option<HdrFormat>| -> RgbFrame {
+            let c = |rgb: [f64; 3]| {
+                let v = hdr.map_or(rgb, |f| f.encode_rgb(rgb, &HdrConfig::default())).map(|v| (v * 255.0).round() as u8);
+                format!("0x{:02x}{:02x}{:02x}", v[0], v[1], v[2])
+            };
+            let (gray, red) = (c([0.5; 3]), c([0.8, 0.1, 0.1]));
+            let tags = if hdr.is_some() { "scale=out_color_matrix=bt2020:out_range=tv,format=yuv420p10le," } else { "" };
+            let vf = format!(
+                "drawbox=0:0:40:360:{red}:fill,drawbox=600:0:40:360:{red}:fill,{tags}{}",
+                scale_filter(p, fmt.size, fmt.aspect, ScalingMethod::Area, hdr)
+            );
+            let out = command(&ffmpeg_path())
+                .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i"])
+                .arg(format!("color={gray}:s=640x360:d=1,format=gbrp"))
+                .args(["-vf", &vf, "-frames:v", "1", "-pix_fmt"])
+                .arg(if hdr.is_some() { HdrFormat::FFMPEG_PIX_FMT } else { "rgb24" })
+                .args(["-f", "rawvideo", "-"])
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{vf}\n{}", String::from_utf8_lossy(&out.stderr));
+            match hdr {
+                Some(f) => {
+                    let c = HdrConverter::new(f, HdrConfig::default());
+                    c.convert_rgb48le(w, h, &out.stdout).unwrap().to_rgb()
+                }
+                None => RgbFrame::from_raw(w, h, out.stdout).unwrap(),
+            }
+        };
+        let near = |f: &RgbFrame, x: usize, y: usize, want: [u8; 3], tol: u8, what: &str| {
+            let got = &f.data[(y * w + x) * 3..][..3];
+            assert!(got.iter().zip(want).all(|(a, b)| a.abs_diff(b) <= tol), "{what}: {got:?} != {want:?}");
+        };
+        for hdr in [
+            None,
+            Some(HdrFormat { transfer: Transfer::Pq, primaries: Primaries::Bt2020 }),
+            Some(HdrFormat { transfer: Transfer::Hlg, primaries: Primaries::Bt2020 }),
+        ] {
+            let tol = if hdr.is_some() { 6 } else { 2 };
+            let what = format!("{hdr:?}");
+            for fit in [SourceFit::Contain, SourceFit::Original] {
+                let mut p = SourceParams::from(fit);
+                p.bars.color = BarColor([0x33, 0x66, 0x99]);
+                let f = run(p, hdr);
+                near(&f, w / 2, 3, [0x33, 0x66, 0x99], tol, &what);
+                near(&f, w / 2, h / 2, [128; 3], tol, &what);
+                p.bars.fill = BarFill::Blur;
+                p.bars.brightness = 0.5;
+                let f = run(p, hdr);
+                near(&f, w / 2, 3, [64; 3], tol, &what);
+                near(&f, w / 2, h / 2, [128; 3], tol, &what);
+                p.bars.color_temp = 1.0;
+                let f = run(p, hdr);
+                assert!(f.data[(3 * w + w / 2) * 3] > f.data[(3 * w + w / 2) * 3 + 2] + 20, "{what}: 色温度");
+                // 端の値でも ffmpeg が受け付ける
+                (p.bars.saturation, p.bars.hue_deg, p.bars.brightness, p.bars.blur_pct) = (2.0, 135.0, 1.5, 10.0);
+                run(p, hdr);
+            }
+            // 切り落とし: 左右の赤 (1/16 ずつ) は 1/8 の切り落としで消え、帯も出ない
+            let f = run(SourceFit::Cover.into(), hdr);
+            for (x, y) in [(0, 0), (w - 1, 0), (0, h - 1), (w / 2, h / 2), (w - 1, h - 1)] {
+                near(&f, x, y, [128; 3], tol, &what);
+            }
+            // 引き伸ばしなら赤が残る
+            assert!(run(SourceFit::Stretch.into(), hdr).data[1] < 60, "{what}");
+        }
     }
 
     #[test]
@@ -1327,7 +1456,7 @@ mod tests {
             looped: false,
             realtime: false,
             start: 3.0,
-            fit: SourceFit::Contain,
+            fit: SourceFit::Contain.into(),
         };
         let stream = FrameStream::open(&spec, false, VideoFormat::of(tv)).unwrap();
         let f = stream.rx.recv_timeout(std::time::Duration::from_secs(20)).unwrap();

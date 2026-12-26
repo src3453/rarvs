@@ -190,7 +190,7 @@ async fn open_source(engine: State<'_, Engine>, req: OpenRequest) -> Result<(), 
         maccap::request_camera_access()?;
     }
     // 映像入力の配置 (引き伸ばし / アスペクト比維持 / オリジナルサイズ) は設定から取る
-    let fit = engine.shared.params.lock().unwrap().source.fit;
+    let fit = engine.shared.params.lock().unwrap().source.effective();
     let spec = match req {
         OpenRequest::Pattern => SourceSpec::Pattern,
         OpenRequest::Smpte => SourceSpec::SmpteBars,

@@ -6,7 +6,7 @@
 
 use crate::ffmpeg::{FrameStream, StreamFrame, StreamSpec, VideoFormat, background_command, ffmpeg_path, probe_hdr, read_frame, scale_filter};
 use rarvs_hdr::{HdrConfig, HdrConverter, HdrFormat};
-use rarvs_ntsc::params::SourceFit;
+use rarvs_ntsc::params::SourceParams;
 use rarvs_ntsc::tape::TapeScan;
 use rarvs_ntsc::tape::deck::{Deck, DeckParams, LineSource, TapeMode};
 use rarvs_ntsc::{Params, RgbFrame, Standard};
@@ -87,7 +87,7 @@ impl Drop for Job {
 #[derive(Clone)]
 struct Media {
     path: PathBuf,
-    fit: SourceFit,
+    fit: SourceParams,
     fmt: VideoFormat,
     /// HDR なら形式 (最初に読むときに調べる)
     hdr: Arc<OnceLock<Option<HdrFormat>>>,
@@ -114,7 +114,7 @@ impl Media {
                 "fps=fps={}/{}:start_time={pre:.6},{}",
                 self.fmt.rate.0,
                 self.fmt.rate.1 as i64 * step,
-                scale_filter(self.fit, self.fmt.size, self.fmt.aspect, Default::default())
+                scale_filter(self.fit, self.fmt.size, self.fmt.aspect, Default::default(), hdr)
             ))
             .args(["-frames:v", &CHUNK.to_string(), "-pix_fmt"])
             .arg(if hdr.is_some() { HdrFormat::FFMPEG_PIX_FMT } else { "rgb24" })

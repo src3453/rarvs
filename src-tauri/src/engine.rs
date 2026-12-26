@@ -20,7 +20,7 @@ use rarvs_fx::audio::AudioProcessor;
 use rarvs_ced::{CedFormat, CedSim, CedStats};
 use rarvs_ld::{LdFormat, LdSim};
 use rarvs_ntsc::adjust::InputAdjust;
-use rarvs_ntsc::params::{InputParams, SourceFit};
+use rarvs_ntsc::params::{InputParams, SourceParams};
 use rarvs_ntsc::tape::deck::TapeMode;
 use rarvs_ntsc::tape::tracking::{self, Tracking};
 use rarvs_ntsc::{Params, Pipeline, RgbFrame, RgbaFrame, Standard};
@@ -707,8 +707,11 @@ fn with_start(spec: &SourceSpec, start: f64) -> Option<SourceSpec> {
     }
 }
 
+/// 帯の見た目を変えてから、入力を開き直すまでの待ち
+const BARS_SETTLE: Duration = Duration::from_millis(250);
+
 /// 開いている映像入力の配置 (画像・テストパターンなら None)
-fn spec_fit(spec: &SourceSpec) -> Option<SourceFit> {
+fn spec_fit(spec: &SourceSpec) -> Option<SourceParams> {
     match spec {
         SourceSpec::Stream(StreamSpec::Camera { fit, .. })
         | SourceSpec::Stream(StreamSpec::Window { fit, .. })
@@ -720,7 +723,7 @@ fn spec_fit(spec: &SourceSpec) -> Option<SourceFit> {
 }
 
 /// 映像入力の配置だけを変えた指定 (映像以外はそのまま)
-fn with_fit(spec: &SourceSpec, new_fit: SourceFit) -> SourceSpec {
+fn with_fit(spec: &SourceSpec, new_fit: SourceParams) -> SourceSpec {
     let mut spec = spec.clone();
     if let SourceSpec::Stream(
         StreamSpec::Camera { fit, .. }
@@ -930,7 +933,7 @@ fn export(
             looped: false,
             realtime: false,
             start: 0.0,
-            fit: params.source.fit,
+            fit: params.source.effective(),
         },
         false,
         fmt,
@@ -1103,8 +1106,7 @@ fn export_tape(
         let conv = aspect::convert(
             out,
             aspect::FOUR_THREE,
-            output_params.screen_aspect,
-            output_params.aspect_mode,
+            output_params.screen(),
             &mut aspect_rgba,
         );
         let out = conv.frame(out, &aspect_rgba);
@@ -1180,8 +1182,7 @@ fn export_vcd(
         let conv = aspect::convert(
             &rgba,
             aspect::FOUR_THREE,
-            params.output.screen_aspect,
-            params.output.aspect_mode,
+            params.output.screen(),
             &mut aspect_rgba,
         );
         let out = conv.frame(&rgba, &aspect_rgba);
@@ -1303,8 +1304,7 @@ fn export_disc(
         let conv = aspect::convert(
             &rgba,
             aspect::FOUR_THREE,
-            params.output.screen_aspect,
-            params.output.aspect_mode,
+            params.output.screen(),
             &mut aspect_rgba,
         );
         let out = conv.frame(&rgba, &aspect_rgba);
@@ -1400,8 +1400,7 @@ fn export_dvd(
         let conv = aspect::convert(
             &rgba,
             params.dvd.aspect.ratio(),
-            params.output.screen_aspect,
-            params.output.aspect_mode,
+            params.output.screen(),
             &mut aspect_rgba,
         );
         let out = conv.frame(&rgba, &aspect_rgba);
@@ -1478,7 +1477,7 @@ fn export_raw(
             looped: false,
             realtime: false,
             start: 0.0,
-            fit: params.source.fit,
+            fit: params.source.effective(),
         },
         false,
         VideoFormat::of(tv),
@@ -1550,8 +1549,7 @@ fn export_muse(
                 mw,
                 mh,
                 aspect::SIXTEEN_NINE,
-                params.output.screen_aspect,
-                params.output.aspect_mode,
+                params.output.screen(),
                 &mut aspect_rgba,
             );
             let data = if conv.converted {
@@ -1606,7 +1604,7 @@ fn export_muse_signal(
             looped: false,
             realtime: false,
             start: 0.0,
-            fit: params.source.fit,
+            fit: params.source.effective(),
         },
         false,
         crate::muse::FORMAT,
@@ -1758,6 +1756,8 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
     let mut crt = Crt::new(true);
     let mut crt_seen = 0;
     let mut seen_version = 0;
+    // 帯の見た目の変更を入力に反映する時刻 (まだなら None)
+    let mut fit_due: Option<Instant> = None;
     let mut seen_menu = 0;
     let mut tv = pipeline.standard();
     // MUSE の経路を通すか (入力の大きさ・周波数が変わるので、変わったら入力を開き直す)
@@ -2227,7 +2227,8 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
 
         // ---- パラメータ反映 ----
         let v = shared.params_version.load(Ordering::Acquire);
-        if v != seen_version {
+        let fit_settled = fit_due.is_some_and(|t| Instant::now() >= t);
+        if v != seen_version || fit_settled {
             seen_version = v;
             // 一時停止中でもパラメータの変更を反映する
             paused_dirty = true;
@@ -2241,12 +2242,14 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             let new_vcd_coding = (p.vcd.b_frames, p.vcd.gop_frames, p.vcd.motion_search);
             let new_ld = p.ld.enabled;
             let new_ced = p.ced.enabled;
-            // 映像入力の配置 (引き伸ばし / アスペクト比維持 / オリジナルサイズ) が変わったら開き直す
-            let new_fit = p.source.fit;
-            let mut fit_changed = false;
-            if spec_fit(&spec).is_some_and(|fit| fit != new_fit) {
+            // 映像入力の配置 (引き伸ばし / アスペクト比維持 / オリジナルサイズなど) が変わったら開き直す。
+            // 帯の色・ぼかしはつまみを動かしている間に何度も変わるので、落ち着くのを待つ
+            let new_fit = p.source.effective();
+            let old_fit = spec_fit(&spec).filter(|fit| *fit != new_fit);
+            let fit_changed = old_fit.is_some_and(|old| fit_settled || old.fit != new_fit.fit);
+            fit_due = (old_fit.is_some() && !fit_changed).then(|| Instant::now() + BARS_SETTLE);
+            if fit_changed {
                 spec = with_fit(&spec, new_fit);
-                fit_changed = true;
             }
             pipeline.set_params(p);
             if new_dvd != dvd_on || new_dvd_gpu != dvd_gpu_on || new_dvd_coding != dvd_coding {
@@ -2549,6 +2552,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
         });
         pipeline.set_audio_levels(shared.audio_levels.take());
         let image_params = pipeline.params().image.clone();
+        let bars = pipeline.params().source.bars;
         let input = match &mut source {
             Source::Still(f) => {
                 pace();
@@ -2560,7 +2564,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             }
             Source::Image(s) => {
                 let period = pace();
-                match s.render_on(&image_params, &raster(tv, muse_on), period.as_secs_f32()) {
+                match s.render_on(&image_params, &bars, &raster(tv, muse_on), period.as_secs_f32()) {
                     StillFrame::Rgb(f) => EngineInput::Rgb(f),
                     StillFrame::Linear(f) => EngineInput::Linear(f),
                 }
@@ -2726,8 +2730,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                     rw,
                     rh,
                     aspect::SIXTEEN_NINE,
-                    p.output.screen_aspect,
-                    p.output.aspect_mode,
+                    p.output.screen(),
                     &mut aspect_rgba,
                 );
                 let (w, h) = if conv.converted {
@@ -2967,8 +2970,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
         let conv = aspect::convert(
             out,
             src_aspect,
-            output_params.screen_aspect,
-            output_params.aspect_mode,
+            output_params.screen(),
             &mut aspect_rgba,
         );
         let out = conv.frame(out, &aspect_rgba);
@@ -3821,7 +3823,7 @@ mod tests {
                 looped: false,
                 realtime: true,
                 start: 0.0,
-                fit: SourceFit::Stretch,
+                fit: Default::default(),
             }))
             .unwrap();
         // 引き伸ばし: 16:9 の白が上端まで届く
@@ -3829,10 +3831,18 @@ mod tests {
 
         // アスペクト比を保つ: 上端が黒くなり、中央は白のまま
         let mut p = Params::default();
-        p.source.fit = SourceFit::Contain;
-        engine.set_params(p);
+        p.source.fit = rarvs_ntsc::params::SourceFit::Contain;
+        engine.set_params(p.clone());
         wait_row(&engine, 0, &|m| m < 10);
         wait_row(&engine, 240, &|m| m > 200);
+        // 帯の色を変えると (少し待って) 開き直す
+        p.source.bars.color.0 = [128; 3];
+        engine.set_params(p.clone());
+        wait_row(&engine, 0, &|m| (90..170).contains(&m));
+        // 切り落とし: 帯がなくなる
+        p.source.fit = rarvs_ntsc::params::SourceFit::Cover;
+        engine.set_params(p);
+        wait_row(&engine, 0, &|m| m > 200);
         assert_eq!(engine.shared.stats.lock().unwrap().error, None);
         let _ = std::fs::remove_file(&path);
     }

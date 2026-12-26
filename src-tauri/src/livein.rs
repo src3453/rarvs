@@ -7,7 +7,7 @@ pub use rarvs_livein::LiveSource;
 #[cfg(target_os = "macos")]
 pub use rarvs_livein::RawFrame;
 use rarvs_ntsc::RgbFrame;
-use rarvs_ntsc::params::SourceFit;
+use rarvs_ntsc::params::SourceParams;
 use std::io::{Read, Write};
 use std::process::{Child, ChildStdin, Stdio};
 use std::sync::Arc;
@@ -34,14 +34,14 @@ impl Scaler {
     fn spawn(
         shape: Shape,
         scaling: ScalingMethod,
-        fit: SourceFit,
+        fit: SourceParams,
         fmt: VideoFormat,
         tx: SyncSender<StreamFrame>,
         lossy: bool,
     ) -> Result<Self, String> {
         let (iw, ih) = fmt.size;
         let (n, d) = fmt.rate;
-        let mut vf = crate::ffmpeg::scale_filter(fit, fmt.size, fmt.aspect, scaling);
+        let mut vf = crate::ffmpeg::scale_filter(fit, fmt.size, fmt.aspect, scaling, None);
         if let Some(dar) = shape.dar {
             vf = format!("setdar=dar={dar:.6}:max=1000,{vf}");
         }
@@ -131,7 +131,7 @@ pub fn open_stream(
     mut input: impl LiveSource + 'static,
     crop: (u32, u32, u32, u32),
     scaling: ScalingMethod,
-    fit: SourceFit,
+    fit: SourceParams,
     lossy: bool,
     fmt: VideoFormat,
 ) -> Result<FrameStream, String> {

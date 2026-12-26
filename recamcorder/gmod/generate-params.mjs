@@ -9,7 +9,7 @@ import { groups, help, isActive } from "../../src/lib/params.ts";
 import { en } from "../../src/lib/i18n/en.ts";
 
 /** Handled by the app around the engine, so they would do nothing in the game. */
-const appOnly = /^(muse|wvhs|crt|image|source|deck)\.|^dvd\.gpu$|^audio\.(mono|codec_kbps)$|^output\.(screen_aspect|aspect_mode)$/;
+const appOnly = /^(muse|wvhs|crt|image|source|deck)\.|^dvd\.gpu$|^audio\.(mono|codec_kbps)$|^output\.(screen_aspect$|aspect_mode$|bars\.)/;
 /** Belong to the sliders of the add-on: changing them reloads all other defaults. */
 const convars = { standard: "recam_tape_standard", "tape.format": "recam_tape_format" };
 

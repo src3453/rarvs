@@ -531,7 +531,7 @@ struct State {
 }
 
 impl State {
-    fn new(p: &OsdParams, input: &SceneInput, std: &Standard, audio: Ballistics, simulated: Ballistics) -> Self {
+    fn new(p: &OsdParams, input: &SceneInput, std: &'static Standard, audio: Ballistics, simulated: Ballistics) -> Self {
         let ctx = Context::new(&p.start_datetime, input.field_index, std.field_rate);
         let s = &p.sim;
         let minutes = (ctx.elapsed() / 60.0) as f32 * within(s.rate, 0.0, 10_000.0, 1.0);
@@ -540,20 +540,14 @@ impl State {
         let battery = (within(s.battery_start, 0.0, 100.0, 100.0) / 100.0
             - minutes / within(s.battery_minutes, 0.1, 100_000.0, 90.0))
         .max(0.0);
-        let tc = input.timecode;
-        let two = |v: u8| format!("{v:02}");
         // 残り時間は分の端数を切り上げる (120 分テープは 2:00 から始まる)
         let min = left.ceil() as u32;
         let ctx = ctx.with_vars(vec![
             ("remain", format!("{}:{:02}", min / 60, min % 60)),
             ("remain_min", min.to_string()),
             ("battery", format!("{:.0}", (battery * 100.0).ceil())),
-            ("tc", tc.to_string()),
-            ("hh", two(tc.hours)),
-            ("mm", two(tc.minutes)),
-            ("ss", two(tc.seconds)),
-            ("ff", two(tc.frames)),
         ]);
+        let ctx = ctx.with_timecode(input.timecode, std, (input.field_index & 1) as u8);
         Self {
             ctx,
             tape: left / total,

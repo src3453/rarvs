@@ -26,12 +26,15 @@
 //! `{Y}` `{M}` `{D}` `{h}` `{m}` `{s}` `{MON}` `{h12}` `{ampm}` `{f}` (フレーム 00〜29)。
 //! 時刻は `start_datetime` から経過フィールド数だけ進む。
 //! 要素の表示 ([`super::scene`]) では `{remain}` (テープ残量 H:MM), `{remain_min}` (分), `{battery}` (%),
-//! `{tc}` `{hh}` `{mm}` `{ss}` `{ff}` (タイムコード) も使える。
+//! `{tc}` `{hh}` `{mm}` `{ss}` `{ff}` `{sep}` `{frame}` `{field}` (タイムコード。`{hh:1}` のように桁数を付けられる。
+//! [`crate::vbi::Timecode::expand`]) も使える。
 //!
 //! `{icon:名前}` は、内蔵のドットフォントのアイコン (`fonts/rarvs_osd.txt`)。ほかの書体では出ない。
 //!
 //! `\<` `\{` `\\` で記号そのものを書ける。解釈できないタグや置換はそのまま表示する。
 
+use crate::timing::Standard;
+use crate::vbi::Timecode;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rgba {
@@ -169,6 +172,8 @@ pub struct Context {
     now: i64,
     /// 要素の表示でだけ使える置換 (名前, 値)
     vars: Vec<(&'static str, String)>,
+    /// 要素の表示でだけ使えるタイムコード (値, テレビ方式, フィールド)
+    timecode: Option<(Timecode, &'static Standard, u8)>,
 }
 
 impl Context {
@@ -176,11 +181,15 @@ impl Context {
     pub fn new(start_datetime: &str, field_index: u64, field_rate: f32) -> Self {
         let elapsed = field_index as f64 / field_rate as f64;
         let start = parse_datetime(start_datetime).unwrap_or(946_684_800); // 2000-01-01
-        Self { elapsed, now: start + elapsed as i64, vars: Vec::new() }
+        Self { elapsed, now: start + elapsed as i64, vars: Vec::new(), timecode: None }
     }
 
     pub(crate) fn with_vars(self, vars: Vec<(&'static str, String)>) -> Self {
         Self { vars, ..self }
+    }
+
+    pub(crate) fn with_timecode(self, tc: Timecode, std: &'static Standard, parity: u8) -> Self {
+        Self { timecode: Some((tc, std, parity)), ..self }
     }
 
     pub(crate) fn elapsed(&self) -> f64 {
@@ -201,6 +210,9 @@ impl Context {
         let el = self.elapsed as u64;
         if let Some((_, v)) = self.vars.iter().find(|(k, _)| *k == key) {
             return Some(v.clone());
+        }
+        if let Some(v) = self.timecode.and_then(|(tc, std, parity)| tc.expand(std, parity, key)) {
+            return Some(v);
         }
         if let Some(name) = key.strip_prefix("icon:") {
             return super::dots::icon(name.trim()).map(String::from);
@@ -473,14 +485,26 @@ mod tests {
     #[test]
     fn date_roundtrip() {
         let t = parse_datetime("1995-08-12 14:30:05").unwrap();
-        let ctx = Context { elapsed: 0.0, now: t, vars: Vec::new() };
+        let ctx = Context { elapsed: 0.0, now: t, vars: Vec::new(), timecode: None };
         assert_eq!(ctx.expand("date").unwrap(), "AUG.12 1995");
         assert_eq!(ctx.expand("time").unwrap(), "14:30:05");
-        let ctx = Context { elapsed: 3725.5, now: parse_datetime("2000-02-29 23:59:59").unwrap() + 1, vars: Vec::new() };
+        let ctx = Context { elapsed: 3725.5, now: parse_datetime("2000-02-29 23:59:59").unwrap() + 1, vars: Vec::new(), timecode: None };
         assert_eq!(ctx.expand("counter").unwrap(), "1:02:05");
         assert_eq!(ctx.expand("date").unwrap(), "MAR.1 2000");
         assert_eq!(ctx.expand("ampm").unwrap(), "AM");
         assert_eq!(ctx.expand("h12").unwrap(), "12");
+    }
+
+    /// 要素の文字ではタイムコードの置換が使え、時計の置換と混ざらない
+    #[test]
+    fn timecode_tokens() {
+        let ntsc = &crate::timing::NTSC;
+        let ctx = Context::new("2000-01-01 12:34:56", 0, ntsc.field_rate);
+        assert_eq!(ctx.expand("hh"), None);
+        let ctx = ctx.with_timecode(Timecode::from_frame(ntsc, 1800), ntsc, 1);
+        let get = |k| ctx.expand(k).unwrap();
+        assert_eq!([get("tc"), get("mm:1"), get("sep"), get("frame:6"), get("field")], ["00:01:00;02", "1", ";", "001800", "2"]);
+        assert_eq!([get("h"), get("m"), get("s")], ["12", "34", "56"]);
     }
 
     #[test]

@@ -65,7 +65,7 @@ const notes: Record<string, string> = {
   "MUSE (ハイビジョン)":
     "When enabled, the VHS / NTSC path (camera, tape, receiver, CRT and so on) is replaced by a MUSE (1125/60, 16:9) encode → channel → decode. On the GPU it runs at 30 frames/s; on the CPU a frame takes around 0.1 s, so the preview drops frames (export processes every frame). Exporting to .u16 writes the MUSE signal in museld's muse-16 format.",
   "出力 (画面の縦横比)":
-    "Sets the final screen aspect for every path to 4:3 or 16:9. Stretch widens (or narrows) anamorphically, like a 4:3 picture on a 16:9 TV; Keep aspect preserves the shape and fills the rest with black (letterbox for 16:9 on 4:3, pillarbox for 4:3 on 16:9). For a 16:9 DVD, set the disc aspect to 16:9 and choose 4:3 + Keep aspect here to reproduce letterboxing on a 4:3 TV.",
+    "Sets the final screen aspect for every path to 4:3 or 16:9. Stretch widens (or narrows) anamorphically, like a 4:3 picture on a 16:9 TV; Keep aspect preserves the shape and fills the rest with bars (letterbox for 16:9 on 4:3, pillarbox for 4:3 on 16:9). Crop fills the screen and discards the overflow. For a 16:9 DVD, set the disc aspect to 16:9 and choose 4:3 + Keep aspect here to reproduce letterboxing on a 4:3 TV.",
   "W-VHS (ハイビジョン VTR)":
     "When enabled, the VHS / NTSC path is replaced by W-VHS HD mode: record HDTV as two-track TCI signals (time-compressed multiplex of 256 chroma → 768 luma) with FM, then play it back. With MUSE also enabled, the MUSE picture is recorded and played back on W-VHS. Tens of milliseconds per frame on the CPU.",
   "DVD-Video":
@@ -79,7 +79,7 @@ const notes: Record<string, string> = {
   "画像入力 (静止画)":
     "Only applies while an image file is open. A non-zero speed pans continuously, wrapping at the edges.",
   "映像入力 (カメラ・動画)":
-    "How camera, video file and window capture are fitted to the screen (4:3 / 16:9). Changing it reopens the open input (a video resumes from its current position).",
+    "How camera, video file and window capture are fitted to the screen (4:3 / 16:9). Changing it reopens the open input (a video resumes from its current position). The bar settings also apply around still images.",
   "入力の画質調整":
     "Applied first to all input video, before the camera tube and tape. Reproduces the soft lens, heavy sharpening halos and color casts of old camcorders.",
   "撮像管カメラ: 光学系":
@@ -87,7 +87,7 @@ const notes: Record<string, string> = {
   "撮像管カメラ: ターゲット・ビーム":
     "Vidicon: γ≈0.65, large lag, prone to burn-in. Plumbicon: γ≈0.95, little lag. Saticon: γ≈1.0.",
   "OSD (画面表示)":
-    "Tags: <color=color> <bg=color> <edge=color> <shadow=color> <size=1–8> <blink> are closed with </name>. <pos=X,Y> (NTSC 754×480 / PAL 922×576 coordinates) and <align=left|center|right> stand alone. Colors: #rgb / #rrggbb / #rrggbbaa / white, black, red, green, blue, yellow, cyan, magenta, gray, orange, none. Substitutions: {counter} {date} {time} {Y} {M} {D} {h} {m} {s} {MON} {h12} {ampm} {f}. Symbols: ▶ ◀ ■ ● ▲ ▼ ⏸ ❚ █ °. Use \\< \\{ for the literal characters. Timecode format: besides the tags and substitutions above, {tc} (HH:MM:SS:FF), {hh}, {mm}, {ss}, {ff}, {sep} (; or : before the frames), and \\n for a new line; NTSC uses drop-frame. Font, text size, opacity and start date are shared by the OSD and the timecode.",
+    "Tags: <color=color> <bg=color> <edge=color> <shadow=color> <size=1–8> <blink> are closed with </name>. <pos=X,Y> (NTSC 754×480 / PAL 922×576 coordinates) and <align=left|center|right> stand alone. Colors: #rgb / #rrggbb / #rrggbbaa / white, black, red, green, blue, yellow, cyan, magenta, gray, orange, none. Substitutions: {counter} {date} {time} {Y} {M} {D} {h} {m} {s} {MON} {h12} {ampm} {f}. Symbols: ▶ ◀ ■ ● ▲ ▼ ⏸ ❚ █ °. Use \\< \\{ for the literal characters. Timecode format: besides the tags and substitutions above, {tc} (HH:MM:SS:FF), {hh}, {mm}, {ss}, {ff}, {sep} (; or : before the frames), {frame} (total frames), {field} (field 1 / 2), and \\n for a new line. Numbers take a digit count: {hh:1} without zero padding, {frame:6} zero-padded to 6 digits, {hh:_2} padded with spaces. Font, text size, opacity and start date are shared by the OSD and the timecode.",
   "テープ: フォーマット":
     "Selecting a format sets the carrier frequencies, color-under frequency, bandwidth and so on together and switches to the FM model (changing the TV system also re-aligns the values for that system).",
   "DV (MiniDV / Digital8)":
@@ -129,6 +129,8 @@ const labels: Record<string, string> = {
   "timecode.position": "Timecode position",
   "timecode.burn": "Burn timecode into the tape",
   "timecode.format": "Timecode format",
+  "timecode.drop_frame": "Count timecode in drop-frame",
+  "timecode.start": "Timecode start value",
   "timecode.margin_x": "Timecode horizontal margin",
   "timecode.margin_y": "Timecode vertical margin",
   "timecode.background": "Black background behind timecode",
@@ -608,6 +610,20 @@ const labels: Record<string, string> = {
   "output.direct_sampling": "Direct: chroma sampling",
   "output.screen_aspect": "Final screen aspect",
   "output.aspect_mode": "Conversion",
+  "output.bars.fill": "Bar fill",
+  "output.bars.color": "Bar color",
+  "output.bars.blur_pct": "Bars: blur",
+  "output.bars.brightness": "Bars: brightness",
+  "output.bars.saturation": "Bars: saturation",
+  "output.bars.hue_deg": "Bars: hue",
+  "output.bars.color_temp": "Bars: color temp (blue ↔ red)",
+  "source.bars.fill": "Bar fill",
+  "source.bars.color": "Bar color",
+  "source.bars.blur_pct": "Bars: blur",
+  "source.bars.brightness": "Bars: brightness",
+  "source.bars.saturation": "Bars: saturation",
+  "source.bars.hue_deg": "Bars: hue",
+  "source.bars.color_temp": "Bars: color temp (blue ↔ red)",
   "tape.magnetic_model": "Magnetic model",
   "tape.magnetic_media": "Tape type",
   "tape.ja_solver": "J-A solver",
@@ -681,12 +697,13 @@ const options: Record<string, Record<string, string>> = {
     stretch: "Stretch (ignore aspect ratio)",
     original: "Original size (keep image pixels)",
     cover: "Cover (pan to see the overflow)",
-    contain: "Contain (black borders)",
+    contain: "Contain (bars around it)",
     pixel: "Dot-clock locked (artifact colors)",
   },
   "source.fit": {
     stretch: "Stretch (ignore aspect ratio)",
-    contain: "Keep aspect ratio (black borders)",
+    contain: "Keep aspect ratio (bars around it)",
+    cover: "Crop to fill the screen (sides for 16:9 → 4:3)",
     original: "Original size (keep pixels, crop the overflow)",
   },
   "timecode.position": {
@@ -757,7 +774,10 @@ const options: Record<string, Record<string, string>> = {
   "output.aspect_mode": {
     stretch: "Stretch (anamorphic)",
     fit: "Keep aspect (letterbox / pillarbox)",
+    crop: "Crop (sides for 16:9 → 4:3, top and bottom for the reverse)",
   },
+  "output.bars.fill": { color: "Solid color", blur: "Blurred picture" },
+  "source.bars.fill": { color: "Solid color", blur: "Blurred picture" },
   "output.connection": {
     composite: "Composite (video jack)",
     s_video: "S-Video (Y/C separated)",

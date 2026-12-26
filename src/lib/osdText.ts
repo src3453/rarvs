@@ -187,6 +187,8 @@ export const controlLabels: Record<string, string> = {
   "timecode.position": "TC ｲﾁ",
   "timecode.burn": "TC ﾃｰﾌﾟﾆ ﾔｷｺﾐ",
   "timecode.format": "TC ｼｮｼｷ",
+  "timecode.drop_frame": "TC ﾄﾞﾛｯﾌﾟﾌﾚｰﾑ",
+  "timecode.start": "TC ｶｲｼ",
   "timecode.margin_x": "TC ﾖｺ ﾖﾊｸ",
   "timecode.margin_y": "TC ﾀﾃ ﾖﾊｸ",
   "timecode.background": "TC ﾊｲｹｲ",
@@ -641,6 +643,18 @@ export const controlLabels: Record<string, string> = {
   "decoder.teletext_reveal": "ﾓｼﾞ ｶｸｼ ｶｲｼﾞｮ",
   "output.screen_aspect": "ｶﾞﾒﾝﾋ",
   "output.aspect_mode": "ｶﾞﾒﾝﾋ ﾍﾝｶﾝ",
+  "output.bars.fill": "ｵﾋﾞ ﾇﾘｶﾀ",
+  "output.bars.blur_pct": "ｵﾋﾞ ﾎﾞｶｼ",
+  "output.bars.brightness": "ｵﾋﾞ ｱｶﾙｻ",
+  "output.bars.saturation": "ｵﾋﾞ ｻｲﾄﾞ",
+  "output.bars.hue_deg": "ｵﾋﾞ ｼｷｿｳ",
+  "output.bars.color_temp": "ｵﾋﾞ ｲﾛｵﾝﾄﾞ",
+  "source.bars.fill": "ｵﾋﾞ ﾇﾘｶﾀ",
+  "source.bars.blur_pct": "ｵﾋﾞ ﾎﾞｶｼ",
+  "source.bars.brightness": "ｵﾋﾞ ｱｶﾙｻ",
+  "source.bars.saturation": "ｵﾋﾞ ｻｲﾄﾞ",
+  "source.bars.hue_deg": "ｵﾋﾞ ｼｷｿｳ",
+  "source.bars.color_temp": "ｵﾋﾞ ｲﾛｵﾝﾄﾞ",
 };
 
 /** 選択肢のラベル (path → value → ラベル)。ないものは元のラベルを変換して使う */
@@ -689,7 +703,7 @@ export const optionLabels: Record<string, Record<string, string>> = {
   "ld.disc.size": { "12_inch": "12 ｲﾝﾁ", "8_inch": "8 ｲﾝﾁ" },
   "ld.disc.side": { side_1: "1", side_2: "2" },
   "ld.disc.audio_mode": { stereo: "ｽﾃﾚｵ", mono: "ﾓﾉﾗﾙ", bilingual: "2 ｶｺｸｺﾞ", ch1_mono_dump: "CH1 ﾓﾉﾗﾙ" },
-  "source.fit": { stretch: "ﾋｷﾉﾊﾞｼ", contain: "ﾋﾘﾂ ｲｼﾞ", original: "ｹﾞﾝｽﾝ" },
+  "source.fit": { stretch: "ﾋｷﾉﾊﾞｼ", contain: "ﾋﾘﾂ ｲｼﾞ", cover: "ｷﾘｵﾄｼ", original: "ｹﾞﾝｽﾝ" },
   "osd.smoothing": { none: "ﾅｼ", epx: "EPX" },
   "rf.agc_mode": { keyed: "ｷｰﾄﾞ", peak: "ﾋﾟｰｸ", average: "ﾍｲｷﾝﾁ", manual: "ｺﾃｲ" },
   "encoder.setup": { ire7_5: "7.5 IRE", auto: "ﾋｮｳｼﾞｭﾝ", ire0: "0 IRE" },
@@ -700,7 +714,9 @@ export const optionLabels: Record<string, Record<string, string>> = {
   "vbi.caption_mode": { pop_on: "ﾎﾟｯﾌﾟｵﾝ", roll_up: "ﾛｰﾙｱｯﾌﾟ", paint_on: "ﾍﾟｲﾝﾄｵﾝ" },
   "vbi.teletext_system": { nabts: "NABTS", jtes: "JTES" },
   "output.screen_aspect": { native: "ｹｲﾛ ﾉ ﾏﾏ" },
-  "output.aspect_mode": { stretch: "ﾋｷﾉﾊﾞｼ", fit: "ﾋﾘﾂ ｲｼﾞ" },
+  "output.aspect_mode": { stretch: "ﾋｷﾉﾊﾞｼ", fit: "ﾋﾘﾂ ｲｼﾞ", crop: "ｷﾘｵﾄｼ" },
+  "output.bars.fill": { color: "ﾀﾝｼｮｸ", blur: "ﾎﾞｶｼ" },
+  "source.bars.fill": { color: "ﾀﾝｼｮｸ", blur: "ﾎﾞｶｼ" },
   "capture.chroma_subsampling": { "444": "4:4:4", "420": "4:2:0" },
 };
 

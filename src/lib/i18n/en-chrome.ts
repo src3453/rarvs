@@ -238,6 +238,8 @@ export const chrome: Record<string, string> = {
 
   // フォント
   "font.placeholder": "Built-in dot font",
+  "text.presets": "Pick a format",
+  "text.custom": "Custom",
   "font.pick": "Pick a font file",
   "font.internal": "Built-in",
   "font.internal.title": "Restore the built-in font",

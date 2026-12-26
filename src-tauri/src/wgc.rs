@@ -8,7 +8,7 @@ pub fn open_stream(
     handle: u64,
     crop: (u32, u32, u32, u32),
     scaling: ScalingMethod,
-    fit: rarvs_ntsc::params::SourceFit,
+    fit: rarvs_ntsc::params::SourceParams,
     lossy: bool,
     fmt: VideoFormat,
 ) -> Result<FrameStream, String> {

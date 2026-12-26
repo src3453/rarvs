@@ -2503,8 +2503,32 @@
      "Timecode format"
     ],
     "h": [
-     "表示する文。{tc} は 00:00:00;00 の形、{hh} {mm} {ss} {ff} は時・分・秒・フレーム。例: TCR {tc}、{hh}時{mm}分{ss}秒。",
-     "Text to show. {tc} is 00:00:00;00; {hh} {mm} {ss} {ff} are hours, minutes, seconds and frames. Example: TCR {tc}."
+     "表示する文。{tc} は 00:00:00;00 の形、{hh} {mm} {ss} {ff} は時・分・秒・フレーム、{frame} は通しのフレーム数、{field} はフィールド (1 / 2)。{hh:1} でゼロ埋めなし、{frame:6} で 6 桁にそろえる。例: TCR {tc}、{hh:1}時{mm}分{ss}秒。",
+     "Text to show. {tc} is 00:00:00;00; {hh} {mm} {ss} {ff} are hours, minutes, seconds and frames; {frame} is the total frame count and {field} the field (1 / 2). {hh:1} drops the leading zero and {frame:6} pads to 6 digits. Example: TCR {tc}."
+    ],
+    "k": "text"
+   },
+   {
+    "p": "timecode.drop_frame",
+    "l": [
+     "タイムコードをドロップフレームで数える",
+     "Count timecode in drop-frame"
+    ],
+    "h": [
+     "NTSC の 29.97 fps を実時間に合わせるため、毎分 (10 分ごとを除く) の先頭の番号 00 と 01 を飛ばす。オフなら番号を飛ばさず、1 時間で約 3.6 秒遅れる。PAL では効かない。VITC と OSD の要素の値にも効く。",
+     "Skips the numbers 00 and 01 at the start of every minute except each tenth, so that 29.97 fps NTSC stays in step with real time. When off, no numbers are skipped and the count falls about 3.6 seconds behind per hour. No effect with PAL. Also applies to VITC and OSD elements."
+    ],
+    "k": "bool"
+   },
+   {
+    "p": "timecode.start",
+    "l": [
+     "タイムコードの開始値",
+     "Timecode start value"
+    ],
+    "h": [
+     "先頭のフレームの値。時:分:秒:フレームの順に書く。例: 01:00:00:00。VITC と OSD の要素の値にも効く。",
+     "Value of the first frame, written as hours:minutes:seconds:frames. Example: 01:00:00:00. Also applies to VITC and OSD elements."
     ],
     "k": "text"
    },
@@ -2765,8 +2789,8 @@
    }
   ],
   "n": [
-   "タグ: <color=色> <bg=色> <edge=色> <shadow=色> <size=1〜8> <blink> は </名前> で閉じる。<pos=X,Y> (NTSC 754×480 / PAL 922×576 座標) と <align=left|center|right> は単独。色は #rgb / #rrggbb / #rrggbbaa / white, black, red, green, blue, yellow, cyan, magenta, gray, orange, none。置換: {counter} {date} {time} {Y} {M} {D} {h} {m} {s} {MON} {h12} {ampm} {f}。記号: ▶ ◀ ■ ● ▲ ▼ ⏸ ❚ █ °。\\< \\{ で記号そのもの。タイムコードの書式: 上のタグと置換に加えて {tc} (時:分:秒:フレーム) {hh} {mm} {ss} {ff} {sep} (フレームの前の ; か :)、\\n で改行。NTSC はドロップフレーム。フォント・文字サイズ・不透明度・開始日時は OSD とタイムコードで共通。",
-   "Tags: <color=color> <bg=color> <edge=color> <shadow=color> <size=1–8> <blink> are closed with </name>. <pos=X,Y> (NTSC 754×480 / PAL 922×576 coordinates) and <align=left|center|right> stand alone. Colors: #rgb / #rrggbb / #rrggbbaa / white, black, red, green, blue, yellow, cyan, magenta, gray, orange, none. Substitutions: {counter} {date} {time} {Y} {M} {D} {h} {m} {s} {MON} {h12} {ampm} {f}. Symbols: ▶ ◀ ■ ● ▲ ▼ ⏸ ❚ █ °. Use \\< \\{ for the literal characters. Timecode format: besides the tags and substitutions above, {tc} (HH:MM:SS:FF), {hh}, {mm}, {ss}, {ff}, {sep} (; or : before the frames), and \\n for a new line; NTSC uses drop-frame. Font, text size, opacity and start date are shared by the OSD and the timecode."
+   "タグ: <color=色> <bg=色> <edge=色> <shadow=色> <size=1〜8> <blink> は </名前> で閉じる。<pos=X,Y> (NTSC 754×480 / PAL 922×576 座標) と <align=left|center|right> は単独。色は #rgb / #rrggbb / #rrggbbaa / white, black, red, green, blue, yellow, cyan, magenta, gray, orange, none。置換: {counter} {date} {time} {Y} {M} {D} {h} {m} {s} {MON} {h12} {ampm} {f}。記号: ▶ ◀ ■ ● ▲ ▼ ⏸ ❚ █ °。\\< \\{ で記号そのもの。タイムコードの書式: 上のタグと置換に加えて {tc} (時:分:秒:フレーム) {hh} {mm} {ss} {ff} {sep} (フレームの前の ; か :) {frame} (通しのフレーム数) {field} (フィールド 1 / 2)、\\n で改行。数は {hh:1} でゼロ埋めなし、{frame:6} で 6 桁のゼロ埋め、{hh:_2} で空白埋め。フォント・文字サイズ・不透明度・開始日時は OSD とタイムコードで共通。",
+   "Tags: <color=color> <bg=color> <edge=color> <shadow=color> <size=1–8> <blink> are closed with </name>. <pos=X,Y> (NTSC 754×480 / PAL 922×576 coordinates) and <align=left|center|right> stand alone. Colors: #rgb / #rrggbb / #rrggbbaa / white, black, red, green, blue, yellow, cyan, magenta, gray, orange, none. Substitutions: {counter} {date} {time} {Y} {M} {D} {h} {m} {s} {MON} {h12} {ampm} {f}. Symbols: ▶ ◀ ■ ● ▲ ▼ ⏸ ❚ █ °. Use \\< \\{ for the literal characters. Timecode format: besides the tags and substitutions above, {tc} (HH:MM:SS:FF), {hh}, {mm}, {ss}, {ff}, {sep} (; or : before the frames), {frame} (total frames), {field} (field 1 / 2), and \\n for a new line. Numbers take a digit count: {hh:1} without zero padding, {frame:6} zero-padded to 6 digits, {hh:_2} padded with spaces. Font, text size, opacity and start date are shared by the OSD and the timecode."
   ]
  },
  {

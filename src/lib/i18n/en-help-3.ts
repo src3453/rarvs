@@ -67,7 +67,21 @@ export const help3: Record<string, string> = {
   "output.screen_aspect":
     "Final display aspect. Native path uses 4:3 for VHS / NTSC, VCD and LD, 16:9 for MUSE / W-VHS, and the DVD disc aspect (4:3 / 16:9) for DVD-Video. Choosing 4:3 or 16:9 converts to a square-pixel frame of that aspect. 16:9 stretches a 4:3 picture horizontally (anamorphic); 4:3 narrows a 16:9 picture back to 4:3.",
   "output.aspect_mode":
-    "Stretch: fill the whole target aspect by scaling horizontally (or vertically), like an anamorphic recording on a 16:9 TV. Keep aspect: preserve the source shape and fill the remainder with black (letterbox for 16:9 on 4:3, pillarbox for 4:3 on 16:9).",
+    "Stretch: fill the whole target aspect by scaling horizontally (or vertically), like an anamorphic recording on a 16:9 TV. Keep aspect: preserve the source shape and fill the remainder with bars (letterbox for 16:9 on 4:3, pillarbox for 4:3 on 16:9). Crop: preserve the source shape, fill the screen and discard the overflow (the sides for 16:9 to 4:3, the top and bottom for 4:3 to 16:9).",
+  "output.bars.fill": "How the bars from the final screen conversion are painted: a solid color, or the same picture enlarged to fill the screen and blurred. These bars do not go through the tape or receiver, so they stay clean.",
+  "output.bars.color": "Color of solid bars.",
+  "output.bars.blur_pct": "Spread of the blur (standard deviation) as a share of the screen height.",
+  "output.bars.brightness": "Brightness of the blurred bars. 1 matches the picture; lower values darken the bars so the picture stands out.",
+  "output.bars.saturation": "Saturation of the blurred bars. 0 is black and white, 1 matches the picture.",
+  "output.bars.hue_deg": "Hue rotation of the blurred bars.",
+  "output.bars.color_temp": "Color temperature of the blurred bars. Negative is bluer, positive is redder.",
+  "source.bars.fill": "How the bars around a camera, video or still image are painted: a solid color, or the same picture enlarged to fill the screen and blurred. These bars go through the tape and receiver as part of the picture.",
+  "source.bars.color": "Color of solid bars.",
+  "source.bars.blur_pct": "Spread of the blur (standard deviation) as a share of the screen height.",
+  "source.bars.brightness": "Brightness of the blurred bars. 1 matches the picture; lower values darken the bars so the picture stands out.",
+  "source.bars.saturation": "Saturation of the blurred bars. 0 is black and white, 1 matches the picture.",
+  "source.bars.hue_deg": "Hue rotation of the blurred bars.",
+  "source.bars.color_temp": "Color temperature of the blurred bars. Negative is bluer, positive is redder.",
   "output.deinterlace":
     "Weave interleaves with the previous field. Bob duplicates the current field's lines. Single field line-doubles only one of the two fields (half vertical resolution, about 30fps, no vertical bobbing). Blending averages adjacent lines. Motion-adaptive Blending weaves still areas and averages moving ones. Yadif (Yadifmod2) is a native implementation using per-field still detection and edge-directed interpolation. QTGMC is an unfinished lightweight prototype: only block motion compensation and edge-directed interpolation; the full QTGMC pipeline, high-precision multi-stage motion estimation, temporal denoising and source matching are not implemented.",
   "output.deinterlace_params.weave_temporal_weight_pct":

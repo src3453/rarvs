@@ -176,7 +176,7 @@ pub fn render_line(s: &Standard, info: &LineInfo, p: &VbiParams, base: usize, y:
             let pair = caption_pair(p, info.frame, second_field);
             render_caption(s, pair, y);
         }
-        VbiService::Vitc => render_vitc(s, p.timecode.unwrap_or(info.frame), second_field, y),
+        VbiService::Vitc => render_vitc(s, &p.timecode.unwrap_or_else(|| Timecode::from_frame(s, info.frame)), second_field, y),
         VbiService::VitsComposite => render_vits_composite(s, base, y, c),
         VbiService::VitsMultiburst => render_multiburst(s, y),
         VbiService::Teletext => render_teletext(s, info, p, y),
@@ -264,17 +264,61 @@ pub fn slice_caption(s: &Standard, line: &[f32]) -> Option<[u8; 2]> {
 
 // ---------------------------------------------------------------- VITC
 
-/// フレーム番号 → (時, 分, 秒, フレーム)。NTSC はドロップフレーム
-fn timecode(s: &Standard, frame: u64) -> (u64, u64, u64, u64, bool) {
-    match s.kind {
-        TvStandard::Ntsc => {
-            let d = frame / 17982;
-            let m = frame % 17982;
-            let adj = if m < 2 { 18 * d } else { 18 * d + 2 * ((m - 2) / 1798) };
-            let n = frame + adj;
-            (n / 108000 % 24, n / 1800 % 60, n / 30 % 60, n % 30, true)
+/// タイムコードの 1 秒のフレーム数 (呼び値)
+fn nominal_fps(s: &Standard) -> u64 {
+    if s.kind == TvStandard::Ntsc { 30 } else { 25 }
+}
+
+/// タイムコードの数え方と開始値
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TimecodeClock {
+    /// ドロップフレームで数える (NTSC のみ。PAL では無視する)
+    pub drop_frame: bool,
+    /// 先頭のフレームの値 (時, 分, 秒, フレーム)。範囲を超えた値は上限に丸める
+    pub start: [u8; 4],
+}
+
+impl Default for TimecodeClock {
+    fn default() -> Self {
+        Self { drop_frame: true, start: [0; 4] }
+    }
+}
+
+impl TimecodeClock {
+    /// `01:00:00:00` の形の開始値を読む。区切りは数字以外なら何でもよく、足りない後ろの桁は 0。読めなければ 0 から
+    pub fn parse_start(text: &str) -> [u8; 4] {
+        let mut v = [0; 4];
+        let mut parts = text.split(|c: char| !c.is_ascii_digit()).filter(|t| !t.is_empty());
+        for (v, t) in v.iter_mut().zip(&mut parts) {
+            *v = t.parse().unwrap_or(u8::MAX);
         }
-        TvStandard::Pal => (frame / 90000 % 24, frame / 1500 % 60, frame / 25 % 60, frame % 25, false),
+        v
+    }
+
+    /// 先頭から `frame` 枚目のタイムコード
+    pub fn at(&self, s: &Standard, frame: u64) -> Timecode {
+        let fps = nominal_fps(s);
+        let drop_frame = self.drop_frame && s.kind == TvStandard::Ntsc;
+        let [h, m, sec, f] = self.start;
+        let start = Timecode {
+            hours: h.min(23),
+            minutes: m.min(59),
+            seconds: sec.min(59),
+            frames: f.min(fps as u8 - 1),
+            drop_frame,
+        };
+        let mut n = frame + start.frame_number(s);
+        if drop_frame {
+            let (d, m) = (n / 17982, n % 17982);
+            n += 18 * d + if m < 2 { 0 } else { 2 * ((m - 2) / 1798) };
+        }
+        Timecode {
+            hours: (n / (3600 * fps) % 24) as u8,
+            minutes: (n / (60 * fps) % 60) as u8,
+            seconds: (n / fps % 60) as u8,
+            frames: (n % fps) as u8,
+            drop_frame,
+        }
     }
 }
 
@@ -291,15 +335,79 @@ pub struct Timecode {
 impl Timecode {
     /// 通しのフレーム番号から (NTSC はドロップフレーム)
     pub fn from_frame(s: &Standard, frame: u64) -> Self {
-        let (h, m, sec, f, drop_frame) = timecode(s, frame);
-        Self { hours: h as u8, minutes: m as u8, seconds: sec as u8, frames: f as u8, drop_frame }
+        TimecodeClock::default().at(s, frame)
+    }
+
+    /// 00:00:00:00 から数えたフレーム数。ドロップフレームで飛ばされる番号は、次にある番号とみなす
+    pub fn frame_number(&self, s: &Standard) -> u64 {
+        let minutes = 60 * self.hours as u64 + self.minutes as u64;
+        let skipped = self.drop_frame && self.seconds == 0 && self.frames < 2 && minutes % 10 != 0;
+        let frames = if skipped { 2 } else { self.frames as u64 };
+        let n = (60 * minutes + self.seconds as u64) * nominal_fps(s) + frames;
+        if self.drop_frame { n - 2 * (minutes - minutes / 10) } else { n }
+    }
+
+    /// 置換の名前 (`{}` の中身) を値にする。知らない名前なら None。`parity`: 0 = 第 1 フィールド
+    ///
+    /// `tc` = 時:分:秒:フレーム、`hh` `mm` `ss` `ff` = 各桁 (2 桁)、`sep` = フレームの前の記号、
+    /// `frame` = 通しのフレーム数、`field` = フレームの中のフィールド (1 / 2)。
+    /// 数には桁数を付けられる: `hh:1` = 1 桁以上 (ゼロ埋めなし)、`frame:6` = 6 桁にゼロ埋め、`hh:_2` = 2 桁に空白埋め
+    pub fn expand(&self, s: &Standard, parity: u8, key: &str) -> Option<String> {
+        let (name, digits) = match key.split_once(':') {
+            Some((name, d)) => (name, Some(d)),
+            None => (key, None),
+        };
+        let (value, width) = match name {
+            "tc" if digits.is_none() => return Some(self.to_string()),
+            "sep" if digits.is_none() => return Some(self.separator().to_string()),
+            "hh" => (self.hours as u64, 2),
+            "mm" => (self.minutes as u64, 2),
+            "ss" => (self.seconds as u64, 2),
+            "ff" => (self.frames as u64, 2),
+            "frame" => (self.frame_number(s), 1),
+            "field" => (parity as u64 % 2 + 1, 1),
+            _ => return None,
+        };
+        let Some(d) = digits else { return Some(format!("{value:0width$}")) };
+        let (blank, d) = match d.strip_prefix('_') {
+            Some(d) => (true, d),
+            None => (false, d),
+        };
+        let width = d.parse::<usize>().ok().filter(|w| (1..=9).contains(w))?;
+        Some(if blank { format!("{value:width$}") } else { format!("{value:0width$}") })
+    }
+
+    /// 文の中の `{名前}` を [`Self::expand`] で置き換える。知らない名前と `\{` はそのまま残す
+    pub fn substitute(&self, s: &Standard, parity: u8, text: &str) -> String {
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text;
+        while let Some(at) = rest.find(['{', '\\']) {
+            out.push_str(&rest[..at]);
+            rest = &rest[at..];
+            let value = rest.strip_prefix('{').and_then(|r| r.split_once('}')).and_then(|(key, after)| Some((self.expand(s, parity, key)?, after)));
+            if let Some((v, after)) = value {
+                out.push_str(&v);
+                rest = after;
+                continue;
+            }
+            // `\` は次の 1 文字と組にして写す
+            let n = if rest.starts_with('{') { 1 } else { rest.chars().take(2).map(char::len_utf8).sum() };
+            out.push_str(&rest[..n]);
+            rest = &rest[n..];
+        }
+        out + rest
+    }
+
+    /// フレームの前の記号
+    fn separator(&self) -> char {
+        if self.drop_frame { ';' } else { ':' }
     }
 }
 
 /// 時:分:秒:フレーム。ドロップフレームならフレームの前を `;` にする
 impl std::fmt::Display for Timecode {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        let sep = if self.drop_frame { ';' } else { ':' };
+        let sep = self.separator();
         write!(f, "{:02}:{:02}:{:02}{sep}{:02}", self.hours, self.minutes, self.seconds, self.frames)
     }
 }
@@ -380,13 +488,13 @@ pub fn slice_vitc(s: &Standard, line: &[f32]) -> Option<Timecode> {
 }
 
 /// VITC の 90 ビット
-pub fn vitc_bits(s: &Standard, frame: u64, field_mark: bool) -> Vec<bool> {
-    let (h, m, sec, f, drop) = timecode(s, frame);
+pub fn vitc_bits(tc: &Timecode, field_mark: bool) -> Vec<bool> {
+    let [h, m, sec, f] = [tc.hours, tc.minutes, tc.seconds, tc.frames].map(u64::from);
     let mut w: u64 = 0;
     let mut put = |v: u64, at: u32| w |= v << at;
     put(f % 10, 0);
     put(f / 10, 8);
-    put(drop as u64, 10);
+    put(tc.drop_frame as u64, 10);
     put(sec % 10, 16);
     put(sec / 10, 24);
     put(field_mark as u64, 27);
@@ -410,10 +518,10 @@ pub fn vitc_bits(s: &Standard, frame: u64, field_mark: bool) -> Vec<bool> {
     bits
 }
 
-fn render_vitc(s: &Standard, frame: u64, second_field: bool, y: &mut [f32]) {
+fn render_vitc(s: &Standard, tc: &Timecode, second_field: bool, y: &mut [f32]) {
     let per = if s.kind == TvStandard::Ntsc { 115.0 } else { 116.0 };
     let level = if s.kind == TvStandard::Ntsc { 80.0 } else { 550.0 / 7.0 };
-    let bits = vitc_bits(s, frame, second_field);
+    let bits = vitc_bits(tc, second_field);
     nrz(y, &bits, us(s, 11.2), s.line_samples as f32 / per, us(s, 0.2), level);
 }
 
@@ -505,7 +613,7 @@ fn render_teletext(s: &Standard, info: &LineInfo, p: &VbiParams, y: &mut [f32]) 
         bytes.push(hamming84(1 | (row & 1) << 3));
         bytes.push(hamming84(row >> 1));
         let text: String = if row == 0 {
-            let (h, m, sec, _, _) = timecode(s, info.frame);
+            let Timecode { hours: h, minutes: m, seconds: sec, .. } = Timecode::from_frame(s, info.frame);
             bytes.extend([0u8, 0, 0, 0, 0, 0, 0, 0].iter().map(|&d| hamming84(d)));
             format!("P100 RARVS TEXT  {h:02}:{m:02}:{sec:02}  ")
         } else {
@@ -753,7 +861,7 @@ mod tests {
         for s in [&NTSC, &PAL] {
             for (frame, shift) in [(0u64, 0usize), (12345, 9), (1_800_000, 3)] {
                 let mut y = vec![0f32; s.line_samples];
-                render_vitc(s, frame, false, &mut y);
+                render_vitc(s, &Timecode::from_frame(s, frame), false, &mut y);
                 y.rotate_right(shift);
                 for v in &mut y {
                     *v += 6.0 * rng.normal();
@@ -771,9 +879,45 @@ mod tests {
         assert_eq!(Timecode::from_frame(&PAL, 1500).to_string(), "00:01:00:00");
     }
 
+    /// 開始値とノンドロップ。通しのフレーム数は値から戻せる
+    #[test]
+    fn timecode_clock() {
+        let clock = |drop_frame, start| TimecodeClock { drop_frame, start: TimecodeClock::parse_start(start) };
+        let at = |s: &Standard, drop, start, n| clock(drop, start).at(s, n).to_string();
+        assert_eq!(at(&NTSC, true, "01:00:00:00", 0), "01:00:00;00");
+        assert_eq!(at(&NTSC, true, "01:00:00:00", 1800), "01:01:00;02");
+        assert_eq!(at(&NTSC, false, "01:00:00;00", 1800), "01:01:00:00");
+        assert_eq!(at(&PAL, true, "10:00", 25), "10:00:01:00");
+        assert_eq!(at(&PAL, true, "23:59:59:24", 1), "00:00:00:00");
+        assert_eq!(at(&NTSC, true, "23:59:59:29", 1), "00:00:00;00");
+        // 飛ばされる番号・範囲外・読めない文
+        assert_eq!(at(&NTSC, true, "00:01:00:00", 0), "00:01:00;02");
+        assert_eq!(at(&PAL, true, "99:99:999:99", 0), "23:59:59:24");
+        assert_eq!(at(&NTSC, true, "abc", 5), "00:00:00;05");
+        for s in [&NTSC, &PAL] {
+            for drop in [true, false] {
+                for n in (0..40_000).chain(1_000_000..1_002_000) {
+                    assert_eq!(clock(drop, "").at(s, n).frame_number(s), n);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn timecode_substitution() {
+        let tc = Timecode { hours: 1, minutes: 2, seconds: 3, frames: 4, drop_frame: false };
+        let sub = |t| tc.substitute(&NTSC, 1, t);
+        assert_eq!(sub("TCR {tc}"), "TCR 01:02:03:04");
+        assert_eq!(sub("{hh:1}:{mm}:{ss}.{ff:3}"), "1:02:03.004");
+        assert_eq!(sub("{hh:_2}時{sep}{field}"), " 1時:2");
+        assert_eq!(sub("F{frame:7} {frame}"), "F0111694 111694");
+        assert_eq!(sub(r"\{hh} \\{hh} {h} {hh:0} {hh:x} {tc:2} {hh"), r"\{hh} \\01 {h} {hh:0} {hh:x} {tc:2} {hh");
+        assert_eq!(sub(r"{date}{ss}\"), r"{date}03\");
+    }
+
     #[test]
     fn vitc_has_90_bits() {
-        let b = vitc_bits(&NTSC, 12345, false);
+        let b = vitc_bits(&Timecode::from_frame(&NTSC, 12345), false);
         assert_eq!(b.len(), 90);
         for g in 0..9 {
             assert!(b[10 * g] && !b[10 * g + 1]);

@@ -10,7 +10,8 @@ pub use rarvs_composite::params::{
     OsdMeterSource, OsdMode, OsdParams, OsdSim, OsdSmoothing, OsdText, ReceiverClocks, SignalElementParams, SignalParams, TeletextSystem,
     MotionFallback, VbiParams, WhitePoint, YcSeparation,
 };
-pub use rarvs_core::aspect::{AspectMode, ScreenAspect};
+pub use rarvs_core::aspect::{AspectMode, BarColor, BarFill, BarParams, ScreenAspect, ScreenParams};
+pub use rarvs_composite::vbi::TimecodeClock;
 pub use rarvs_core::config::Setup;
 pub use rarvs_fx::params::{
     AgcMode, AudioMode, AudioParams, CaptureLevels, CaptureParams, ChromaSubsampling, Deinterlace,
@@ -637,8 +638,14 @@ impl TimecodePosition {
 pub struct TimecodeParams {
     pub enabled: bool,
     /// 表示する文。`{tc}` = 時:分:秒:フレーム、`{hh}` `{mm}` `{ss}` `{ff}` = 各桁、
-    /// `{sep}` = フレームの前の記号 (ドロップフレームなら `;`)、`\n` = 改行。OSD のタグと置換も使える
+    /// `{sep}` = フレームの前の記号 (ドロップフレームなら `;`)、`{frame}` = 通しのフレーム数、`{field}` = フィールド (1 / 2)、
+    /// `\n` = 改行。`{hh:1}` のように桁数を付けられる ([`Timecode::expand`](rarvs_composite::vbi::Timecode::expand))。
+    /// OSD のタグと置換も使える
     pub format: String,
+    /// NTSC をドロップフレームで数える (`start` とともに、VITC と OSD の要素の値にも効く)
+    pub drop_frame: bool,
+    /// 先頭のフレームの値 (`01:00:00:00`)
+    pub start: String,
     pub position: TimecodePosition,
     /// 画面の端から文字の枠までの余白 [画素] (横は中央揃えでは使わない)
     pub margin_x: u32,
@@ -654,12 +661,21 @@ impl Default for TimecodeParams {
         Self {
             enabled: false,
             format: "TCR {tc}".into(),
+            drop_frame: true,
+            start: "00:00:00:00".into(),
             position: TimecodePosition::Bottom,
             margin_x: 56,
             margin_y: 36,
             burn: false,
             background: true,
         }
+    }
+}
+
+impl TimecodeParams {
+    /// 数え方と開始値
+    pub fn clock(&self) -> TimecodeClock {
+        TimecodeClock { drop_frame: self.drop_frame, start: TimecodeClock::parse_start(&self.start) }
     }
 }
 
@@ -760,8 +776,17 @@ pub struct OutputParams {
     pub direct_sampling: ChromaSampling,
     /// 最終画面の縦横比。経路の出力 (4:3 / 16:9) を 4:3 / 16:9 へ変換する
     pub screen_aspect: ScreenAspect,
-    /// 4:3 / 16:9 への変換方法 (引き伸ばし / 縦横比を保ってレターボックス)
+    /// 4:3 / 16:9 への変換方法 (引き伸ばし / 縦横比を保ってレターボックス / 切り落とし)
     pub aspect_mode: AspectMode,
+    /// 変換で出る帯 (レターボックス / ピラーボックス)
+    pub bars: BarParams,
+}
+
+impl OutputParams {
+    /// 最終画面への変換の設定
+    pub fn screen(&self) -> ScreenParams {
+        ScreenParams { target: self.screen_aspect, mode: self.aspect_mode, bars: self.bars }
+    }
 }
 
 /// MUSE デコーダの種類
@@ -931,7 +956,7 @@ pub enum ImageFit {
     Original,
     /// 縦横比を保って画面を覆う (はみ出した部分はパンで見る)
     Cover,
-    /// 縦横比を保って画面に収める (余白は黒)
+    /// 縦横比を保って画面に収める (余白は [`SourceParams::bars`])
     Contain,
     /// ドットクロック同期: 元画像の 1 画素を 4fsc の整数サンプル (横) × 整数ライン (縦) にそのまま置く
     /// (補間しない)。倍率は画面に収まる最大の整数 (640 → 1 サンプル、320 → 2 サンプル、200 → 2 ライン)。
@@ -982,18 +1007,40 @@ pub enum SourceFit {
     /// 縦横比を無視して画面いっぱいに引き伸ばす
     #[default]
     Stretch,
-    /// 縦横比を保って画面に収める (余白は黒)
+    /// 縦横比を保って画面に収める (余白は [`SourceParams::bars`])
     Contain,
-    /// 元の画素数のまま置く。はみ出す部分は中央を切り取り、小さいときは黒で囲む
+    /// 縦横比を保って画面を覆い、はみ出す部分を切り落とす (16:9 を 4:3 に映すと左右が切れる)
+    Cover,
+    /// 元の画素数のまま置く。はみ出す部分は中央を切り取り、小さいときは [`SourceParams::bars`] で囲む
     Original,
 }
 
 /// 映像入力の配置。カメラ・動画ファイル・ウィンドウキャプチャを開くときと、
 /// 設定を変えて開き直すときに使う (素子の画素数より前の段階)
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct SourceParams {
     pub fit: SourceFit,
+    /// 余白の帯 (レターボックス / ピラーボックス)。静止画の余白にも使う
+    pub bars: BarParams,
+}
+
+impl SourceParams {
+    /// 見た目に効かない帯の設定を既定に戻したもの (入力を開き直すかどうかを比べるため)
+    pub fn effective(self) -> Self {
+        let bars = match (self.fit, self.bars.fill) {
+            (SourceFit::Stretch | SourceFit::Cover, _) => BarParams::default(),
+            (_, BarFill::Color) => BarParams { color: self.bars.color, ..Default::default() },
+            (_, BarFill::Blur) => BarParams { color: BarColor::default(), ..self.bars },
+        };
+        Self { bars, ..self }
+    }
+}
+
+impl From<SourceFit> for SourceParams {
+    fn from(fit: SourceFit) -> Self {
+        Self { fit, ..Default::default() }
+    }
 }
 
 #[cfg(test)]
@@ -1078,6 +1125,10 @@ mod tests {
         // 古い設定 (source がない) は引き伸ばし
         let old: Params = serde_json::from_str("{\"seed\":1}").unwrap();
         assert_eq!(old.source.fit, SourceFit::Stretch);
+        // 帯の設定がない古い設定は黒い帯
+        let old: Params = serde_json::from_str(r#"{"source":{"fit":"contain"},"output":{"aspect_mode":"fit"}}"#).unwrap();
+        assert_eq!((old.source.bars, old.output.bars), (BarParams::default(), BarParams::default()));
+        assert_eq!(old.output.bars.color, BarColor([0; 3]));
         // EQ がない設定は無効のまま
         assert_eq!(old.tape.luma_eq, LumaEqParams::default());
         assert!(old.tape.luma_eq.cascade(14.318e6).sections().is_empty());

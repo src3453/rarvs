@@ -312,7 +312,7 @@ impl Pipeline {
         let opacity = p.osd.opacity.clamp(0.0, 1.0);
         if p.osd.enabled {
             let frame = self.timecode.unwrap_or(self.field.frame);
-            let timecode = Timecode::from_frame(self.field.std, frame);
+            let timecode = p.timecode.clock().at(self.field.std, frame);
             self.scene.update(&p.osd, &SceneInput { field_index: self.field_index, timecode, audio: self.audio_levels });
         } else {
             self.scene.clear();
@@ -327,10 +327,11 @@ impl Pipeline {
         };
         let menu = self.menu_params.as_ref().is_some_and(|m| self.menu.update(m, self.field_index));
 
-        // VITC には入力のフレーム番号を載せる (特殊再生では、そのとき読んでいるトラックの番号が渡ってくる)
+        // VITC には入力のフレーム番号から作った値を載せる (特殊再生では、そのとき読んでいるトラックの番号が渡ってくる)
         let mut vbi = std::borrow::Cow::Borrowed(&p.vbi);
-        if vbi.enabled && vbi.vitc && self.timecode.is_some() {
-            vbi.to_mut().timecode = self.timecode;
+        if vbi.enabled && vbi.vitc {
+            let frame = self.timecode.unwrap_or(self.field.frame);
+            vbi.to_mut().timecode = Some(p.timecode.clock().at(self.field.std, frame));
         }
 
         let tc = Instant::now();
@@ -587,18 +588,9 @@ impl Pipeline {
 
 /// タイムコードの表示を描く。フォント・文字サイズ・日時などは OSD の設定を使う。`read` は VITC から読んだ値、`frame` は入力のフレーム番号
 fn update_tcr(osd: &mut Osd, p: &Params, read: Option<Timecode>, frame: Option<u64>, field: &Field) -> bool {
-    let tc = read.unwrap_or_else(|| Timecode::from_frame(field.std, frame.unwrap_or(field.frame)));
     let t = &p.timecode;
-    let two = |v: u8| format!("{v:02}");
-    let text = t
-        .format
-        .replace("\\n", "\n")
-        .replace("{tc}", &tc.to_string())
-        .replace("{hh}", &two(tc.hours))
-        .replace("{mm}", &two(tc.minutes))
-        .replace("{ss}", &two(tc.seconds))
-        .replace("{ff}", &two(tc.frames))
-        .replace("{sep}", if tc.drop_frame { ";" } else { ":" });
+    let tc = read.unwrap_or_else(|| t.clock().at(field.std, frame.unwrap_or(field.frame)));
+    let text = tc.substitute(field.std, field.parity, &t.format.replace("\\n", "\n"));
     let anchor = t.position.anchor();
     let align = ["left", "center", "right"][anchor.0 as usize];
     let bg = if t.background { "black" } else { "none" };
@@ -914,6 +906,27 @@ mod timecode_tests {
                 pipe.process_field(&img);
                 assert_eq!(rarvs_composite::vbi::read_vitc(&pipe.field), None);
             }
+        }
+    }
+
+    /// 開始値と数え方は VITC にも載り、VITC を読んだ表示と再生位置から作った表示が同じになる
+    #[test]
+    fn vitc_carries_the_clock() {
+        let mut p = Params::default();
+        (p.encoder.enabled, p.tape.enabled) = (true, false);
+        (p.vbi.enabled, p.vbi.vitc) = (true, true);
+        (p.timecode.drop_frame, p.timecode.start) = (false, "10:00:00:00".into());
+        let clock = p.timecode.clock();
+        let mut pipe = Pipeline::new(p);
+        let (w, h) = pipe.input_size();
+        let img = RgbFrame::new(w, h);
+        // 入力の位置があるとき・ないとき (処理の通し番号)
+        for n in [Some(1800), None] {
+            pipe.set_timecode(n);
+            pipe.process_field(&img);
+            let read = rarvs_composite::vbi::read_vitc(&pipe.field).unwrap();
+            assert_eq!(read, clock.at(pipe.standard(), n.unwrap_or(pipe.field.frame)));
+            assert!(!read.drop_frame && read.hours == 10);
         }
     }
 

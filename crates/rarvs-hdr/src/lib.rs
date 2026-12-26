@@ -59,6 +59,27 @@ impl HdrFormat {
         })
     }
 
+    /// 画面の色 (ガンマ 2.2、1.0 = 基準白) を、この形式の符号 (0..1) にする。[`HdrConverter::pixel`] の逆
+    pub fn encode_rgb(self, rgb: [f64; 3], cfg: &HdrConfig) -> [f64; 3] {
+        let light = rgb.map(|v| v.max(0.0).powf(2.2) * cfg.paper_white_nits.max(1.0) as f64);
+        let nits = from_bt709(self.primaries).map(|m| m[0] * light[0] + m[1] * light[1] + m[2] * light[2]);
+        match self.transfer {
+            Transfer::Pq => nits.map(pq_inverse_eotf),
+            Transfer::Hlg => {
+                // 逆 OOTF: 表示光 = Lw · Ys^(γ-1) · E なので、輝度から Ys を求めて割る
+                let lw = cfg.hlg_peak_nits.max(1.0) as f64;
+                let gamma = 1.2 + 0.42 * (lw / 1000.0).log10();
+                let k = luma_coeffs(self.primaries);
+                let y = (0..3).map(|i| k[i] as f64 * nits[i]).sum::<f64>() / lw;
+                if y <= 0.0 {
+                    return [0.0; 3];
+                }
+                let gain = lw * y.powf((gamma - 1.0) / gamma);
+                nits.map(|v| hlg_oetf(v / gain))
+            }
+        }
+    }
+
     /// ffmpeg に頼む出力の画素形式。変換はこのクレートが行う
     pub const FFMPEG_PIX_FMT: &'static str = "rgb48le";
 }
@@ -143,6 +164,22 @@ fn to_bt709(p: Primaries) -> [[f32; 3]; 3] {
             [1.224_940, -0.224_940, 0.0],
             [-0.042_057, 1.042_057, 0.0],
             [-0.019_638, -0.078_636, 1.098_274],
+        ],
+    }
+}
+
+/// [`to_bt709`] の逆 (Rec.709 → その原色)
+fn from_bt709(p: Primaries) -> [[f64; 3]; 3] {
+    match p {
+        Primaries::Bt2020 => [
+            [0.627_404, 0.329_283, 0.043_313],
+            [0.069_097, 0.919_540, 0.011_362],
+            [0.016_391, 0.088_013, 0.895_595],
+        ],
+        Primaries::P3D65 => [
+            [0.822_462, 0.177_538, 0.0],
+            [0.033_194, 0.966_806, 0.0],
+            [0.017_083, 0.072_397, 0.910_520],
         ],
     }
 }
@@ -270,6 +307,26 @@ mod tests {
             Primaries::P3D65
         );
         assert!(HdrFormat::from_tags("bt709", "bt709").is_none());
+    }
+
+    /// 画面の色を符号にして変換器に通すと、元の色のリニア光に戻る
+    #[test]
+    fn encoded_colors_come_back() {
+        let cfg = HdrConfig::default();
+        for transfer in [Transfer::Pq, Transfer::Hlg] {
+            for primaries in [Primaries::Bt2020, Primaries::P3D65] {
+                let f = HdrFormat { transfer, primaries };
+                let c = HdrConverter::new(f, cfg);
+                for rgb in [[0, 0, 0], [255, 255, 255], [255, 0, 0], [51, 102, 153]] {
+                    let code = f.encode_rgb(rgb.map(|v| v as f64 / 255.0), &cfg).map(|v| (v * 65535.0).round() as u16);
+                    let back = c.pixel(code);
+                    for i in 0..3 {
+                        let want = (rgb[i] as f32 / 255.0).powf(2.2);
+                        assert!((back[i] - want).abs() < 0.01, "{f:?} {rgb:?} {back:?}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

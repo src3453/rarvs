@@ -1586,6 +1586,30 @@
                   onchange={(e) => setPath(params, c.path, (e.target as HTMLInputElement).value)}
                 />
               </label>
+              {#if c.presets}
+                <label class="row" class:off>
+                  <span class="name">{t("text.presets", "書式を一覧から選ぶ")}</span>
+                  <select
+                    disabled={off}
+                    value={c.presets.some((o) => o.value === getPath(params, c.path)) ? getPath(params, c.path) : ""}
+                    onchange={(e) => setPath(params, c.path, (e.target as HTMLSelectElement).value)}
+                  >
+                    <option value="" disabled>{t("text.custom", "自由入力")}</option>
+                    {#each c.presets as o (o.value)}<option value={o.value}>{o.label}</option>{/each}
+                  </select>
+                </label>
+              {/if}
+            {:else if c.kind === "color"}
+              <label class="row" class:off data-tip={pHelp(c.path, help[c.path] ?? "")}>
+                <span class="name">{@render label(pLabel(c.path, c.label), hit)}</span>
+                <input
+                  type="color"
+                  disabled={off}
+                  value={getPath(params, c.path)}
+                  oninput={(e) => setPath(params, c.path, (e.target as HTMLInputElement).value)}
+                />
+                <span class="val">{getPath(params, c.path)}</span>
+              </label>
             {:else if c.kind === "font"}
               <div class="row" class:off data-tip={pHelp(c.path, help[c.path] ?? "")}>
                 <span class="name">{@render label(pLabel(c.path, c.label), hit)}</span>
@@ -1789,6 +1813,7 @@
     standard={params.standard}
     aspect={screenAspect}
     pillarbox={params.output.screen_aspect === "sixteen_nine" && params.output.aspect_mode === "fit"}
+    cropped={params.output.screen_aspect === "sixteen_nine" && params.output.aspect_mode === "crop"}
     warning={osdWarning}
     onclose={() => (osdOpen = false)}
   />

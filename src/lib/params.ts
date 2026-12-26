@@ -26,6 +26,19 @@ export type ClockParams = {
 };
 
 /** 再生機 → 受像機の接続 */
+/** 帯 (レターボックス / ピラーボックス) の見た目 */
+export type BarParams = {
+  fill: "color" | "blur";
+  /** #rrggbb */
+  color: string;
+  /** ここから下は、ぼかした映像 (fill = "blur") だけに効く */
+  blur_pct: number;
+  brightness: number;
+  saturation: number;
+  hue_deg: number;
+  color_temp: number;
+};
+
 export type Connection = "composite" | "s_video" | "component" | "direct";
 
 export type Params = {
@@ -367,15 +380,21 @@ export type Params = {
     direct_sampling: "444" | "422";
     /** 最終画面の縦横比 (経路の縦横比 / 4:3 / 16:9) */
     screen_aspect: "native" | "four_three" | "sixteen_nine";
-    /** 4:3 / 16:9 への変換方法 (引き伸ばし / 縦横比を保ってレターボックス) */
-    aspect_mode: "stretch" | "fit";
+    /** 4:3 / 16:9 への変換方法 (引き伸ばし / 縦横比を保ってレターボックス / 切り落とし) */
+    aspect_mode: "stretch" | "fit" | "crop";
+    /** 変換で出る帯 */
+    bars: BarParams;
   };
   osd: OsdParams;
   /** タイムコードの表示 (TCR 00:00:00;00) */
   timecode: {
     enabled: boolean;
-    /** {tc} {hh} {mm} {ss} {ff} {sep} を置き換える */
+    /** {tc} {hh} {mm} {ss} {ff} {sep} {frame} {field} を置き換える。{hh:1} のように桁数を付けられる */
     format: string;
+    /** NTSC をドロップフレームで数える。start とともに VITC と OSD の要素にも効く */
+    drop_frame: boolean;
+    /** 先頭のフレームの値 (01:00:00:00) */
+    start: string;
     margin_x: number;
     margin_y: number;
     /** テープに録画する映像へ焼き込む */
@@ -422,7 +441,9 @@ export type Params = {
   };
   /** 映像入力 (カメラ・動画・ウィンドウ) の配置 */
   source: {
-    fit: "stretch" | "contain" | "original";
+    fit: "stretch" | "contain" | "cover" | "original";
+    /** 余白の帯 (静止画の余白にも使う) */
+    bars: BarParams;
   };
   /** MUSE (アナログハイビジョン)。有効にすると VHS / NTSC の経路の代わりに通す */
   muse: {
@@ -578,7 +599,10 @@ export type Control =
   | { kind: "range"; path: string; label: string; min: number; max: number; step: number; unit?: string }
   | { kind: "bool"; path: string; label: string }
   | { kind: "select"; path: string; label: string; options: { value: string; label: string }[] }
-  | { kind: "text"; path: string; label: string; placeholder?: string }
+  /** presets: 一覧から選べる値。label は表示例 */
+  | { kind: "text"; path: string; label: string; placeholder?: string; presets?: { value: string; label: string }[] }
+  /** 色 (#rrggbb) */
+  | { kind: "color"; path: string; label: string }
   | { kind: "markup"; path: string; label: string }
   | { kind: "font"; path: string; label: string }
   | { kind: "eq"; path: string; label: string };
@@ -589,6 +613,23 @@ const r = (path: string, label: string, min: number, max: number, step: number, 
   kind: "range", path, label, min, max, step, unit,
 });
 const b = (path: string, label: string): Control => ({ kind: "bool", path, label });
+
+/** 帯 (レターボックス / ピラーボックス) の見た目 */
+const bars = (path: string): Control[] => [
+  {
+    kind: "select", path: `${path}.fill`, label: "帯の塗り方",
+    options: [
+      { value: "color", label: "単色" },
+      { value: "blur", label: "映像をぼかしたもの" },
+    ],
+  },
+  { kind: "color", path: `${path}.color`, label: "帯の色" },
+  r(`${path}.blur_pct`, "帯: ぼかしの強さ", 0.5, 10, 0.1, "%"),
+  r(`${path}.brightness`, "帯: 明るさ", 0, 1.5, 0.01),
+  r(`${path}.saturation`, "帯: 彩度", 0, 2, 0.01),
+  r(`${path}.hue_deg`, "帯: 色相", -180, 180, 1, "°"),
+  r(`${path}.color_temp`, "帯: 色温度 (青 ↔ 赤)", -1, 1, 0.01),
+];
 
 export const groups: Group[] = [
   {
@@ -844,16 +885,18 @@ export const groups: Group[] = [
   },
   {
     title: "映像入力 (カメラ・動画)",
-    note: "カメラ・動画ファイル・ウィンドウキャプチャを画面 (4:3 / 16:9) に合わせる方法。変えると開いている入力を開き直す。",
+    note: "カメラ・動画ファイル・ウィンドウキャプチャを画面 (4:3 / 16:9) に合わせる方法。変えると開いている入力を開き直す。帯の設定は静止画の余白にも効く。",
     controls: [
       {
         kind: "select", path: "source.fit", label: "スケーリング方法",
         options: [
           { value: "stretch", label: "引き伸ばし (縦横比を無視)" },
-          { value: "contain", label: "アスペクト比を保つ (余白は黒)" },
+          { value: "contain", label: "アスペクト比を保つ (余白は帯)" },
+          { value: "cover", label: "切り落として画面を覆う (16:9 → 4:3 は左右)" },
           { value: "original", label: "オリジナルサイズ (画素数を維持)" },
         ],
       },
+      ...bars("source.bars"),
     ],
   },
   {
@@ -866,7 +909,7 @@ export const groups: Group[] = [
           { value: "stretch", label: "引き伸ばし (縦横比を無視)" },
           { value: "original", label: "オリジナルサイズ (画像の画素を維持)" },
           { value: "cover", label: "画面を覆う (はみ出しはパンで見る)" },
-          { value: "contain", label: "画面に収める (余白は黒)" },
+          { value: "contain", label: "画面に収める (余白は帯)" },
           { value: "pixel", label: "ドットクロック同期 (アーティファクトカラー)" },
         ],
       },
@@ -958,7 +1001,8 @@ export const groups: Group[] = [
       "色は #rgb / #rrggbb / #rrggbbaa / white, black, red, green, blue, yellow, cyan, magenta, gray, orange, none。" +
       "置換: {counter} {date} {time} {Y} {M} {D} {h} {m} {s} {MON} {h12} {ampm} {f}。" +
       "記号: ▶ ◀ ■ ● ▲ ▼ ⏸ ❚ █ °。\\< \\{ で記号そのもの。" +
-      "タイムコードの書式: 上のタグと置換に加えて {tc} (時:分:秒:フレーム) {hh} {mm} {ss} {ff} {sep} (フレームの前の ; か :)、\\n で改行。NTSC はドロップフレーム。" +
+      "タイムコードの書式: 上のタグと置換に加えて {tc} (時:分:秒:フレーム) {hh} {mm} {ss} {ff} {sep} (フレームの前の ; か :) {frame} (通しのフレーム数) {field} (フィールド 1 / 2)、\\n で改行。" +
+      "数は {hh:1} でゼロ埋めなし、{frame:6} で 6 桁のゼロ埋め、{hh:_2} で空白埋め。" +
       "フォント・文字サイズ・不透明度・開始日時は OSD とタイムコードで共通。",
     controls: [
       b("osd.enabled", "OSD を表示"),
@@ -974,7 +1018,20 @@ export const groups: Group[] = [
       { kind: "markup", path: "osd.markup", label: "表示内容" },
       b("timecode.enabled", "タイムコードを表示"),
       b("timecode.burn", "タイムコードをテープに焼き込む"),
-      { kind: "text", path: "timecode.format", label: "タイムコードの書式", placeholder: "TCR {tc}" },
+      {
+        kind: "text", path: "timecode.format", label: "タイムコードの書式", placeholder: "TCR {tc}",
+        presets: [
+          { value: "TCR {tc}", label: "TCR 01:02:03;04" },
+          { value: "{tc}", label: "01:02:03;04" },
+          { value: "{hh}:{mm}:{ss}", label: "01:02:03" },
+          { value: "{hh:1}:{mm}:{ss}", label: "1:02:03" },
+          { value: "{hh:1}:{mm}:{ss}.{ff}", label: "1:02:03.04" },
+          { value: "{tc}.{field}", label: "01:02:03;04.1" },
+          { value: "F{frame:6}", label: "F111582" },
+        ],
+      },
+      b("timecode.drop_frame", "タイムコードをドロップフレームで数える"),
+      { kind: "text", path: "timecode.start", label: "タイムコードの開始値", placeholder: "00:00:00:00" },
       {
         kind: "select", path: "timecode.position", label: "タイムコードの位置",
         options: [
@@ -1608,7 +1665,7 @@ export const groups: Group[] = [
   },
   {
     title: "出力 (画面の縦横比)",
-    note: "すべての経路の最終映像を 4:3 / 16:9 にして表示します。引き伸ばしはアナモルフィック (4:3 素材を 16:9 テレビで広げる)、縦横比を保つは余白を黒くします (16:9 素材を 4:3 テレビで見たときのレターボックス、4:3 素材を 16:9 で見たときのピラーボックス)。DVD-Video の 16:9 ディスクは「ディスクの画面比」を 16:9 にして、ここで 4:3 + 縦横比を保つを選ぶとレターボックスになります。",
+    note: "すべての経路の最終映像を 4:3 / 16:9 にして表示します。引き伸ばしはアナモルフィック (4:3 素材を 16:9 テレビで広げる)、縦横比を保つは余白を帯にします (16:9 素材を 4:3 テレビで見たときのレターボックス、4:3 素材を 16:9 で見たときのピラーボックス)。切り落とすは画面いっぱいにして、はみ出す部分を捨てます。DVD-Video の 16:9 ディスクは「ディスクの画面比」を 16:9 にして、ここで 4:3 + 縦横比を保つを選ぶとレターボックスになります。",
     controls: [
       {
         kind: "select", path: "output.screen_aspect", label: "最終画面の縦横比",
@@ -1623,8 +1680,10 @@ export const groups: Group[] = [
         options: [
           { value: "stretch", label: "引き伸ばす (アナモルフィック)" },
           { value: "fit", label: "縦横比を保つ (レターボックス / ピラーボックス)" },
+          { value: "crop", label: "切り落とす (16:9 → 4:3 は左右、逆は上下)" },
         ],
       },
+      ...bars("output.bars"),
     ],
   },
   {
@@ -1939,7 +1998,7 @@ export const help: Record<string, string> = {
   "wvhs.doc": "エンベロープ検出で RF が落ちた区間を補う。輝度は上下の行 (相手のトラック)、色差は 2 行上から。トラックがまるごと読めないときは相手のトラックだけで画を作る。",
   "wvhs.show_blanking": "垂直ブランキングの DATA ライン (128 ビット NRZ のタイムコード) を画像の上端に 1 行だけ出す。実機のモニタで帰線のデータが見えている状態。DATA は白を 1、黒を 0 とし、8 ビットごとの刻みとフレーム番号を送る (ビットレートと位置は仮定)。上端の 1 行だけが置き換わり、残りの画は変わらない。",
   // 映像入力の配置
-  "source.fit": "カメラ・動画ファイル・ウィンドウキャプチャを画面に合わせる方法。「引き伸ばし」は縦横比を無視して画面いっぱいにし、「アスペクト比を保つ」は元の縦横比のまま収めて余白を黒にし、「オリジナルサイズ」は元の画素数のまま置いてはみ出す部分を中央で切り取る (小さいときは黒で囲む)。変えると開いている入力を開き直す (動画は今の位置から)。",
+  "source.fit": "カメラ・動画ファイル・ウィンドウキャプチャを画面に合わせる方法。「引き伸ばし」は縦横比を無視して画面いっぱいにし、「アスペクト比を保つ」は元の縦横比のまま収めて余白を帯にし、「切り落として画面を覆う」は元の縦横比のまま画面いっぱいにして、はみ出す部分 (16:9 の映像を 4:3 に映すなら左右) を捨て、「オリジナルサイズ」は元の画素数のまま置いてはみ出す部分を中央で切り取る (小さいときは帯で囲む)。変えると開いている入力を開き直す (動画は今の位置から)。",
   // 画像入力
   "image.fit": "画像を画面 (4:3) に合わせる方法。「オリジナルサイズ」は画像の画素数を保ち、画面より大きい部分は位置・パンで見る。「ドットクロック同期」は 1 画素を 4fsc の整数サンプル × 整数ラインに補間せず置き (640 幅 → 1 サンプル、320 幅 → 2 サンプル)、横位置を副搬送波の周期に揃える。CGA・Apple II の画面のアーティファクトカラー用。",
   dubs:
@@ -2010,7 +2069,9 @@ export const help: Record<string, string> = {
   // OSD
   "timecode.enabled": "タイムコードを画面に出す。普通はデッキの出力に重ね、再生信号に VITC があればその値を読む (VBI の VITC を入れると記録される)。VITC がない、または雑音で読めないときは動画の再生位置から作る。OSD の表示がオフでも使える。",
   "timecode.burn": "録画する映像に文字を焼き込む。文字もテープの劣化を受け、早送り・巻き戻しではノイズバーを境に別のフレームの文字に変わる。値は VITC を読まず、動画の再生位置から直接作る。オフなら再生後のデッキの出力に重ねる。",
-  "timecode.format": "表示する文。{tc} は 00:00:00;00 の形、{hh} {mm} {ss} {ff} は時・分・秒・フレーム。例: TCR {tc}、{hh}時{mm}分{ss}秒。",
+  "timecode.format": "表示する文。{tc} は 00:00:00;00 の形、{hh} {mm} {ss} {ff} は時・分・秒・フレーム、{frame} は通しのフレーム数、{field} はフィールド (1 / 2)。{hh:1} でゼロ埋めなし、{frame:6} で 6 桁にそろえる。例: TCR {tc}、{hh:1}時{mm}分{ss}秒。",
+  "timecode.drop_frame": "NTSC の 29.97 fps を実時間に合わせるため、毎分 (10 分ごとを除く) の先頭の番号 00 と 01 を飛ばす。オフなら番号を飛ばさず、1 時間で約 3.6 秒遅れる。PAL では効かない。VITC と OSD の要素の値にも効く。",
+  "timecode.start": "先頭のフレームの値。時:分:秒:フレームの順に書く。例: 01:00:00:00。VITC と OSD の要素の値にも効く。",
   "timecode.margin_x": "画面の左右の端から文字の枠までの距離。中央に置くときは使わない。",
   "timecode.margin_y": "画面の上下の端から文字の枠までの距離。",
   "timecode.position": "タイムコードを出す場所。",
@@ -2390,8 +2451,23 @@ export const help: Record<string, string> = {
     "16:9 を選ぶと 4:3 の画面を横に引き伸ばした状態 (アナモルフィック) になり、4:3 を選ぶと 16:9 の画面を 4:3 に戻せる。",
   "output.aspect_mode":
     "引き伸ばす: 画面いっぱいに横 (または縦) へ引き伸ばす。アナモルフィック記録を 16:9 テレビで見たときと同じ。" +
-    "縦横比を保つ: 元の縦横比を保って収め、余った部分を黒くする。16:9 素材を 4:3 で見ると上下に黒帯 (レターボックス)、" +
-    "4:3 素材を 16:9 で見ると左右に黒帯 (ピラーボックス) が入る。",
+    "縦横比を保つ: 元の縦横比を保って収め、余った部分を帯にする。16:9 素材を 4:3 で見ると上下 (レターボックス)、" +
+    "4:3 素材を 16:9 で見ると左右 (ピラーボックス) に帯が入る。" +
+    "切り落とす: 元の縦横比を保って画面いっぱいにし、はみ出す部分を捨てる。16:9 → 4:3 は左右、4:3 → 16:9 は上下が切れる。",
+  "output.bars.fill": "最終画面への変換で出る帯の塗り方。単色か、同じ映像を画面いっぱいに広げてぼかしたもの。帯はテープや受像機を通らず、きれいなまま付く。",
+  "output.bars.color": "単色の帯の色。",
+  "output.bars.blur_pct": "ぼかしの広がり (標準偏差)。画面の高さに対する割合。",
+  "output.bars.brightness": "ぼかした帯の明るさ。1 で元の映像と同じ、小さいほど暗くなり、中央の映像が目立つ。",
+  "output.bars.saturation": "ぼかした帯の彩度。0 で白黒、1 で元の映像と同じ。",
+  "output.bars.hue_deg": "ぼかした帯の色相の回転。",
+  "output.bars.color_temp": "ぼかした帯の色温度。負で青く、正で赤くなる。",
+  "source.bars.fill": "カメラ・動画・静止画を画面に合わせたときに出る帯の塗り方。単色か、同じ映像を画面いっぱいに広げてぼかしたもの。帯も映像の一部としてテープや受像機を通る。",
+  "source.bars.color": "単色の帯の色。",
+  "source.bars.blur_pct": "ぼかしの広がり (標準偏差)。画面の高さに対する割合。",
+  "source.bars.brightness": "ぼかした帯の明るさ。1 で元の映像と同じ、小さいほど暗くなり、中央の映像が目立つ。",
+  "source.bars.saturation": "ぼかした帯の彩度。0 で白黒、1 で元の映像と同じ。",
+  "source.bars.hue_deg": "ぼかした帯の色相の回転。",
+  "source.bars.color_temp": "ぼかした帯の色温度。負で青く、正で赤くなる。",
   "decoder.color_killer": "カラーバーストが弱いとき色を消して白黒表示にする。",
   "decoder.color_killer_threshold_ire":
     "カラーバーストの振幅がこの値より小さいラインの色を消す (規格の振幅は NTSC で 20 IRE、PAL で約 21 IRE)。" +
@@ -2590,6 +2666,16 @@ const comb3d = (p: Params) => ycSeparated(p) && p.decoder.yc_separation === "com
 
 /** path → 効く条件。ここにない path は常に有効。
  *  `"camera."` のように末尾が "." のキーはそのグループ全体 (個別のキーがあればそちらも満たす必要がある) */
+/** 帯の設定が効く条件。`shown` は帯が出るか */
+function barsActive(path: string, of: (p: Params) => BarParams, shown: (p: Params) => boolean) {
+  const blur = (p: Params) => shown(p) && of(p).fill === "blur";
+  return {
+    [`${path}.fill`]: shown,
+    [`${path}.color`]: (p: Params) => shown(p) && of(p).fill === "color",
+    ...Object.fromEntries(["blur_pct", "brightness", "saturation", "hue_deg", "color_temp"].map((k) => [`${path}.${k}`, blur])),
+  };
+}
+
 const activeWhen: Record<string, (p: Params) => boolean> = {
   // MUSE
   "muse.": (p) => p.muse.enabled,
@@ -2629,6 +2715,10 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
 
   // 最終画面の縦横比
   "output.aspect_mode": (p) => p.output.screen_aspect !== "native",
+  ...barsActive("output.bars", (p) => p.output.bars, (p) => p.output.screen_aspect !== "native" && p.output.aspect_mode === "fit"),
+  // 開いているのが映像か静止画かは設定からは分からないので、どちらかで帯が出るなら効くとみなす
+  ...barsActive("source.bars", (p) => p.source.bars, (p) =>
+    ["contain", "original"].includes(p.source.fit) || ["contain", "original", "pixel"].includes(p.image.fit)),
 
   // 入力の画質調整
   "input.": (p) => p.input.enabled,
@@ -2643,6 +2733,8 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
 
   // タイムコード・特殊再生 (受像機へ出す映像がデッキの経路を通るとき)
   "timecode.": (p) => p.timecode.enabled,
+  "timecode.drop_frame": (p) => p.standard === "ntsc" && usesTimecode(p),
+  "timecode.start": (p) => usesTimecode(p),
   "timecode.margin_x": (p) => p.timecode.position !== "top" && p.timecode.position !== "bottom",
   "deck.enabled": (p) => composite(p) && analogTape(p),
   "deck.": (p) => composite(p) && analogTape(p) && p.deck.enabled,
@@ -2881,6 +2973,11 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
   "audio.hifi_compand": (p) => p.audio.mode === "hifi",
 };
 
+/** タイムコードの値を使うところがあるか (表示、OSD の要素、VITC) */
+function usesTimecode(p: Params): boolean {
+  return p.timecode.enabled || p.osd.enabled || (p.vbi.enabled && p.vbi.vitc);
+}
+
 /** グループ全体の条件 ("camera." など) を掛けない path (グループのオン・オフ自体のスイッチなど) */
 const ignoreGroup = new Set([
   "muse.enabled",
@@ -2893,6 +2990,8 @@ const ignoreGroup = new Set([
   "camera.enabled",
   "osd.enabled",
   "timecode.enabled",
+  "timecode.drop_frame",
+  "timecode.start",
   "deck.enabled",
   "deck.blue_back",
   "tape.enabled",
@@ -2913,7 +3012,8 @@ const museRelevant = (path: string) =>
   path.startsWith("crt.") ||
   path === "deck.blue_back" ||
   path === "output.screen_aspect" ||
-  path === "output.aspect_mode";
+  path === "output.aspect_mode" ||
+  path.startsWith("output.bars.");
 
 /** 今の設定でそのコントロールが効くか */
 export function isActive(p: Params, path: string): boolean {

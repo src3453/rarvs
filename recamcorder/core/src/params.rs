@@ -199,7 +199,7 @@ mod tests {
     #[test]
     fn the_list_covers_every_parameter() {
         let listed: Vec<String> = controls().iter().map(|c| c["p"].as_str().unwrap().to_string()).collect();
-        let app_only = ["muse.", "wvhs.", "crt.", "image.", "source.", "deck.", "dvd.gpu", "audio.mono", "audio.codec_kbps", "output.screen_aspect", "output.aspect_mode"];
+        let app_only = ["muse.", "wvhs.", "crt.", "image.", "source.", "deck.", "dvd.gpu", "audio.mono", "audio.codec_kbps", "output.screen_aspect", "output.aspect_mode", "output.bars."];
         let defaults = defaults();
         let missing: Vec<_> =
             defaults.keys().filter(|p| !listed.contains(p) && !app_only.iter().any(|a| p.starts_with(a))).collect();
