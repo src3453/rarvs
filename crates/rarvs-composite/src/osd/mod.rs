@@ -80,6 +80,7 @@ impl Osd {
     /// 文字 (背景の帯を含む) の外枠を、画面の端から `margin` (横, 縦) [画素] 離して置く。
     /// `at` は (横, 縦) の位置で、0 = 左・上、1 = 中央、2 = 右・下 (中央では余白は使わない)
     pub fn update_anchored(&mut self, p: &OsdParams, field_index: u64, at: (u8, u8), margin: (i32, i32)) -> bool {
+        let aspect = self.std.sample_aspect();
         self.update_with(p, field_index, |glyphs, (w, h)| {
             let pad = |g: &Glyph| 2 * g.style.size as i32;
             let place = |lo: Option<i32>, hi: Option<i32>, size: usize, at: u8, margin: i32| {
@@ -91,7 +92,14 @@ impl Osd {
                 }
             };
             let left = |g: &Glyph| g.x - g.spacing / 2;
-            let dx = place(glyphs.iter().map(left).min(), glyphs.iter().map(|g| left(g) + g.advance).max(), w, at.0, margin.0);
+            let side = |g: &Glyph| if g.style.bg.is_some() { markup::band_pad(g.style.size, aspect).0 } else { 0 };
+            let dx = place(
+                glyphs.iter().map(|g| left(g) - side(g)).min(),
+                glyphs.iter().map(|g| left(g) + g.advance + side(g)).max(),
+                w,
+                at.0,
+                margin.0,
+            );
             let dy = place(
                 glyphs.iter().map(|g| g.y - pad(g)).min(),
                 glyphs.iter().map(|g| g.y + g.height + pad(g)).max(),
@@ -182,12 +190,8 @@ impl Osd {
     fn render(&mut self, glyphs: &[Glyph]) {
         self.overlay.clear();
         // 背景 → 影 → 縁取り → 文字 の順に重ねる
-        for g in glyphs {
-            if let Some(bg) = g.style.bg {
-                let pad = 2 * g.style.size as i32;
-                let x0 = g.x - g.spacing / 2;
-                self.overlay.fill(x0, g.y - pad, x0 + g.advance, g.y + g.height + pad, bg);
-            }
+        for ([l, t, r, b], bg) in markup::bands(glyphs, self.std.sample_aspect()) {
+            self.overlay.fill(l, t, r, b, bg);
         }
         let masks: Vec<_> = glyphs.iter().map(|g| self.glyph_masks(g.ch, g.style.size)).collect();
         for (g, m) in glyphs.iter().zip(&masks) {

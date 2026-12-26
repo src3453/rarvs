@@ -112,6 +112,32 @@ pub struct Glyph {
     pub height: i32,
 }
 
+/// 文字の背景の帯の余白 [サンプル, ライン]。`aspect` は正方形 1 つのサンプル幅
+pub(crate) fn band_pad(size: u32, aspect: f32) -> (i32, i32) {
+    let pad = 2 * size as i32;
+    ((pad as f32 * aspect).round() as i32, pad)
+}
+
+/// 文字の背景の帯 ([左, 上, 右, 下], 色)。1 文字に 1 枚で、続く帯どうしは重ならずに接する。
+/// 字形がセルの端まであっても縁取りやにじみがはみ出さないよう、帯の両端と上下に余白を足す
+pub(crate) fn bands(glyphs: &[Glyph], aspect: f32) -> Vec<([i32; 4], Rgba)> {
+    let left = |g: &Glyph| g.x - g.spacing / 2;
+    let joined = |a: &Glyph, b: &Glyph| {
+        a.style.bg.is_some() && b.style.bg.is_some() && a.x + a.advance == b.x && a.y < b.y + b.height && b.y < a.y + a.height
+    };
+    let band = |(i, g): (usize, &Glyph)| {
+        let bg = g.style.bg?;
+        let (px, py) = band_pad(g.style.size, aspect);
+        let l = if i > 0 && joined(&glyphs[i - 1], g) { left(g) } else { left(g) - px };
+        let r = match glyphs.get(i + 1).filter(|n| joined(g, n)) {
+            Some(n) => left(n),
+            None => left(g) + g.advance + px,
+        };
+        Some(([l, g.y - py, r, g.y + g.height + py], bg))
+    };
+    glyphs.iter().enumerate().filter_map(band).collect()
+}
+
 /// 書体の寸法。単位は横がサンプル、縦がライン。
 pub trait Metrics {
     /// 文字送り (字間込み)
@@ -471,6 +497,20 @@ mod tests {
         assert_eq!(g[3].x, 100);
         assert_eq!(g[3].style.size, 3);
         assert!(g[3].y > 50);
+    }
+
+    /// 帯は両端と上下にだけ余白を持ち、途中では重ならずに接する (半透明の色が二重に塗られない)
+    #[test]
+    fn bands_pad_only_the_ends() {
+        let ctx = Context::new("2000-01-01", 0, crate::timing::NTSC.field_rate);
+        let face = crate::osd::face::vcr(1.0);
+        let g = layout("<pos=100,50><bg=black>T</bg><bg=red>C<size=4>R</size></bg> <bg=blue>X</bg>", 2, &ctx, &face);
+        let b: Vec<[i32; 4]> = bands(&g, 1.0).into_iter().map(|(r, _)| r).collect();
+        assert_eq!(b.len(), 4);
+        assert_eq!((b[0][0], b[0][1], b[0][3]), (100 - 4, g[0].y - 4, g[0].y + g[0].height + 4));
+        assert_eq!((b[0][2], b[1][2]), (b[1][0], b[2][0]));
+        assert_eq!(b[2][2], g[2].x + g[2].advance + 8);
+        assert_eq!((b[3][0], b[3][2]), (g[4].x - 4, g[4].x + g[4].advance + 4));
     }
 
     #[test]

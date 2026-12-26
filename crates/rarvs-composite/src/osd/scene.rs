@@ -5,7 +5,7 @@
 //! 描いた要素は中身が変わるまで使い回す。
 
 use super::face::{self, Face, Mask};
-use super::markup::{Align, Context, Glyph, Rgba, Style, layout_from, parse_color};
+use super::markup::{Align, Context, Glyph, Rgba, Style, band_pad, bands, layout_from, parse_color};
 use super::overlay::Overlay;
 use super::smooth::Smoothing;
 use crate::params::*;
@@ -289,7 +289,16 @@ impl OsdScene {
         // 縁取り・影・枠からはみ出す字形のぶんを足し、画面に入る範囲だけ描く
         let edge = e.edge_width.min(MAX_EDGE);
         let shadow = e.shadow_offset.min(64) as i32;
-        let margin = edge as i32 + shadow + 32;
+        // 文字の帯 (`<bg>`) の余白は、枠には数えない
+        let band = match &look.drawing {
+            Drawing::Text(glyphs) => {
+                let (sx, sy) = stretch(e);
+                let pads = glyphs.iter().filter(|g| g.style.bg.is_some()).map(|g| band_pad(g.style.size, self.std.sample_aspect()));
+                pads.map(|(x, y)| (x as f32 * sx).max(y as f32 * sy).ceil() as i32).max().unwrap_or(0)
+            }
+            Drawing::Dots(_) => 0,
+        };
+        let margin = (edge as i32 + shadow).max(band) + 32;
         let (w, h) = self.std.image_size();
         let (x0, y0) = ((rect[0] - margin).max(0), (rect[1] - margin).max(0));
         let (x1, y1) = ((rect[2] + margin).min(w as i32), (rect[3] + margin).min(h as i32));
@@ -308,11 +317,8 @@ impl OsdScene {
                 let (sx, sy) = stretch(e);
                 let face = self.face(e);
                 let px = |v: i32, s: f32| (v as f32 * s).round() as i32;
-                for g in glyphs {
-                    if let Some(bg) = g.style.bg {
-                        let (l, r) = (g.x - g.spacing / 2, g.x - g.spacing / 2 + g.advance);
-                        out.fill(ox + px(l, sx), oy + px(g.y, sy), ox + px(r, sx), oy + px(g.y + g.height, sy), bg);
-                    }
+                for ([l, t, r, b], bg) in bands(glyphs, self.std.sample_aspect()) {
+                    out.fill(ox + px(l, sx), oy + px(t, sy), ox + px(r, sx), oy + px(b, sy), bg);
                 }
                 let masks: Vec<_> =
                     glyphs.iter().map(|g| self.glyph(&face, g.ch, g.style.size, (sx, sy), smoothing, edge)).collect();
