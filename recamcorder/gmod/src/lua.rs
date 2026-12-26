@@ -158,7 +158,7 @@ unsafe extern "C" fn edit_params(l: State) -> c_int {
     })
 }
 
-/// What the game cannot give: its picture is clipped at white.
+/// The game clips its picture at white, unless the add-on makes room (`Step`).
 const FEATURES: Features = Features(Features::ALL.0 & !Features::HDR);
 
 static CAMERA: Mutex<Option<Camera>> = Mutex::new(None);
@@ -185,7 +185,8 @@ unsafe extern "C" fn set_camera(l: State) -> c_int {
 
 /// `recamcorder.Step(dt, aim_pitch, aim_yaw, ground_speed, fall_speed,
 /// on_ground, air_speed, facing, under_water, outdoors, zoom, recording,
-/// tape_seconds, clock, impact)` → table. All are numbers, in the units and directions
+/// tape_seconds, clock, impact, hdr)` → table. `hdr` is 1 while the picture is
+/// not clipped at white (`Features::HDR`). All are numbers, in the units and directions
 /// of `recam_core::camera::Input`; the table has the fields of `Output`. Also
 /// puts the camcorder's display on the picture.
 unsafe extern "C" fn step(l: State) -> c_int {
@@ -210,7 +211,10 @@ unsafe extern "C" fn step(l: State) -> c_int {
             level: shared().level(with_camera(|c| c.settings().ae_whole)),
             impact: number(15) as f32,
         };
-        let (o, osd, view) = with_camera(|c| (*c.step(&input), c.osd(shared().size()), c.settings().view()));
+        let (o, osd, view) = with_camera(|c| {
+            c.set_hdr(number(16) != 0.0);
+            (*c.step(&input), c.osd(shared().size()), c.settings().view())
+        });
         shared().set_view(view);
         shared().set_osd(osd);
         shared().hit(o.shock);
@@ -230,6 +234,7 @@ unsafe extern "C" fn step(l: State) -> c_int {
             (c"distortion", o.distortion),
             (c"vignette", o.vignette),
             (c"iris", o.iris),
+            (c"iris_blades", o.iris_blades as f32),
             (c"af_reach", o.af_reach),
             (c"glare", o.glare),
             (c"smear", o.smear),

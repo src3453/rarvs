@@ -30,6 +30,7 @@ local SETTINGS = {
     { "exposure", "auto_exposure", 1, 0, 1, "automatic exposure" },
     { "ae_whole", "ae_whole", 1, 0, 1, "what the automatic exposure and night vision measure: 0 = spot in the middle, 1 = whole picture" },
     { "iris", "iris", 0, 0, 22, "iris as f-number, 1.6 (open) to 22; 0 = automatic" },
+    { "iris_blades", "iris_blades", 2, 2, 12, "blades of the iris, which shape the blur and the glare: 2 = diamond of a camcorder, 3 to 12 = polygon" },
 
     { "light", "light", 0, 0, 1, "video light" },
     { "light_power", "light_power", 100, 0, 200, "video light in percent" },
@@ -61,7 +62,7 @@ local SETTINGS = {
 }
 -- These are whole numbers in the module.
 local WHOLE = { picture = true, osd = true, clock = true, year = true, month = true, day = true, hour = true, minute = true,
-    stamp = true, date_format = true }
+    stamp = true, date_format = true, iris_blades = true }
 
 CreateClientConVar("recam_mic", "1", true, false, "Camcorder: hear the game through its microphone", 0, 1)
 
@@ -201,7 +202,8 @@ function RECAM.Step(ply, aim, dt, lever, recording, tape)
     local new, err = recamcorder.Step(dt, -aim.p, -aim.y,
         velocity:Length2D() * RECAM.METRES, -velocity.z * RECAM.METRES, Flag(ply:OnGround()),
         speed, facing, Flag(ply:WaterLevel() >= 3), Flag(Outdoors(ply:EyePos())),
-        lever, Flag(recording), tape, Clock(), Impact(ply, vehicle, air, dt))
+        lever, Flag(recording), tape, Clock(), Impact(ply, vehicle, air, dt),
+        Flag(RECAM.Focus.MakesRoom()))
     if not new then
         RECAM.Say(err)
         return

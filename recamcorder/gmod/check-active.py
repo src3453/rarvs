@@ -55,7 +55,7 @@ samples = []
 for _ in range(400):
     v = {c["p"]: value(c) for c in controls}
     # The game has rules of its own for the disc players.
-    samples.append(v | {"ld.enabled": False, "dvd.enabled": False, "vcd.enabled": False})
+    samples.append(v | {"ld.enabled": False, "ced.enabled": False, "dvd.enabled": False, "vcd.enabled": False})
 script = """
 import { isActive, setPath } from "./src/lib/params.ts";
 import { readFileSync } from "node:fs";
@@ -85,7 +85,9 @@ BASES = {
     "dv": ({}, 6), "betacam": ({}, 8), "betacam composite": ({"output": {"connection": "composite"}}, 8),
     "no tape": ({"tape": {"enabled": False}}, 0),
     "vhs all on": ({k: {"enabled": True} for k in ["input", "camera", "osd", "timecode", "tbc", "rf", "capture"]}, 0),
-    "ld": ({"ld": {"enabled": True}}, 0), "dvd": ({"dvd": {"enabled": True}}, 0),
+    "ld": ({"ld": {"enabled": True}}, 0), "ced": ({"ced": {"enabled": True}}, 0),
+    "ced before dvd": ({"ced": {"enabled": True}, "dvd": {"enabled": True}}, 0),
+    "dvd": ({"dvd": {"enabled": True}}, 0),
     "dvd s-video": ({"dvd": {"enabled": True, "output": "s_video"}}, 0),
     "dvd component": ({"dvd": {"enabled": True, "output": "component"}}, 0),
     "dvd direct": ({"dvd": {"enabled": True, "output": "direct"}}, 0),

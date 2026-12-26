@@ -7,7 +7,7 @@ sampler Picture : register(s0); // linear when read
 sampler Ways : register(s1); // from recam_motion.hlsl
 sampler Longest : register(s2); // from recam_motion_tile.hlsl
 
-// x, y: size of a pixel, z: width / height
+// x, y: size of a pixel, z: width / height, w: 1 = the picture still has the light above white
 float4 Screen : register(c0);
 
 static const int PAIRS = 20;
@@ -19,7 +19,7 @@ static const float CLIPPED = 2.5;
 float3 Light(float2 uv, float size)
 {
     float3 light = tex2Dlod(Picture, float4(uv, 0, 0)).rgb;
-    float more = CLIPPED * saturate(size / Screen.x / 8 - 0.25);
+    float more = Screen.w > 0 ? 0 : CLIPPED * saturate(size / Screen.x / 8 - 0.25);
     return light * (1 + more * smoothstep(0.7, 1, dot(light, float3(0.2126, 0.7152, 0.0722))));
 }
 

@@ -1,7 +1,7 @@
 // Depth of field of the camcorder's lens (ps_3_0, for screenspace_general).
-// The iris has two L-shaped blades, which leave a diamond: what is out of focus
-// gets that shape. It is the one of a Sony DCR-TRV20, measured on a photo: higher
-// than wide, and blunt on the right.
+// What is out of focus gets the shape of the iris. Two L-shaped blades leave a
+// diamond. It is the one of a Sony DCR-TRV20, measured on a photo: higher than
+// wide, and blunt on the right. More blades leave a regular polygon.
 // Build with recamcorder/gmod/build-shader.py.
 
 sampler Picture : register(s0);
@@ -11,10 +11,11 @@ sampler Depth : register(s1); // view depth / 4000 units
 // y: focus of the lens in dioptres, z: largest radius, w: 1 / (4000 units in metres)
 float4 Lens : register(c0);
 // x: width / height, y: width of a pixel, z: 1 shows the depth (for tests),
-// w: radius at which the round lens cuts the upper and lower corner
+// w: radius at which the round lens cuts the corners (of the diamond the upper and lower one)
 float4 Screen : register(c1);
 
-// x: size of the iris that lets as much light in as a circle of 1
+// x: size of the iris that lets as much light in as a circle of 1, y: number of blades,
+// z: 1 = the picture still has the light above white
 float4 Iris : register(c2);
 
 static const int TAPS = 96;
@@ -32,8 +33,16 @@ float2 Rotate(float2 v) { return float2(v.x * TURN.x - v.y * TURN.y, v.x * TURN.
 // How far the edge of the iris is in a direction. A spot appears as its mirror image.
 float Edge(float2 direction)
 {
-    float edge = min(1 / (abs(direction.x) + abs(direction.y) / TALL), Screen.w);
-    return min(edge, BLUNT / max(-direction.x, 0.001)) * Iris.x;
+    float edge;
+    [branch] if (Iris.y > 2.5)
+    {
+        // One corner is at the top; the middle of the nearest side is 1 away.
+        float side = 6.2831853 / Iris.y;
+        edge = 1 / cos((frac(atan2(direction.x, direction.y) / side) - 0.5) * side);
+    }
+    else
+        edge = min(1 / (abs(direction.x) + abs(direction.y) / TALL), BLUNT / max(-direction.x, 0.001));
+    return min(edge, Screen.w) * Iris.x;
 }
 
 // Depth, and the radius of the blur at that depth. The far end counts as infinity.
@@ -84,7 +93,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
         float edge = max(reach * 0.12, Screen.y);
         turn = first;
         // The brightness that the game has cut off comes back as the blur grows.
-        float more = CLIPPED * saturate(reach / Screen.y / 4 - 0.25);
+        float more = Iris.z > 0 ? 0 : CLIPPED * saturate(reach / Screen.y / 4 - 0.25);
         sum *= 1 + more * smoothstep(0.7, 1, dot(sum, float3(0.2126, 0.7152, 0.0722)));
         for (int i = 0; i < TAPS; i++)
         {

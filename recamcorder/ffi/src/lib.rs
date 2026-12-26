@@ -10,7 +10,7 @@ use std::ffi::{CStr, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Mutex;
 
-pub const ABI_VERSION: u32 = 3;
+pub const ABI_VERSION: u32 = 4;
 pub const ERROR_ARGUMENT: i32 = -1;
 pub const ERROR_SETTINGS: i32 = -2;
 pub const ERROR_PANIC: i32 = -3;
@@ -77,6 +77,7 @@ pub struct RecamOutput {
     pub shock: f32,
     pub searching: i32,
     pub night: i32,
+    pub iris_blades: i32,
 }
 
 impl From<&Output> for RecamOutput {
@@ -108,6 +109,7 @@ impl From<&Output> for RecamOutput {
             shock: o.shock,
             searching: o.searching as i32,
             night: o.night as i32,
+            iris_blades: o.iris_blades as i32,
         }
     }
 }

@@ -17,7 +17,7 @@ extern "C" {
 #endif
 
 /* Changes when a struct or a function does; compare it with recam_abi_version(). */
-#define RECAM_ABI_VERSION 3
+#define RECAM_ABI_VERSION 4
 
 #define RECAM_ERROR_ARGUMENT (-1)
 #define RECAM_ERROR_SETTINGS (-2)
@@ -70,8 +70,8 @@ typedef struct recam_output {
     float zoom_at;        /* 0..1 optical, above 1 digital */
     float focus;          /* distance in focus, 1/m */
     float blur;           /* diameter in 4:3 picture widths per 1/m out of focus */
-    float iris;           /* how far it is open, 0..1; its two blades make the blur a
-                             diamond, with corners cut by the round lens when open */
+    float iris;           /* how far it is open, 0..1; the round lens cuts the
+                             corners of its shape when open, see iris_blades */
     float af_reach;       /* how far the points of the autofocus reach, see recam_probe_place */
     float gain;           /* factor for the linear picture */
     float noise;          /* rms to add after it */
@@ -88,6 +88,8 @@ typedef struct recam_output {
                              tape on the CPU shows it by itself */
     int32_t searching;    /* the autofocus is looking for the subject */
     int32_t night;        /* night vision: one colour */
+    int32_t iris_blades;  /* shape of the blur and the glare: 2 = a diamond, 3..12 = a
+                             regular polygon with as many corners, round when open */
 } recam_output;
 
 /* One point of the autofocus frame. */

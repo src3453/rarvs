@@ -295,6 +295,9 @@ local function Frame()
     DrawTape()
 end
 
+-- Whether the picture of this frame goes through the lens.
+function RECAM.Filming() return running and Camera() ~= nil and RECAM.State() ~= nil end
+
 hook.Add("RenderScreenspaceEffects", "Recam", function()
     if running and Camera() then
         RECAM.Focus.Draw()
@@ -363,6 +366,7 @@ concommand.Add("recam_stats", function()
         s.field_ms, s.capture_ms, s.upload_ms, s.error and (", error: " .. s.error) or ""))
     print(string.format("[reCamcorder] sound: %d streams processed (%d in an unknown format), %.3f ms per block",
         s.sounds, s.unknown_sounds, s.sound_ms))
+    print("[reCamcorder] light above white: " .. RECAM.Focus.RoomText())
 end, nil, "Print the timings of the tape simulation")
 
 -- The texts of the menus; T comes from recam_params.lua.
@@ -425,6 +429,16 @@ hook.Add("PopulateToolMenu", "Recam", function()
         for _, stop in ipairs(RECAM.STOPS) do iris:AddChoice(stop == "0" and T("自動", "Automatic") or "F" .. stop, stop) end
         panel:ControlHelp(T("数字が小さいほど開き、ボケが大きくなる。大きいほど奥までピントが合い、暗くなった分を増感で補うのでノイズが増える。自動露出を切ると明るさも絞りで決まる。",
             "Small numbers open it and blur more. Large ones keep more in focus; the amplifier makes up for the light, with noise. Without automatic exposure the iris sets the brightness."))
+        local blades = panel:ComboBox(T("絞り羽根", "Iris blades"), "recam_iris_blades")
+        blades:SetSortItems(false)
+        blades:AddChoice(T("2 枚 (ひし形)", "2 (diamond)"), 2)
+        for n = 3, 12 do blades:AddChoice(T(n .. " 枚", tostring(n)), n) end
+        panel:ControlHelp(T("ボケとグレアの形。3 枚以上は枚数と同じ数の角を持つ多角形で、絞りを開くと丸くなる。",
+            "Shape of the blur and the glare. 3 or more make a polygon with as many corners, which gets round as the iris opens."))
+        Combo(panel, T("白より明るい光", "Light above white"), "recam_hdr",
+            { T("切り捨てる", "Cut off"), T("2 倍まで残す", "Keep up to 2x"), T("4 倍まで残す", "Keep up to 4x"), T("8 倍まで残す", "Keep up to 8x"), T("16 倍まで残す", "Keep up to 16x") })
+        panel:ControlHelp(T("グレア・スミア・ボケが光の本当の強さで決まり、絞ると白飛びの中身が戻る。大きいほど暗い所の階調が粗くなる。HDR のマップで、ゲームの HDR が有効なときだけ効く。ナイトビジョンでは効かない。",
+            "Glare, smear and blur follow the real strength of the light, and closing the iris brings back what was burnt out. Larger values make dark parts coarser. Needs an HDR map and HDR in the game's settings; night vision goes without."))
         panel:NumSlider(T("歪み (%)", "Distortion (%)"), "recam_distortion", 0, 300, 0)
         panel:NumSlider(T("周辺減光 (%)", "Dark corners (%)"), "recam_vignette", 0, 200, 0)
         panel:NumSlider(T("グレア (%)", "Glare (%)"), "recam_glare", 0, 300, 0)

@@ -59,6 +59,9 @@ pub struct Settings {
     /// f-number of an iris set by hand, 1.6 (open) to 22; 0 = automatic. Closing it
     /// makes more of the scene sharp.
     pub iris: f32,
+    /// Blades of the iris, which give the blur and the glare their shape. 2 = the
+    /// diamond of a camcorder, 3 to 12 = a regular polygon with as many corners.
+    pub iris_blades: u8,
 
     pub light: bool,
     pub light_power: f32,
@@ -123,6 +126,7 @@ impl Default for Settings {
             auto_exposure: true,
             ae_whole: true,
             iris: 0.0,
+            iris_blades: 2,
             light: false,
             light_power: 100.0,
             night: false,
@@ -191,6 +195,7 @@ impl Settings {
         ] {
             *value = value.clamp(low, high);
         }
+        self.iris_blades = self.iris_blades.clamp(2, 12);
         self.year = self.year.clamp(1, 9999);
         self.month = self.month.clamp(1, 12);
         self.day = self.day.clamp(1, 31);
@@ -308,9 +313,12 @@ pub struct Output {
     /// Diameter of the blur in widths of the 4:3 picture for each 1/m out of
     /// focus; 0 = everything is sharp.
     pub blur: f32,
-    /// How far the iris is open, 0..1 (its diameter; `blur` has it already). Two
-    /// blades make it a diamond, whose corners the round lens cuts when it is open.
+    /// How far the iris is open, 0..1 (its diameter; `blur` has it already). The
+    /// round lens cuts the corners of its shape when it is open.
     pub iris: f32,
+    /// 2 = the shape is a diamond, more = a regular polygon with as many corners,
+    /// which is a circle when it is open.
+    pub iris_blades: u8,
     /// How far the points of the autofocus reach, of half the picture width.
     pub af_reach: f32,
     pub searching: bool,
@@ -408,6 +416,11 @@ impl Camera {
 
     pub fn settings(&self) -> &Settings {
         &self.settings
+    }
+
+    /// For a host whose picture is not always `Features::HDR`.
+    pub fn set_hdr(&mut self, on: bool) {
+        self.features.0 = self.features.0 & !Features::HDR | if on { Features::HDR } else { 0 };
     }
 
     pub fn set_settings(&mut self, mut new: Settings) {
@@ -536,6 +549,7 @@ impl Camera {
             focus: self.focus.lens(),
             blur: if s.autofocus { self.focus.blur() * s.blur / 100.0 } else { 0.0 },
             iris: self.exposure.iris(),
+            iris_blades: s.iris_blades,
             af_reach: if s.af_whole { focus::WHOLE } else { focus::SPOT } / self.zoom.digital(s),
             searching: s.autofocus && self.focus.searching(),
             gain: self.exposure.gain(),

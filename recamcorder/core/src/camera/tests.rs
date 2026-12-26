@@ -239,7 +239,7 @@ fn a_full_host_gets_more_and_a_poor_one_less() {
     let mut poor = Camera::new(s, Features(0), 1);
     let out = *poor.step(&still());
     let expected = Output { pitch: out.pitch, yaw: out.yaw, roll: out.roll, fov: out.fov, focus: out.focus,
-        magnification: 1.0, digital: 1.0, gain: 1.0, iris: 1.0, af_reach: out.af_reach, ..Output::default() };
+        magnification: 1.0, digital: 1.0, gain: 1.0, iris: 1.0, iris_blades: 2, af_reach: out.af_reach, ..Output::default() };
     assert_eq!(out, expected);
     assert!(!poor.osd((754, 480)).unwrap().display.contains("LIGHT"));
 }
@@ -269,6 +269,27 @@ fn the_iris_can_be_set() {
     // Night vision needs all the light.
     let mut night = camera(|s| (s.iris, s.night) = (16.0, true));
     assert_eq!(night.step(&still()).iris, 1.0);
+}
+
+#[test]
+fn hdr_can_come_and_go() {
+    let mut c = Camera::new(Settings::default(), Features(Features::ALL.0 & !Features::HDR), 1);
+    let mut gain = |hdr: bool| {
+        c.set_hdr(hdr);
+        film(&mut c, 20.0, 600);
+        c.output().gain
+    };
+    // What is brighter than white can be turned down further.
+    let (clipped, hdr, again) = (gain(false), gain(true), gain(false));
+    assert!(hdr < 0.2 && clipped > 0.3 && again == clipped, "{clipped} {hdr} {again}");
+}
+
+#[test]
+fn the_iris_has_as_many_blades_as_set() {
+    let blades = |json: &str| Camera::new(Settings::from_json(json).unwrap(), Features::ALL, 1).step(&still()).iris_blades;
+    assert_eq!(blades("{}"), 2);
+    assert_eq!(blades(r#"{"iris_blades":6}"#), 6);
+    assert_eq!((blades(r#"{"iris_blades":0}"#), blades(r#"{"iris_blades":99}"#)), (2, 12));
 }
 
 #[test]

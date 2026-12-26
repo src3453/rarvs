@@ -3,9 +3,11 @@
 //! steps of recam.lua and goes through recam_noise.hlsl, which gives the 754x480
 //! picture for the tape. Night vision expects a picture that already looks like it.
 //!
-//!   cargo run -p recam-gmod --example lens -- <in.png> <out.png> [distortion vignette gain noise smear digital filmed night glare blur corner threshold length]
+//!   cargo run -p recam-gmod --example lens -- <in.png> <out.png> [distortion vignette gain noise smear digital filmed night glare blur corner threshold length blades room]
 //!
-//! `blur` is the radius of recam_focus.hlsl, the same everywhere, in screen widths.
+//! `blur` is the radius of recam_focus.hlsl, the same everywhere, in screen widths,
+//! `corner` where the lens cuts the corners of the iris, and `blades` their number.
+//! `room` is for a picture drawn darker by that factor, with the light above white.
 
 #[cfg(windows)]
 fn main() {
@@ -25,11 +27,13 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let picture = image::open(&args[0]).unwrap().to_rgb8();
     let (w, h) = picture.dimensions();
-    let mut v = [0.07f32, 0.3, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0, 0.0, 1.16, 0.9, 0.2];
+    let mut v = [0.07f32, 0.3, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0, 0.0, 1.16, 0.9, 0.2, 2.0, 0.0];
     for (value, text) in v.iter_mut().zip(&args[2..]) {
         *value = text.parse().unwrap();
     }
-    let lens = [v[0], v[1], v[2], 0.0, v[8], v[12], v[4], v[5], v[6], v[6] * w as f32 / h as f32, v[11], 0.0];
+    let room = v[14] > 0.0;
+    let (gain, glare) = if room { (1.0, v[8] * 0.2) } else { (v[2], v[8]) };
+    let lens = [v[0], v[1], gain, 0.0, glare, v[12], v[4], v[5], v[6], v[6] * w as f32 / h as f32, v[11], v[14]];
 
     unsafe {
         let window =
@@ -95,20 +99,34 @@ fn main() {
             output
         };
         let mut input = input;
+        let half = std::f32::consts::PI / v[13];
         if v[9] > 0.0 {
             // As Blades in recam_focus.lua.
             let area: f32 = (0..64)
                 .map(|i| {
                     let (y, x) = (std::f32::consts::TAU * i as f32 / 64.0).sin_cos();
-                    (1.0 / (x.abs() + y.abs() / 1.27)).min(v[10]).min(0.8 / (-x).max(0.001)).powi(2) / 64.0
+                    let edge = if v[13] > 2.0 {
+                        1.0 / ((i as f32 + 0.5) / 64.0 * half).cos()
+                    } else {
+                        (1.0 / (x.abs() + y.abs() / 1.27)).min(0.8 / (-x).max(0.001))
+                    };
+                    edge.min(v[10]).powi(2) / 64.0
                 })
                 .sum();
             let size = 1.0 / area.sqrt();
-            let focus = [1000.0, 1e6, v[9], 1.0, w as f32 / h as f32, 1.0 / w as f32, 0.0, v[10], size, 0.0, 0.0, 0.0];
+            let focus = [1000.0, 1e6, v[9], 1.0, w as f32 / h as f32, 1.0 / w as f32, 0.0, v[10], size, v[13], room as u8 as f32, 0.0];
             input = draw(FOCUS, &input, &input, (w, h), focus);
         }
         let mut small = [0.0; 12];
         (small[0], small[1], small[3]) = (160.0, 120.0, w as f32 / h as f32);
+        small[7] = room as u8 as f32;
+        if v[13] > 2.0 {
+            // As GlareShape in recam_focus.lua.
+            let soft = 0.56 * ((v[10] - 1.0) / (1.0 / half.cos() - 1.0)).clamp(0.0, 1.0);
+            let side = |i: i32| 1.0 + (((i as f32 + 0.5) / 64.0 * half).cos() / half.cos() - 1.0) * soft;
+            let area: f32 = (0..64).map(|i| side(i).powi(-2) / 64.0).sum();
+            (small[4], small[5], small[6]) = (v[13], soft, 8.6 / area.sqrt());
+        }
         let glow = draw(GLOW, &input, &input, (160, 120), small);
         small[2] = 1.0;
         let glow = draw(GLOW, &glow, &glow, (160, 120), small);

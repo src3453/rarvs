@@ -13,7 +13,8 @@ float4 Lens : register(c0);
 // heights, z: their strength, w: digital zoom
 float4 Sensor : register(c1);
 // x: filmed part of the screen width, y: width / height of the filmed picture,
-// z: light from which there are streaks
+// z: light from which there are streaks, w: 0 = the picture is cut off at white,
+// else what brings it up to the exposure of the recording (then the gain is 1)
 float4 Frame : register(c2);
 
 static const int TAPS = 64;
@@ -27,12 +28,15 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
     float r2 = dot(at * at, weight);
     float2 from = 0.5 + at * (1 + Lens.x * r2) / (1 + Lens.x) * size;
 
-    float3 light = tex2Dlod(Picture, float4(from, 0, 0)).rgb * (1 - Lens.y * r2);
+    float up = Frame.w > 0 ? Frame.w : 1;
+    float3 light = tex2Dlod(Picture, float4(from, 0, 0)).rgb * up * (1 - Lens.y * r2);
 
-    light += tex2Dlod(Glow, float4(from, 0, 0)).rgb * 0.3 * Sensor.x;
+    light += tex2Dlod(Glow, float4(from, 0, 0)).rgb * up * 0.3 * Sensor.x;
 
     // Bright spots run over into the column of the sensor below and above them.
     float streak = 0;
+    // White gives a whole streak where all that is brighter was cut off.
+    float strength = Frame.w > 0 ? 0.25 : 1 / (1 - Frame.z);
     [branch] if (Sensor.z > 0)
     {
         // The same rows for every pixel, so that small spots do not give dotted lines.
@@ -42,8 +46,8 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
         {
             float y = first + i * pace;
             float fade = saturate(1 - abs(y - from.y) / Sensor.y) * (y == saturate(y));
-            float3 there = tex2Dlod(Picture, float4(from.x, y, 0, 0)).rgb;
-            streak += saturate((dot(there, float3(0.2126, 0.7152, 0.0722)) - Frame.z) / (1 - Frame.z)) * fade;
+            float3 there = tex2Dlod(Picture, float4(from.x, y, 0, 0)).rgb * up;
+            streak += max(dot(there, float3(0.2126, 0.7152, 0.0722)) - Frame.z, 0) * strength * fade;
         }
         streak *= pace;
     }

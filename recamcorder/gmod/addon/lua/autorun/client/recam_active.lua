@@ -40,11 +40,17 @@ end
 
 local function Starts(path, prefix) return string.sub(path, 1, #prefix) == prefix end
 
+-- The disc players; the first one that is switched on plays (recamcorder/core/src/machine.rs).
+local DISCS = { "ld", "ced", "dvd", "vcd" }
+
 -- A disc player takes the place of everything up to the receiver.
 local function DiscRule(values, path, disc)
-    if path == disc .. ".enabled" or path == "standard" or path == "seed" then return true end
-    -- LaserDisc goes before DVD and DVD before Video CD.
-    if path == "ld.enabled" or path == "dvd.enabled" and disc == "vcd" then return true end
+    if path == "standard" or path == "seed" then return true end
+    -- Its own switch, and those of the players that go before it.
+    for _, name in ipairs(DISCS) do
+        if path == name .. ".enabled" then return true end
+        if name == disc then break end
+    end
     if Starts(path, disc .. ".") or Starts(path, "audio.") then return Rule(values, path) end
     if not Starts(path, "decoder.") or disc == "vcd" then return false end
     -- The receiver sees the player as it would see a deck with this output.
@@ -61,8 +67,9 @@ end
 -- camcorder draws its own display, `sound` while the tape gets the sound.
 function RECAM.IsActive(values, path, display, sound)
     if Starts(path, "audio.") and not sound then return false end
-    local disc = values["ld.enabled"] and "ld" or values["dvd.enabled"] and "dvd" or values["vcd.enabled"] and "vcd"
-    if disc then return DiscRule(values, path, disc) end
+    for _, disc in ipairs(DISCS) do
+        if values[disc .. ".enabled"] then return DiscRule(values, path, disc) end
+    end
     if display and Starts(path, "osd.") then
         -- Its text replaces that of the parameters; the look stays theirs.
         if path == "osd.enabled" or path == "osd.mode" or path == "osd.markup" or path == "osd.elements"

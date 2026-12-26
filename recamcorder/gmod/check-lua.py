@@ -115,7 +115,13 @@ jit.arch = "x64"
 chat = { AddText = function(...) error("message: " .. tostring(select(4, ...))) end }
 util = { IsBinaryModuleInstalled = function(n) return n == "recamcorder" end,
     TraceLine = function(t) return { Hit = true, HitSky = t.mask == MASK_SOLID_BRUSHONLY and t.endpos.z > 9999, Fraction = 0.05, HitPos = t.endpos, HitNormal = Vector(0, 0, 1) } end }
+tone, hdr = Vector(1, 16, 16), false
 render = setmetatable({
+    GetHDREnabled = function() return hdr end,
+    GetToneMappingScaleLinear = function() return tone end,
+    SetToneMappingScaleLinear = function(v) tone = v end,
+    SetGoalToneMappingScale = function() end,
+    ResetToneMappingScale = function(v) assert(hdr) tone = Vector(v, 16, 16) end,
     GetLightColor = function() return Vector(0.5, 0.5, 0.5) end,
 }, { __index = Stub("render") })
 -- A box of 80 x 40 x 60 that moves by itself.
@@ -171,7 +177,7 @@ function require(name)
     recamcorder.Step = function(...)
         calls.Step = (calls.Step or 0) + 1
         sets.Step = { ... }
-        assert(select("#", ...) == 15)
+        assert(select("#", ...) == 16)
         for i, v in ipairs(sets.Step) do assert(type(v) == "number", "Step " .. i) end
         return state
     end
@@ -187,6 +193,9 @@ function Frame(eye)
     end
     for _, f in pairs(hooks.Think) do f() end
     if holding then view = { weapon:CalcView(player, Vector(0, 0, 64), eye, 75) } weapon:CalcView(player, Vector(0, 0, 64), eye, 75) end
+    hooks.RenderScene.Recam_Room()
+    scene = tone.x
+    hooks.PostDrawTranslucentRenderables.Recam_Room(false, false)
     for _, e in ipairs({ "RenderScreenspaceEffects", "PostDrawHUD" }) do for _, f in pairs(hooks[e]) do f() end end
 end
 """)
@@ -217,7 +226,7 @@ function weapon:GetRecording() return true end
 function weapon:GetTapeBefore() return 5 end
 function weapon:GetRecordStart() return 0 end
 state = { pitch = 1, yaw = 2, roll = 3, down = 0.01905, fov = 50, digital = 1, magnification = 1, focus = 0.4, blur = 0.02,
-    gain = 1.5, noise = 0.002, shutter = 1 / 60, distortion = 0.07, vignette = 0.3, iris = 1, af_reach = 0.12, glare = 1, smear = 1, smear_threshold = 0.9, smear_length = 0.2, infrared = 0, light = 0, searching = false, night = false }
+    gain = 1.5, noise = 0.002, shutter = 1 / 60, distortion = 0.07, vignette = 0.3, iris = 1, iris_blades = 2, af_reach = 0.12, glare = 1, smear = 1, smear_threshold = 0.9, smear_length = 0.2, infrared = 0, light = 0, searching = false, night = false }
 hooks.PopulateToolMenu.Recam()
 for _ = 1, 60 do Frame(Angle(10, 20, 0)) end
 assert(calls.Step == 59 or calls.Step == 60, calls.Step)
@@ -229,13 +238,52 @@ assert(materials["recamcorder/lens"].set["$c0_z"] == 1.5 and math.abs(materials[
 assert(materials["recamcorder/noise"].set["$c0_z"] == 0.002 and materials["recamcorder/noise"].set["$c0_w"] == 0)
 assert(materials["recamcorder/noise"].set["$c1_x"] == 754)
 local focus = materials["recamcorder/focus"].set
-assert(math.abs(focus["$c1_w"] - 1.16) < 1e-9 and focus["$c2_x"] > 1 and focus["$c2_x"] < 1.3)
+assert(math.abs(focus["$c1_w"] - 1.16) < 1e-9 and focus["$c2_x"] > 1 and focus["$c2_x"] < 1.3 and focus["$c2_y"] == 2)
+-- A polygon: round when open, sharp when closed, and as large as a circle.
+local glow = materials["recamcorder/glow_spread"].set
+state.iris_blades = 6
+Frame(Angle(10, 20, 0))
+assert(focus["$c1_w"] == 1 and math.abs(focus["$c2_x"] - 1) < 1e-9 and focus["$c2_y"] == 6)
+assert(glow["$c1_x"] == 6 and glow["$c1_y"] == 0 and math.abs(glow["$c1_z"] - 8.6) < 1e-9)
+state.iris = 0.5
+Frame(Angle(10, 20, 0))
+assert(math.abs(focus["$c1_w"] - 2 / math.sqrt(3)) < 1e-9)
+assert(math.abs(focus["$c2_x"] - math.sqrt(math.pi / (2 * math.sqrt(3)))) < 1e-3)
+assert(glow["$c1_y"] == 0.56 and glow["$c1_z"] > 8.6 and glow["$c1_z"] < 11)
+state.iris, state.iris_blades = 1, 2
+Frame(Angle(10, 20, 0))
 assert(materials["recamcorder/lens"].set["$c1_x"] == 1 and materials["recamcorder/glow"].set["$c0_z"] == 0
     and materials["recamcorder/glow_spread"].set["$c0_z"] == 1)
 local lens = materials["recamcorder/lens"].set
 assert(lens["$c1_y"] == 0.2 and lens["$c1_z"] == 1 and lens["$c2_z"] == 0.9)
 assert(files["recamcorder/mine.json"] == "{}")
 assert(select("#", hooks.GetMotionBlurValues.Recam_Motion()) == 4 and hooks.NeedsDepthPass.Recam_Motion())
+
+-- Light above white: the scene is drawn darker, and the lens turns it up again.
+local moved = materials["recamcorder/motion_blur"].set
+assert(sets.Step[16] == 0 and lens["$c2_w"] == 0 and focus["$c2_z"] == 0 and glow["$c1_w"] == 0 and moved["$c0_w"] == 0)
+hdr = true
+Frame(Angle(10, 20, 0))
+assert(sets.Step[16] == 1 and math.abs(scene - 1.5 / 8) < 1e-9 and math.abs(lens["$c2_w"] - 8) < 1e-9 and lens["$c0_z"] == 1)
+assert(focus["$c2_z"] == 1 and glow["$c1_w"] == 1 and moved["$c0_w"] == 1 and math.abs(lens["$c1_x"] - 0.2) < 1e-9 and tone.x == 1.5)
+assert(RECAM.Focus.RoomText():find("8.0 x white", 1, true))
+RunConsoleCommand("recam_hdr", "0")
+Frame(Angle(10, 20, 0))
+assert(sets.Step[16] == 0 and scene == 1 and lens["$c2_w"] == 0 and lens["$c0_z"] == 1.5)
+RunConsoleCommand("recam_hdr", "3")
+-- Night vision goes without, and so does the game once the camcorder is put away.
+RunConsoleCommand("recam_night", "1")
+Frame(Angle(10, 20, 0))
+assert(sets.Step[16] == 0 and scene == 1)
+RunConsoleCommand("recam_night", "0")
+Frame(Angle(10, 20, 0))
+assert(scene < 1)
+holding = false
+Frame(Angle(10, 20, 0))
+assert(scene == 1)
+holding, hdr = true, false
+for _ = 1, 30 do Frame(Angle(10, 20, 0)) end
+assert(RECAM.Focus.RoomText():find("cut off", 1, true))
 
 -- A hit counts once; healing and running do not count.
 assert(sets.Step[15] == 0)
@@ -279,9 +327,11 @@ for _, step in ipairs({ { "close", "1.6" }, { "close", "2" }, { "open", "1.6" },
     assert(cvarlist.recam_iris.v == step[2])
 end
 RunConsoleCommand("recam_iris", "2.8")
+RunConsoleCommand("recam_iris_blades", "7")
 for _ = 1, 10 do Frame(Angle()) end
-assert(sets.SetCamera[1]:find('"iris":2.800', 1, true))
+assert(sets.SetCamera[1]:find('"iris":2.800', 1, true) and sets.SetCamera[1]:find('"iris_blades":7,', 1, true))
 RunConsoleCommand("recam_iris", "0")
+RunConsoleCommand("recam_iris_blades", "2")
 
 -- Night vision measures the middle fifth of the filmed 3/4 of the screen, then all of that.
 local parts = {}
@@ -299,10 +349,10 @@ Near(parts[256], { 0, 0, 1, 1 })
 -- Put away: the lamps go out and the tape stops.
 holding = false
 for _ = 1, 30 do Frame(Angle()) end
-assert(lamps == 0 and calls.Stop == 1 and not RECAM.State())
+assert(lamps == 0 and calls.Stop == 2 and not RECAM.State())
 RunConsoleCommand("recam_tape_enable", "1")
 for _ = 1, 30 do Frame(Angle()) end
-assert(calls.Start == 2 and not RECAM.ShowsDisplay())
+assert(calls.Start == 3 and not RECAM.ShowsDisplay())
 """)
 
 # The way of points by the numbers for the shader, and by where they really were.

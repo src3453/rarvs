@@ -38,14 +38,14 @@
 | --- | --- | --- | --- |
 | 深度によるボケ | `RECAM_DEPTH_BLUR` | ○ | ○ |
 | 歪み、周辺減光、デジタルズーム、グレア | `RECAM_LENS` | ○ | ○ |
-| 露出とノイズ | `RECAM_EXPOSURE` | ○ (白飛びした映像から) | ○ |
-| スミア | `RECAM_SMEAR` | ○ (白飛びした映像から) | ○ |
+| 露出とノイズ | `RECAM_EXPOSURE` | ○ | ○ |
+| スミア | `RECAM_SMEAR` | ○ | ○ |
 | ライト | `RECAM_LAMPS` | ○ (自分の画面だけ) | ○ |
-| HDR の映像を露出に使う | `RECAM_HDR` | × | ○ |
+| HDR の映像を露出に使う | `RECAM_HDR` | HDR のマップだけ (白の 16 倍まで) | ○ |
 | シャッター時間によるモーションブラー | `RECAM_MOTION_BLUR` | ○ (自分で動く物は 8 個まで) | ○ |
 | テープの処理 | | CPU | GPU。CPU も選べる |
 
-Garry's Mod は D3D9 で、計算シェーダーも HDR のままの映像も使えないため、機能を限った版になる。
+Garry's Mod は D3D9 で、計算シェーダーも浮動小数点の映像も使えないため、機能を限った版になる。
 その制約をコアには持ち込まない。ほかのホストは上の機能をすべて使う前提で作る。
 
 **今あるのはコア、C ABI、Garry's Mod 版。** Unity と Unreal Engine のパッケージ、Minecraft の MOD はまだない。
@@ -55,7 +55,7 @@ Garry's Mod は D3D9 で、計算シェーダーも HDR のままの映像も使
 1. `recam_create` に使える機能を渡し、`recam_set_settings` と `recam_set_tape` で設定する
 2. 毎フレーム `recam_step` にプレイヤーの動きを渡し、返ってきた向き・位置・画角でカメラを描く
 3. 1 秒に約 20 回、`recam_probe_place` の 9 方向へレイを飛ばし (広がりは `recam_output.af_reach`)、距離と明るさを `recam_set_probes` に渡す
-4. 描いた映像に、ボケ (絞りの形のひし形) → モーションブラー (`recam_output.shutter` の間の動き) → 歪み・周辺減光・グレア・スミア → 露出とノイズの順に効果を掛ける。
+4. 描いた映像に、ボケ (絞りの形。羽根 2 枚のひし形か、3〜12 枚の正多角形) → モーションブラー (`recam_output.shutter` の間の動き) → 歪み・周辺減光・グレア・スミア → 露出とノイズの順に効果を掛ける。
    ノイズはテープに渡す大きさに縮めた後で、1 画素に 1 つずつ加える (先に加えると、縮小で行ごとに強さが変わり横縞になる)
 5. テープに通す
    - GPU: ホスト側で RARVS の GPU 経路を動かす。画面表示は `recam_osd` の文字列を使い、映像の平均の明るさを `recam_input.level` に渡す。衝撃の強さは `recam_output.shock` に出る
