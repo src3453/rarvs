@@ -93,29 +93,26 @@ fn video_to_rgba(src: &rarvs_ntsc::VideoFrame, out: &mut RgbaFrame) {
 }
 
 use crate::levels::{AudioLevels, Envelope};
+use crate::procaudio::{FileAudio, WavSink};
 #[cfg(windows)]
-use crate::procaudio::{FileAudio, LiveAudio, LiveInput, WavSink};
+use crate::procaudio::{LiveAudio, LiveInput};
 
-/// 入力の音声 (ウィンドウのアプリ / 動画ファイル)。捨てると止まる
-#[cfg(windows)]
+/// 入力の音声 (ウィンドウのアプリ・NDI は Windows のみ / 動画ファイル)。捨てると止まる
 enum SourceAudio {
+    #[cfg(windows)]
     Live(LiveAudio),
     File(FileAudio),
 }
 
-#[cfg(windows)]
 impl SourceAudio {
     fn sink(&self) -> &Arc<Mutex<Option<WavSink>>> {
         match self {
+            #[cfg(windows)]
             Self::Live(a) => &a.sink,
             Self::File(a) => &a.sink,
         }
     }
 }
-
-/// 音声の取り込みは Windows のみ
-#[cfg(not(windows))]
-enum SourceAudio {}
 
 /// 録画中のファイル。音声を入れるときは映像を一時ファイルに書き、終わりに音声と多重化する
 struct Recording {
@@ -130,7 +127,6 @@ struct Mux {
     output: PathBuf,
     video: PathBuf,
     /// 入力の音声の書き込み先
-    #[cfg(windows)]
     sink: Option<Arc<Mutex<Option<WavSink>>>>,
     /// デッキの動作音
     deck: Option<DeckTrack>,
@@ -167,10 +163,8 @@ impl Recording {
         }
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("mp4").to_string();
         let video = temp_path("rec", &ext);
-        #[cfg(windows)]
         let wav = audio.map(|_| WavSink::create(temp_path("rec_audio", "wav"))).transpose()?;
         let rec = Recorder::start(&video, None, fmt, square)?;
-        #[cfg(windows)]
         let sink = audio.map(|a| {
             *a.sink().lock().unwrap() = wav;
             a.sink().clone()
@@ -178,7 +172,6 @@ impl Recording {
         let mux = Mux {
             output: path,
             video,
-            #[cfg(windows)]
             sink,
             deck: deck.then(DeckTrack::default),
             kbps: params.audio.codec_kbps,
@@ -189,10 +182,7 @@ impl Recording {
 
     /// 入力の音声も録っている
     fn has_audio(&self) -> bool {
-        #[cfg(windows)]
-        return self.mux.as_ref().is_some_and(|m| m.sink.is_some());
-        #[cfg(not(windows))]
-        false
+        self.mux.as_ref().is_some_and(|m| m.sink.is_some())
     }
 
     /// 1 フレーム書く。`deck` はそのときのデッキの状態
@@ -212,10 +202,7 @@ impl Recording {
         let r = self.rec.finish();
         let Some(m) = self.mux else { return r };
         let video = TempFile(m.video);
-        #[cfg(windows)]
         let tape = m.sink.and_then(|s| s.lock().unwrap().take()).map(WavSink::finish).transpose();
-        #[cfg(not(windows))]
-        let tape: Result<Option<Option<PathBuf>>, String> = Ok(None);
         let tape = match tape {
             Ok(t) => t.flatten().map(TempFile),
             Err(e) => {
@@ -621,9 +608,9 @@ fn source_name(spec: &SourceSpec) -> String {
 
 /// 入力の音声を開く。ウィンドウならそのアプリの音声、動画ファイルならその音声を処理して鳴らす
 /// (失敗しても映像は使う)
-#[cfg(windows)]
 fn open_audio(spec: &SourceSpec, shared: &Arc<Shared>) -> Option<SourceAudio> {
     let r = match spec {
+        #[cfg(windows)]
         SourceSpec::Stream(StreamSpec::Window {
             title,
             hwnd,
@@ -634,6 +621,7 @@ fn open_audio(spec: &SourceSpec, shared: &Arc<Shared>) -> Option<SourceAudio> {
             let input = LiveInput::Process(crate::wgc::window_pid(h));
             LiveAudio::start(input, *monitor_audio, shared.clone()).map(SourceAudio::Live)
         }),
+        #[cfg(windows)]
         SourceSpec::Stream(StreamSpec::Ndi {
             name,
             capture_audio: true,
@@ -657,11 +645,6 @@ fn open_audio(spec: &SourceSpec, shared: &Arc<Shared>) -> Option<SourceAudio> {
             None
         }
     }
-}
-
-#[cfg(not(windows))]
-fn open_audio(_: &SourceSpec, _: &Arc<Shared>) -> Option<SourceAudio> {
-    None
 }
 
 /// 入力を開く。画像サイズ・フィールド周波数はテレビ方式 `tv` (MUSE ならそのフレーム) に合わせる
@@ -1682,11 +1665,9 @@ fn pause_audio(
     shared: &Shared,
 ) {
     finish_mux_recording(recorder, shared);
-    #[cfg(windows)]
     if let Some(SourceAudio::File(a)) = audio.as_ref() {
         a.set_paused(true);
     }
-    let _ = (audio, recorder, shared);
 }
 
 /// 停止中の画面の色 (ブルーバックか黒)
@@ -1696,11 +1677,9 @@ fn standby_color(p: &Params) -> [u8; 3] {
 
 /// 動画ファイルの音声を切る (無音のまま流し続ける)
 fn mute_audio(audio: Option<&SourceAudio>) {
-    #[cfg(windows)]
     if let Some(SourceAudio::File(a)) = audio {
         a.set_muted(true);
     }
-    let _ = audio;
 }
 
 /// 巻き戻しの出だしのために残しておく、出し終えたフレームの数 (約 1 秒)
@@ -1718,7 +1697,6 @@ fn start_playback(
     let at_spec = with_start(spec, t).ok_or("動画ファイルを開いていません")?;
     let source = open_source(&at_spec, tv, muse)?;
     // 音声は開いたまま、指定位置から読み直して再開する
-    #[cfg(windows)]
     let reuse = match audio.as_ref() {
         Some(SourceAudio::File(a)) if a.alive() => {
             a.resume(t);
@@ -1726,8 +1704,6 @@ fn start_playback(
         }
         _ => false,
     };
-    #[cfg(not(windows))]
-    let reuse = false;
     if !reuse {
         *audio = open_audio(&at_spec, shared);
     }
@@ -2059,7 +2035,6 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                         if playing {
                             source = open_source(&at_spec, tv, muse_on)?;
                             // 音声付きの録画は途中で継ぎ足せないので終える
-                            #[cfg(windows)]
                             if let Some(SourceAudio::File(a)) = audio.as_ref() {
                                 if a.alive() {
                                     // 出力デバイスは開いたまま、ffmpeg だけシーク先から読み直す
@@ -2070,11 +2045,6 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                                     audio = open_audio(&at_spec, &shared);
                                 }
                             } else {
-                                stop_audio(&mut audio, &mut recorder, &shared);
-                                audio = open_audio(&at_spec, &shared);
-                            }
-                            #[cfg(not(windows))]
-                            {
                                 stop_audio(&mut audio, &mut recorder, &shared);
                                 audio = open_audio(&at_spec, &shared);
                             }
@@ -2424,13 +2394,11 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                 } else {
                     match d.handoff() {
                         Handoff::None => {}
-                        #[cfg(windows)]
                         Handoff::PrepareAudio(t) => {
                             if let Some(SourceAudio::File(a)) = audio.as_ref() {
                                 a.seek(t);
                             }
                         }
-                        #[cfg(windows)]
                         Handoff::Unmute => match audio.as_ref() {
                             Some(SourceAudio::File(a)) if a.alive() => a.set_muted(false),
                             // 音声が先に終わっていた。音声付きで録画中なら、録画を切らずに無音のまま続ける
@@ -2439,8 +2407,6 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                             }
                             _ => {}
                         },
-                        #[cfg(not(windows))]
-                        Handoff::PrepareAudio(_) | Handoff::Unmute => {}
                         Handoff::Stream(t, s) => {
                             source = Source::Stream(*s);
                             last_input = None;

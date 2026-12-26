@@ -273,8 +273,7 @@ impl Outputs {
         error
     }
 
-    /// 処理した音声を渡す (音声の処理は Windows のみ)。`delay` だけ待ってから送る
-    #[cfg_attr(not(windows), allow(dead_code))]
+    /// 処理した音声を渡す。`delay` だけ待ってから送る
     pub fn push_audio(&self, stereo: &[f32], delay: Duration) {
         let outs = self.0.lock().unwrap();
         for o in outs.iter().filter(|o| o.info.kind == OutputKind::Ndi) {

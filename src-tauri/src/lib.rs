@@ -8,9 +8,10 @@ mod levels;
 mod livein;
 #[cfg(target_os = "macos")]
 mod maccap;
+#[cfg(not(windows))]
+mod monitor;
 mod muse;
 mod outputs;
-#[cfg(windows)]
 mod procaudio;
 mod scope;
 mod still;

@@ -1,4 +1,5 @@
-//! ライブ入力の音声を取り込む: ウィンドウのアプリ (WASAPI のプロセスループバック、Windows 10 2004 以降) と NDI。
+//! 動画ファイルの音声を鳴らす。Windows ではライブ入力の音声も取り込む:
+//! ウィンドウのアプリ (WASAPI のプロセスループバック、Windows 10 2004 以降) と NDI。
 //!
 //! 取り込んだ音声はテープの音声処理に通し、既定の出力デバイスで鳴らす (モニター) と同時に、
 //! 録画中なら一時 WAV に書く。録画の終わりに映像と多重化する。
@@ -13,14 +14,20 @@ use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+#[cfg(not(windows))]
+use crate::monitor::{Render, open_render};
 use rarvs_fx::audio::AudioProcessor;
+#[cfg(windows)]
 pub use rarvs_livein::audio::LiveInput;
+#[cfg(windows)]
 use rarvs_livein::audio::{Feed, format};
+#[cfg(windows)]
 use windows::Win32::Media::Audio::{
     AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
     AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, IAudioClient, IAudioRenderClient, IMMDeviceEnumerator,
     MMDeviceEnumerator, eConsole, eRender,
 };
+#[cfg(windows)]
 use windows::Win32::System::Com::{
     CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
 };
@@ -75,6 +82,7 @@ impl WavSink {
     }
 }
 
+#[cfg(windows)]
 /// ライブ音声の取り込み。捨てると止まる
 pub struct LiveAudio {
     stop: Arc<AtomicBool>,
@@ -83,6 +91,7 @@ pub struct LiveAudio {
     pub sink: Arc<Mutex<Option<WavSink>>>,
 }
 
+#[cfg(windows)]
 impl LiveAudio {
     pub fn start(input: LiveInput, monitor: bool, shared: Arc<Shared>) -> Result<Self, String> {
         let stop = Arc::new(AtomicBool::new(false));
@@ -114,6 +123,7 @@ impl LiveAudio {
     }
 }
 
+#[cfg(windows)]
 impl Drop for LiveAudio {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
@@ -160,10 +170,12 @@ impl FileAudio {
         let thread = std::thread::Builder::new()
             .name("vhs-file-audio".into())
             .spawn(move || {
+                #[cfg(windows)]
                 unsafe {
                     let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
                 }
                 run_file(&path, start, looped, monitor, &shared, &s2, &p2, &m2, &r2, &k2, rtx);
+                #[cfg(windows)]
                 unsafe { CoUninitialize() };
             })
             .map_err(|e| e.to_string())?;
@@ -225,12 +237,14 @@ impl Drop for FileAudio {
     }
 }
 
+#[cfg(windows)]
 struct Render {
     client: IAudioClient,
     render: IAudioRenderClient,
     frames: u32,
 }
 
+#[cfg(windows)]
 impl Drop for Render {
     fn drop(&mut self) {
         unsafe {
@@ -239,6 +253,7 @@ impl Drop for Render {
     }
 }
 
+#[cfg(windows)]
 /// 既定の出力デバイス
 fn open_render() -> windows::core::Result<Render> {
     unsafe {
@@ -265,6 +280,7 @@ fn open_render() -> windows::core::Result<Render> {
     }
 }
 
+#[cfg(windows)]
 impl Render {
     /// 鳴らせるだけ `queue` (インターリーブ) から書き込む
     fn feed(&self, queue: &mut VecDeque<f32>) -> windows::core::Result<()> {
@@ -280,6 +296,11 @@ impl Render {
             }
             self.render.ReleaseBuffer(n, 0)
         }
+    }
+
+    /// もう鳴らせないか (WASAPI では見分けず、開いたままにする)
+    fn failed(&self) -> bool {
+        false
     }
 
     /// あと何フレーム書き込めるか
@@ -320,6 +341,7 @@ fn open_monitor(shared: &Shared) -> Option<Render> {
     None
 }
 
+#[cfg(windows)]
 fn run(
     input: LiveInput,
     monitor: bool,
@@ -440,6 +462,9 @@ impl AudioChild {
     }
 }
 
+/// 出力デバイスが外れてから開き直すまで
+const REOPEN: Duration = Duration::from_secs(3);
+
 /// 動画ファイルの音声を 10 ms ずつデコードし、処理して鳴らす。
 /// ffmpeg は実時間で止めず、出力へ渡す分だけ先まで読ませる (実時間の刻みは出力デバイスが作る)。
 /// 読むのを止めると ffmpeg がパイプで詰まるので、捨てるときは止める (kill する)
@@ -460,7 +485,9 @@ fn run_file(
     ready: Sender<Result<(), String>>,
 ) {
     let levels = shared.audio_levels.feed();
-    let render = if monitor { open_monitor(shared) } else { None };
+    let mut render = if monitor { open_monitor(shared) } else { None };
+    // 出力デバイスが途中で使えなくなったとき、次に開き直す時刻
+    let mut reopen_at: Option<Instant> = None;
     let mut cur = match AudioChild::open(path, start, looped) {
         Ok(c) => c,
         Err(e) => {
@@ -493,6 +520,17 @@ fn run_file(
     loop {
         if stop.load(Ordering::Relaxed) {
             break;
+        }
+        // 出力デバイスが外れたら、開き直せるまで実時間の時計で進める (録画の音声も止めない)
+        if render.as_ref().is_some_and(Render::failed) {
+            render = None;
+            reopen_at = Some(Instant::now() + REOPEN);
+            played = 0;
+            clock = Instant::now();
+        } else if reopen_at.is_some_and(|t| Instant::now() >= t) {
+            render = open_render().ok();
+            reopen_at = render.is_none().then(|| Instant::now() + REOPEN);
+            primed = false;
         }
         // パラメータが変わったら作り直す (一時停止中でも反映する)
         let v = shared.params_version();
@@ -665,6 +703,7 @@ mod tests {
     use super::*;
 
     /// 音を出しているプロセスが必要 (VHS_TEST_RAW=1 で音声処理を切る): `VHS_TEST_PID=1234 cargo test -p rarvs-gui procaudio -- --ignored --nocapture`
+    #[cfg(windows)]
     #[test]
     #[ignore]
     fn captures_process_audio() {
@@ -700,6 +739,7 @@ mod tests {
     /// 自分のプロセスの音声をプロセスループバックで録り、波形の途中に長い無音が無いことを見る。
     /// ffmpeg と既定の出力デバイスが必要:
     /// `cargo test -p rarvs-gui file_audio_monitor -- --ignored --nocapture`
+    #[cfg(windows)]
     #[test]
     #[ignore]
     fn file_audio_monitor_does_not_drop_out() {
@@ -829,6 +869,7 @@ mod tests {
 
     /// 動画ファイルの音声を一時停止して再開したとき、音が戻る (出力デバイスが必要):
     /// `cargo test -p rarvs-gui file_audio_resumes_after_pause -- --ignored --nocapture`
+    #[cfg(windows)]
     #[test]
     #[ignore]
     fn file_audio_resumes_after_pause() {
@@ -919,6 +960,7 @@ mod tests {
 
     /// 再生中にテレビ方式や音声トラックの方式を変えても、音が鳴り続ける (出力デバイスが必要):
     /// `cargo test -p rarvs-gui file_audio_survives_mode_changes -- --ignored --nocapture`
+    #[cfg(windows)]
     #[test]
     #[ignore]
     fn file_audio_survives_mode_changes() {
@@ -1000,6 +1042,7 @@ mod tests {
 
     /// 一時停止中にシークして再開しても音が戻る:
     /// `cargo test -p rarvs-gui file_audio_after_paused_seek -- --ignored --nocapture`
+    #[cfg(windows)]
     #[test]
     #[ignore]
     fn file_audio_after_paused_seek() {
@@ -1080,5 +1123,82 @@ mod tests {
         );
         assert!(resumed > 0.01, "一時停止中のシーク後に再開しても音が出ない {resumed}");
         assert!(tail > 0.01, "シークを繰り返すと音が止まる {tail}");
+    }
+
+    /// どの OS でも、動画の音声が出力デバイスの速さで流れ、一時停止・シークの後も続き、録画にも入る。
+    /// ffmpeg と出力デバイスが必要 (小さく鳴る):
+    /// `cargo test -p rarvs-gui file_audio_plays_through_engine -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn file_audio_plays_through_engine() {
+        let ffmpeg = |args: &[&str]| std::process::Command::new(crate::ffmpeg::ffmpeg_path()).args(args).output().unwrap();
+        let dir = std::env::temp_dir();
+        let src = dir.join(format!("vhs_test_play_src_{}.mp4", std::process::id()));
+        let rec = dir.join(format!("vhs_test_play_rec_{}.mp4", std::process::id()));
+        let made = ffmpeg(&[
+            "-hide_banner", "-loglevel", "error", "-y",
+            "-f", "lavfi", "-i", "testsrc=size=160x120:rate=30:duration=20",
+            "-f", "lavfi", "-i", "sine=frequency=440:duration=20",
+            "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-shortest", src.to_str().unwrap(),
+        ]);
+        assert!(made.status.success());
+        assert!(open_render().is_ok(), "出力デバイスを開けません");
+
+        let engine = crate::engine::Engine::start();
+        engine.shared.set_monitor_volume(0.03);
+        engine.shared.audio_levels.set_scope(true);
+        engine
+            .open(crate::engine::SourceSpec::Stream(crate::ffmpeg::StreamSpec::File {
+                path: src.clone(),
+                looped: false,
+                realtime: true,
+                start: 0.0,
+                fit: Default::default(),
+            }))
+            .unwrap();
+        // `ms` のあいだに流れた秒数と、その終わりの大きさ
+        let listen = |ms: u64| {
+            let (from, _) = engine.shared.audio_levels.scope_since(0);
+            let t = Instant::now();
+            std::thread::sleep(Duration::from_millis(ms));
+            let took = t.elapsed().as_secs_f64();
+            let (to, s) = engine.shared.audio_levels.scope_since(from);
+            let tail = &s[s.len() - s.len().min(AUDIO_RATE as usize / 5)..];
+            let rms = (tail.iter().map(|v| v * v).sum::<f32>() / tail.len().max(1) as f32).sqrt();
+            ((to - from) as f64 / AUDIO_RATE as f64 / took, rms)
+        };
+        std::thread::sleep(Duration::from_millis(1500));
+        let playing = listen(2000);
+        engine.set_paused(true).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        let paused = listen(500);
+        engine.set_paused(false).unwrap();
+        std::thread::sleep(Duration::from_millis(1000));
+        let resumed = listen(1500);
+        engine.seek(10.0).unwrap();
+        std::thread::sleep(Duration::from_millis(1000));
+        let sought = listen(1500);
+        engine.start_recording(rec.clone()).unwrap();
+        std::thread::sleep(Duration::from_millis(2000));
+        engine.stop_recording().unwrap();
+        let error = engine.shared.stats.lock().unwrap().error.clone();
+        drop(engine);
+        let probe = ffmpeg(&["-hide_banner", "-i", rec.to_str().unwrap(), "-map", "0:a", "-af", "volumedetect", "-f", "null", "-"]);
+        let log = String::from_utf8_lossy(&probe.stderr).into_owned();
+        let mean = log
+            .split("mean_volume: ")
+            .nth(1)
+            .and_then(|s| s.split(' ').next())
+            .and_then(|s| s.parse::<f32>().ok());
+        let _ = std::fs::remove_file(&src);
+        let _ = std::fs::remove_file(&rec);
+        println!("(速さ, rms): 再生 {playing:?} 停止 {paused:?} 再開 {resumed:?} シーク {sought:?}, 録画 {mean:?} dB, {error:?}");
+        for (rate, rms) in [playing, resumed, sought] {
+            assert!((rate - 1.0).abs() < 0.1 && rms > 0.01, "速さ {rate}, rms {rms}");
+        }
+        assert_eq!(paused.0, 0.0);
+        assert!(mean.is_some_and(|m| m > -50.0), "録画に音声がない: {log}");
+        assert_eq!(error, None);
     }
 }
