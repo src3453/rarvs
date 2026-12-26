@@ -1,11 +1,12 @@
 <script lang="ts">
-  // コンポジット信号のオシロスコープ (ライン選択付きの波形モニタ)。
-  // 受像機に入る直前の信号 (帰線区間・同期・VBI のデータ込み) を、ライン番号で選んで CRT のビームで描く。
+  // 映像信号のオシロスコープ (ライン選択付きの波形モニタ)。
+  // 受像機に入る直前のコンポジット信号 (帰線区間・同期・VBI のデータ込み) と、受像機の中の Y・C (復調前)・
+  // Pb・Pr (復調後) を、ライン番号で選んで CRT のビームで描く。信号は複数選べて、色を分けて重ねる。
   // 表示の更新ごとに、前回より後に来たフィールドを全部受け取って蛍光面に積み重ねる (残光)。
   // 開いている間だけエンジンに信号を写してもらう。
   import { invoke } from "@tauri-apps/api/core";
   import { onDestroy, untrack } from "svelte";
-  import { CrtBeam } from "#lib/crtBeam.ts";
+  import { CrtBeam, Phosphor, DEFAULT_BEAM_COLOR } from "#lib/crtBeam.ts";
   import { engineMessage, locale, t } from "#lib/i18n.svelte.ts";
   import { scopeView } from "#lib/scopeView.svelte.ts";
   import Icon from "#lib/Icon.svelte";
@@ -15,11 +16,26 @@
 
   // ---- 表示設定 (localStorage に保存) ----
   type Span = "1" | "2" | "3" | "9" | "22" | "v";
+  /** 信号。ビットは scope.rs と同じ */
+  type Channel = "composite" | "y" | "c" | "pb" | "pr";
+  type Rgb = [number, number, number];
+  const CHANNELS: { id: Channel; bit: number; label: string; beam: Rgb; css: string }[] = [
+    { id: "composite", bit: 1, label: "", beam: DEFAULT_BEAM_COLOR, css: "#ffe14a" },
+    { id: "y", bit: 2, label: "Y", beam: [0.75, 0.75, 0.75], css: "#e8e8e8" },
+    { id: "c", bit: 4, label: "C", beam: [1, 0.2, 0.9], css: "#ff78ee" },
+    { id: "pb", bit: 8, label: "Pb", beam: [0.12, 0.35, 1], css: "#6ea0ff" },
+    { id: "pr", bit: 16, label: "Pr", beam: [1, 0.15, 0.12], css: "#ff7468" },
+  ];
+  /** ボタンに付ける色 (アナログ表示のコンポジットは、これまでどおり蛍光体の緑で描く) */
+  const traceCss = (c: (typeof CHANNELS)[number]) => (c.id === "composite" && mode === "analog" ? "#7dff8f" : c.css);
+  const channelLabel = (c: (typeof CHANNELS)[number]) => c.label || t("osc.ch.composite", "コンポジット");
   type Filter = "flat" | "lpass" | "chroma";
   /** analog = CRT ビーム (残光・輝度・フォーカス)、dso = デジタルオシロ風 (最新フィールドの細い線だけ) */
   type Mode = "analog" | "dso";
   type Saved = {
     mode: Mode;
+    /** 重ねて表示する信号 */
+    channels: Channel[];
     /** デコード画面に、見ているラインを重ねて表示する */
     overlay: boolean;
     line: Record<Standard, number>;
@@ -38,6 +54,7 @@
   function load(): Saved {
     const d: Saved = {
       mode: "analog",
+      channels: ["composite"],
       overlay: true,
       line: { ntsc: 21, pal: 23 },
       span: "1",
@@ -57,6 +74,38 @@
   }
   const saved = load();
   let mode = $state<Mode>(saved.mode === "dso" ? "dso" : "analog");
+  const known = CHANNELS.map((c) => c.id).filter((id) => Array.isArray(saved.channels) && saved.channels.includes(id));
+  let channels = $state<Channel[]>(known.length ? known : ["composite"]);
+  /** 表示する信号 (描く順) */
+  const shown = $derived(CHANNELS.filter((c) => channels.includes(c.id)));
+  const channelMask = $derived(shown.reduce((m, c) => m | c.bit, 0));
+  /** 受像機の中の信号が要るか */
+  const wantReceiver = $derived((channelMask & ~1) !== 0);
+  /** フィルタの効く信号 (同期付きの Y とコンポジット) を見ているか */
+  const filterable = $derived((channelMask & 3) !== 0);
+  /** 選んだ信号を今の表示に足していく (false なら 1 つずつ切り替える) */
+  let overlaid = $state(known.length > 1);
+  function toggleOverlaid() {
+    overlaid = !overlaid;
+    if (!overlaid) channels = [shown[0].id];
+  }
+  function channelTip(id: Channel): string {
+    if (id === "composite") return t("osc.ch.composite.title", "受像機に入る信号 (S 映像では Y + C、コンポーネントでは Y)");
+    if (id === "y") return t("osc.ch.y.title", "受像機の Y/C 分離後の輝度 (同期付き)");
+    if (id === "c") return t("osc.ch.c.title", "受像機の Y/C 分離後・復調前の色 (バースト付き)。コンポーネント接続にはない");
+    const args = { name: id === "pb" ? "Pb" : "Pr" };
+    return t("osc.ch.diff.title", "復調後の色差 {name} (ACC・彩度の調整後)。コンポーネント接続では受けた信号そのもの", args);
+  }
+  /** 信号を選ぶ。`add` なら今の表示に重ねる・外す (最後の 1 つは外さない) */
+  function pickChannel(id: Channel, add: boolean) {
+    if (!add) {
+      channels = [id];
+      return;
+    }
+    overlaid = true;
+    if (!channels.includes(id)) channels = [...channels, id];
+    else if (channels.length > 1) channels = channels.filter((c) => c !== id);
+  }
   let overlay = $state(saved.overlay !== false);
   let lines = $state(saved.line);
   let span = $state<Span>(saved.span);
@@ -68,7 +117,7 @@
   let bloom = $state(saved.bloom === true);
   let dsoWidth = $state(saved.dsoWidth);
   $effect(() => {
-    const s = JSON.stringify({ mode, overlay, line: lines, span, filter, persistence, fps, intensity, focus, bloom, dsoWidth });
+    const s = JSON.stringify({ mode, channels, overlay, line: lines, span, filter, persistence, fps, intensity, focus, bloom, dsoWidth });
     try {
       localStorage.setItem(STORE_KEY, s);
     } catch {}
@@ -100,11 +149,16 @@
   });
 
   // ---- 受け取った信号 ----
-  type FieldRec = { id: number; pal: boolean; ls: number; fs: number; lines: { n: number; data: Float32Array }[] };
+  /** data は信号のビット → 1 ラインの信号 */
+  type LineRec = { n: number; data: Map<number, Float32Array> };
+  type FieldRec = { id: number; pal: boolean; ls: number; fs: number; mask: number; lines: LineRec[] };
   let lastId = 0;
   let hasSignal = $state(false);
+  /** 選んでいるのに、今の接続にはない信号 */
+  let missing = $state.raw<typeof CHANNELS>([]);
+  let pickedAt = 0;
   /** ライン番号 → 最後に受け取った信号 (カーソルの読み取り用) */
-  const lineCache = new Map<number, Float32Array>();
+  const lineCache = new Map<number, Map<number, Float32Array>>();
   let lastFs = 0;
 
   function parse(ab: ArrayBuffer): FieldRec[] {
@@ -120,21 +174,29 @@
       const ls = dv.getUint32(o + 16, true);
       const fs = dv.getFloat32(o + 20, true);
       const nl = dv.getUint32(o + 24, true);
-      o += 28;
-      const ls_: { n: number; data: Float32Array }[] = [];
+      const mask = dv.getUint32(o + 28, true);
+      o += 32;
+      const bits = CHANNELS.map((c) => c.bit).filter((b) => mask & b);
+      const lines: LineRec[] = [];
       for (let k = 0; k < nl; k++) {
         const n = dv.getUint32(o, true);
-        ls_.push({ n, data: new Float32Array(ab, o + 4, ls) });
-        o += 4 + ls * 4;
+        o += 4;
+        const data = new Map<number, Float32Array>();
+        for (const b of bits) {
+          data.set(b, new Float32Array(ab, o, ls));
+          o += ls * 4;
+        }
+        lines.push({ n, data });
       }
-      out.push({ id, pal, ls, fs, lines: ls_ });
+      out.push({ id, pal, ls, fs, mask, lines });
     }
     return out;
   }
 
   // ---- 縦軸 [IRE] ----
-  const IRE_HI = 130;
-  const IRE_LO = -50;
+  // コンポジットと Y は同期から白の上まで、C と色差は 0 を中心に。重ねるときは両方が入る範囲にする
+  const IRE_HI = $derived(filterable ? 130 : 70);
+  const IRE_LO = $derived((channelMask & ~3) !== 0 ? -70 : -50);
   const GUTTER = 44;
   const FOOT = 18;
   const yOf = (ire: number, h: number) => ((IRE_HI - ire) / (IRE_HI - IRE_LO)) * (h - FOOT);
@@ -148,10 +210,10 @@
   let glError = $state("");
 
   /** 表示の 1 サンプル (フィルタ込み)。LPASS は副搬送波 1 周期ぶんの平均で色を落とす */
-  function filtered(d: Float32Array, k: number): number {
+  function filtered(d: Float32Array, k: number, bit: number): number {
     const ls = d.length;
     const v = (i: number) => d[i < 0 ? 0 : i >= ls ? ls - 1 : i];
-    if (filter === "flat") return v(k);
+    if (filter === "flat" || !(bit & 3)) return v(k);
     const lp = 0.125 * v(k - 2) + 0.25 * (v(k - 1) + v(k) + v(k + 1)) + 0.125 * v(k + 2);
     return filter === "lpass" ? lp : v(k) - lp + 50;
   }
@@ -167,10 +229,10 @@
   }
 
   /**
-   * 1 フィールドぶんのビームの線分を作る。戻り値は線分の数。
+   * 1 フィールドぶんの、信号 `bit` のビームの線分を作る。戻り値は線分の数。
    * 1 画素に何サンプルも入るときは、列ごとの最小・最大を往復する点にまとめ、その列のサンプル数ぶんのエネルギーを置く
    */
-  function buildField(rec: FieldRec, energy: number, sc = beam?.scale ?? 1): number {
+  function buildField(rec: FieldRec, bit: number, energy: number, sc = beam?.scale ?? 1): number {
     if (!gridCanvas) return 0;
     const cssW = gridCanvas.clientWidth,
       cssH = gridCanvas.clientHeight;
@@ -201,7 +263,9 @@
       py = y;
     };
     let prevK = -2;
-    for (const { n: num, data } of rec.lines) {
+    for (const { n: num, data: signals } of rec.lines) {
+      const data = signals.get(bit);
+      if (!data) continue;
       const k = (num - line + total) % total;
       if (k >= count) continue;
       // 続いていないライン (このフィールドにない) の所ではビームを切る
@@ -210,7 +274,7 @@
       const start = k * ls;
       if (perPx <= 2) {
         for (let s = 0; s < ls; s++) {
-          point(x0 + ((start + s) / totalSamples) * pw, yPx(filtered(data, s)), base);
+          point(x0 + ((start + s) / totalSamples) * pw, yPx(filtered(data, s, bit)), base);
         }
       } else {
         // 列ごとの最小・最大
@@ -224,7 +288,7 @@
           let lo = Infinity,
             hi = -Infinity;
           for (let s = s0; s < s1; s++) {
-            const v = filtered(data, s);
+            const v = filtered(data, s, bit);
             if (v < lo) lo = v;
             if (v > hi) hi = v;
           }
@@ -247,7 +311,7 @@
   // ---- 取得と描画のループ ----
   let timer: ReturnType<typeof setTimeout> | null = null;
   let busy = false;
-  let lastDraw = 0;
+  const phosphor = new Phosphor();
 
   async function tick() {
     timer = null;
@@ -259,14 +323,18 @@
         const ls = LS[standard];
         // 残光があるときは、前回の更新から後のフィールドを全部受け取る (1 回に送る量は抑える)
         const between = Math.ceil(FIELD_RATE[standard] / Math.max(1, fps)) + 1;
-        const budget = Math.max(1, Math.floor(2_400_000 / (count * ls)));
+        const budget = Math.max(1, Math.floor(2_400_000 / (count * ls * shown.length)));
         // 最新の 1 フィールドだけにすると、片方のフィールドにしかないライン (21 など) は、更新の周期が
         // フィールドの周期の整数倍のときにいつも逆のフィールドを引いて止まる。2 フィールド取って新しい方から選ぶ
         const maxFields = mode === "dso" || persistence === 0 ? 2 : Math.min(between, budget, 16);
-        const ab = await invoke<ArrayBuffer>("get_composite", { after: lastId, line, count, maxFields });
-        const recs = parse(ab).filter((r) => (r.pal ? "pal" : "ntsc") === standard);
-        if (mode === "dso") renderDso(recs);
-        else render(recs);
+        const mask = channelMask;
+        const ab = await invoke<ArrayBuffer>("get_scope_lines", { after: lastId, channels: mask, line, count, maxFields });
+        // 待っている間に信号を選び直したら、届いたものは古い選択のものなので捨てる
+        if (mask === channelMask) {
+          const recs = parse(ab).filter((r) => (r.pal ? "pal" : "ntsc") === standard);
+          if (mode === "dso") renderDso(recs);
+          else render(recs);
+        }
       } catch {
         // エンジンが止まっている間などは次で取り直す
       } finally {
@@ -284,35 +352,19 @@
     if (beam.resize()) drawGrid();
     beam.sigma = focus;
     beam.bloom = bloom;
-    const now = performance.now();
-    const dt = lastDraw ? Math.min(1, (now - lastDraw) / 1000) : 1 / fps;
-    lastDraw = now;
     // 選んだラインの入っているフィールドだけが光る (ライン選択の掃引)
     let lit = ingest(recs);
     if (persistence === 0) lit = lit.slice(-1);
     if (lit.length) hasSignal = true;
 
-    // 残光: 蛍光面を減衰させてから、届いたフィールドを足す。
-    // 定常状態の明るさが更新の速さ・残光の長さによらないように、1 フィールドのエネルギーを (1 - 減衰) / 本数 にする
-    let decay: number, gain: number;
-    if (persistence === 0) {
-      decay = lit.length ? 0 : 1;
-      gain = 1;
-    } else if (persistence < 0) {
-      decay = 1;
-      gain = 1 - Math.exp(-dt / 1.0);
-    } else {
-      // 残光の設定値は「見た目の明るさが 1/10 に落ちるまでの時間」。
-      // 蛍光面の値は表示ガンマ (1/γ 乗) を通るので、見た目が 1/10 になるのは光量が 10^-γ になったとき。
-      // 時定数をそのまま exp(-dt / 残光) に使うと、暗い尾が ln(10)·γ ≈ 5 倍長く見えてしまう
-      const k = Math.LN10 * beam.gamma;
-      decay = Math.exp((-dt * k) / persistence);
-      gain = 1 - decay;
-    }
+    // 残光: 蛍光面を減衰させてから、届いたフィールドを足す (光の合計を本数で分ける)
+    const { decay, gain } = phosphor.step(lit.length > 0, persistence, beam.gamma, Math.max(0.25, 2.5 / fps));
     beam.fade(decay);
     for (const r of lit) {
-      const n = buildField(r, (intensity * gain) / Math.max(1, lit.length));
-      beam.drawBeam(segs, n);
+      for (const c of shown) {
+        beam.color = c.beam;
+        beam.drawBeam(segs, buildField(r, c.bit, (intensity * gain) / Math.max(1, lit.length)));
+      }
     }
     beam.present();
   }
@@ -325,7 +377,9 @@
       lastFs = r.fs;
       for (const l of r.lines) lineCache.set(l.n, l.data);
     }
-    return recs.filter((r) => r.lines.some((l) => (l.n - line + total) % total < count));
+    // 選んだ直後は、エンジンが写し始める前のフィールドが届くので判定しない
+    if (recs.length && performance.now() - pickedAt > 500) missing = shown.filter((c) => !(recs[recs.length - 1].mask & c.bit));
+    return recs.filter((r) => r.mask && r.lines.some((l) => (l.n - line + total) % total < count));
   }
 
   // ---- DSO 表示 (CRT エミュレーションなし): 最新のフィールドを細い線で描くだけ ----
@@ -342,8 +396,12 @@
     if (!dsoCanvas) return;
     const { ctx } = fitGrid(dsoCanvas);
     if (!dsoLast) return;
-    const n = buildField(dsoLast, 0, 1);
-    ctx.strokeStyle = "#ffe14a";
+    for (const c of shown) strokeField(ctx, dsoLast, c);
+  }
+
+  function strokeField(ctx: CanvasRenderingContext2D, rec: FieldRec, c: (typeof CHANNELS)[number]) {
+    const n = buildField(rec, c.bit, 0, 1);
+    ctx.strokeStyle = c.css;
     ctx.lineWidth = dsoWidth;
     ctx.lineJoin = "round";
     ctx.lineCap = "round";
@@ -380,10 +438,15 @@
       if (active) {
         lastId = 0;
         hasSignal = false;
-        lastDraw = 0;
+        phosphor.reset();
         timer = setTimeout(tick, 0);
       }
     });
+  });
+
+  // Y・C・Pb・Pr を見ている間だけ、受像機の中の信号も写してもらう
+  $effect(() => {
+    invoke("set_scope_active", { active: open && wantReceiver, who: 4 }).catch(() => {});
   });
 
   // ビームの描画先 (アナログ表示で開いているときだけ作る)
@@ -406,6 +469,7 @@
   onDestroy(() => {
     if (timer) clearTimeout(timer);
     invoke("set_scope_active", { active: false, who: 1 }).catch(() => {});
+    invoke("set_scope_active", { active: false, who: 4 }).catch(() => {});
   });
 
   // 方式・ライン・範囲・フィルタを変えたら蛍光面を消す
@@ -415,8 +479,21 @@
     void span;
     void filter;
     void mode;
+    void channelMask;
     lineCache.clear();
-    untrack(clearScreen);
+    untrack(() => {
+      // 止まっている間でも、持っているフィールドから描き直す
+      lastId = 0;
+      clearScreen();
+    });
+  });
+  $effect(() => {
+    void channelMask;
+    untrack(() => {
+      hasSignal = false;
+      missing = [];
+      pickedAt = performance.now();
+    });
   });
 
   // ---- 目盛り ----
@@ -483,7 +560,15 @@
       }
     }
     const pal = standard === "pal";
-    const levels: [number, string, string][] = pal
+    // 色差の最大振幅 (受像機の信号のうち Pb・Pr は ±(白 - 黒) / 2)
+    const diff = pal ? 50 : 46.25;
+    const chroma: [number, string, string][] = channelMask & 24
+      ? [
+          [diff, t("osc.diffMax", "色差 100% (+{ire})", { ire: diff }), "rgba(190,170,255,0.6)"],
+          [-diff, t("osc.diffMin", "色差 100% (-{ire})", { ire: diff }), "rgba(190,170,255,0.6)"],
+        ]
+      : [];
+    const luma: [number, string, string][] = !filterable ? [] : pal
       ? [
           [100, t("osc.white700", "白 100 (700 mV)"), "rgba(255,255,255,0.5)"],
           [-300 / 7, t("osc.syncM300", "同期 -300 mV"), "rgba(255,140,140,0.6)"],
@@ -493,7 +578,7 @@
           [7.5, t("osc.setup7_5", "セットアップ 7.5"), "rgba(120,200,255,0.7)"],
           [-40, t("osc.sync40", "同期 -40 IRE"), "rgba(255,140,140,0.6)"],
         ];
-    for (const [ire, label, color] of levels) {
+    for (const [ire, label, color] of [...luma, ...chroma]) {
       const y = Math.round(yOf(ire, h)) + 0.5;
       ctx.strokeStyle = color;
       ctx.setLineDash([5, 4]);
@@ -508,7 +593,7 @@
     }
     ctx.fillStyle = "rgba(255,210,120,0.75)";
     ctx.textAlign = "left";
-    ctx.fillText(filter === "chroma" ? "IRE (+50)" : "IRE", 4, 9);
+    ctx.fillText(filter === "chroma" && filterable ? "IRE (+50)" : "IRE", 4, 9);
 
     // 横軸
     const ls = LS[standard];
@@ -586,6 +671,7 @@
     void span;
     void line;
     void filter;
+    void channelMask;
     void locale();
     if (!open || !gridCanvas) return;
     drawGrid();
@@ -617,10 +703,14 @@
     const num = ((line - 1 + l) % total) + 1;
     const ire = IRE_HI - (y / (r.height - FOOT)) * (IRE_HI - IRE_LO);
     const d = lineCache.get(num);
-    const v = d ? filtered(d, Math.floor(k)) : NaN;
     readout =
       t("osc.readout", "ライン {n} · {us} µs · カーソル {ire} IRE", { n: num, us: ((k / lastFs) * 1e6).toFixed(2), ire: ire.toFixed(1) }) +
-      (Number.isFinite(v) ? t("osc.readout.signal", " · 信号 {ire} IRE", { ire: v.toFixed(1) }) : "");
+      shown
+        .map((c) => {
+          const s = d?.get(c.bit);
+          return s ? ` · ${channelLabel(c)} ${filtered(s, Math.floor(k), c.bit).toFixed(1)} IRE` : "";
+        })
+        .join("");
   }
   function onWheel(e: WheelEvent) {
     e.preventDefault();
@@ -631,6 +721,17 @@
 <section class="osc" class:open hidden={!open}>
   <header>
     {#if open}
+      <span class="seg channels" role="group" aria-label={t("osc.channels", "信号")}>
+        {#each CHANNELS as c (c.id)}
+          <button
+            class:on={channels.includes(c.id)}
+            aria-pressed={channels.includes(c.id)}
+            style:--trace={traceCss(c)}
+            onclick={(e) => pickChannel(c.id, overlaid || e.shiftKey || e.ctrlKey)}
+            data-tip={channelTip(c.id)}>{channelLabel(c)}</button>
+        {/each}
+      </span>
+      <button class="overlaid" class:on={overlaid} aria-pressed={overlaid} onclick={toggleOverlaid} data-tip={t("osc.overlaid.title", "信号を複数選び、色を分けて重ねる (Shift を押しながら選んでも重なる)")}>{t("osc.overlaid", "重ねる")}</button>
       <label data-tip={t("osc.line.title", "表示を始めるライン番号 (ホイールでも変えられる。Shift で 10 ライン)")}>
         {t("osc.line", "ライン")}
         <button class="step" onclick={() => setLine(line - 1)} aria-label={t("osc.prevLine", "前のライン")}><Icon name="chevron_left" /></button>
@@ -652,7 +753,7 @@
         <option value="22">{t("osc.span.blanking", "22H (帰線区間)")}</option>
         <option value="v">{t("osc.span.field", "1V (フィールド)")}</option>
       </select>
-      <select bind:value={filter} data-tip={t("osc.filter.title", "波形モニタのフィルタ")}>
+      <select bind:value={filter} disabled={!filterable} data-tip={t("osc.filter.title", "波形モニタのフィルタ (コンポジットと Y に効く)")}>
         <option value="flat">FLAT</option>
         <option value="lpass">{t("osc.filter.lpass", "LPASS (輝度)")}</option>
         <option value="chroma">CHROMA (+50 IRE)</option>
@@ -746,6 +847,8 @@
       {/if}
       {#if glError}
         <div class="wait">{t("osc.beamError", "ビームを描けません: {error}", { error: engineMessage(glError) })}</div>
+      {:else if missing.length}
+        <div class="wait">{t("osc.missing", "今の接続には {names} がありません", { names: missing.map(channelLabel).join(" / ") })}</div>
       {:else if !hasSignal}
         <div class="wait">{t("osc.waiting", "信号を待っています… (コンポジット信号を通しているときだけ表示)")}</div>
       {/if}
@@ -806,7 +909,15 @@
   .seg button:last-child {
     border-radius: 0 3px 3px 0;
   }
-  .seg button.on,
+  .channels button.on {
+    background: var(--trace);
+    color: #000;
+  }
+  .channels button:not(.on) {
+    color: var(--trace);
+  }
+  .overlaid.on,
+  .seg:not(.channels) button.on,
   .presets button.on,
   .bloom.on {
     background: #ffd27a;

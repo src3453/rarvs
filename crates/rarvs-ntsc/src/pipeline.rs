@@ -6,7 +6,7 @@ use rarvs_fx::capture::{CaptureSim, CodecStats};
 use rarvs_betacam::BetacamSim;
 use rarvs_typec::TypeCSim;
 use rarvs_composite::component::ComponentOut;
-use rarvs_composite::decoder::Decoder;
+use rarvs_composite::decoder::{Decoder, ReceiverSignals};
 use rarvs_fx::deinterlace::Deinterlacer;
 use rarvs_dv::{DvFormat, DvSim, DvStats};
 use rarvs_composite::encoder::{encode_field_full, encode_field_full_yiq, encode_field_yc, encode_field_yc_with_signal};
@@ -96,6 +96,8 @@ pub struct Pipeline {
     timecode: Option<u64>,
     /// タイムコードの文字
     tcr: Osd,
+    /// 直前のフィールドが受像機のデコーダを通ったか
+    decoded: bool,
     pub timings: StageTimings,
 }
 
@@ -142,6 +144,7 @@ impl Pipeline {
             standby: None,
             timecode: None,
             tcr: Osd::new(std),
+            decoded: false,
             timings: StageTimings::default(),
         }
     }
@@ -400,6 +403,7 @@ impl Pipeline {
         };
         // DV とベータカムのダイレクト出力は再生した映像をそのまま出す (アナログの信号を作らない)
         let encoded = p.encoder.enabled && !((digital || betacam) && connection == Connection::Direct);
+        self.decoded = encoded;
         if encoded {
             let svideo = connection.separates_yc();
             if standby.is_some() {
@@ -573,6 +577,11 @@ impl Pipeline {
     /// 最終フィールドのコンポジット信号 (デバッグ・波形表示用)
     pub fn composite(&self) -> &Field {
         &self.field
+    }
+
+    /// 最終フィールドの受像機の中の Y・C・Pb・Pr (波形表示用)。アナログの信号を通さない接続では None
+    pub fn receiver_signals(&self) -> Option<ReceiverSignals> {
+        self.decoded.then(|| self.decoder.signals()).flatten()
     }
 }
 

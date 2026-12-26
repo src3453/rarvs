@@ -279,7 +279,7 @@ async fn get_frame(engine: State<'_, Engine>, after: u64) -> Result<Response, St
 }
 
 /// コンポジット信号を見る表示を開いた・閉じた (どれかが開いている間だけエンジンがコンポジット信号を写す)。
-/// `who` は表示ごとのビット (1 = オシロスコープ、2 = 生信号ビュー)
+/// `who` は表示ごとのビット (1 = オシロスコープ、2 = 生信号ビュー、4 = オシロスコープで受像機の中の信号も見る)
 #[tauri::command]
 fn set_scope_active(engine: State<'_, Engine>, active: bool, who: Option<u32>) {
     use std::sync::atomic::Ordering;
@@ -340,11 +340,12 @@ async fn get_sync_view(
 }
 
 /// `after` より新しいフィールド (新しい方から最大 `max_fields`) の、ライン番号 `line` から `count` ラインの
-/// コンポジット信号。形式は `scope::extract`
+/// 信号 (`channels` は `scope` のビットの和)。形式は `scope::extract`
 #[tauri::command]
-async fn get_composite(
+async fn get_scope_lines(
     engine: State<'_, Engine>,
     after: u64,
+    channels: u32,
     line: usize,
     count: usize,
     max_fields: usize,
@@ -355,7 +356,26 @@ async fn get_composite(
         .lock()
         .unwrap()
         .newer(after, max_fields.min(scope::RING_FIELDS));
-    Ok(Response::new(scope::extract(&fields, line, count)))
+    Ok(Response::new(scope::extract(&fields, channels, line, count)))
+}
+
+/// 音声のオシロスコープを開いた・閉じた
+#[tauri::command]
+fn set_audio_scope_active(engine: State<'_, Engine>, active: bool) {
+    engine.shared.audio_levels.set_scope(active);
+}
+
+/// 鳴らしている音声のうち、通算 `after` フレーム目より後 (最大で直近 1 秒)。リトルエンディアン:
+/// `終わりの通算フレーム: u64, サンプル周波数: u32, 予備: u32, f32 (左右交互)`
+#[tauri::command]
+async fn get_audio_scope(engine: State<'_, Engine>, after: u64) -> Result<Response, String> {
+    let (end, samples) = engine.shared.audio_levels.scope_since(after);
+    let mut out = Vec::with_capacity(16 + samples.len() * 4);
+    out.extend_from_slice(&end.to_le_bytes());
+    out.extend_from_slice(&ffmpeg::AUDIO_RATE.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend(samples.iter().flat_map(|v| v.to_le_bytes()));
+    Ok(Response::new(out))
 }
 
 #[tauri::command]
@@ -625,7 +645,9 @@ pub fn run() {
             stop_output,
             open_source,
             get_frame,
-            get_composite,
+            get_scope_lines,
+            set_audio_scope_active,
+            get_audio_scope,
             set_scope_active,
             get_sync_view,
             get_stats,

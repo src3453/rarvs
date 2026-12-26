@@ -8,7 +8,7 @@ use crate::format::{LdFormat, time_code};
 use crate::params::LdParams;
 use crate::signal::{SignalPath, SignalStats};
 use crate::vbi;
-use rarvs_composite::decoder::Decoder;
+use rarvs_composite::decoder::{Decoder, ReceiverSignals};
 use rarvs_composite::encoder::encode_field_full;
 use rarvs_composite::field::Field;
 use rarvs_composite::params::{DecoderParams, EncoderParams, SignalParams, VbiParams};
@@ -148,6 +148,11 @@ impl LdSim {
     /// スコープ表示用のコンポジット信号。
     pub fn composite(&self) -> &Field {
         &self.field
+    }
+
+    /// 受像機の中の Y・C・Pb・Pr (波形表示用)
+    pub fn receiver_signals(&self) -> Option<ReceiverSignals> {
+        self.decoder.signals()
     }
 
     pub fn stats(&self) -> LdStats {

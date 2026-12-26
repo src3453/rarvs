@@ -389,3 +389,40 @@ export class CrtBeam {
     gl.getExtension("WEBGL_lose_context")?.loseContext();
   }
 }
+
+/**
+ * 蛍光面の残光の進み方。画面の更新と掃引の周期は揃わないので、更新のたびに減衰させると、掃引の届かなかった更新だけ
+ * 暗くなって点滅する。掃引が続いている間は減衰を待たせ、次に届いたときに、たまった時間ぶんまとめて減衰させてから光を足す。
+ */
+export class Phosphor {
+  /** まだ減衰させていない時間 [s] */
+  private pending = 0;
+  private last = 0;
+
+  reset() {
+    this.pending = 0;
+    this.last = 0;
+  }
+
+  /**
+   * 1 回の更新。`lit` は光を足す掃引があるか、`persistence` は残光 [s] (見た目の明るさが 1/10 になるまで。0 = なし、-1 = 無限)、
+   * `hold` は掃引が途切れたとみなすまでの時間 [s]。
+   * 戻り値は蛍光面に掛ける減衰と、足す光の合計 (続けて足したときの明るさが、更新の速さ・残光の長さによらない)
+   */
+  step(lit: boolean, persistence: number, gamma: number, hold: number): { decay: number; gain: number } {
+    const now = performance.now();
+    this.pending += this.last ? Math.min(1, (now - this.last) / 1000) : 1 / 30;
+    this.last = now;
+    if (persistence === 0) return { decay: lit ? 0 : 1, gain: 1 };
+    if (!lit && this.pending < hold) return { decay: 1, gain: 0 };
+    const dt = this.pending;
+    // 信号が止まったあとは、更新のたびに減衰させる
+    this.pending = lit ? 0 : hold;
+    const elapsed = lit ? dt : dt - hold;
+    if (persistence < 0) return { decay: 1, gain: 1 - Math.exp(-elapsed) };
+    // 蛍光面の値は表示ガンマ (1/γ 乗) を通るので、見た目が 1/10 になるのは光量が 10^-γ になったとき。
+    // 時定数をそのまま exp(-dt / 残光) に使うと、暗い尾が ln(10)·γ ≈ 5 倍長く見えてしまう
+    const decay = Math.exp((-elapsed * Math.LN10 * gamma) / persistence);
+    return { decay, gain: 1 - decay };
+  }
+}

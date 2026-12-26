@@ -124,6 +124,39 @@ pub struct Decoder {
     clk_chroma: ClockSim,
     clk_h: ClockSim,
     clk_v: ClockSim,
+    /// 直前のフィールドの復調の条件 ([`Decoder::signals`] で波形を作り直すため)
+    last: Option<LastField>,
+}
+
+/// 直前に受けたフィールドの範囲と、色の復調の条件
+struct LastField {
+    start: u64,
+    lines: usize,
+    component: bool,
+    /// 白 - 黒 [IRE]。`LineRef::gain` は白を 1 とするので、IRE に戻すのに使う
+    span: f32,
+    hue: f32,
+    lp_a: Cascade,
+    lp_b: Cascade,
+    lead_a: usize,
+    lead_b: usize,
+    matrix: [[f32; 2]; 3],
+    /// PAL の 1H 遅延線を使うか
+    delay_line: bool,
+}
+
+/// 受像機の中の信号 (波形表示用)。1 フィールドぶんで、先頭は受けたフィールドのバッファと同じライン。
+/// どれも水平 AFC の補正が済んだあとの、ラスタの幅 (`line_samples`) の信号 [IRE]
+pub struct ReceiverSignals {
+    pub lines: usize,
+    /// Y/C 分離後の輝度 (同期付き)
+    pub y: Vec<f32>,
+    /// Y/C 分離後・復調前の色 (バースト付き)。コンポーネントで受けたときはない
+    pub c: Option<Vec<f32>>,
+    /// 色差。±span/2 が最大振幅。コンポーネントなら受けた信号そのもの、それ以外は復調後
+    /// (ACC・カラーキラー・彩度・PAL の遅延線を通ったあと) で、有効映像の外は 0
+    pub pb: Vec<f32>,
+    pub pr: Vec<f32>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -200,7 +233,57 @@ impl Decoder {
             clk_chroma: ClockSim::default(),
             clk_h: ClockSim::default(),
             clk_v: ClockSim::default(),
+            last: None,
         }
+    }
+
+    /// 直前の [`Decoder::decode_field`] で受けたフィールドの、受像機の中の信号。まだ何も受けていなければ None
+    pub fn signals(&self) -> Option<ReceiverSignals> {
+        let last = self.last.as_ref()?;
+        let s = self.std;
+        let (ls, aw) = (s.line_samples, s.active_width);
+        let len = last.lines * ls;
+        let y = self.chunk_luma[..len].to_vec();
+        if last.component {
+            return Some(ReceiverSignals {
+                lines: last.lines,
+                y,
+                c: None,
+                pb: self.chunk_aligned_c[..len].to_vec(),
+                pr: self.chunk_aligned_r[..len].to_vec(),
+            });
+        }
+        // 画面に出す窓の外 (帰線区間) も要るので、全部のラインを画面と同じ条件で検波する
+        let geom = DetGeom { ls, active_start: s.active_start, active_end: s.active_end(), lead_a: last.lead_a, lead_b: last.lead_b };
+        let line_ref = |i: usize| self.line_refs[((last.start + i as u64) % self.line_refs.len() as u64) as usize];
+        let (mut a, mut b) = (vec![0f32; last.lines * aw], vec![0f32; last.lines * aw]);
+        a.par_chunks_mut(aw).zip(b.par_chunks_mut(aw)).enumerate().for_each(|(i, (da, db))| {
+            let (cos_t, sin_t) = detection_axes(line_ref(i).phase, last.hue);
+            detect_line(&self.chunk_chroma[i * ls..(i + 1) * ls], &cos_t, &sin_t, last.lp_a, last.lp_b, &geom, da, db);
+        });
+        let (mut pb, mut pr) = (vec![0f32; len], vec![0f32; len]);
+        pb.par_chunks_mut(ls).zip(pr.par_chunks_mut(ls)).enumerate().for_each(|(i, (pb, pr))| {
+            let r = line_ref(i);
+            let prev = (last.delay_line && i > 0).then(|| line_ref(i - 1));
+            for x in 0..aw {
+                let (da, db) = (a[i * aw + x], b[i * aw + x]);
+                let (cb, cr) = if s.is_pal() {
+                    let (mut v, mut u) = (da * r.sv * r.gain, db * r.gain);
+                    if let Some(p) = prev {
+                        let k = (i - 1) * aw + x;
+                        (v, u) = crate::pal::delay_line(v, u, a[k] * p.sv * p.gain, b[k] * p.gain);
+                    }
+                    (u * PB_PER_U, v * PR_PER_V)
+                } else {
+                    let m = &last.matrix;
+                    let axis = |m: [f32; 2]| (m[0] * da + m[1] * db) * r.gain;
+                    (PB_PER_BY * axis(m[2]), PR_PER_RY * axis(m[0]))
+                };
+                pb[s.active_start + x] = cb * last.span;
+                pr[s.active_start + x] = cr * last.span;
+            }
+        });
+        Some(ReceiverSignals { lines: last.lines, y, c: Some(self.chunk_chroma[..len].to_vec()), pb, pr })
     }
 
     /// 字幕デコーダ (表示中の字幕と、画面への描画)
@@ -592,6 +675,19 @@ impl Decoder {
         let (lead_a, lead_b) = (lead(&c_lp_a), lead(&c_lp_b));
         let (chroma, line_refs) = (&self.chroma, &self.line_refs);
         let geom = DetGeom { ls, active_start, active_end, lead_a, lead_b };
+        self.last = Some(LastField {
+            start,
+            lines: n_new,
+            component,
+            span: lv.span(),
+            hue,
+            lp_a: c_lp_a,
+            lp_b: c_lp_b,
+            lead_a,
+            lead_b,
+            matrix,
+            delay_line: pal && p.pal_delay_line,
+        });
         let det_x8 = rarvs_core::simd::x8();
         if component {
             // コンポーネント: a = Pr、b = Pb の有効映像の部分をそのまま取る
@@ -613,14 +709,7 @@ impl Decoder {
             // 副搬送波の基準位相から、4 相ぶんの検波軸
             let axes = |j: i64| {
                 let psi = line_refs[(j as u64 % line_refs.len() as u64) as usize].phase;
-                let mut cos_t = [0f32; 4];
-                let mut sin_t = [0f32; 4];
-                for q in 0..4 {
-                    let a = q as f32 * std::f32::consts::FRAC_PI_2 + psi + hue;
-                    cos_t[q] = a.cos();
-                    sin_t[q] = a.sin();
-                }
-                (cos_t, sin_t)
+                detection_axes(psi, hue)
             };
             let js: Vec<i64> = (0..nl).map(|l| j0 + (k0 + l) as i64).collect();
             if det_x8 && nl == LANES && js.iter().all(|&j| line_ok(j)) {
@@ -983,6 +1072,16 @@ fn quantize_line(buf: &mut [f32], bits: u32, lv: &Levels) {
         let q = ((*v - lo) * scale).round().clamp(0.0, steps);
         *v = lo + q * inv;
     }
+}
+
+/// 色差 B-Y・R-Y から Pb・Pr への係数 (BT.601)
+const PB_PER_BY: f32 = 0.564;
+const PR_PER_RY: f32 = 0.713;
+
+/// 副搬送波の位相 `psi` と色相のずれ `hue` から、4 相ぶんの検波軸 (cos, sin)
+fn detection_axes(psi: f32, hue: f32) -> ([f32; 4], [f32; 4]) {
+    let a = |q: usize| q as f32 * std::f32::consts::FRAC_PI_2 + psi + hue;
+    (std::array::from_fn(|q| a(q).cos()), std::array::from_fn(|q| a(q).sin()))
 }
 
 /// 同期検波で書き出す範囲 (ラインの位置と、色差ローパスの遅れぶん前へ出す量)

@@ -1,5 +1,7 @@
-//! OSD のレベルメーターに渡す音声のピーク。
+//! OSD のレベルメーターに渡す音声のピークと、オシロスコープに渡す最近の音声。
 
+use crate::ffmpeg::AUDIO_RATE;
+use std::collections::VecDeque;
 use std::sync::Mutex;
 
 /// 鳴らしている音声のピーク。音声スレッドが書き、エンジンがフィールドごとに読む
@@ -10,7 +12,14 @@ pub struct AudioLevels(Mutex<State>);
 struct State {
     sources: u32,
     peak: [f32; 2],
+    /// オシロスコープが開いている間だけ、直近 [`SCOPE_FRAMES`] の音声 (左右交互)
+    scope: Option<VecDeque<f32>>,
+    /// これまでに鳴らしたフレーム数
+    total: u64,
 }
+
+/// オシロスコープ用に持っておく長さ (1 秒)
+const SCOPE_FRAMES: usize = AUDIO_RATE as usize;
 
 /// 音声スレッドが動いている間持っておく
 pub struct Feeding<'a>(&'a AudioLevels);
@@ -27,6 +36,23 @@ impl AudioLevels {
         let peak = std::mem::take(&mut s.peak);
         (s.sources > 0).then_some(peak)
     }
+
+    pub fn set_scope(&self, active: bool) {
+        let mut s = self.0.lock().unwrap();
+        if active != s.scope.is_some() {
+            s.scope = active.then(VecDeque::new);
+        }
+    }
+
+    /// 通算 `after` フレーム目より後の音声 (持っているぶんだけ) と、その終わりの通算フレーム
+    pub fn scope_since(&self, after: u64) -> (u64, Vec<f32>) {
+        let s = self.0.lock().unwrap();
+        let samples = s.scope.as_ref().map_or_else(Vec::new, |q| {
+            let n = (s.total.saturating_sub(after) as usize).min(q.len() / 2);
+            q.range(q.len() - 2 * n..).copied().collect()
+        });
+        (s.total, samples)
+    }
 }
 
 impl Feeding<'_> {
@@ -34,6 +60,12 @@ impl Feeding<'_> {
     pub fn push(&self, buf: &[f32]) {
         let mut s = self.0.0.lock().unwrap();
         peak_into(&mut s.peak, buf);
+        s.total += (buf.len() / 2) as u64;
+        if let Some(q) = &mut s.scope {
+            q.extend(buf);
+            let over = q.len().saturating_sub(2 * SCOPE_FRAMES);
+            q.drain(..over);
+        }
     }
 }
 
@@ -98,6 +130,22 @@ mod tests {
         assert_eq!(l.take(), Some([0.0; 2]));
         drop(f);
         assert_eq!(l.take(), None);
+    }
+
+    #[test]
+    fn scope_returns_only_new_audio_and_keeps_one_second() {
+        let l = AudioLevels::default();
+        let f = l.feed();
+        f.push(&[9.0; 4]); // 閉じている間の音声は残さない
+        l.set_scope(true);
+        f.push(&[0.1, 0.2, 0.3, 0.4]);
+        assert_eq!(l.scope_since(0), (4, vec![0.1, 0.2, 0.3, 0.4]));
+        assert_eq!(l.scope_since(3), (4, vec![0.3, 0.4]));
+        assert_eq!(l.scope_since(4), (4, vec![]));
+        f.push(&vec![0.0; 2 * SCOPE_FRAMES]);
+        assert_eq!(l.scope_since(0).1.len(), 2 * SCOPE_FRAMES);
+        l.set_scope(false);
+        assert!(l.scope_since(0).1.is_empty());
     }
 
     #[test]

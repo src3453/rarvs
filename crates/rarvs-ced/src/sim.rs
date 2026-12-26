@@ -9,7 +9,7 @@ use crate::pickup::{Demodulated, Pickup, Playback};
 use crate::player::Player;
 use crate::stylus::{Motion, Pass, Stylus};
 use crate::timebase::{Span, TimeBase, Wobble};
-use rarvs_composite::decoder::Decoder;
+use rarvs_composite::decoder::{Decoder, ReceiverSignals};
 use rarvs_composite::encoder::encode_field_full;
 use rarvs_composite::field::Field;
 use rarvs_composite::params::{DecoderParams, EncoderParams, SignalParams, VbiParams};
@@ -256,6 +256,11 @@ impl CedSim {
     /// スコープ表示用のコンポジット信号。
     pub fn composite(&self) -> &Field {
         &self.field
+    }
+
+    /// 受像機の中の Y・C・Pb・Pr (波形表示用)
+    pub fn receiver_signals(&self) -> Option<ReceiverSignals> {
+        self.decoder.signals()
     }
 
     pub fn stats(&self) -> CedStats {

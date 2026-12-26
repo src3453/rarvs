@@ -9,7 +9,7 @@ use crate::ffmpeg::{
 };
 use crate::outputs::Outputs;
 use crate::muse::{HdChain, MuseChain, MuseIn, MuseOwnedIn, MuseWorker};
-use crate::scope::{ScopeField, ScopeRing};
+use crate::scope::{self, ScopeField, ScopeRing};
 use crate::still::{Raster, Still, StillFrame};
 use rarvs_composite::rawout::{RawChannel, RawOptions, RawWriter, SampleFormat, describe};
 use rarvs_core::aspect;
@@ -1829,6 +1829,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
     let mut frozen_fields = 0u32;
     // 一時停止中でもパラメータの変更を反映するため、止めているフレームを描き直す
     let mut paused_dirty = false;
+    let mut scope_seen = 0u32;
     // 最後に読んだ入力フレーム (一時停止したら、この絵を止めて出す)
     let mut last_input: Option<RgbFrame> = None;
     // 動画ファイルの、出し終えたフレーム (トラック番号付き)。巻き戻しの出だしに使う
@@ -2496,7 +2497,10 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
         let profile = if searching { Vec::new() } else { tracking::rf_profile(&pipeline.params().deck, offset, tv.raster_lines) };
         pipeline.set_tracking(profile);
         if paused {
-            let dirty = std::mem::take(&mut paused_dirty);
+            // 止めている間にオシロスコープを開いたり信号を選び直したりしたら、その信号を取るために描き直す
+            let scope_now = shared.scope_active.load(Ordering::Relaxed);
+            let scope_opened = scope_now & !std::mem::replace(&mut scope_seen, scope_now) != 0;
+            let dirty = std::mem::take(&mut paused_dirty) || (scope_opened && !muse_on);
             // MUSE では CRT シェーダーを掛けない (読み直しの印を消費しない) ので条件に入れない
             let crt = !muse_on && shared.crt_reload.load(Ordering::Acquire);
             // 止めているフレームを描き直すときは、両方のフィールド (偶奇) を通して画面全体を新しくする
@@ -3027,14 +3031,19 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
         }
 
         // オシロスコープ・生信号ビュー: 開いているときだけ最新フィールドの信号を写す
-        if !ld && !ced && !dvd && !vcd && shared.scope_active.load(Ordering::Relaxed) != 0 {
-            let f = ScopeField::from_field(frame_id, pipeline.composite());
-            shared.scope.lock().unwrap().push(f);
-        } else if ld && shared.scope_active.load(Ordering::Relaxed) != 0 {
-            let f = ScopeField::from_field(frame_id, ld_sim.as_ref().unwrap().composite());
-            shared.scope.lock().unwrap().push(f);
-        } else if ced && shared.scope_active.load(Ordering::Relaxed) != 0 {
-            let f = ScopeField::from_field(frame_id, ced_sim.as_ref().unwrap().composite());
+        let scope_flags = shared.scope_active.load(Ordering::Relaxed);
+        if scope_flags != 0 && !dvd && !vcd {
+            let want = scope_flags & scope::WANT_RECEIVER != 0;
+            let (field, receiver) = if ld {
+                let sim = ld_sim.as_ref().unwrap();
+                (sim.composite(), want.then(|| sim.receiver_signals()))
+            } else if ced {
+                let sim = ced_sim.as_ref().unwrap();
+                (sim.composite(), want.then(|| sim.receiver_signals()))
+            } else {
+                (pipeline.composite(), want.then(|| pipeline.receiver_signals()))
+            };
+            let f = ScopeField::from_field(frame_id, field).with_receiver(receiver.flatten());
             shared.scope.lock().unwrap().push(f);
         }
 
