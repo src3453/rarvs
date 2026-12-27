@@ -1,6 +1,6 @@
 //! What a hit does to a picture on the tape: raw RGBA fields, one after the other.
 //!
-//!   cargo run -p recam-core --example shock --profile gmod -- <in.rgb> <out.rgba> <knobs> <params> <strength> <fields>
+//!   cargo run -p recam-core --example shock --profile gmod -- <in.rgb> <out.rgba> <knobs> <params> <strength> <fields> [time]
 //!
 //! `in.rgb` holds 754x480 pixels of 3 bytes. The hit comes with the tenth field.
 //! Prints the time of the calm fields and of those that show the hit.
@@ -15,6 +15,7 @@ fn main() {
     let source = std::fs::read(&args[0]).unwrap();
     let mut machine = Machine::new(params::effective(&args[2], &args[3]).unwrap());
     let strength: f32 = args[4].parse().unwrap();
+    let time: f32 = args.get(6).map_or(1.0, |v| v.parse().unwrap());
     let (mut out, mut calm, mut hit) = (Vec::new(), 0.0, 0.0);
     let fields: usize = args[5].parse().unwrap();
     let mut picture = RgbFrame::new(754, 480);
@@ -25,7 +26,7 @@ fn main() {
             row.rotate_left(i / 2 * 3 * 3);
         }
         if i == 10 {
-            machine.hit(strength);
+            machine.hit(strength, time);
         }
         let t = Instant::now();
         let field = machine.process_field(&picture);

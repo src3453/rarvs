@@ -26,6 +26,8 @@ pub struct Shock {
     rng: Rng,
     /// Of the hit that is dying away, 0..1.
     strength: f32,
+    /// How long it takes to die away, 1 = as designed.
+    time: f32,
     lift: f32,
     servo: f32,
     bar: f32,
@@ -40,16 +42,18 @@ fn between((a, b): (f32, f32), t: f32) -> f32 {
 
 impl Shock {
     pub fn new(seed: u64) -> Self {
-        Self { rng: Rng::new(seed ^ 0x5110_C4ED), strength: 0.0, lift: 0.0, servo: 0.0, bar: 0.0, swing: 0.0, side: 1.0 }
+        Self { rng: Rng::new(seed ^ 0x5110_C4ED), strength: 0.0, time: 1.0, lift: 0.0, servo: 0.0, bar: 0.0, swing: 0.0, side: 1.0 }
     }
 
-    /// `strength` in 0..1. A weaker hit than what is left of the last one changes nothing.
-    pub fn hit(&mut self, strength: f32) {
+    /// `strength` in 0..1; `time` is a factor for how long it lasts. A weaker hit
+    /// than what is left of the last one changes nothing.
+    pub fn hit(&mut self, strength: f32, time: f32) {
         let strength = if strength.is_finite() { strength.clamp(0.0, 1.0) } else { 0.0 };
         if strength < END || strength <= self.servo {
             return;
         }
         (self.strength, self.lift, self.servo) = (strength, strength, strength);
+        self.time = if time.is_finite() { time.clamp(0.1, 10.0) } else { 1.0 };
         self.bar = self.rng.uniform() * 0.5;
         self.swing = 0.0;
         self.side = if self.rng.uniform() < 0.5 { -1.0 } else { 1.0 };
@@ -92,8 +96,8 @@ impl Shock {
             signal.push(((1.0 - off) * (1.0 - missed)).max(LEAST));
         }
 
-        self.lift *= (-dt / between(LIFT, self.strength)).exp();
-        self.servo *= (-dt / between(SERVO, self.strength)).exp();
+        self.lift *= (-dt / (between(LIFT, self.strength) * self.time)).exp();
+        self.servo *= (-dt / (between(SERVO, self.strength) * self.time)).exp();
         self.bar = (self.bar + BAR_SPEED * dt / lines.max(1) as f32).fract();
         self.swing += 3.5 * dt;
         if self.servo < END {

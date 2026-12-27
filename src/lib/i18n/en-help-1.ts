@@ -232,6 +232,12 @@ export const help1: Record<string, string> = {
   "timecode.background": "Puts a black band behind the text. When off, only an outline is drawn.",
   "deck.enabled": "Turns pause into a tape still and enables fast forward and rewind with picture. When off, pause simply freezes the frame.",
   "deck.heads": "Changes the still picture. With standard 2 heads one field runs off its track and shows noise. Wide 2 heads stop at a low-noise position and show both fields. 4 heads read a single track with heads of the same azimuth.",
+  "deck.digital_still":
+    "Keeps the playback picture in the deck's memory and shows it while paused. The noise bars of a stopped tape do not appear; the tape noise at that instant stays frozen.\n" +
+    "Field still: uses one field. Vertical resolution is halved, but moving scenes stay steady.\n" +
+    "Frame still: uses two fields. Vertical resolution is kept, but moving objects flicker.\n" +
+    "After a search or seek, the picture is stored once the tape has stopped. Tape settings changed while paused do not affect the held picture.",
+  "deck.still_bits": "Tone resolution of the memory. 1980s documents describe 6 or 8 bits. Fewer bits show steps in smooth areas. 0 disables quantization.",
   "deck.tape_speed": "Changes the horizontal-sync offset between adjacent tracks (SP 1.5H, LP 0.75H, EP 0.5H), and with it the steps at track boundaries and the drum speed correction. Slower speeds use narrower tracks, so luma and chroma noise rise (LP 6 dB, EP 9.5 dB).",
   "deck.search_speed": "Multiple of normal speed. At N times, forward search crosses N−1 tracks per field and reverse crosses N+1, giving half as many noise bars. At even multiples the bars alternate between fields.",
   "deck.servo": "The capstan phase-locks to the CTL pulses, so noise bars stand still. The reel motor only regulates speed, so they drift.",

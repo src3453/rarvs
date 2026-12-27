@@ -16,6 +16,7 @@ pub mod params;
 pub mod pipeline;
 #[cfg(test)]
 mod rawout_tests;
+mod still;
 pub mod tape;
 pub use rarvs_core::{filter, rng, simd};
 /// `timing` と `raster` は `rarvs-core` から再エクスポート

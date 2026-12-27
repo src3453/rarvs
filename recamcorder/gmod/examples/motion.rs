@@ -1,10 +1,11 @@
 //! Draws a picture through shaders/recam_motion*.hlsl on Direct3D 9, in the passes of
 //! recam_motion.lua.
 //!
-//!   cargo run -p recam-gmod --example motion -- <in.png> <depth> <numbers> <out.png>
+//!   cargo run -p recam-gmod --example motion -- <in.png> <depth> <numbers> <out.png> [white]
 //!
 //! `depth` has one f32 for each pixel (view depth / 4000 units). Each line of
 //! `numbers` is a pass with its 16 constants: `data` for each row, then `motion`.
+//! `white` is Screen.w of recam_motion_blur.hlsl, below 0 for the light of glare and flare.
 
 #[cfg(windows)]
 fn main() {
@@ -19,6 +20,7 @@ fn main() {
     const TILE: &str = include_str!("../shaders/recam_motion_tile.hlsl");
     const BLUR: &str = include_str!("../shaders/recam_motion_blur.hlsl");
     let args: Vec<String> = std::env::args().skip(1).collect();
+    let white = args.get(4).map_or(0.0, |v| v.parse::<f32>().unwrap());
     let picture = image::open(&args[0]).unwrap().to_rgb8();
     let (w, h) = picture.dimensions();
     let depths = std::fs::read(&args[1]).unwrap();
@@ -118,7 +120,7 @@ fn main() {
         draw(TILE, &[&ways], &tiles, TILES, &[0.0, aspect, 0.0, 0.0], false);
         draw(TILE, &[&tiles], &longest, TILES, &[1.0, aspect, 0.0, 0.0], false);
         let output = texture(true, D3DFMT_A8R8G8B8, (w, h));
-        draw(BLUR, &[&input, &ways, &longest], &output, (w, h), &[1.0 / w as f32, 1.0 / h as f32, aspect, 0.0], true);
+        draw(BLUR, &[&input, &ways, &longest], &output, (w, h), &[1.0 / w as f32, 1.0 / h as f32, aspect, white], true);
 
         let mut copy = None;
         device.CreateOffscreenPlainSurface(w, h, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &mut copy, std::ptr::null_mut()).unwrap();

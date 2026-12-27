@@ -6,7 +6,7 @@
 
 use crate::audio;
 use crate::hook;
-use recam_core::camera::{Camera, Features, Input, PROBES, Probe, Settings};
+use recam_core::camera::{Camera, Features, Input, OSD_TAPE_TEXT, OSD_TEXT, PROBES, Probe, Settings};
 use recam_core::engine::{OUTPUT_MARGIN, View, lock, shared};
 use recam_core::params;
 use std::ffi::{CStr, c_char, c_int, c_void};
@@ -158,6 +158,12 @@ unsafe extern "C" fn edit_params(l: State) -> c_int {
     })
 }
 
+/// `recamcorder.GetOsdText()` → the display and what is recorded of it, as
+/// `Settings::osd` = 3 shows them until the user writes something else.
+unsafe extern "C" fn get_osd_text(l: State) -> c_int {
+    guarded(l, |api| Ok(give(api, l, OSD_TEXT)? + give(api, l, OSD_TAPE_TEXT)?))
+}
+
 /// The game clips its picture at white, unless the add-on makes room (`Step`).
 const FEATURES: Features = Features(Features::ALL.0 & !Features::HDR);
 
@@ -185,7 +191,7 @@ unsafe extern "C" fn set_camera(l: State) -> c_int {
 
 /// `recamcorder.Step(dt, aim_pitch, aim_yaw, ground_speed, fall_speed,
 /// on_ground, air_speed, facing, under_water, outdoors, zoom, recording,
-/// tape_seconds, clock, impact, hdr)` → table. `hdr` is 1 while the picture is
+/// tape_seconds, clock, impact, hdr, focus)` → table. `hdr` is 1 while the picture is
 /// not clipped at white (`Features::HDR`). All are numbers, in the units and directions
 /// of `recam_core::camera::Input`; the table has the fields of `Output`. Also
 /// puts the camcorder's display on the picture.
@@ -210,6 +216,7 @@ unsafe extern "C" fn step(l: State) -> c_int {
             clock: number(14),
             level: shared().level(with_camera(|c| c.settings().ae_whole)),
             impact: number(15) as f32,
+            focus: number(17) as f32,
         };
         let (o, osd, view) = with_camera(|c| {
             c.set_hdr(number(16) != 0.0);
@@ -217,7 +224,7 @@ unsafe extern "C" fn step(l: State) -> c_int {
         });
         shared().set_view(view);
         shared().set_osd(osd);
-        shared().hit(o.shock);
+        shared().hit(o.shock, o.shock_time);
         let numbers = [
             (c"pitch", o.pitch),
             (c"yaw", o.yaw),
@@ -237,6 +244,11 @@ unsafe extern "C" fn step(l: State) -> c_int {
             (c"iris_blades", o.iris_blades as f32),
             (c"af_reach", o.af_reach),
             (c"glare", o.glare),
+            (c"glare_knee", o.glare_knee),
+            (c"flare", o.flare),
+            (c"dirt", o.dirt),
+            (c"lens_x", o.lens_x),
+            (c"lens_y", o.lens_y),
             (c"smear", o.smear),
             (c"smear_threshold", o.smear_threshold),
             (c"smear_length", o.smear_length),
@@ -395,12 +407,13 @@ pub unsafe extern "C" fn gmod13_open(l: State) -> c_int {
         let _ = API.set(api);
     }
     guarded(l, |api| {
-        let functions: [(&CStr, Function); 14] = [
+        let functions: [(&CStr, Function); 15] = [
             (c"Start", start),
             (c"Stop", stop),
             (c"SetKnobs", set_knobs),
             (c"GetParams", get_params),
             (c"EditParams", edit_params),
+            (c"GetOsdText", get_osd_text),
             (c"SetCamera", set_camera),
             (c"Step", step),
             (c"SetProbes", set_probes),

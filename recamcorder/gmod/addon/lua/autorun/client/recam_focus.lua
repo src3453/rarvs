@@ -59,6 +59,7 @@ local function Load(name)
 end
 local Focus, Lens, Noise = Load("focus"), Load("lens"), Load("noise")
 local Spots, Spread = Load("glow"), Load("glow_spread")
+local Dirt, FlareSpots, FlareSpread, Flare = Load("dirt"), Load("flare_spots"), Load("flare_spread"), Load("flare")
 
 --
 -- Light above white
@@ -103,6 +104,18 @@ end)
 function RECAM.Focus.Room()
     if not asked then return end
     return RECAM.State().gain / math.max(drawn or asked, 1e-4)
+end
+
+-- The white of the game in the recording. Its lamps, sprites and skies are drawn no
+-- brighter than that, however strong they are meant to be, so the lens takes it for
+-- strong light. Where the exposure is turned far down, that is no longer so.
+local DIMMEST = 0.6
+local function White() return RECAM.Focus.Room() and math.Clamp(RECAM.State().gain, DIMMEST, 1) or 1 end
+
+-- What brings that white to 1 in the picture that the scene was drawn into, 0 = it is cut off there.
+function RECAM.Focus.WhiteScale()
+    local room = RECAM.Focus.Room()
+    return room and room / White() or 0
 end
 
 function RECAM.Focus.RoomText()
@@ -176,7 +189,7 @@ function RECAM.Focus.Draw(showDepth)
     material:SetFloat("$c1_w", corner)
     material:SetFloat("$c2_x", size)
     material:SetFloat("$c2_y", state.iris_blades)
-    material:SetFloat("$c2_z", RECAM.Focus.Room() and 1 or 0)
+    material:SetFloat("$c2_z", RECAM.Focus.WhiteScale())
     render.SetMaterial(material)
     render.DrawScreenQuad()
 end
@@ -201,7 +214,8 @@ local function GlowPass(material, name, source, spread, state)
     material:SetFloat("$c1_x", state.iris_blades)
     material:SetFloat("$c1_y", soft)
     material:SetFloat("$c1_z", radius)
-    material:SetFloat("$c1_w", RECAM.Focus.Room() and 1 or 0)
+    material:SetFloat("$c1_w", RECAM.Focus.WhiteScale())
+    material:SetFloat("$c2_x", state.glare_knee)
     render.PushRenderTarget(target, 0, 0, GLOW_W, GLOW_H)
         render.SetMaterial(material)
         render.DrawScreenQuad()
@@ -209,17 +223,111 @@ local function GlowPass(material, name, source, spread, state)
     return target
 end
 
--- The glare of `picture`, small. Returns nil if it cannot be drawn.
-local function DrawGlow(picture, state)
+-- What is bright in the picture, small, for the glare and for the flare; nil if it is not needed.
+local glowLight, flareLight
+
+-- The glare. Returns nil if it cannot be drawn.
+local function DrawGlow(state)
     -- Two materials: the settings of one may only be read when the frame is drawn.
-    local spots, spread = Spots(), Spread()
-    if not spots or not spread then return end
-    return GlowPass(spread, "spread", GlowPass(spots, "spots", picture, 0, state), 1, state)
+    local spread = Spread()
+    if not glowLight or not spread then return end
+    return GlowPass(spread, "spread", RECAM.Motion.Spread("glow", glowLight, GLOW_W, GLOW_H), 1, state)
 end
 
--- Part of the light that the lens scatters, for the 0.3 in recam_lens.hlsl. With
--- the real strength of the light it is that of everything, not only of bright spots.
-local SCATTER = 0.2
+--
+-- What the lens does to strong light: ghosts, and dirt that lights up
+--
+
+local FLARE_W, FLARE_H = 320, 240
+-- The ghosts of a wide open iris, in rows of the small picture, and the dirt out of
+-- focus: the pupil of the wide end on the front lens, in half picture heights.
+local GHOST, PUPIL = 8.5, 0.1
+local SUN = 1
+
+local function FlarePass(material, name, width, height, constants)
+    local target = GetRenderTargetEx("recam_" .. name .. "_v1", width, height, RT_SIZE_LITERAL, MATERIAL_RT_DEPTH_NONE,
+        bit.bor(4, 8, 256, 512), 0, IMAGE_FORMAT_BGRA8888)
+    for row, values in ipairs(constants) do
+        for i, axis in ipairs({ "x", "y", "z", "w" }) do
+            material:SetFloat("$c" .. row - 1 .. "_" .. axis, values[i] or 0)
+        end
+    end
+    render.PushRenderTarget(target, 0, 0, width, height)
+        render.SetMaterial(material)
+        render.DrawScreenQuad()
+    render.PopRenderTarget()
+    return target
+end
+
+-- Where the sun is in the picture, in half its heights to the right and down, and
+-- how much of it gets into the lens.
+local function Sun(state)
+    local sun = util.GetSunInfo()
+    if not sun or sun.obstruction <= 0 then return 0, 0, 0 end
+    local angles = EyeAngles()
+    local ahead = sun.direction:Dot(angles:Forward())
+    if ahead < 0.05 then return 0, 0, 0 end
+    local size = math.tan(math.rad(state.fov) / 2) * 0.75 * ahead
+    local x, y = sun.direction:Dot(angles:Right()) / size, -sun.direction:Dot(angles:Up()) / size
+    -- Just beside the picture it still shines on the lens.
+    local beside = math.max(math.abs(x) - ScrW() / ScrH(), math.abs(y) - 1, 0)
+    return x, y, SUN * sun.obstruction * math.Clamp(1 - beside / 0.5, 0, 1)
+end
+
+-- The iris for recam_flare.hlsl.
+local function FlareIris(state)
+    local corner, scale = Blades(state.iris, state.iris_blades), RECAM.Focus.WhiteScale()
+    return { state.iris_blades, corner, GHOST * (0.4 + 0.6 * state.iris), scale > 0 and scale or 1 }
+end
+
+-- Takes what is bright from the picture. Called before anything is blurred: the blur
+-- makes bright spots stronger to stand for the light that the game has cut off, and
+-- glare and flare would grow with that.
+function RECAM.Focus.TakeLights()
+    glowLight, flareLight = nil, nil
+    local state, spots, flare = RECAM.State(), Spots(), FlareSpots()
+    if not state or not Lens() then return end
+    local tone = render.GetToneMappingScaleLinear()
+    render.SetToneMappingScaleLinear(Vector(1, 1, 1))
+    render.UpdateScreenEffectTexture()
+    local picture = render.GetScreenEffectTexture()
+    if spots and state.glare > 0 then glowLight = GlowPass(spots, "spots", picture, 0, state) end
+    if flare and (state.flare > 0 or state.dirt > 0) then
+        flare:SetTexture("$basetexture", picture)
+        flare:SetTexture("$texture1", picture)
+        flareLight = FlarePass(flare, "flare_spots", GLOW_W, GLOW_H,
+            { { GLOW_W, GLOW_H, 0, ScrW() / ScrH() }, FlareIris(state), {}, { 0, 0, 0, state.glare_knee } })
+    end
+    render.SetToneMappingScaleLinear(tone)
+end
+
+-- Returns the light that is added and the dirt, each nil if there is none.
+local function DrawFlare(state)
+    local aspect, dirt = ScrW() / ScrH(), nil
+    -- The longer the lens, the smaller the part of its front that the picture goes
+    -- through, and the wider the pupil: dirt gets large and faint.
+    local optical = state.magnification / state.digital
+    if state.dirt > 0 and Dirt() then
+        dirt = FlarePass(Dirt(), "dirt", FLARE_W, FLARE_H, {
+            { state.dirt, aspect, 1 / optical, PUPIL * state.iris * optical },
+            { state.lens_x, state.lens_y },
+        })
+    end
+    local spread, flare = FlareSpread(), Flare()
+    if not (dirt or state.flare > 0) or not (flareLight and spread and flare) then return nil, dirt end
+    local iris = FlareIris(state)
+    local light = RECAM.Motion.Spread("flare", flareLight, GLOW_W, GLOW_H)
+    spread:SetTexture("$basetexture", light)
+    spread:SetTexture("$texture1", light)
+    light = FlarePass(spread, "flare_spread", GLOW_W, GLOW_H, { { GLOW_W, GLOW_H, 1, aspect }, iris })
+    flare:SetTexture("$basetexture", light)
+    flare:SetTexture("$texture1", dirt or light)
+    return FlarePass(flare, "flare", FLARE_W, FLARE_H, {
+        { FLARE_W, FLARE_H, 2, aspect }, iris,
+        { state.lens_x, state.lens_y, state.flare, dirt and 1 or 0 },
+        { Sun(state) },
+    }), dirt
+end
 
 -- The lens and the gain, after the blur. Night vision has a gain of its own.
 function RECAM.Focus.DrawLens()
@@ -231,13 +339,19 @@ function RECAM.Focus.DrawLens()
     render.SetToneMappingScaleLinear(Vector(1, 1, 1))
     render.UpdateScreenEffectTexture()
     local picture = render.GetScreenEffectTexture()
-    local glow = state.glare > 0 and DrawGlow(picture, state)
+    local glow = state.glare > 0 and DrawGlow(state)
     material:SetTexture("$basetexture", picture)
     material:SetTexture("$texture1", glow or picture)
+    local flare, dirt = DrawFlare(state)
+    material:SetTexture("$texture2", flare or picture)
+    material:SetTexture("$texture3", dirt or picture)
+    material:SetFloat("$c3_x", flare and 1 or 0)
+    material:SetFloat("$c3_y", dirt and 1 or 0)
     material:SetFloat("$c0_x", state.distortion)
     material:SetFloat("$c0_y", state.vignette)
     material:SetFloat("$c0_z", (state.night or room) and 1 or state.gain)
-    material:SetFloat("$c1_x", glow and state.glare * (room and SCATTER or 1) or 0)
+    material:SetFloat("$c0_w", White())
+    material:SetFloat("$c1_x", glow and state.glare or 0)
     material:SetFloat("$c1_y", state.smear_length)
     material:SetFloat("$c1_z", state.smear)
     material:SetFloat("$c1_w", state.digital)

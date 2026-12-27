@@ -416,6 +416,8 @@ export type Params = {
     auto_tracking: boolean;
     auto_tracking_s: number;
     blue_back: boolean;
+    digital_still: "off" | "field" | "frame";
+    still_bits: number;
   };
   /** ブラウン管 (RetroArch slang シェーダー)。GUI 側の専用パネルで操作する */
   crt: {
@@ -1346,6 +1348,15 @@ export const groups: Group[] = [
         ],
       },
       {
+        kind: "select", path: "deck.digital_still", label: "デジタルスチル",
+        options: [
+          { value: "off", label: "なし (テープを読み続ける)" },
+          { value: "field", label: "フィールドスチル" },
+          { value: "frame", label: "フレームスチル" },
+        ],
+      },
+      r("deck.still_bits", "スチルメモリのビット数 (0 = なし)", 0, 10, 1, "bit"),
+      {
         kind: "select", path: "deck.tape_speed", label: "録画時のテープ速度",
         options: [
           { value: "sp", label: "標準 (SP)" },
@@ -2078,6 +2089,12 @@ export const help: Record<string, string> = {
   "timecode.background": "文字の後ろを黒い帯にする。オフなら縁取りだけ。",
   "deck.enabled": "一時停止をテープのスチル再生にし、早送り・巻き戻しを使えるようにする。オフなら普通の一時停止。",
   "deck.heads": "スチルの画質が変わる。標準 2 ヘッドは片方のフィールドがトラックを外れてノイズが出る。幅広 2 ヘッドはノイズの少ない位置に合わせて止まり、両フィールドの画を出す。4 ヘッドは同じアジマスのヘッドで 1 本のトラックを読む。",
+  "deck.digital_still":
+    "再生中の映像をデッキのメモリに溜めておき、一時停止ではその絵を出す。止まったテープのノイズバーは出ず、溜めた瞬間のテープのノイズが動かずに残る。\n" +
+    "フィールドスチル: 1 フィールドだけを使う。縦の解像度は半分になるが、動きのある場面でもぶれない。\n" +
+    "フレームスチル: 2 フィールドを使う。縦の解像度は落ちないが、動いているものは細かく揺れる。\n" +
+    "早送り・巻き戻しやシークの後は、テープが止まってから溜め直す。止めているあいだにテープの設定を変えても、止めた絵には掛からない。",
+  "deck.still_bits": "メモリに入れるときの階調。80 年代の資料では 6 か 8 ビット。少ないほど、なだらかな部分に段が見える。0 なら量子化しない。",
   "deck.tape_speed": "隣り合うトラックの水平同期のずれ (SP 1.5H、LP 0.75H、EP 0.5H) が変わり、サーチ中の画面の継ぎ目の段差とドラムの補正量が変わる。遅いほどトラックが細く、輝度と色のノイズが増える (LP 6 dB、EP 9.5 dB)。",
   "deck.search_speed": "通常再生の何倍で送るか。N 倍の早送りでは 1 フィールドに N−1 本、巻き戻しでは N+1 本のトラックを横切り、その半分の本数のノイズバーが出る。偶数倍ではフィールドごとにノイズバーが入れ替わる。",
   "deck.servo": "キャプスタンは CTL パルスに位相を合わせるのでノイズバーが止まる。リールは速さだけを合わせるのでノイズバーが流れる。",
@@ -2738,6 +2755,8 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
   "timecode.margin_x": (p) => p.timecode.position !== "top" && p.timecode.position !== "bottom",
   "deck.enabled": (p) => composite(p) && analogTape(p),
   "deck.": (p) => composite(p) && analogTape(p) && p.deck.enabled,
+  "deck.digital_still": (p) => !(p.output.connection === "direct" && p.tape.format.startsWith("betacam")),
+  "deck.still_bits": (p) => p.deck.digital_still !== "off",
   "deck.auto_tracking": (p) => p.deck.tracking_shift > 0,
   "deck.auto_tracking_s": (p) => p.deck.tracking_shift > 0 && p.deck.auto_tracking,
 

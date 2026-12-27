@@ -300,6 +300,7 @@ function RECAM.Filming() return running and Camera() ~= nil and RECAM.State() ~=
 
 hook.Add("RenderScreenspaceEffects", "Recam", function()
     if running and Camera() then
+        RECAM.Focus.TakeLights()
         RECAM.Focus.Draw()
         RECAM.Motion.Draw()
         RECAM.Focus.DrawLens()
@@ -404,15 +405,20 @@ hook.Add("PopulateToolMenu", "Recam", function()
             "Without recording only the REC display and the counter run; the tape leaves no trace on picture and sound."))
         panel:NumSlider(T("手ブレ (%)", "Hand shake (%)"), "recam_shake", 0, 200, 0)
         panel:NumSlider(T("衝撃によるテープの乱れ (%)", "Tape disturbed by hits (%)"), "recam_shock", 0, 200, 0)
-        panel:ControlHelp(T("高い所からの着地、衝突、ダメージ、爆風で、録画した映像が一瞬乱れる。",
-            "Hard landings, crashes, damage and blasts disturb the recorded picture for a moment."))
+        panel:NumSlider(T("乱れの残る時間 (%)", "How long that lasts (%)"), "recam_shock_time", 10, 1000, 0)
+        panel:ControlHelp(T("高い所からの着地、衝突、ダメージ、爆風で、録画した映像が乱れる。時間は 100 % で最大 1.5 秒ほど、1000 % で 15 秒ほど。",
+            "Hard landings, crashes, damage and blasts disturb the recorded picture. 100 % lasts up to 1.5 s, 1000 % up to 15 s."))
         panel:CheckBox(T("手振れ補正", "Image stabiliser"), "recam_steady")
         panel:NumSlider(T("最大ズーム (倍)", "Longest zoom (x)"), "recam_zoom", 1, 40, 0)
         panel:NumSlider(T("デジタルズーム (倍)", "Digital zoom (x)"), "recam_digital_zoom", 1, 20, 0)
         panel:NumSlider(T("広角側の画角", "Field of view, wide end"), "recam_fov", 30, 100, 0)
 
         panel:Help(T("オートフォーカス", "Autofocus"))
-        panel:CheckBox(T("オートフォーカスとピンぼけ", "Autofocus and blur"), "recam_af")
+        panel:CheckBox(T("ピントとピンぼけ", "Focus and blur"), "recam_af")
+        panel:CheckBox(T("マニュアルフォーカス", "Manual focus"), "recam_mf")
+        panel:ControlHelp(T("E + ホイールでピントリングを回す (上で遠く)。回すと自動で入る。「ピントを合わせ直す」で、一度だけオートフォーカスで合わせる。",
+            "Use + mouse wheel turns the focus ring (up = farther), and switches this on. \"Focus again\" lets the autofocus work once."))
+        panel:NumSlider(T("オートフォーカスの速さ (%)", "Speed of the autofocus (%)"), "recam_af_speed", 10, 500, 0)
         local AREAS = { T("スポット (中央)", "Spot (middle)"), T("画面全体", "Whole picture") }
         Combo(panel, T("ピントを測る範囲", "Focus area"), "recam_af_whole", AREAS)
         panel:NumSlider(T("ぼけの強さ (%)", "Strength of the blur (%)"), "recam_af_blur", 0, 200, 0)
@@ -442,8 +448,17 @@ hook.Add("PopulateToolMenu", "Recam", function()
         panel:NumSlider(T("歪み (%)", "Distortion (%)"), "recam_distortion", 0, 300, 0)
         panel:NumSlider(T("周辺減光 (%)", "Dark corners (%)"), "recam_vignette", 0, 200, 0)
         panel:NumSlider(T("グレア (%)", "Glare (%)"), "recam_glare", 0, 300, 0)
+        panel:NumSlider(T("グレアとフレアのニー (%)", "Knee of glare and flare (%)"), "recam_glare_knee", 0, 100, 0)
+        panel:ControlHelp(T("白に近い明るさで、どれだけ緩やかに出始めるか。0 % は白だけに急に出る。大きいほど暗い所から少しずつ出て、100 % では画面全体が柔らかくにじむ。",
+            "How gradually they set in towards white. At 0 % only white gives any. Larger values start in darker parts, little by little; 100 % makes the whole picture soft."))
+        panel:NumSlider(T("レンズフレア (%)", "Lens flare (%)"), "recam_flare", 0, 300, 0)
+        panel:NumSlider(T("レンズの汚れ (%)", "Dirt on the lens (%)"), "recam_dirt", 0, 300, 0)
+        panel:ControlHelp(T("強い光が当たると光る。絞るか広角にすると、形がはっきりする。手振れ補正が入っていると、補正した分だけ画面の上を動く。",
+            "It lights up in strong light. Closing the iris or zooming out makes it clearer. The image stabiliser moves it across the picture by what it corrects."))
         panel:NumSlider(T("スミア (縦の帯) (%)", "Smear, vertical (%)"), "recam_ccd_smear", 0, 300, 0)
-        panel:NumSlider(T("スミアの閾値 (%)", "Smear threshold (%)"), "recam_ccd_smear_threshold", 0, 95, 0)
+        panel:NumSlider(T("スミアの閾値 (%)", "Smear threshold (%)"), "recam_ccd_smear_threshold", 0, 800, 0)
+        panel:ControlHelp(T("100 % がゲームの白。それより上は、白を超える光だけに帯が出る (HDR のマップで recam_hdr が 1 以上のとき)。",
+            "100 % is the white of the game. Above it, only brighter light gives streaks (on an HDR map with recam_hdr 1 or more)."))
         panel:NumSlider(T("スミアの長さ (%)", "Smear length (%)"), "recam_ccd_smear_length", 1, 100, 0)
         panel:NumSlider(T("モーションブラー (%)", "Motion blur (%)"), "recam_motion_blur", 0, 400, 0)
         panel:ControlHelp(T("100 % は実機と同じ 1/60 秒のシャッター、200 % は 1/30 秒。",
@@ -462,7 +477,19 @@ hook.Add("PopulateToolMenu", "Recam", function()
 
         panel:Help(T("表示", "Display"))
         Combo(panel, T("表示するもの", "Show"), "recam_osd",
-            { T("なし", "Nothing"), T("すべて", "Everything"), T("日時だけ", "Date and time only") })
+            { T("なし", "Nothing"), T("下で選んだもの", "What is ticked below"), T("日時だけ", "Date and time only"), T("自分で書いた内容", "My own text") })
+        panel:CheckBox(T("電池", "Battery"), "recam_osd_battery")
+        panel:CheckBox(T("REC とカウンタ", "REC and the counter"), "recam_osd_counter")
+        panel:CheckBox(T("テープの残り", "Tape left"), "recam_osd_tape")
+        panel:CheckBox(T("手振れ補正", "Image stabiliser"), "recam_osd_steady")
+        panel:CheckBox(T("ピントを探している印", "Autofocus is searching"), "recam_osd_af")
+        panel:CheckBox(T("ナイトビジョン・ライト・絞り・スポット測光", "Night vision, light, iris, spot metering"), "recam_osd_modes")
+        panel:CheckBox(T("絞りを変えたとき", "Changes of the iris"), "recam_osd_iris")
+        panel:CheckBox(T("ズームの目盛り", "Zoom scale"), "recam_osd_zoom")
+        panel:CheckBox(T("日時", "Date and time"), "recam_osd_date")
+        panel:Button(T("表示を自分で書く…", "Write the display..."), "recam_osd_edit")
+        panel:ControlHelp(T("文字・位置・色を自由に決められる。開くと「自分で書いた内容」に切り替わる。",
+            "Set the text, places and colours yourself. This switches to \"My own text\"."))
         panel:NumSlider(T("テープの長さ (分)", "Tape length (min)"), "recam_tape", 5, 480, 0)
         panel:NumSlider(T("電池の持ち (分)", "Battery life (min)"), "recam_battery", 5, 480, 0)
 

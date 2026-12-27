@@ -12,7 +12,7 @@ AddCSLuaFile()
 SWEP.PrintName = "reCamcorder"
 SWEP.Author = "reCamcorder"
 SWEP.Category = "reCamcorder"
-SWEP.Instructions = "Primary: REC / STBY\nSecondary: zoom in\nReload: zoom out\nUse + primary: video light\nUse + secondary: SteadyShot\nUse + reload: night vision"
+SWEP.Instructions = "Primary: REC / STBY\nSecondary: zoom in\nReload: zoom out\nUse + primary: video light\nUse + secondary: SteadyShot\nUse + reload: night vision\nUse + mouse wheel: manual focus"
 SWEP.Spawnable = true
 SWEP.IconOverride = "materials/entities/weapon_recamcorder.png"
 

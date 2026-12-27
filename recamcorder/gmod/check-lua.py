@@ -100,7 +100,8 @@ function RunConsoleCommand(name, value)
     for _, f in ipairs(callbacks[name] or {}) do f() end
 end
 hook = { Add = function(event, name, f) hooks[event] = hooks[event] or {} hooks[event][name] = f end }
-timer = { Create = function(name, delay, times, f) timers[name] = { at = now + delay, delay = delay, times = times, f = f } end }
+timer = { Create = function(name, delay, times, f) timers[name] = { at = now + delay, delay = delay, times = times, f = f } end,
+    Exists = function(name) return timers[name] ~= nil end, Remove = function(name) timers[name] = nil end }
 
 files = { ["rarvs/mine.json"] = "{}" }
 file = {
@@ -113,7 +114,9 @@ system = { IsWindows = function() return true end, HasFocus = function() return 
 bit = require("bit")
 jit.arch = "x64"
 chat = { AddText = function(...) error("message: " .. tostring(select(4, ...))) end }
-util = { IsBinaryModuleInstalled = function(n) return n == "recamcorder" end,
+sun = { direction = Vector(1, 0, 0), obstruction = 1 }
+function EyeAngles() return Angle(0, 0, 0) end
+util = { GetSunInfo = function() return sun end, IsBinaryModuleInstalled = function(n) return n == "recamcorder" end,
     TraceLine = function(t) return { Hit = true, HitSky = t.mask == MASK_SOLID_BRUSHONLY and t.endpos.z > 9999, Fraction = 0.05, HitPos = t.endpos, HitNormal = Vector(0, 0, 1) } end }
 tone, hdr = Vector(1, 16, 16), false
 render = setmetatable({
@@ -136,11 +139,19 @@ ents = { FindInSphere = function() return { LocalPlayer(), block } end }
 render.SetMaterial = function(m) if m.set then local copy = {} for k, v in pairs(m.set) do copy[k] = v end table.insert(m.drawn, copy) end end
 surface, cam, gui = Stub("surface"), Stub("cam"), Stub("gui")
 vgui = { CursorVisible = function() return false end, Register = function() end }
+-- Panels that keep their text, in the order they were made.
+panels = {}
+function vgui.Create(class)
+    local p = { class = class, Add = function(_, c) return vgui.Create(c) end, SetText = function(self, v) assert(type(v) == "string") self.text = v end }
+    panels[#panels + 1] = p
+    return setmetatable(p, { __index = function() return function() return Stub("panel") end end })
+end
+TOP, FILL = 1, 2
 materials = {}
 function Material(name)
     local m = { set = {}, name = name, drawn = {} }
     function m:IsError() return false end
-    function m:SetTexture(k, v) assert(v ~= nil) end
+    function m:SetTexture(k, v) assert(v ~= nil) m.set[k] = v end
     function m:SetFloat(k, v) assert(type(v) == "number" and v == v, name .. " " .. k) self.set[k] = v end
     materials[name] = m
     return m
@@ -170,14 +181,15 @@ function player:GetActiveWeapon() return holding and weapon or NULL end
 function require(name)
     assert(name == "recamcorder")
     local flat = { "SetKnobs", "SetCamera", "Step", "SetProbes", "Refocus", "Rest", "SetSound", "Start", "Stop", "StartSound" }
-    recamcorder = { GetSize = function() return 754, 480, 758, 484 end, GetStats = function() return { running = true } end }
+    osdText = { "<pos=1,2>{counter}", "{stamp}" }
+    recamcorder = { GetOsdText = function() return unpack(osdText) end, GetSize = function() return 754, 480, 758, 484 end, GetStats = function() return { running = true } end }
     for _, f in ipairs(flat) do
         recamcorder[f] = function(...) calls[f] = (calls[f] or 0) + 1 sets[f] = { ... } return true end
     end
     recamcorder.Step = function(...)
         calls.Step = (calls.Step or 0) + 1
         sets.Step = { ... }
-        assert(select("#", ...) == 16)
+        assert(select("#", ...) == 17)
         for i, v in ipairs(sets.Step) do assert(type(v) == "number", "Step " .. i) end
         return state
     end
@@ -226,7 +238,7 @@ function weapon:GetRecording() return true end
 function weapon:GetTapeBefore() return 5 end
 function weapon:GetRecordStart() return 0 end
 state = { pitch = 1, yaw = 2, roll = 3, down = 0.01905, fov = 50, digital = 1, magnification = 1, focus = 0.4, blur = 0.02,
-    gain = 1.5, noise = 0.002, shutter = 1 / 60, distortion = 0.07, vignette = 0.3, iris = 1, iris_blades = 2, af_reach = 0.12, glare = 1, smear = 1, smear_threshold = 0.9, smear_length = 0.2, infrared = 0, light = 0, searching = false, night = false }
+    gain = 1.5, noise = 0.002, shutter = 1 / 60, distortion = 0.07, vignette = 0.3, iris = 1, iris_blades = 2, af_reach = 0.12, glare = 1, glare_knee = 0.7, flare = 1, dirt = 1, lens_x = 0.05, lens_y = -0.02, smear = 1, smear_threshold = 0.9, smear_length = 0.2, infrared = 0, light = 0, searching = false, night = false }
 hooks.PopulateToolMenu.Recam()
 for _ = 1, 60 do Frame(Angle(10, 20, 0)) end
 assert(calls.Step == 59 or calls.Step == 60, calls.Step)
@@ -252,20 +264,52 @@ assert(math.abs(focus["$c2_x"] - math.sqrt(math.pi / (2 * math.sqrt(3)))) < 1e-3
 assert(glow["$c1_y"] == 0.56 and glow["$c1_z"] > 8.6 and glow["$c1_z"] < 11)
 state.iris, state.iris_blades = 1, 2
 Frame(Angle(10, 20, 0))
+assert(materials["recamcorder/glow"].set["$c2_x"] == 0.7 and materials["recamcorder/flare_spots"].set["$c3_w"] == 0.7)
+-- Glare and flare take their light before the blur, and it is spread without growing.
+for name, target in pairs({ glow = "glow_spread", flare = "flare_spread" }) do
+    local light = materials["recamcorder/motion_" .. name].set
+    assert(light["$c0_w"] == -1 and light["$c0_x"] == 1 / 160, name)
+    assert(light["$basetexture"] == (name == "glow" and "recam_glow_spots_v1" or "recam_flare_spots_v1"), light["$basetexture"])
+    assert(materials["recamcorder/" .. target].set["$basetexture"] == "recam_motion_" .. name .. "_v1", name)
+end
 assert(materials["recamcorder/lens"].set["$c1_x"] == 1 and materials["recamcorder/glow"].set["$c0_z"] == 0
     and materials["recamcorder/glow_spread"].set["$c0_z"] == 1)
 local lens = materials["recamcorder/lens"].set
 assert(lens["$c1_y"] == 0.2 and lens["$c1_z"] == 1 and lens["$c2_z"] == 0.9)
 assert(files["recamcorder/mine.json"] == "{}")
+-- Flare and dirt: both are where the stabiliser puts the lens.
+local dirt, flare = materials["recamcorder/dirt"].set, materials["recamcorder/flare"].set
+assert(lens["$c3_x"] == 1 and lens["$c3_y"] == 1 and dirt["$c0_z"] == 1 and math.abs(dirt["$c0_w"] - 0.1) < 1e-9)
+assert(dirt["$c1_x"] == 0.05 and dirt["$c1_y"] == -0.02 and flare["$c2_x"] == 0.05 and flare["$c2_y"] == -0.02 and flare["$c2_w"] == 1)
+assert(flare["$c0_z"] == 2 and flare["$c1_w"] == 1 and flare["$c3_x"] == 0 and flare["$c3_z"] == 1)
+-- The sun at the upper right edge of the 4:3 picture, then behind something, then none.
+sun.direction = Vector(1, -math.tan(math.rad(25)), 0.75 * math.tan(math.rad(25)))
+Frame(Angle(10, 20, 0))
+assert(math.abs(flare["$c3_x"] - 4 / 3) < 1e-9 and math.abs(flare["$c3_y"] + 1) < 1e-9 and flare["$c3_z"] == 1)
+sun.obstruction = 0
+Frame(Angle(10, 20, 0))
+assert(flare["$c3_z"] == 0)
+sun, state.flare, state.dirt = nil, 0, 0
+Frame(Angle(10, 20, 0))
+assert(lens["$c3_x"] == 0 and lens["$c3_y"] == 0)
+state.flare, state.dirt = 1, 1
 assert(select("#", hooks.GetMotionBlurValues.Recam_Motion()) == 4 and hooks.NeedsDepthPass.Recam_Motion())
 
 -- Light above white: the scene is drawn darker, and the lens turns it up again.
 local moved = materials["recamcorder/motion_blur"].set
-assert(sets.Step[16] == 0 and lens["$c2_w"] == 0 and focus["$c2_z"] == 0 and glow["$c1_w"] == 0 and moved["$c0_w"] == 0)
+assert(sets.Step[16] == 0 and lens["$c2_w"] == 0 and lens["$c0_w"] == 1 and focus["$c2_z"] == 0 and glow["$c1_w"] == 0 and moved["$c0_w"] == 0)
 hdr = true
 Frame(Angle(10, 20, 0))
 assert(sets.Step[16] == 1 and math.abs(scene - 1.5 / 8) < 1e-9 and math.abs(lens["$c2_w"] - 8) < 1e-9 and lens["$c0_z"] == 1)
-assert(focus["$c2_z"] == 1 and glow["$c1_w"] == 1 and moved["$c0_w"] == 1 and math.abs(lens["$c1_x"] - 0.2) < 1e-9 and tone.x == 1.5)
+assert(focus["$c2_z"] == 8 and glow["$c1_w"] == 8 and moved["$c0_w"] == 8 and lens["$c1_x"] == 1 and lens["$c0_w"] == 1 and tone.x == 1.5)
+-- A lamp as bright as the white of the game stays strong light when the exposure goes down, but not all the way.
+for gain, white in pairs({ [0.75] = 0.75, [0.25] = 0.6 }) do
+    state.gain = gain
+    Frame(Angle(10, 20, 0))
+    assert(math.abs(lens["$c0_w"] - white) < 1e-9 and math.abs(glow["$c1_w"] - 8 / white) < 1e-9)
+end
+state.gain = 1.5
+Frame(Angle(10, 20, 0))
 assert(RECAM.Focus.RoomText():find("8.0 x white", 1, true))
 RunConsoleCommand("recam_hdr", "0")
 Frame(Angle(10, 20, 0))
@@ -326,12 +370,44 @@ for _, step in ipairs({ { "close", "1.6" }, { "close", "2" }, { "open", "1.6" },
     commands["recam_iris_" .. step[1]]()
     assert(cvarlist.recam_iris.v == step[2])
 end
+-- The wheel turns the focus ring only with USE, and nothing of it is lost while the setting is sent.
+local wheel = hooks.PlayerBindPress.Recam_Focus
+assert(not wheel(LocalPlayer(), "invprev", true) and cvarlist.recam_mf.v == "0")
+keys[IN_USE] = true
+assert(wheel(LocalPlayer(), "invprev", true) and wheel(LocalPlayer(), "invprev", true) and cvarlist.recam_mf.v == "1")
+assert(not wheel(LocalPlayer(), "+attack", true))
+keys[IN_USE] = nil
+local turned = 0
+for _ = 1, 10 do Frame(Angle()) turned = turned + sets.Step[17] end
+assert(turned == 2 and sets.SetCamera[1]:find('"manual_focus":true', 1, true) and sets.SetCamera[1]:find('"focus_speed":100', 1, true))
+commands["+recam_focus_near"]()
+for _ = 1, 60 do Frame(Angle()) turned = turned + sets.Step[17] end
+commands["-recam_focus_near"]()
+Frame(Angle())
+assert(math.abs(turned - 2 + 25) < 0.01 and sets.Step[17] == 0, turned)
+commands.recam_mf_toggle()
+assert(cvarlist.recam_mf.v == "0")
 RunConsoleCommand("recam_iris", "2.8")
 RunConsoleCommand("recam_iris_blades", "7")
 for _ = 1, 10 do Frame(Angle()) end
 assert(sets.SetCamera[1]:find('"iris":2.800', 1, true) and sets.SetCamera[1]:find('"iris_blades":7,', 1, true))
 RunConsoleCommand("recam_iris", "0")
 RunConsoleCommand("recam_iris_blades", "2")
+
+-- The user's own display: seen while it is written, kept when the window closes.
+assert(sets.SetCamera[1]:find('"osd_battery":true', 1, true) and not sets.SetCamera[1]:find("osd_text", 1, true))
+commands.recam_osd_edit()
+local fields = {}
+for _, p in ipairs(panels) do if p.class == "DTextEntry" then fields[#fields + 1] = p end end
+assert(#fields == 2 and fields[1].text == osdText[1] and fields[2].text == osdText[2] and cvarlist.recam_osd.v == "3")
+fields[1]:OnValueChange('a "b" \\\\{\\nあ')
+for _ = 1, 30 do Frame(Angle()) end
+assert(files["recamcorder/osd.txt"] == 'a "b" \\\\{\\nあ' and files["recamcorder/osd_tape.txt"] == "{stamp}")
+osdSent = sets.SetCamera[1]
+fields[2]:OnValueChange("CAM 2")
+panels[1]:OnRemove()
+assert(files["recamcorder/osd_tape.txt"] == "CAM 2" and sets.SetCamera[1]:find('"osd_tape_text":"CAM 2"', 1, true))
+RunConsoleCommand("recam_osd", "1")
 
 -- Night vision measures the middle fifth of the filmed 3/4 of the screen, then all of that.
 local parts = {}
@@ -420,7 +496,9 @@ for table, was, now, inside in (
 core = (here.parent / "core/src/camera/mod.rs").read_text("utf8")
 block = core[core.index("pub struct Settings {"):core.index("impl Default for Settings")]
 known, sent = set(re.findall(r"pub (\w+):", block)), json.loads(g.settings)
-assert known == set(sent), known ^ set(sent)
+own = json.loads(g.osdSent)
+assert known == set(own), known ^ set(own)
+assert own["osd"] == 3 and own["osd_text"] == 'a "b" \\{\nあ' and own["osd_tape_text"] == "{stamp}"
 assert sent["steady"] is False and sent["light"] is True and sent["year"] == 1998
 
 # Variables that the menu, the README and the code name.

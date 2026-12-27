@@ -30,6 +30,10 @@ const HANDOFF_LEAD_S: f64 = 0.8;
 /// 音声の読み出しを何秒先から始めるか
 const AUDIO_LEAD_S: f64 = 0.35;
 
+/// サーチやシークの後のスチルで、テープが止まってからデジタルスチルのメモリに溜めるまでの走査の数
+/// (画像の読み込みと、ドラムの速度補正が落ち着くのを待つ)
+const STILL_SETTLE_FIELDS: u32 = 30;
+
 /// 特殊再生が使える設定か (VHS のアナログ記録の経路だけ。動画ファイルかどうかは別に見る)
 pub fn available(p: &Params) -> bool {
     p.deck.enabled
@@ -189,6 +193,12 @@ pub struct DeckRun {
     jobs: HashMap<(i64, i64), Job>,
     resume: Option<Resume>,
     frame: RgbFrame,
+    /// デジタルスチルのメモリの絵を出している
+    held: bool,
+    /// 普通の再生から切り替えたところで、まだ 1 走査も進めていない
+    fresh: bool,
+    /// スチルで止まってから進めた走査の数
+    settled: u32,
 }
 
 impl DeckRun {
@@ -209,6 +219,9 @@ impl DeckRun {
             jobs: HashMap::new(),
             resume: None,
             frame: RgbFrame::new(fmt.size.0, fmt.size.1),
+            held: false,
+            fresh: playing,
+            settled: 0,
         })
     }
 
@@ -230,10 +243,26 @@ impl DeckRun {
     }
 
     pub fn set_mode(&mut self, mode: TapeMode) {
+        // きれいに再生できていたなら、その最後の絵で止める。止めた絵は、テープの走行が落ち着くまで出しておく。
+        // サーチから止めたときは、テープが止まってから溜め直す
+        let clean = self.mode() == TapeMode::Play && (self.fresh || self.deck.locked());
+        self.held = match mode {
+            TapeMode::Still => self.held || clean,
+            TapeMode::Play => self.held,
+            _ => false,
+        };
+        if mode != self.mode() {
+            self.settled = 0;
+        }
         self.deck.set_mode(mode);
         if mode != TapeMode::Play {
             self.resume = None;
         }
+    }
+
+    /// デジタルスチルのメモリの絵を出すか ([`rarvs_ntsc::Pipeline::set_still_hold`])。[`Self::field`] の後に見る
+    pub fn holds_still(&self) -> bool {
+        self.held
     }
 
     /// テープの速さ。1 が通常再生、負が逆向き
@@ -249,6 +278,7 @@ impl DeckRun {
     pub fn seek(&mut self, t: f64) {
         self.deck.seek(t * self.media.rate());
         self.resume = None;
+        (self.held, self.fresh, self.settled) = (false, false, 0);
     }
 
     /// 通常再生のまま終わりに着いた
@@ -286,6 +316,7 @@ impl DeckRun {
     /// `tracking` は手動の調整を含めたトラッキングのずれ [トラック]
     pub fn field(&mut self, p: &Params, s: &Standard, parity: u8, tracking: f32) -> (&RgbFrame, TapeScan, u64) {
         self.request(p);
+        self.fresh = false;
         // 通常再生のずれは、引き継いだ後も続くようにテープの処理の側で掛ける (`rarvs_tape::tracking`)
         let tracking = if self.mode() == TapeMode::Play { 0.0 } else { tracking };
         let scan = self.deck.step(&DeckParams { tracking, ..p.deck.clone() }, s, parity, p.transport.head_switch_lines, p.seed);
@@ -302,6 +333,14 @@ impl DeckRun {
             }
             _ => {}
         }
+        match self.mode() {
+            TapeMode::Still if self.deck.velocity() == 0.0 && !self.held => {
+                self.settled += 1;
+                self.held = self.settled > STILL_SETTLE_FIELDS;
+            }
+            TapeMode::Play if self.deck.locked() => self.held = false,
+            _ => {}
+        }
         // 読み込みが間に合わないときは近いフレームで代え、離れすぎたら少しだけ待つ (テープが遅くなる)
         let tolerance = 64 + 8 * self.deck.velocity().abs() as i64;
         let deadline = Instant::now() + Duration::from_millis(80);
@@ -313,6 +352,11 @@ impl DeckRun {
         compose(&scan.tape.lines, |t| read.get(&t).and_then(|f| f.as_deref()), &mut self.frame);
         let first = scan.rows.iter().flatten().next().map_or(0, |r| r.track.max(0) as u64 / 2);
         (&self.frame, scan.tape, first)
+    }
+
+    /// [`Self::field`] で最後に作った画像
+    pub fn frame(&self) -> &RgbFrame {
+        &self.frame
     }
 
     /// 進む先を読み始め、通り過ぎたぶんを捨てる
@@ -439,6 +483,51 @@ mod tests {
         assert_eq!(c.get(4, 0, Instant::now()).unwrap().data[0], 1);
         assert_eq!(c.get(6, 0, Instant::now()).unwrap().data[0], 2);
         assert_eq!(c.get(99, 0, Instant::now()).unwrap().data[0], 2);
+    }
+
+    /// デジタルスチル: 再生からの一時停止ではすぐ止め、サーチとシークの後はテープが止まってから溜め直す。
+    /// 再生に戻すと、走行が落ち着くまで止めた絵を出す
+    #[test]
+    fn digital_still_timing() {
+        use rarvs_core::timing::NTSC;
+        let fmt = VideoFormat::of(&NTSC);
+        let spec = StreamSpec::File { path: "no-such-file".into(), looped: false, realtime: true, start: 0.0, fit: Default::default() };
+        let p = Params::default();
+        let mut parity = 0;
+        let mut step = |d: &mut DeckRun, n: usize| {
+            for _ in 0..n {
+                // 読み込みを待たせない
+                let k = d.deck.position() as i64;
+                d.cache.frames.lock().unwrap().insert(k, Arc::new(RgbFrame::new(fmt.size.0, fmt.size.1)));
+                d.field(&p, &NTSC, parity, 0.0);
+                parity ^= 1;
+            }
+        };
+        let mut d = DeckRun::new(&spec, fmt, 60.0, 10.0, true, None).unwrap();
+        d.set_mode(TapeMode::Still);
+        step(&mut d, 1);
+        assert!(d.holds_still());
+        d.set_mode(TapeMode::Play);
+        step(&mut d, 1);
+        assert!(d.holds_still() && !d.deck.locked());
+        step(&mut d, 120);
+        assert!(!d.holds_still() && d.deck.locked());
+
+        d.set_mode(TapeMode::Cue);
+        step(&mut d, 30);
+        d.set_mode(TapeMode::Still);
+        step(&mut d, 1);
+        assert!(!d.holds_still());
+        step(&mut d, 90);
+        assert!(d.holds_still() && d.velocity() == 0.0);
+
+        d.seek(20.0);
+        step(&mut d, 1);
+        assert!(!d.holds_still());
+        step(&mut d, 90);
+        assert!(d.holds_still());
+        d.set_mode(TapeMode::Review);
+        assert!(!d.holds_still());
     }
 
     /// 特殊再生は VHS のアナログ記録の経路だけ

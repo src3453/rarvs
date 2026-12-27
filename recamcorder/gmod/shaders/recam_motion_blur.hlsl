@@ -7,7 +7,9 @@ sampler Picture : register(s0); // linear when read
 sampler Ways : register(s1); // from recam_motion.hlsl
 sampler Longest : register(s2); // from recam_motion_tile.hlsl
 
-// x, y: size of a pixel, z: width / height, w: 1 = the picture still has the light above white
+// x, y: size of a pixel, z: width / height, w: 0 = the picture is cut off at white,
+// else what brings the white of the game to 1 in a picture that still has more.
+// Below 0, it has only the light for glare and flare, which must not get any stronger.
 float4 Screen : register(c0);
 
 static const int PAIRS = 20;
@@ -15,12 +17,14 @@ static const float2 TILES = float2(40, 24);
 // How much brighter than white a clipped spot is taken for, as in recam_focus.hlsl.
 static const float CLIPPED = 2.5;
 
-// Light at a point; what the game has cut off comes back where the spot moves.
+// Light at a point; what the game has cut off comes back where the spot moves,
+// as in recam_focus.hlsl.
 float3 Light(float2 uv, float size)
 {
     float3 light = tex2Dlod(Picture, float4(uv, 0, 0)).rgb;
-    float more = Screen.w > 0 ? 0 : CLIPPED * saturate(size / Screen.x / 8 - 0.25);
-    return light * (1 + more * smoothstep(0.7, 1, dot(light, float3(0.2126, 0.7152, 0.0722))));
+    float more = Screen.w < 0 ? 0 : CLIPPED * saturate(size / Screen.x / 8 - 0.25);
+    float level = dot(light, float3(0.2126, 0.7152, 0.0722)) * (Screen.w > 0 ? Screen.w : 1);
+    return light * max((1 + more * smoothstep(0.7, 1, level)) / max(level, 1), 1);
 }
 
 float Covers(float distance, float size) { return smoothstep(-Screen.x, Screen.x, size * 0.5 - distance); }

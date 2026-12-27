@@ -83,10 +83,11 @@ impl Machine {
         self.pipeline.standard().field_rate
     }
 
-    /// The camcorder was hit, 0..1. Only a tape that runs is disturbed.
-    pub fn hit(&mut self, strength: f32) {
+    /// The camcorder was hit, 0..1; `time` is a factor for how long that shows.
+    /// Only a tape that runs is disturbed.
+    pub fn hit(&mut self, strength: f32, time: f32) {
         if self.disc.is_none() && self.pipeline.params().tape.enabled {
-            self.shock.hit(strength);
+            self.shock.hit(strength, time);
         }
     }
 
@@ -175,7 +176,7 @@ mod tests {
     use crate::params;
 
     /// Mean difference from the same tape without a hit, for each field.
-    fn differences(format: u32, strength: f32, fields: usize) -> Vec<f32> {
+    fn differences(format: u32, strength: f32, time: f32, fields: usize) -> Vec<f32> {
         let params = params::effective(&format!(r#"{{"format_index":{format}}}"#), "").unwrap();
         let (w, h) = params.tv().image_size();
         let mut picture = RgbFrame::new(w, h);
@@ -188,7 +189,7 @@ mod tests {
                     p.copy_from_slice(&[(x * 2 % 200) as u8 + 20, (y * 200 / h) as u8 + 20, 90]);
                 }
                 if i == 4 {
-                    hit.hit(strength);
+                    hit.hit(strength, time);
                 }
                 let (a, b) = (calm.process_field(&picture), hit.process_field(&picture));
                 let sum: u64 = a.data.iter().zip(&b.data).map(|(a, b)| a.abs_diff(*b) as u64).sum();
@@ -200,8 +201,8 @@ mod tests {
     #[test]
     fn a_hit_disturbs_every_kind_of_tape_and_dies_away() {
         for format in [0, 5, 6, 8, 12] {
-            let hard = differences(format, 1.0, 180);
-            let light = differences(format, 0.2, 12);
+            let hard = differences(format, 1.0, 1.0, 180);
+            let light = differences(format, 0.2, 1.0, 12);
             let most = |d: &[f32]| d[4..12].iter().cloned().fold(0.0, f32::max);
             assert_eq!(hard[..4], [0.0; 4], "{format}");
             assert!(most(&hard) > 3.0 && most(&hard) > 1.3 * most(&light) && most(&light) > 0.0, "{format}: {hard:?} {light:?}");
@@ -211,11 +212,29 @@ mod tests {
     }
 
     #[test]
+    fn a_hit_lasts_as_long_as_set() {
+        let fields = |time: f32| {
+            let mut machine = Machine::new(params::effective("{}", "").unwrap());
+            machine.hit(1.0, time);
+            let picture = RgbFrame::new(1, 1);
+            let mut n = 0;
+            while machine.shock.active() {
+                machine.process_field(&picture);
+                n += 1;
+            }
+            n as f32
+        };
+        let usual = fields(1.0);
+        assert!((85.0..105.0).contains(&usual), "{usual}");
+        assert!((fields(2.0) / usual - 2.0).abs() < 0.05 && (fields(0.2) / usual - 0.2).abs() < 0.05);
+    }
+
+    #[test]
     fn a_hit_leaves_the_parameters_alone() {
         let params = params::effective("{}", "").unwrap();
         let picture = RgbFrame::new(1, 1);
         let mut machine = Machine::new(params.clone());
-        machine.hit(1.0);
+        machine.hit(1.0, 1.0);
         machine.process_field(&picture);
         assert!(*machine.pipeline.params() != params);
         // New ones may come in the middle of it.
@@ -229,7 +248,7 @@ mod tests {
         let mut off = new;
         off.tape.enabled = false;
         machine.set_params(off);
-        machine.hit(1.0);
+        machine.hit(1.0, 1.0);
         assert!(!machine.shock.active());
     }
 }

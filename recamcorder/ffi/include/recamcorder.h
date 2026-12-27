@@ -48,6 +48,8 @@ typedef struct recam_input {
     float air_speed;      /* m/s */
     float facing;         /* how far that is forwards, -1..1 */
     float zoom;           /* lever, -1 (wide) .. 1 (long) */
+    float focus;          /* steps by which the focus ring was turned since the last frame,
+                             positive = farther; for the setting manual_focus */
     float level;          /* mean linear brightness of the picture recorded last, with
                              the exposure applied; negative = as pushed to the tape.
                              Of its middle fifth each way if the setting ae_whole is off */
@@ -79,13 +81,20 @@ typedef struct recam_output {
     float distortion;     /* k of r (1 + k r^2) / (1 + k), r = 1 in the corners */
     float vignette;       /* light missing in the corners, grows with r^2 */
     float glare;          /* around bright spots, in the shape of the iris; 1 = as designed */
+    float glare_knee;     /* how far below white (1) the glare and the flare set in, 0..1 */
+    float flare;          /* ghosts of bright spots, 1 = as designed */
+    float dirt;           /* on the front of the lens, 1 = as designed */
+    float lens_x;         /* middle of the lens in the drawn picture, in half picture */
+    float lens_y;         /* heights to the right and down. The stabiliser moves it, and
+                             the ghosts and the dirt with it */
     float smear;          /* vertical streaks of the CCD, 1 = as designed */
-    float smear_threshold; /* linear light from which they start, 1 = white */
+    float smear_threshold; /* linear light from which they start, 1 = white, up to 8 */
     float smear_length;   /* how far they reach up and down, in picture heights */
     float infrared;       /* lamps, 1 = as designed */
     float light;
     float shock;          /* how hard the tape was hit in this frame, 0..1, 0 = not. The
                              tape on the CPU shows it by itself */
+    float shock_time;     /* how long that lasts, 1 = as designed */
     int32_t searching;    /* the autofocus is looking for the subject */
     int32_t night;        /* night vision: one colour */
     int32_t iris_blades;  /* shape of the blur and the glare: 2 = a diamond, 3..12 = a
@@ -122,6 +131,7 @@ int32_t recam_set_tape(recam_camera *camera, const char *knobs, const char *para
 
 /* Taken up again after a pause: start from rest. */
 int32_t recam_rest(recam_camera *camera);
+/* The autofocus looks for the subject again; with manual_focus it works once. */
 int32_t recam_refocus(recam_camera *camera);
 
 /* Once per frame. */

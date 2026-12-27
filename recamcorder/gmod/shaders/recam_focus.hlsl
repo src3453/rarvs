@@ -15,7 +15,8 @@ float4 Lens : register(c0);
 float4 Screen : register(c1);
 
 // x: size of the iris that lets as much light in as a circle of 1, y: number of blades,
-// z: 1 = the picture still has the light above white
+// z: 0 = the picture is cut off at white,
+// else what brings the white of the game to 1 in a picture that still has more
 float4 Iris : register(c2);
 
 static const int TAPS = 96;
@@ -43,6 +44,14 @@ float Edge(float2 direction)
     else
         edge = min(1 / (abs(direction.x) + abs(direction.y) / TALL), BLUNT / max(-direction.x, 0.001));
     return min(edge, Screen.w) * Iris.x;
+}
+
+// What the game has cut off comes back: its white stands for more than that. Light
+// that the picture has above white makes up for a part of it.
+float3 Restore(float3 light, float more)
+{
+    float level = dot(light, float3(0.2126, 0.7152, 0.0722)) * (Iris.z > 0 ? Iris.z : 1);
+    return light * max((1 + more * smoothstep(0.7, 1, level)) / max(level, 1), 1);
 }
 
 // Depth, and the radius of the blur at that depth. The far end counts as infinity.
@@ -93,8 +102,8 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
         float edge = max(reach * 0.12, Screen.y);
         turn = first;
         // The brightness that the game has cut off comes back as the blur grows.
-        float more = Iris.z > 0 ? 0 : CLIPPED * saturate(reach / Screen.y / 4 - 0.25);
-        sum *= 1 + more * smoothstep(0.7, 1, dot(sum, float3(0.2126, 0.7152, 0.0722)));
+        float more = CLIPPED * saturate(reach / Screen.y / 4 - 0.25);
+        sum = Restore(sum, more);
         for (int i = 0; i < TAPS; i++)
         {
             turn = Rotate(turn);
@@ -105,8 +114,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
             // What is behind must not spread over something sharp in front.
             float size = there.x > here.x ? min(there.y, here.y * 1.5) : there.y;
             float covers = smoothstep(distance - edge, distance + edge, size);
-            float3 light = tex2Dlod(Picture, float4(at, 0, 0)).rgb;
-            light *= 1 + more * smoothstep(0.7, 1, dot(light, float3(0.2126, 0.7152, 0.0722)));
+            float3 light = Restore(tex2Dlod(Picture, float4(at, 0, 0)).rgb, more);
             // The points lie further apart towards the corners and stand for more.
             float weight = reached * reached;
             sum += lerp(sum / count, light, covers) * weight;

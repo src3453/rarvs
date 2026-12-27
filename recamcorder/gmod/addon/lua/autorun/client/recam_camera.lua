@@ -10,6 +10,7 @@ RECAM.METRES = 0.01905 -- per unit
 local SETTINGS = {
     { "shake", "hand_shake", 100, 0, 200, "hand shake in percent" },
     { "shock", "shock", 100, 0, 200, "how much a hit disturbs the tape in percent (hard landings, crashes, damage, blasts)" },
+    { "shock_time", "shock_time", 100, 10, 1000, "how long that lasts in percent; 100 = up to 1.5 s" },
     { "steady", "steady", 1, 0, 1, "image stabiliser" },
     { "zoom", "zoom_max", 12, 1, 40, "optical zoom at the long end" },
     { "digital_zoom", "digital_zoom", 1, 1, 20, "digital zoom after the optical one; 1 = none" },
@@ -17,14 +18,19 @@ local SETTINGS = {
 
     { "af", "autofocus", 1, 0, 1, "autofocus; 0 = everything is sharp" },
     { "af_whole", "af_whole", 0, 0, 1, "what the autofocus looks at: 0 = spot in the middle, 1 = whole picture" },
+    { "af_speed", "focus_speed", 100, 10, 500, "how fast the autofocus works in percent" },
+    { "mf", "manual_focus", 0, 0, 1, "manual focus: use + mouse wheel turns the ring, recam_focus lets the autofocus work once; needs recam_af 1" },
     { "af_blur", "blur", 100, 0, 200, "strength of the blur in percent" },
     { "af_hunt", "hunt", 100, 0, 300, "how easily the autofocus loses the subject in percent; 0 = only when it has to" },
     { "breathing", "breathing", 100, 0, 300, "how much the angle of view changes with the focus in percent" },
     { "distortion", "distortion", 100, 0, 300, "distortion of the lens in percent" },
     { "vignette", "vignette", 100, 0, 200, "dark corners in percent" },
     { "glare", "glare", 100, 0, 300, "glare around bright spots, in the shape of the iris, in percent" },
+    { "glare_knee", "glare_knee", 70, 0, 100, "how gradually glare, flare and the light on the dirt set in below white: 0 = all at once, 100 = from black on" },
+    { "flare", "flare", 100, 0, 300, "lens flare (ghosts of the sun and bright spots) in percent" },
+    { "dirt", "dirt", 100, 0, 300, "dust and grease on the lens in percent; the image stabiliser moves it" },
     { "ccd_smear", "smear", 100, 0, 300, "vertical streaks of the CCD at bright spots in percent" },
-    { "ccd_smear_threshold", "smear_threshold", 90, 0, 95, "light from which the streaks start, in percent of white" },
+    { "ccd_smear_threshold", "smear_threshold", 90, 0, 800, "light from which the streaks start, in percent of white; above 100 only with recam_hdr" },
     { "ccd_smear_length", "smear_length", 20, 1, 100, "how far the streaks reach up and down, in percent of the picture height" },
     { "motion_blur", "motion_blur", 100, 0, 400, "blur of what moves in percent; 100 = shutter open for 1/60 s" },
     { "exposure", "auto_exposure", 1, 0, 1, "automatic exposure" },
@@ -40,7 +46,16 @@ local SETTINGS = {
     { "night_noise", "night_noise", 100, 0, 200, "noise of the night vision in percent" },
 
     { "picture", "picture", 0, 0, 2, "0 = played back from the tape, 1 = viewfinder, 2 = video output of the camera; 1 and 2 record nothing, REC and the counter only show" },
-    { "osd", "osd", 1, 0, 2, "display: 0 = off, 1 = everything, 2 = only the date and time" },
+    { "osd", "osd", 1, 0, 3, "display: 0 = off, 1 = the items of recam_osd_*, 2 = only the date and time, 3 = your own text (recam_osd_edit)" },
+    { "osd_battery", "osd_battery", 1, 0, 1, "show with recam_osd 1: battery" },
+    { "osd_counter", "osd_counter", 1, 0, 1, "show with recam_osd 1: REC / STBY and the counter" },
+    { "osd_tape", "osd_tape", 1, 0, 1, "show with recam_osd 1: tape that is left" },
+    { "osd_steady", "osd_steady", 1, 0, 1, "show with recam_osd 1: image stabiliser" },
+    { "osd_af", "osd_af", 1, 0, 1, "show with recam_osd 1: sign of the autofocus while it searches" },
+    { "osd_modes", "osd_modes", 1, 0, 1, "show with recam_osd 1: night vision, light, iris and spot metering" },
+    { "osd_iris", "osd_iris", 1, 0, 1, "show with recam_osd 1: iris for a moment after a change" },
+    { "osd_zoom", "osd_zoom", 1, 0, 1, "show with recam_osd 1: zoom scale while it moves" },
+    { "osd_date", "osd_date", 1, 0, 1, "show with recam_osd 1: date and time on the tape" },
     { "tape", "tape_minutes", 120, 5, 480, "length of the tape in minutes" },
     { "battery", "battery_minutes", 110, 5, 480, "life of the battery in minutes" },
     { "clock", "clock", 0, 0, 2, "0 = clock of the PC, 1 = runs from the set date, 2 = stands at the set date" },
@@ -83,6 +98,7 @@ function RECAM.ApplyCamera()
         end
         out[i] = string.format('"%s":%s', s[2], text)
     end
+    RECAM.Osd.Fields(out)
     local ok, err = recamcorder.SetCamera("{" .. table.concat(out, ",") .. "}")
     if not ok then RECAM.Say(err) end
 end
@@ -106,7 +122,7 @@ function RECAM.State()
     if RealTime() - lastStep < 0.25 then return out end
 end
 
-for _, name in ipairs({ "steady", "night", "light" }) do
+for _, name in ipairs({ "steady", "night", "light", "mf" }) do
     concommand.Add("recam_" .. name .. "_toggle", function()
         RunConsoleCommand("recam_" .. name, CV[name]:GetBool() and "0" or "1")
     end, nil, "Camcorder: switch it on or off")
@@ -129,6 +145,37 @@ local function TurnIris(way)
 end
 concommand.Add("recam_iris_close", function() TurnIris(1) end, nil, "Camcorder: close the iris by one stop; from automatic it starts open")
 concommand.Add("recam_iris_open", function() TurnIris(-1) end, nil, "Camcorder: open the iris by one stop; after F1.6 it is automatic")
+
+-- The focus ring. The wheel gives steps; the keys turn it as long as they are held.
+local RING_SPEED = 25 -- steps per second
+local ring, held = 0, {}
+
+local function Turn(steps)
+    if not RECAM.State() or not CV.af:GetBool() then return end
+    -- Whoever turns the ring wants to focus by hand.
+    if not CV.mf:GetBool() then RunConsoleCommand("recam_mf", "1") end
+    ring = ring + steps
+end
+for name, way in pairs({ near = -1, far = 1 }) do
+    concommand.Add("+recam_focus_" .. name, function() held[name] = way Turn(0) end, nil, "Camcorder: focus by hand, " .. name .. "er")
+    concommand.Add("-recam_focus_" .. name, function() held[name] = nil end)
+end
+
+local function Ring(dt)
+    -- Steps that came before the module knew of the manual focus are not lost.
+    if not CV.mf:GetBool() or timer.Exists("Recam_ApplyCamera") then return 0 end
+    local steps = ring + ((held.near or 0) + (held.far or 0)) * RING_SPEED * dt
+    ring = 0
+    return steps
+end
+
+hook.Add("PlayerBindPress", "Recam_Focus", function(ply, bind, pressed)
+    local way = bind:find("invprev", 1, true) and 1 or bind:find("invnext", 1, true) and -1
+    if way and pressed and ply:KeyDown(IN_USE) and RECAM.State() and CV.af:GetBool() then
+        Turn(way)
+        return true
+    end
+end)
 
 concommand.Add("recam_focus", function()
     if RECAM.State() then recamcorder.Refocus() end
@@ -191,7 +238,7 @@ function RECAM.Step(ply, aim, dt, lever, recording, tape)
         recamcorder.Rest()
         RECAM.Night.Reset()
         RECAM.Motion.Reset()
-        lastHealth, lastAir = nil, nil
+        lastHealth, lastAir, ring = nil, nil, 0
     end
     local velocity = ply:GetVelocity()
     local vehicle = ply:GetVehicle()
@@ -203,7 +250,7 @@ function RECAM.Step(ply, aim, dt, lever, recording, tape)
         velocity:Length2D() * RECAM.METRES, -velocity.z * RECAM.METRES, Flag(ply:OnGround()),
         speed, facing, Flag(ply:WaterLevel() >= 3), Flag(Outdoors(ply:EyePos())),
         lever, Flag(recording), tape, Clock(), Impact(ply, vehicle, air, dt),
-        Flag(RECAM.Focus.MakesRoom()))
+        Flag(RECAM.Focus.MakesRoom()), Ring(dt))
     if not new then
         RECAM.Say(err)
         return

@@ -2421,6 +2421,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
         }
         if !matches!(source, Source::Deck(_)) {
             pipeline.set_tape_scan(None);
+            pipeline.set_still_hold(false);
         }
 
         // ---- デッキの動作音 ----
@@ -2631,10 +2632,11 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             Source::Deck(d) => {
                 pace();
                 let parity = (pipeline.field_index() & 1) as u8;
-                let (frame, scan, number) = d.field(pipeline.params(), tv, parity, offset);
+                let (_, scan, number) = d.field(pipeline.params(), tv, parity, offset);
+                pipeline.set_still_hold(d.holds_still());
                 pipeline.set_tape_scan(Some(scan));
                 pipeline.set_timecode(Some(number));
-                EngineInput::Rgb(frame)
+                EngineInput::Rgb(d.frame())
             }
             Source::Stopped => {
                 pace();
@@ -3957,6 +3959,74 @@ mod tests {
     }
 
     /// 動画ファイルを最後まで再生したら、エラーではなく一時停止になる。
+    /// ffmpeg / ffprobe が必要: デジタルスチルで一時停止し、止めた絵が動かないことを見る。
+    /// `VHS_TRICK_OUT` にフォルダを渡すと画像を残す
+    ///
+    /// `cargo test -p rarvs-gui digital_still_holds -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn digital_still_holds() {
+        use rarvs_ntsc::params::{Connection, DigitalStill, HeadSet};
+        let path = std::env::temp_dir().join(format!("vhs_test_digital_still_{}.mp4", std::process::id()));
+        let status = std::process::Command::new(crate::ffmpeg::ffmpeg_path())
+            .args("-hide_banner -loglevel error -y -f lavfi -i testsrc2=size=640x480:rate=60000/1001:duration=30 -c:v mpeg4 -q:v 2 -pix_fmt yuv420p".split(' '))
+            .arg(&path)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let out = std::env::var_os("VHS_TRICK_OUT").map(PathBuf::from);
+        let engine = Engine::start();
+        let mut p = Params::default();
+        (p.tape.enabled, p.encoder.enabled) = (true, true);
+        p.output.connection = Connection::SVideo;
+        p.deck.heads = HeadSet::Two;
+        p.timecode.enabled = true;
+        engine.set_params(p.clone());
+        engine
+            .open(SourceSpec::Stream(StreamSpec::File { path: path.clone(), looped: false, realtime: true, start: 0.0, fit: Default::default() }))
+            .unwrap();
+        let wait = |ms| std::thread::sleep(Duration::from_millis(ms));
+        let shot = |name: &str| {
+            let bytes = engine.shared.frame.lock().unwrap().bytes.clone();
+            let n = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+            let (w, h) = (n(8), n(12));
+            let img = bytes[24..24 + (w * h * 4) as usize].to_vec();
+            if let Some(d) = &out {
+                image::RgbaImage::from_raw(w, h, img.clone()).unwrap().save(d.join(format!("{name}.png"))).unwrap();
+            }
+            img
+        };
+        // 時間を空けた 2 枚の差
+        let motion = |name: &str| {
+            let a = shot(name);
+            wait(400);
+            let b = shot(name);
+            a.iter().zip(&b).map(|(a, b)| a.abs_diff(*b) as f64).sum::<f64>() / a.len() as f64
+        };
+        wait(3000);
+        shot("play");
+        let mut result = Vec::new();
+        for mode in [DigitalStill::Off, DigitalStill::Field, DigitalStill::Frame] {
+            p.deck.digital_still = mode;
+            engine.set_params(p.clone());
+            wait(300);
+            engine.set_tape_mode(TapeMode::Still).unwrap();
+            wait(1000);
+            result.push(motion(&format!("still_{mode:?}")));
+            engine.set_tape_mode(TapeMode::Play).unwrap();
+            wait(1500);
+        }
+        engine.set_tape_mode(TapeMode::Cue).unwrap();
+        wait(1000);
+        engine.set_tape_mode(TapeMode::Still).unwrap();
+        wait(2500);
+        result.push(motion("still_after_cue"));
+        println!("止めた絵の動き (なし、フィールド、フレーム、早送りの後): {result:.3?}");
+        drop(engine);
+        let _ = std::fs::remove_file(&path);
+        assert!(result[0] > 1.0 && result[1..].iter().all(|m| *m < 0.2), "{result:?}");
+    }
+
     /// ffmpeg / ffprobe が必要:
     /// 早送り・巻き戻し・スチルを切り替える。`VHS_TRICK_IN` に動画、`VHS_TRICK_OUT` にフォルダを渡すと画像を残す
     ///

@@ -40,6 +40,22 @@ const DELAY: f32 = 0.11;
 /// Speed of the lens: blur per second, and seconds for the whole range at most.
 const SPEED: f32 = 0.055;
 const SWEEP: f32 = 0.8;
+/// Focused by hand, one step of the ring changes the blur by this much, but it goes
+/// through the whole range in no less than `STEPS`. The lens follows in `RING` [s].
+const STEP: f32 = 0.003;
+const STEPS: f32 = 40.0;
+const RING: f32 = 0.05;
+
+/// What moves the lens in this frame.
+pub struct Drive {
+    /// Speed of the zoom.
+    pub zooming: f32,
+    /// 1 = as designed.
+    pub hunt: f32,
+    pub speed: f32,
+    /// Focused by hand: steps of the ring, positive = farther.
+    pub ring: Option<f32>,
+}
 
 /// One point of the scene. A distance that is not finite is the sky.
 #[derive(Clone, Copy, Debug, Default)]
@@ -90,6 +106,11 @@ pub struct Focus {
     blind: f32,
     target: f32,
     retry: f32,
+    // By hand
+    /// The autofocus was asked for once.
+    push: bool,
+    /// Where the ring has the lens go.
+    ring: Option<f32>,
 }
 
 impl Default for Focus {
@@ -120,6 +141,8 @@ impl Default for Focus {
             blind: 0.0,
             target: 0.0,
             retry: 0.0,
+            push: false,
+            ring: None,
         }
     }
 }
@@ -131,6 +154,12 @@ fn between(rng: &mut Rng, low: f32, high: f32) -> f32 {
 impl Focus {
     pub fn lens(&self) -> f32 {
         self.lens
+    }
+
+    /// Taken up again. Focused by hand, the lens stays where it was.
+    pub fn rest(&mut self, manual: bool) {
+        let lens = if manual { self.lens } else { Self::default().lens };
+        *self = Self { lens, ..Self::default() };
     }
 
     /// Diameter of the blur for each dioptre.
@@ -169,6 +198,7 @@ impl Focus {
 
     pub fn search_again(&mut self, rng: &mut Rng) {
         if self.points.is_some() && self.scale > 0.0 {
+            (self.push, self.ring) = (true, None);
             self.search(true, rng);
         }
     }
@@ -189,7 +219,7 @@ impl Focus {
     }
 
     fn hold(&mut self, rng: &mut Rng) {
-        self.state = State::Hold;
+        (self.state, self.push) = (State::Hold, false);
         self.soft = self.middle_blur();
         (self.best, self.lost_for, self.motor) = (self.seen, 0.0, 0.0);
         self.idle = self.time + between(rng, 12.0, 35.0);
@@ -250,6 +280,9 @@ impl Focus {
         }
 
         if self.ends >= 3 || self.time - self.began > 7.0 {
+            if self.push {
+                return self.hold(rng);
+            }
             // Nothing to focus on: rest at a middle distance and try again later.
             self.state = State::Rest;
             self.target = (1.0_f32 / 3.0).min(range);
@@ -258,43 +291,66 @@ impl Focus {
     }
 
     /// `half` is the tangent of half the angle of view of the 4:3 picture,
-    /// `iris` how far the aperture is open, `zooming` the speed of the zoom.
-    #[allow(clippy::too_many_arguments)]
-    pub fn step(&mut self, dt: f32, half: f32, magnification: f32, iris: f32, zooming: f32, hunt: f32, rng: &mut Rng) {
+    /// `iris` how far the aperture is open.
+    pub fn step(&mut self, dt: f32, half: f32, magnification: f32, iris: f32, drive: &Drive, rng: &mut Rng) {
         // Aperture in metres.
-        let aperture = (0.008 * magnification.powf(0.4)).min(0.02) * iris;
-        self.scale = aperture / (2.0 * half);
+        let open = (0.008 * magnification.powf(0.4)).min(0.02) / (2.0 * half);
+        self.scale = open * iris;
         if self.points.is_none() {
             return;
         }
         // The closest focus grows from 10 cm to 80 cm with the zoom.
         let range = 1.0 / (0.1 * magnification.powf(0.9)).min(0.8);
-        let first = self.best.is_none();
+        if let Some(steps) = drive.ring {
+            if steps != 0.0 {
+                // Whoever turns it takes over.
+                let to = self.ring.unwrap_or(self.lens) - steps * (STEP / open).min(range / STEPS);
+                (self.ring, self.push) = (Some(to.clamp(0.0, range)), false);
+            }
+            if !self.push {
+                let to = self.ring.unwrap_or(self.lens).min(range);
+                self.lens = lerp(1.0 - (-dt / RING).exp(), self.lens.min(range), to);
+                // The autofocus starts afresh from here when it is needed.
+                self.state = State::Hold;
+                (self.seen, self.best, self.lost_for) = (None, None, 0.0);
+                return;
+            }
+        } else {
+            (self.push, self.ring) = (false, None);
+        }
+        let first = self.best.is_none() && self.state == State::Hold;
+        // The whole search runs faster or slower, also the eye of the autofocus: a
+        // faster lens alone would only run further past the best point.
+        let dt = dt * drive.speed;
+        if self.state == State::Hold {
+            self.idle += dt - dt / drive.speed;
+        }
         // Short steps, so that the search is the same at any frame rate.
         let steps = (dt / 0.01).ceil().max(1.0);
         for _ in 0..steps as u32 {
-            self.short_step(dt / steps, range, zooming, hunt, rng);
+            self.short_step(dt / steps, range, drive, rng);
         }
         if first {
             self.search(true, rng);
         }
     }
 
-    fn short_step(&mut self, dt: f32, range: f32, zooming: f32, hunt: f32, rng: &mut Rng) {
+    fn short_step(&mut self, dt: f32, range: f32, drive: &Drive, rng: &mut Rng) {
+        let (zooming, hunt) = (drive.zooming, drive.hunt);
         self.time += dt;
         let bright = self.points.iter().flatten().map(|p| p.1).sum::<f32>() / 10.0;
         // The noise of the picture looks like detail too; it matters in the dark.
         let now = self.sharpness(self.lens) * (1.0 + between(rng, -1.0, 1.0) * 0.03 / bright.max(0.1));
         let seen = self.seen.map_or(now, |seen| lerp(1.0 - (-dt / DELAY).exp(), seen, now));
         self.seen = Some(seen);
-        if self.best.is_none() {
+        if self.best.is_none() && self.state == State::Hold {
             self.hold(rng);
         }
 
         // The zoom takes the focus along, but not exactly.
         if zooming > 0.0 {
             let drift = *self.drift.get_or_insert_with(|| between(rng, -1.0, 1.0));
-            self.lens = (self.lens + drift * zooming * 0.02 / self.scale * dt).clamp(0.0, range);
+            self.lens = (self.lens + drift * zooming * 0.02 / self.scale * dt / drive.speed).clamp(0.0, range);
         } else {
             self.drift = None;
         }
@@ -311,7 +367,7 @@ impl Focus {
                 } else if hunt > 0.0 && self.time > self.idle {
                     self.search(true, rng);
                 } else if hunt > 0.0 {
-                    self.idle -= dt * (hunt - 1.0);
+                    self.idle -= dt / drive.speed * (hunt - 1.0);
                 }
             }
             State::Search => self.step_search(dt, range, rng),

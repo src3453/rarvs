@@ -10,13 +10,20 @@ sampler Picture : register(s0); // linear when read
 float4 Size : register(c0);
 // For a polygon, x: number of blades of the iris (2 = a diamond),
 // y: 0 = a circle .. 1 = straight sides, z: radius of the corners in rows.
-// w: 1 = all light spreads, since the picture still has what is above white
+// w: 0 = the picture is cut off at white,
+// else what brings the white of the game to 1 in a picture that still has more
 float4 Iris : register(c1);
+// x: how far below white the glare sets in, 0 = all at once .. 1 = from black on
+float4 Knee : register(c2);
 
 static const int TAPS = 6;
 // Half the height of the glare in rows of this picture, and height / width.
 static const int REACH = 11;
 static const float TALL = 1.27;
+// Part of the light that the lens scatters, whatever its strength, where the
+// picture still has the real one. Lamps and sprites of the game are drawn no
+// brighter than its white and stand for more, so from there on all counts.
+static const float SCATTER = 0.2;
 
 float4 main(float2 at : VPOS) : COLOR
 {
@@ -50,11 +57,14 @@ float4 main(float2 at : VPOS) : COLOR
             }
         return float4(sum / total, 1);
     }
+    float white = Iris.w > 0 ? Iris.w : 1;
+    float everything = Iris.w > 0 ? SCATTER : 0;
     for (int y = 0; y < TAPS; y++)
         for (int x = 0; x < TAPS; x++)
         {
             float3 light = tex2Dlod(Picture, float4((at + (float2(x, y) + 0.5) / TAPS) / Size.xy, 0, 0)).rgb;
-            sum += light * (Iris.w > 0 ? 1 : smoothstep(0.6, 1, dot(light, float3(0.2126, 0.7152, 0.0722))));
+            float level = dot(light, float3(0.2126, 0.7152, 0.0722)) * white;
+            sum += light * lerp(smoothstep(1 - max(Knee.x, 0.01), 1, level) / max(level, 1), 1, everything);
         }
     return float4(sum / (TAPS * TAPS), 1);
 }

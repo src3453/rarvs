@@ -12,8 +12,9 @@ use rarvs_dv::{DvFormat, DvSim, DvStats};
 use rarvs_composite::encoder::{encode_field_full, encode_field_full_yiq, encode_field_yc, encode_field_yc_with_signal};
 use rarvs_composite::frame::{Field, LinearFrame, RgbFrame, RgbaFrame, VideoFrame, YiqFrame};
 use rarvs_composite::osd::{Osd, OsdScene, SceneInput};
-use crate::params::{Connection, DecoderParams, OsdMode, OsdParams, Params};
+use crate::params::{Connection, DecoderParams, DigitalStill, OsdMode, OsdParams, Params};
 use rarvs_fx::rf::RfSim;
+use crate::still::StillMemory;
 use crate::tape::{TapeScan, TapeSim};
 use rarvs_composite::vbi::Timecode;
 use rarvs_fx::tbc::Tbc;
@@ -90,6 +91,10 @@ pub struct Pipeline {
     scan: Option<TapeScan>,
     /// トラッキングのずれによるラインごとの RF レベル (最後の世代のデッキに掛ける。空 = ずれなし)
     tracking: Vec<f32>,
+    /// デジタルスチルのメモリ (デッキの再生出力)
+    still: StillMemory,
+    /// メモリの絵を出す (一時停止中)
+    still_hold: bool,
     /// デッキが停止しているとき、再生信号の代わりに出す色
     standby: Option<[u8; 3]>,
     /// 入力のフレーム番号 (動画の再生位置)。None なら処理の通し番号
@@ -141,6 +146,8 @@ impl Pipeline {
             field_index: 0,
             scan: None,
             tracking: Vec::new(),
+            still: StillMemory::default(),
+            still_hold: false,
             standby: None,
             timecode: None,
             tcr: Osd::new(std),
@@ -183,6 +190,12 @@ impl Pipeline {
     /// トラッキングのずれによるラインごとの RF レベル ([`crate::tape::tracking::rf_profile`])。空ならずれなし
     pub fn set_tracking(&mut self, rf: Vec<f32>) {
         self.tracking = rf;
+    }
+
+    /// デジタルスチル ([`crate::params::DeckParams::digital_still`]) のメモリの絵を出すか。false のあいだは再生出力を
+    /// 書き込み続け、true にすると書き込みを止める。絵がまだ溜まっていなければ、溜まるまで再生出力をそのまま出す
+    pub fn set_still_hold(&mut self, hold: bool) {
+        self.still_hold = hold;
     }
 
     /// 次のフィールドの入力のフレーム番号 (タイムコードの元)。None なら処理の通し番号を使う
@@ -308,6 +321,20 @@ impl Pipeline {
     fn run(&mut self, src: CameraInput, yiq: Option<&YiqFrame>) -> &RgbaFrame {
         self.field.set_index(self.field_index);
         let p = &self.params;
+        // デジタルスチル: アナログのテープの再生出力をメモリに溜める
+        let still_mode = if p.deck.enabled && p.tape.enabled && !p.tape.format.is_digital() && self.standby.is_none() {
+            p.deck.digital_still
+        } else {
+            DigitalStill::Off
+        };
+        if p.deck.digital_still == DigitalStill::Off {
+            self.still.clear();
+        }
+        let held = self.still_hold && self.still.ready(still_mode);
+        if held {
+            // タイムコードも止めている絵のものにする
+            self.timecode = self.still.number(still_mode);
+        }
         let osd = (p.osd.enabled && self.osd.update(&p.osd, self.field_index)).then_some(p.osd.mode);
         let opacity = p.osd.opacity.clamp(0.0, 1.0);
         if p.osd.enabled {
@@ -407,6 +434,8 @@ impl Pipeline {
         self.decoded = encoded;
         if encoded {
             let svideo = connection.separates_yc();
+            // デジタルスチルのメモリには Y/C を分けたまま入れる (Type C はコンポジットしかない)
+            let split = svideo || (still_mode != DigitalStill::Off && !type_c);
             if standby.is_some() {
                 // 停止中の画面はデッキの中で作る
                 self.field.set_separate(svideo);
@@ -417,7 +446,7 @@ impl Pipeline {
                 encode_field_yc_with_signal(input, &mut self.field, &p.encoder, &p.signal, p.seed);
             } else if betacam {
                 // 再生したコンポーネント信号から、デッキの中で出力端子の信号を作る。帰線区間のデータも通る
-                self.field.set_separate(svideo);
+                self.field.set_separate(split);
                 let encoder = crate::betacam::output_encoder(&p.encoder, svideo, connection == Connection::Component);
                 encode_field_full(input, &mut self.field, &encoder, &p.signal, &vbi, p.seed);
             } else {
@@ -437,7 +466,7 @@ impl Pipeline {
             }
             t1r = Instant::now();
             // アナログのテープは再生時に Y/C を分けて出す
-            self.field.set_separate(svideo);
+            self.field.set_separate(split);
             if type_c && standby.is_none() {
                 // コンポジット信号のまま FM 記録する。TBC は再生機に内蔵
                 let gens = 1 + p.dubs.min(MAX_DUBS) as usize;
@@ -452,7 +481,7 @@ impl Pipeline {
                 self.dub_tbcs.resize_with(gens - 1, || Tbc::new(std));
                 for g in 0..gens {
                     let last = g + 1 == gens;
-                    self.field.set_separate(svideo && last);
+                    self.field.set_separate(split && last);
                     // 世代ごとに別の乱数列 (ドロップアウトや揺れは毎回違う)
                     let seed = p.seed ^ (g as u64).wrapping_mul(DUB_SEED_STEP);
                     let (tape, tbc) = if g == 0 {
@@ -471,8 +500,24 @@ impl Pipeline {
                 }
             }
             // タイムコードリーダー: 再生信号の VITC を読む。なければ (読めなければ) 再生位置から作る
-            if show_tcr && !burn_tcr {
-                let read = rarvs_composite::vbi::read_vitc(&self.field);
+            let read_tcr = show_tcr && !burn_tcr;
+            let mut read = None;
+            if held {
+                read = self.still.read(&mut self.field, still_mode, p.deck.still_bits);
+            } else {
+                if read_tcr {
+                    read = rarvs_composite::vbi::read_vitc(&self.field);
+                }
+                if still_mode != DigitalStill::Off {
+                    self.still.write(&self.field, read, self.timecode);
+                }
+            }
+            if self.field.separate && !svideo {
+                // Y/C を分けて運んだぶんを、コンポジットの出力端子の手前で足す
+                self.field.data.par_iter_mut().zip(&self.field.chroma).for_each(|(y, c)| *y += c);
+                self.field.set_separate(false);
+            }
+            if read_tcr {
                 if update_tcr(&mut self.tcr, p, read, self.timecode, &self.field) {
                     self.tcr.insert_composite(&mut self.field, opacity);
                 }

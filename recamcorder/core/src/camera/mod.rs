@@ -4,6 +4,7 @@
 //! the right (yaw) and clockwise (roll), seen from behind the camcorder.
 
 mod display;
+pub use display::{TAPE_TEXT as OSD_TAPE_TEXT, TEXT as OSD_TEXT};
 mod exposure;
 mod focus;
 mod impact;
@@ -26,6 +27,8 @@ pub struct Settings {
     pub hand_shake: f32,
     /// How much a hit on the camcorder disturbs the tape.
     pub shock: f32,
+    /// How long that lasts.
+    pub shock_time: f32,
     pub steady: bool,
     /// Optical zoom at the long end, and the digital zoom after it (1 = none).
     pub zoom_max: f32,
@@ -36,6 +39,11 @@ pub struct Settings {
     pub autofocus: bool,
     /// It looks at the whole picture instead of a frame in the middle.
     pub af_whole: bool,
+    /// How fast the autofocus works.
+    pub focus_speed: f32,
+    /// The lens stays where the ring has put it (`Input::focus`); `Camera::refocus`
+    /// lets the autofocus work once. Needs `autofocus`, without which all is sharp.
+    pub manual_focus: bool,
     pub blur: f32,
     /// How easily the autofocus loses its subject.
     pub hunt: f32,
@@ -45,9 +53,17 @@ pub struct Settings {
     pub vignette: f32,
     /// Light around bright spots, in the shape of the iris.
     pub glare: f32,
+    /// How gradually the glare, the flare and the light on the dirt set in below white:
+    /// 0 = all at once, 100 = from black on.
+    pub glare_knee: f32,
+    /// Images of bright spots that the surfaces of the lens throw back.
+    pub flare: f32,
+    /// Dust and grease on the front of the lens.
+    pub dirt: f32,
     /// Vertical streaks of the CCD through bright spots.
     pub smear: f32,
-    /// Light from which they start, in percent of white (linear).
+    /// Light from which they start, in percent of white (linear). Above 100, only a
+    /// picture that has light above white gives any.
     pub smear_threshold: f32,
     /// How far they reach up and down, in percent of the picture height.
     pub smear_length: f32,
@@ -76,8 +92,22 @@ pub struct Settings {
     /// 2 = a TV on the camera's video output: the composite signal, no tape.
     /// With 1 and 2 nothing is recorded; REC and the counter only show.
     pub picture: u8,
-    /// 0 = nothing, 1 = everything, 2 = only the date and time
+    /// 0 = nothing, 1 = the items below, 2 = only the date and time,
+    /// 3 = the texts `osd_text` and `osd_tape_text`
     pub osd: u8,
+    pub osd_battery: bool,
+    pub osd_counter: bool,
+    pub osd_tape: bool,
+    pub osd_steady: bool,
+    pub osd_af: bool,
+    pub osd_modes: bool,
+    pub osd_iris: bool,
+    pub osd_zoom: bool,
+    pub osd_date: bool,
+    /// What `osd` = 3 shows, and what of it is recorded on the tape. The markup and
+    /// the words in braces are described in `display.rs`; None = like `osd` = 1.
+    pub osd_text: Option<String>,
+    pub osd_tape_text: Option<String>,
     pub tape_minutes: f32,
     pub battery_minutes: f32,
     /// 0 = the clock of the host, 1 = runs from the set date, 2 = stands at it
@@ -107,18 +137,24 @@ impl Default for Settings {
         Self {
             hand_shake: 100.0,
             shock: 100.0,
+            shock_time: 100.0,
             steady: true,
             zoom_max: 12.0,
             digital_zoom: 1.0,
             fov_wide: 60.0,
             autofocus: true,
             af_whole: false,
+            focus_speed: 100.0,
+            manual_focus: false,
             blur: 100.0,
             hunt: 100.0,
             breathing: 100.0,
             distortion: 100.0,
             vignette: 100.0,
             glare: 100.0,
+            glare_knee: 70.0,
+            flare: 100.0,
+            dirt: 100.0,
             smear: 100.0,
             smear_threshold: 90.0,
             smear_length: 20.0,
@@ -135,6 +171,17 @@ impl Default for Settings {
             night_noise: 100.0,
             picture: 0,
             osd: 1,
+            osd_battery: true,
+            osd_counter: true,
+            osd_tape: true,
+            osd_steady: true,
+            osd_af: true,
+            osd_modes: true,
+            osd_iris: true,
+            osd_zoom: true,
+            osd_date: true,
+            osd_text: None,
+            osd_tape_text: None,
             tape_minutes: 120.0,
             battery_minutes: 110.0,
             clock: 0,
@@ -168,17 +215,22 @@ impl Settings {
         for (value, low, high) in [
             (&mut self.hand_shake, 0.0, 200.0),
             (&mut self.shock, 0.0, 200.0),
+            (&mut self.shock_time, 10.0, 1000.0),
             (&mut self.zoom_max, 1.0, 40.0),
             (&mut self.digital_zoom, 1.0, 20.0),
             (&mut self.fov_wide, 30.0, 100.0),
             (&mut self.blur, 0.0, 200.0),
             (&mut self.hunt, 0.0, 300.0),
+            (&mut self.focus_speed, 10.0, 500.0),
             (&mut self.breathing, 0.0, 300.0),
             (&mut self.distortion, 0.0, 300.0),
             (&mut self.vignette, 0.0, 200.0),
             (&mut self.glare, 0.0, 300.0),
+            (&mut self.glare_knee, 0.0, 100.0),
+            (&mut self.flare, 0.0, 300.0),
+            (&mut self.dirt, 0.0, 300.0),
             (&mut self.smear, 0.0, 300.0),
-            (&mut self.smear_threshold, 0.0, 95.0),
+            (&mut self.smear_threshold, 0.0, 800.0),
             (&mut self.smear_length, 1.0, 100.0),
             (&mut self.motion_blur, 0.0, 400.0),
             (&mut self.iris, 0.0, 22.0),
@@ -194,6 +246,11 @@ impl Settings {
             (&mut self.mic_hiss, 0.0, 200.0),
         ] {
             *value = value.clamp(low, high);
+        }
+        for text in [&mut self.osd_text, &mut self.osd_tape_text].into_iter().flatten() {
+            if let Some((end, _)) = text.char_indices().nth(display::LONGEST) {
+                text.truncate(end);
+            }
         }
         self.iris_blades = self.iris_blades.clamp(2, 12);
         self.year = self.year.clamp(1, 9999);
@@ -238,7 +295,7 @@ pub struct Features(pub u32);
 impl Features {
     /// Blur by the depth of each pixel.
     pub const DEPTH_BLUR: u32 = 1;
-    /// Distortion, dark corners, digital zoom and glare.
+    /// Distortion, dark corners, digital zoom, glare, flare and dirt.
     pub const LENS: u32 = 2;
     /// Gain and noise.
     pub const EXPOSURE: u32 = 4;
@@ -277,6 +334,9 @@ pub struct Input {
     pub outdoors: bool,
     /// Zoom lever, -1 (wide) .. 1 (long). Between them the motor runs slower.
     pub zoom: f32,
+    /// Steps by which the focus ring was turned since the last frame, positive =
+    /// farther. Only counts with `Settings::manual_focus`.
+    pub focus: f32,
     pub recording: bool,
     /// Seconds on the tape counter, if the host keeps count itself.
     pub tape_seconds: Option<f64>,
@@ -334,6 +394,16 @@ pub struct Output {
     /// Part of the light missing in the corners; it grows with r².
     pub vignette: f32,
     pub glare: f32,
+    /// Width of the range below white in which glare and flare set in, 0..1 of white.
+    pub glare_knee: f32,
+    /// Ghosts of bright spots, and dirt on the front of the lens.
+    pub flare: f32,
+    pub dirt: f32,
+    /// Where the middle of the lens is in the drawn picture, in half picture heights
+    /// to the right and down. The stabiliser cuts out another part of what the
+    /// sensor sees, so the dirt and the ghosts, which stay with the lens, move.
+    pub lens_x: f32,
+    pub lens_y: f32,
     pub smear: f32,
     /// 0..1 of white, and 0..1 of the picture height to each side.
     pub smear_threshold: f32,
@@ -345,8 +415,10 @@ pub struct Output {
     pub infrared: f32,
     pub light: f32,
 
-    /// How hard the tape was hit in this frame, 0..1; for `engine::Shared::hit`.
+    /// How hard the tape was hit in this frame, 0..1, and how long that lasts
+    /// (1 = as designed); for `engine::Shared::hit`.
     pub shock: f32,
+    pub shock_time: f32,
 }
 
 pub struct Camera {
@@ -445,7 +517,7 @@ impl Camera {
         }
         if new.autofocus && !self.settings.autofocus {
             self.focus = Default::default();
-        } else if new.af_whole != self.settings.af_whole {
+        } else if (new.af_whole != self.settings.af_whole && !new.manual_focus) || (self.settings.manual_focus && !new.manual_focus) {
             self.focus.search_again(&mut self.rng);
         }
         self.settings = new;
@@ -459,7 +531,7 @@ impl Camera {
         self.shake.rest();
         self.steady.rest();
         self.impact = Default::default();
-        self.focus = Default::default();
+        self.focus.rest(self.settings.manual_focus);
         self.exposure = Default::default();
         self.recording = None;
     }
@@ -493,6 +565,7 @@ impl Camera {
             air_speed: finite(input.air_speed),
             facing: finite(input.facing).clamp(-1.0, 1.0),
             zoom: finite(input.zoom).clamp(-1.0, 1.0),
+            focus: finite(input.focus).clamp(-100.0, 100.0),
             impact: finite(input.impact),
             ..*input
         };
@@ -520,7 +593,13 @@ impl Camera {
         if s.autofocus {
             self.focus.whole = s.af_whole;
             let aperture = self.exposure.iris();
-            self.focus.step(dt, half, self.zoom.optical(s), aperture, moving, s.hunt / 100.0, &mut self.rng);
+            let drive = focus::Drive {
+                zooming: moving,
+                hunt: s.hunt / 100.0,
+                speed: s.focus_speed / 100.0,
+                ring: s.manual_focus.then_some(input.focus),
+            };
+            self.focus.step(dt, half, self.zoom.optical(s), aperture, &drive, &mut self.rng);
         }
 
         // The REC button is on the body.
@@ -558,6 +637,11 @@ impl Camera {
             distortion: part(Features::LENS, s.distortion / 100.0 * lerp(wide * wide, -0.012, 0.07)),
             vignette: part(Features::LENS, (s.vignette / 100.0 * lerp(wide, 0.14, 0.3)).min(1.0)),
             glare: part(Features::LENS, s.glare / 100.0),
+            glare_knee: part(Features::LENS, s.glare_knee / 100.0),
+            flare: part(Features::LENS, s.flare / 100.0),
+            dirt: part(Features::LENS, s.dirt / 100.0),
+            lens_x: -(steady.1.to_radians() * (held.pitch + input.aim_pitch).to_radians().cos()).tan() / half * 4.0 / 3.0,
+            lens_y: steady.0.to_radians().tan() / half * 4.0 / 3.0,
             smear: part(Features::SMEAR, s.smear / 100.0),
             smear_threshold: part(Features::SMEAR, s.smear_threshold / 100.0),
             smear_length: part(Features::SMEAR, s.smear_length / 100.0),
@@ -565,6 +649,7 @@ impl Camera {
             infrared: if s.night && can(Features::LAMPS) { s.night_lamp / 100.0 } else { 0.0 },
             light: if s.light { s.light_power / 100.0 } else { 0.0 },
             shock,
+            shock_time: s.shock_time / 100.0,
         };
         &self.output
     }

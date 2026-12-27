@@ -189,6 +189,10 @@ local function Load(name)
     end
 end
 local Data, Ways, Tile, Near, Blur = Load("motion_data"), Load("motion"), Load("motion_tile"), Load("motion_tile_near"), Load("motion_blur")
+-- One material for each: the settings of one may only be read when the frame is drawn.
+local Lights = { glow = Load("motion_glow"), flare = Load("motion_flare") }
+-- The ways of this frame, for RECAM.Motion.Spread.
+local current
 
 -- Not rounded to 256 steps, and read without mixing pixels.
 local function Target(name, width, height)
@@ -219,8 +223,19 @@ local function Active()
     return state and state.shutter > 0 and camera[2] and state or nil
 end
 
+local function Spread(material, source, all, longest, width, height, white)
+    material:SetTexture("$basetexture", source)
+    material:SetTexture("$texture1", all)
+    material:SetTexture("$texture2", longest)
+    material:SetFloat("$c0_x", 1 / width)
+    material:SetFloat("$c0_y", 1 / height)
+    material:SetFloat("$c0_z", ScrW() / ScrH())
+    material:SetFloat("$c0_w", white)
+end
+
 -- Blurs what is on the screen. Called before the lens.
 function RECAM.Motion.Draw()
+    current = nil
     local state = Active()
     local data, ways, tile, near, blur = Data(), Ways(), Tile(), Near(), Blur()
     if not state or not (data and ways and tile and near and blur) then return end
@@ -261,16 +276,23 @@ function RECAM.Motion.Draw()
     local tone = render.GetToneMappingScaleLinear()
     render.SetToneMappingScaleLinear(Vector(1, 1, 1))
     render.UpdateScreenEffectTexture()
-    blur:SetTexture("$basetexture", render.GetScreenEffectTexture())
-    blur:SetTexture("$texture1", all)
-    blur:SetTexture("$texture2", longest)
-    blur:SetFloat("$c0_x", 1 / w)
-    blur:SetFloat("$c0_y", 1 / h)
-    blur:SetFloat("$c0_z", w / h)
-    blur:SetFloat("$c0_w", RECAM.Focus.Room() and 1 or 0)
+    Spread(blur, render.GetScreenEffectTexture(), all, longest, w, h, RECAM.Focus.WhiteScale())
     render.SetMaterial(blur)
     render.DrawScreenQuad()
     render.SetToneMappingScaleLinear(tone)
+    current = { all, longest }
+end
+
+-- The same for the small picture `source` of what is bright, for the "glow" or the
+-- "flare". Its light is spread, but does not grow. Returns the picture to use.
+function RECAM.Motion.Spread(name, source, width, height)
+    local material = Lights[name]()
+    if not current or not material then return source end
+    local target = GetRenderTargetEx("recam_motion_" .. name .. "_v1", width, height, RT_SIZE_LITERAL,
+        MATERIAL_RT_DEPTH_NONE, bit.bor(4, 8, 256, 512), 0, IMAGE_FORMAT_BGRA8888)
+    Spread(material, source, current[1], current[2], width, height, -1)
+    Pass(target, width, height, material)
+    return target
 end
 
 hook.Add("NeedsDepthPass", "Recam_Motion", function()

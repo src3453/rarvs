@@ -140,8 +140,8 @@ pub struct Shared {
     pub input: Mutex<Picture>,
     pub output: Mutex<Picture>,
     settings: Mutex<Settings>,
-    /// Hardest hit since the last field.
-    hit: Mutex<f32>,
+    /// Hardest hit since the last field, and how long it lasts.
+    hit: Mutex<(f32, f32)>,
     error: Mutex<String>,
     pub stats: Stats,
     /// Mean linear brightness of the newest picture and of the spot in its middle;
@@ -206,16 +206,18 @@ impl Shared {
     }
 
     /// The camcorder was hit, 0..1 (`camera::Output::shock`): the tape shows it
-    /// from the next field on.
-    pub fn hit(&self, strength: f32) {
+    /// from the next field on, for a time that `time` stretches (`shock_time`).
+    pub fn hit(&self, strength: f32, time: f32) {
         if strength > 0.0 {
             let mut hit = lock(&self.hit);
-            *hit = hit.max(strength);
+            if strength > hit.0 {
+                *hit = (strength, time);
+            }
         }
     }
 
     pub fn start(&self) {
-        *lock(&self.hit) = 0.0;
+        *lock(&self.hit) = Default::default();
         lock(&self.error).clear();
         *lock(&self.input) = Picture::default();
         *lock(&self.output) = Picture::default();
@@ -386,7 +388,7 @@ fn run(shared: &Shared) {
                 if let Some(params) = new_params {
                     machine.set_params(params);
                 }
-                machine.hit(hit);
+                machine.hit(hit.0, hit.1);
                 let out = machine.process_field(&rgb);
                 to_bgra(out.width, out.height, &out.data, picture, &mut bgra);
                 picture

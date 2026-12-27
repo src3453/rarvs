@@ -40,6 +40,7 @@ pub struct RecamInput {
     pub air_speed: f32,
     pub facing: f32,
     pub zoom: f32,
+    pub focus: f32,
     pub level: f32,
     pub impact: f32,
     pub on_ground: i32,
@@ -69,12 +70,18 @@ pub struct RecamOutput {
     pub distortion: f32,
     pub vignette: f32,
     pub glare: f32,
+    pub glare_knee: f32,
+    pub flare: f32,
+    pub dirt: f32,
+    pub lens_x: f32,
+    pub lens_y: f32,
     pub smear: f32,
     pub smear_threshold: f32,
     pub smear_length: f32,
     pub infrared: f32,
     pub light: f32,
     pub shock: f32,
+    pub shock_time: f32,
     pub searching: i32,
     pub night: i32,
     pub iris_blades: i32,
@@ -101,12 +108,18 @@ impl From<&Output> for RecamOutput {
             distortion: o.distortion,
             vignette: o.vignette,
             glare: o.glare,
+            glare_knee: o.glare_knee,
+            flare: o.flare,
+            dirt: o.dirt,
+            lens_x: o.lens_x,
+            lens_y: o.lens_y,
             smear: o.smear,
             smear_threshold: o.smear_threshold,
             smear_length: o.smear_length,
             infrared: o.infrared,
             light: o.light,
             shock: o.shock,
+            shock_time: o.shock_time,
             searching: o.searching as i32,
             night: o.night as i32,
             iris_blades: o.iris_blades as i32,
@@ -299,6 +312,7 @@ pub unsafe extern "C" fn recam_step(handle: *mut Handle, input: *const RecamInpu
                 under_water: i.under_water != 0,
                 outdoors: i.outdoors != 0,
                 zoom: i.zoom,
+                focus: i.focus,
                 recording: i.recording != 0,
                 tape_seconds: (i.tape_seconds >= 0.0).then_some(i.tape_seconds),
                 clock: i.clock,
@@ -306,7 +320,7 @@ pub unsafe extern "C" fn recam_step(handle: *mut Handle, input: *const RecamInpu
                 impact: i.impact,
             });
             *output = result.into();
-            h.recorder.hit(result.shock);
+            h.recorder.hit(result.shock, result.shock_time);
             let osd = camera.osd(h.recorder.size());
             let now = camera.take_mic();
             drop(camera);

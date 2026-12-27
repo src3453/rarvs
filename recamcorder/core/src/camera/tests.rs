@@ -36,6 +36,25 @@ fn walking_shakes_and_the_stabiliser_helps() {
 }
 
 #[test]
+fn the_stabiliser_moves_the_dirt() {
+    let walk = |frame: i32| Input { ground_speed: 3.8, aim_yaw: frame as f32 * 0.05, ..still() };
+    let mut off = camera(|s| s.steady = false);
+    let mut on = camera(|_| {});
+    let mut most = 0.0f32;
+    for frame in 0..300 {
+        let (off, on) = (*off.step(&walk(frame)), *on.step(&walk(frame)));
+        assert_eq!((off.lens_x.abs(), off.lens_y.abs()), (0.0, 0.0));
+        // Both have the same hand, so the difference is the stabiliser. What looks
+        // further right and up shows the lens further left and down.
+        let half = (on.fov.to_radians() / 2.0).tan() * 0.75;
+        assert!((on.lens_x * half + (on.yaw - off.yaw).to_radians().tan()).abs() < 1e-3);
+        assert!((on.lens_y * half - (on.pitch - off.pitch).to_radians().tan()).abs() < 1e-3);
+        most = most.max(on.lens_x.hypot(on.lens_y));
+    }
+    assert!(most > 0.03 && most < 0.2, "{most}");
+}
+
+#[test]
 fn the_view_lags_behind_a_turn() {
     // To the right and up, across the end of the circle.
     let mut c = camera(|s| s.steady = false);
@@ -104,6 +123,72 @@ fn focuses_on_what_is_there() {
         c.set_probes(&probes(0.3, 0.5));
         assert!((0..60).any(|_| c.step(&still()).searching));
     }
+}
+
+#[test]
+fn the_autofocus_can_be_faster_or_slower() {
+    let time = |speed: f32, metres: f32| {
+        let mut sum = 0;
+        for seed in 0..20 {
+            let mut c = Camera::new(Settings { hunt: 0.0, focus_speed: speed, ..Settings::default() }, GAME, seed);
+            c.set_probes(&probes(metres, 0.5));
+            c.step(&still());
+            let frames = (1..6000).find(|_| !c.step(&still()).searching).unwrap();
+            let out = c.output();
+            assert!((out.focus - 1.0 / metres).abs() * out.blur < 0.006, "{speed} % {metres} m: {out:?}");
+            sum += frames;
+        }
+        sum as f32 / 20.0 / 60.0
+    };
+    for metres in [0.5, 2.0, 20.0] {
+        let (slow, usual, fast, fastest) = (time(25.0, metres), time(100.0, metres), time(200.0, metres), time(500.0, metres));
+        println!("{metres} m: {slow:.2} {usual:.2} {fast:.2} {fastest:.2} s");
+        assert!(slow > 2.5 * usual && fast < 0.7 * usual && fastest < 0.4 * usual);
+    }
+}
+
+#[test]
+fn the_focus_can_be_set_by_hand() {
+    let mut c = camera(|s| (s.manual_focus, s.osd) = (true, 1));
+    let turn = |c: &mut Camera, focus: f32, frames: usize| {
+        for _ in 0..frames {
+            c.step(&Input { focus, ..still() });
+        }
+        for _ in 0..60 {
+            c.step(&still());
+        }
+        *c.output()
+    };
+    c.set_probes(&probes(0.5, 0.5));
+    // It stays where it is, however blurred the picture gets.
+    let start = turn(&mut c, 0.0, 600);
+    assert!(!start.searching && (start.focus - 1.0 / 3.0).abs() < 1e-6 && start.blur > 0.0, "{start:?}");
+    assert!(!c.osd((754, 480)).unwrap().display.contains("FOCUS"));
+    let near = turn(&mut c, -1.0, 4);
+    assert!(near.focus > 1.0 && c.osd((754, 480)).unwrap().display.contains("FOCUS 0."), "{near:?}");
+    assert!(c.osd((754, 480)).unwrap().display.contains(">MF<"));
+    // From one end to the other, and no further.
+    let nearest = turn(&mut c, -1.0, 300).focus;
+    assert!((nearest - 10.0).abs() < 0.01, "{nearest}");
+    assert!(turn(&mut c, 1.0, 300).focus < 0.001);
+    // The autofocus once, and what it found stays when the subject goes.
+    c.refocus();
+    assert!(c.step(&still()).searching);
+    let found = turn(&mut c, 0.0, 600);
+    assert!(!found.searching && (found.focus - 2.0).abs() * found.blur < 0.004, "{found:?}");
+    c.set_probes(&probes(5.0, 0.5));
+    assert_eq!(turn(&mut c, 0.0, 600).focus, found.focus);
+    // Put away and taken up again; the ring stops a search.
+    c.rest();
+    c.set_probes(&probes(5.0, 0.5));
+    assert_eq!(turn(&mut c, 0.0, 60).focus, found.focus);
+    c.refocus();
+    c.step(&still());
+    assert!(!c.step(&Input { focus: 0.1, ..still() }).searching);
+    // Back to automatic.
+    c.set_settings(Settings { hunt: 0.0, ..Settings::default() });
+    let out = turn(&mut c, 1.0, 600);
+    assert!(!out.searching && (out.focus - 0.2).abs() * out.blur < 0.004, "{out:?}");
 }
 
 #[test]
@@ -190,6 +275,32 @@ fn the_display_shows_what_is_on() {
 }
 
 #[test]
+fn the_display_can_be_chosen() {
+    let show = |json: &str| {
+        let mut c = Camera::new(Settings::from_json(json).unwrap(), Features::ALL, 1);
+        c.step(&Input { recording: true, tape_seconds: Some(61.0), ..still() });
+        c.osd((754, 480)).unwrap()
+    };
+    let all = show("{}").display;
+    assert!(all.contains("min") && all.contains("0:01:01") && all.contains("steadyshot") && all.contains("SP"));
+    let less = show(r#"{"osd_battery":false,"osd_tape":false,"osd_steady":false,"osd_date":false}"#);
+    assert!(!less.display.contains("min") && !less.display.contains("steadyshot") && less.display.contains("0:01:01"));
+    assert!(less.stamp.is_empty());
+
+    let own = show(r#"{"osd":3,"clock":2,"osd_text":"<pos=10,20>{counter} CAM 1\n{light}\n{night}","osd_tape_text":"{Y}/{M}/{D}\n{h}:{m}"}"#);
+    assert_eq!((own.display.as_str(), own.stamp.as_str()), ("<pos=10,20>0:01:01 CAM 1\n", "1998/10/31\n21:34"));
+    // Where the user starts from shows the same.
+    let first = show(r#"{"osd":3,"light":true,"ae_whole":false,"iris":2.8,"clock":2}"#);
+    for part in ["battery_full", "110min", "REC</color>", "0:01:01", "119min", "steadyshot", "LIGHT\nF2.8\nSPOT AE\n"] {
+        let part = part.replace("REC</color>", "</color> REC");
+        assert!(first.display.contains(&part), "{part} in {}", first.display);
+    }
+    assert_eq!(first.stamp, show(r#"{"clock":2}"#).stamp);
+    let long = Settings::from_json(&format!(r#"{{"osd_text":"{}"}}"#, "あ".repeat(9000))).unwrap();
+    assert_eq!(long.osd_text.unwrap().chars().count(), 4000);
+}
+
+#[test]
 fn the_light_empties_the_battery() {
     let minutes = |light| {
         let mut c = camera(|s| s.light = light);
@@ -208,7 +319,7 @@ fn survives_nonsense() {
     for v in [f32::NAN, f32::INFINITY, -1e30, 1e30] {
         c.set_probes(&probes(v, v));
         let all = Input {
-            dt: v, aim_pitch: v, aim_yaw: v, ground_speed: v, fall_speed: v, air_speed: v, facing: v, zoom: v,
+            dt: v, aim_pitch: v, aim_yaw: v, ground_speed: v, fall_speed: v, air_speed: v, facing: v, zoom: v, focus: v,
             level: Some(v), impact: v, clock: v as f64, tape_seconds: Some(v as f64), ..Input::default()
         };
         for input in [all, still(), Input { on_ground: true, ..all }] {
@@ -239,7 +350,7 @@ fn a_full_host_gets_more_and_a_poor_one_less() {
     let mut poor = Camera::new(s, Features(0), 1);
     let out = *poor.step(&still());
     let expected = Output { pitch: out.pitch, yaw: out.yaw, roll: out.roll, fov: out.fov, focus: out.focus,
-        magnification: 1.0, digital: 1.0, gain: 1.0, iris: 1.0, iris_blades: 2, af_reach: out.af_reach, ..Output::default() };
+        magnification: 1.0, digital: 1.0, gain: 1.0, iris: 1.0, iris_blades: 2, shock_time: 1.0, af_reach: out.af_reach, ..Output::default() };
     assert_eq!(out, expected);
     assert!(!poor.osd((754, 480)).unwrap().display.contains("LIGHT"));
 }

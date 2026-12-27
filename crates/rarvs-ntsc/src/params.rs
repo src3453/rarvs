@@ -20,7 +20,7 @@ pub use rarvs_fx::params::{
 pub use rarvs_ced::CedParams;
 pub use rarvs_ld::LdParams;
 pub use rarvs_tape::FmDemod;
-pub use rarvs_tape::deck::{DeckParams, HeadSet, SearchServo, TapeMode, TapeSpeed};
+pub use rarvs_tape::deck::{DeckParams, DigitalStill, HeadSet, SearchServo, TapeMode, TapeSpeed};
 pub use rarvs_magnetic_core::{JaSolver, MagneticMedia, MagneticModel};
 pub use rarvs_vcd::{DiscParams as VcdDiscParams, VcdParams};
 

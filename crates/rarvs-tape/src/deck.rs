@@ -93,6 +93,19 @@ pub enum SearchServo {
     Reel,
 }
 
+/// 一時停止で出す、フィールドメモリの絵
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DigitalStill {
+    /// メモリを使わず、止めたテープを読み続ける
+    #[default]
+    Off,
+    /// 1 フィールドを溜め、両方のフィールドで同じ行を繰り返し出す。動きのある場面でもぶれない
+    Field,
+    /// 1 フレーム (2 フィールド) を溜める。縦の解像度は落ちないが、動いているものは 2 フィールドの間で揺れる
+    Frame,
+}
+
 /// 特殊再生の設定
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -118,6 +131,10 @@ pub struct DeckParams {
     pub accel_ms: f32,
     /// 停止中に青一色の画面を出す (切ると黒)
     pub blue_back: bool,
+    /// 一時停止のとき、テープを読み続ける代わりにフィールドメモリの絵を出す
+    pub digital_still: DigitalStill,
+    /// フィールドメモリの量子化ビット数 (0 で量子化しない)
+    pub still_bits: u32,
 }
 
 impl Default for DeckParams {
@@ -135,6 +152,8 @@ impl Default for DeckParams {
             pseudo_vsync: true,
             accel_ms: 350.0,
             blue_back: true,
+            digital_still: DigitalStill::Off,
+            still_bits: 8,
         }
     }
 }
