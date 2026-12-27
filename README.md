@@ -336,3 +336,7 @@ ffmpeg -i in.mp4 -vn -ac 2 -ar 48000 -f f32le - | cargo run -p rarvs-ntsc --rele
 ## ライセンス
 
 コードは [MIT ライセンス](LICENSE)です。同梱の ffmpeg、音楽、一部のフォントなどは別の条件で配られています。一覧は [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) にあります。
+
+## 謝辞
+
+アイコンは [UltraRaid_](https://github.com/UltraRaid) によって作成されました。

@@ -320,3 +320,7 @@ Explicit modeling of vertical sync waveforms, standard-QTGMC-equivalent deinterl
 ## License
 
 The code is under the [MIT License](LICENSE). The bundled ffmpeg, the music, some fonts and a few other items have their own terms, listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## Credits
+
+The icon was made by [UltraRaid_](https://github.com/UltraRaid).
