@@ -94,7 +94,9 @@ fn time_and_date(s: &Settings, seconds: i64) -> (String, String) {
     let (days, rest) = (seconds.div_euclid(86_400), seconds.rem_euclid(86_400));
     let ((year, month, day), hour, minute) = (date_of(days), rest / 3600, rest / 60 % 60);
     let tail = if s.seconds { format!(":{:02}", rest % 60) } else { String::new() };
-    let time = if s.clock_24h {
+    let time = if s.date_format >= 3 {
+        format!("{hour:02}:{minute:02}{tail}")
+    } else if s.clock_24h {
         format!("{hour:2}:{minute:02}{tail}")
     } else {
         format!("{} {:2}:{minute:02}{tail}", if hour < 12 { "AM" } else { "PM" }, (hour + 11) % 12 + 1)
@@ -102,6 +104,8 @@ fn time_and_date(s: &Settings, seconds: i64) -> (String, String) {
     let date = match s.date_format {
         1 => format!("{year}.{month:2}.{day:2}"),
         2 => format!("{day:2}.{month:2}.{year}"),
+        3.. => format!("{year}.{month:02}.{day:02}"),
+        _ if s.osd_japanese => format!("{year}年{month:2}月{day:2}日"),
         _ => format!("{}. {day:2} {year}", MONTHS[month as usize - 1]),
     };
     (time, date)
@@ -112,6 +116,8 @@ fn stamp(s: &Settings, seconds: i64) -> String {
     match s.stamp {
         1 => date,
         2 => time,
+        _ if s.date_format == 3 => format!("{date} {time}"),
+        _ if s.date_format > 3 => format!("{date}\n{time}"),
         _ => format!("{time}\n{date}"),
     }
 }
@@ -342,6 +348,7 @@ impl Display {
             "date" => time_and_date(s, now).1,
             "Y" => year.to_string(),
             "M" => format!("{month:02}"),
+            "MON" if s.osd_japanese => format!("{month}月"),
             "MON" => MONTHS[month as usize - 1].into(),
             "D" => format!("{day:02}"),
             "h" => format!("{hour:02}"),
@@ -391,10 +398,16 @@ mod tests {
         let mut s = Settings { clock: 2, ..Settings::default() };
         let now = Display::default().now(&s);
         assert_eq!(stamp(&s, now), "PM  9:34\nOCT. 31 1998");
+        s.osd_japanese = true;
+        assert_eq!(stamp(&s, now), "PM  9:34\n1998年10月31日");
         (s.date_format, s.stamp) = (1, 1);
         assert_eq!(stamp(&s, now), "1998.10.31");
         (s.clock_24h, s.stamp, s.seconds, s.hour) = (true, 2, true, 0);
         assert_eq!(stamp(&s, Display::default().now(&s)), " 0:34:00");
+        (s.date_format, s.stamp, s.seconds, s.clock_24h, s.hour, s.month) = (3, 0, false, false, 21, 1);
+        assert_eq!(stamp(&s, Display::default().now(&s)), "1998.01.31 21:34");
+        s.date_format = 4;
+        assert_eq!(stamp(&s, Display::default().now(&s)), "1998.01.31\n21:34");
         // 31 February
         (s.month, s.stamp, s.date_format) = (2, 1, 2);
         assert_eq!(stamp(&s, Display::default().now(&s)), " 3. 3.1998");

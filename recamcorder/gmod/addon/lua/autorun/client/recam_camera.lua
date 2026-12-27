@@ -65,7 +65,7 @@ local SETTINGS = {
     { "hour", "hour", 21, 0, 23, "set time, hour" },
     { "minute", "minute", 34, 0, 59, "set time, minute" },
     { "stamp", "stamp", 0, 0, 2, "0 = time and date, 1 = only the date, 2 = only the time" },
-    { "date_format", "date_format", 0, 0, 2, "0 = OCT. 31 1998, 1 = 1998.10.31, 2 = 31.10.1998" },
+    { "date_format", "date_format", 0, 0, 4, "0 = OCT. 31 1998 (in Japanese: year, month, day with their signs), 1 = 1998.10.31, 2 = 31.10.1998, 3 = 1998.10.31 21:34 on one line, 4 = the same on two; both always with 24 hours" },
     { "24h", "clock_24h", 0, 0, 1, "24-hour clock" },
     { "seconds", "seconds", 0, 0, 1, "show the seconds" },
 

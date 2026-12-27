@@ -508,7 +508,8 @@ hook.Add("PopulateToolMenu", "Recam", function()
         panel:Button(T("今の日時を入れる", "Use the current date and time"), "recam_now")
         Combo(panel, T("画面に出すもの", "Stamp"), "recam_stamp",
             { T("時刻と日付", "Time and date"), T("日付だけ", "Date only"), T("時刻だけ", "Time only") })
-        Combo(panel, T("日付の書き方", "Date format"), "recam_date_format", { "OCT. 31 1998", "1998.10.31", "31.10.1998" })
+        Combo(panel, T("日付の書き方", "Date format"), "recam_date_format", { "OCT. 31 1998 / 1998年10月31日", "1998.10.31", "31.10.1998", T("1998.10.31 21:34 (1 行)", "1998.10.31 21:34 (one line)"),
+            T("1998.10.31 21:34 (2 行)", "1998.10.31 21:34 (two lines)") })
         panel:CheckBox(T("24 時間表示", "24-hour clock"), "recam_24h")
         panel:CheckBox(T("秒も出す", "Show seconds"), "recam_seconds")
 

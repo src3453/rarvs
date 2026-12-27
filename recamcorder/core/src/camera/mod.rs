@@ -121,7 +121,8 @@ pub struct Settings {
     pub minute: i32,
     /// 0 = time and date, 1 = only the date, 2 = only the time
     pub stamp: u8,
-    /// 0 = OCT. 31 1998, 1 = 1998.10.31, 2 = 31.10.1998
+    /// 0 = OCT. 31 1998 (1998年10月31日 with `osd_japanese`), 1 = 1998.10.31, 2 = 31.10.1998,
+    /// 3 = 1998.10.31 21:34 on one line, 4 = the same on two; both always with 24 hours
     pub date_format: u8,
     pub clock_24h: bool,
     pub seconds: bool,
