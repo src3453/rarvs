@@ -70,7 +70,7 @@ function ScrH() return 1080 end
 function IsValid(v) return v ~= nil and v ~= NULL and v ~= false end
 function isnumber(v) return type(v) == "number" end
 function isstring(v) return type(v) == "string" end
-for _, name in ipairs({ "MASK_SHOT", "MASK_SOLID_BRUSHONLY", "RT_SIZE_LITERAL", "MATERIAL_RT_DEPTH_NONE", "IMAGE_FORMAT_BGRA8888", "IMAGE_FORMAT_RGBA16161616F", "RENDERGROUP_OPAQUE" }) do _G[name] = 0 end
+for _, name in ipairs({ "MATERIAL_FOG_NONE", "MASK_SHOT", "MASK_SOLID_BRUSHONLY", "RT_SIZE_LITERAL", "MATERIAL_RT_DEPTH_NONE", "IMAGE_FORMAT_BGRA8888", "IMAGE_FORMAT_RGBA16161616F", "RENDERGROUP_OPAQUE" }) do _G[name] = 0 end
 
 local C = {}
 C.__index = C
@@ -121,6 +121,10 @@ util = { GetSunInfo = function() return sun end, IsBinaryModuleInstalled = funct
 tone, hdr = Vector(1, 16, 16), false
 render = setmetatable({
     GetHDREnabled = function() return hdr end,
+    GetRenderTarget = function() return mirror end,
+    GetViewSetup = function() return { fov = 90 } end,
+    GetFogMode = function() return fogged and 1 or 0 end,
+    GetFogDistances = function() return 400, 2000, 0 end,
     GetToneMappingScaleLinear = function() return tone end,
     SetToneMappingScaleLinear = function(v) tone = v end,
     SetGoalToneMappingScale = function() end,
@@ -205,11 +209,57 @@ function Frame(eye)
     end
     for _, f in pairs(hooks.Think) do f() end
     if holding then view = { weapon:CalcView(player, Vector(0, 0, 64), eye, 75) } weapon:CalcView(player, Vector(0, 0, 64), eye, 75) end
-    hooks.RenderScene.Recam_Room()
+    for _, f in pairs(hooks.RenderScene) do f() end
     scene = tone.x
+    -- The sky, a mirror, the depth, then the scene itself.
+    local Opaque = hooks.PostDrawOpaqueRenderables.Recam_SSAO
+    Opaque(false, true, true)
+    mirror = {}
+    Opaque(false, false, false)
+    mirror = nil
+    Opaque(true, false, false)
+    early = nil
+    local mix = materials["recam_ssao/mix"]
+    local before = mix and #mix.drawn or 0
+    Opaque(false, false, false)
+    mix = materials["recam_ssao/mix"]
+    early = (mix and #mix.drawn or 0) - before
     hooks.PostDrawTranslucentRenderables.Recam_Room(false, false)
     for _, e in ipairs({ "RenderScreenspaceEffects", "PostDrawHUD" }) do for _, f in pairs(hooks[e]) do f() end end
+    mix = materials["recam_ssao/mix"]
+    late = (mix and #mix.drawn or 0) - before - early
 end
+""")
+
+# The shade works without the camcorder.
+ssao = (here / "ssao/lua/autorun/client/recam_ssao.lua").read_text("utf8")
+lua.execute(ssao)
+lua.execute("""
+holding = false
+hooks.Think = {}
+hooks.PostDrawTranslucentRenderables = { Recam_Room = function() end }
+hooks.PostDrawHUD = {}
+Frame()
+assert(early == 1 and late == 0 and hooks.NeedsDepthPass.Recam_SSAO())
+local M = function(name) return materials["recam_ssao/" .. name].set end
+assert(math.abs(M("seen")["$c0_z"] - 1) < 1e-9 and math.abs(M("seen")["$c0_w"] - 9 / 16) < 1e-9)
+assert(M("seen")["$c1_z"] == 0) -- nothing in the hands
+assert(M("seen_blur")["$basetexture"] == "recam_ssao_found_960x540" and M("mix")["$texture1"] == "recam_ssao_seen_1920x1080")
+assert(#materials["recam_ssao/light"].drawn == 0 and M("mix")["$c1_y"] == 0)
+RunConsoleCommand("recam_ssgi", "50") RunConsoleCommand("recam_ssao_full", "1")
+fogged = true
+Frame()
+assert(M("mix")["$c0_y"] == 0.5 and M("mix")["$c1_x"] == 0.1 and M("mix")["$c1_y"] == 0.5 and M("mix")["$texture2"] == "recam_ssao_smooth_1920x1080")
+assert(M("seen_blur")["$c1_x"] == 1 / 1920 and M("light_blur")["$c1_x"] == 1 / 960 and M("light_smooth")["$c1_z"] == 4)
+-- Late: once all the same, and the fog is still known.
+RunConsoleCommand("recam_ssao_late", "1")
+Frame()
+assert(early == 0 and late == 1 and M("mix")["$c1_y"] == 0.5)
+RunConsoleCommand("recam_ssao", "0")
+Frame()
+assert(early == 0 and late == 0 and not hooks.NeedsDepthPass.Recam_SSAO())
+for name, value in pairs({ ssao = "1", ssao_late = "0", ssgi = "0", ssao_full = "0" }) do RunConsoleCommand("recam_" .. name, value) end
+hooks.PostDrawTranslucentRenderables, fogged, holding = nil, false, true
 """)
 
 for f in sorted((here / "addon/lua/autorun/client").glob("*.lua")):
@@ -240,6 +290,7 @@ function weapon:GetRecordStart() return 0 end
 state = { pitch = 1, yaw = 2, roll = 3, down = 0.01905, fov = 50, digital = 1, magnification = 1, focus = 0.4, blur = 0.02,
     gain = 1.5, noise = 0.002, shutter = 1 / 60, distortion = 0.07, vignette = 0.3, iris = 1, iris_blades = 2, af_reach = 0.12, glare = 1, glare_knee = 0.7, flare = 1, dirt = 1, lens_x = 0.05, lens_y = -0.02, smear = 1, smear_threshold = 0.9, smear_length = 0.2, infrared = 0, light = 0, searching = false, night = false }
 hooks.PopulateToolMenu.Recam()
+hooks.PopulateToolMenu.Recam_SSAO()
 for _ = 1, 60 do Frame(Angle(10, 20, 0)) end
 assert(calls.Step == 59 or calls.Step == 60, calls.Step)
 -- Source: down and to the left are positive.
@@ -265,10 +316,10 @@ assert(glow["$c1_y"] == 0.56 and glow["$c1_z"] > 8.6 and glow["$c1_z"] < 11)
 state.iris, state.iris_blades = 1, 2
 Frame(Angle(10, 20, 0))
 assert(materials["recamcorder/glow"].set["$c2_x"] == 0.7 and materials["recamcorder/flare_spots"].set["$c3_w"] == 0.7)
--- Glare and flare take their light before the blur, and it is spread without growing.
+-- Glare and flare take their light before the blur, and it is spread like the picture.
 for name, target in pairs({ glow = "glow_spread", flare = "flare_spread" }) do
     local light = materials["recamcorder/motion_" .. name].set
-    assert(light["$c0_w"] == -1 and light["$c0_x"] == 1 / 160, name)
+    assert(light["$c0_x"] == 1 / 160, name)
     assert(light["$basetexture"] == (name == "glow" and "recam_glow_spots_v1" or "recam_flare_spots_v1"), light["$basetexture"])
     assert(materials["recamcorder/" .. target].set["$basetexture"] == "recam_motion_" .. name .. "_v1", name)
 end
@@ -295,13 +346,29 @@ assert(lens["$c3_x"] == 0 and lens["$c3_y"] == 0)
 state.flare, state.dirt = 1, 1
 assert(select("#", hooks.GetMotionBlurValues.Recam_Motion()) == 4 and hooks.NeedsDepthPass.Recam_Motion())
 
+assert(materials["recam_ssao/seen"].set["$c1_z"] == 0)
+-- The shade: only through the camcorder, unless it is set to always.
+assert(early == 1 and late == 0)
+holding = false
+Frame(Angle(10, 20, 0))
+assert(early == 0 and late == 0)
+RunConsoleCommand("recam_ssao", "2")
+Frame(Angle(10, 20, 0))
+assert(early == 1 and late == 0)
+RunConsoleCommand("recam_ssao_show", "1")
+Frame(Angle(10, 20, 0))
+assert(early == 0 and late == 1)
+RunConsoleCommand("recam_ssao_show", "0")
+RunConsoleCommand("recam_ssao", "1")
+holding = true
+for _ = 1, 3 do Frame(Angle(10, 20, 0)) end
+
 -- Light above white: the scene is drawn darker, and the lens turns it up again.
-local moved = materials["recamcorder/motion_blur"].set
-assert(sets.Step[16] == 0 and lens["$c2_w"] == 0 and lens["$c0_w"] == 1 and focus["$c2_z"] == 0 and glow["$c1_w"] == 0 and moved["$c0_w"] == 0)
+assert(sets.Step[16] == 0 and lens["$c2_w"] == 0 and lens["$c0_w"] == 1 and focus["$c2_z"] == 0 and glow["$c1_w"] == 0)
 hdr = true
 Frame(Angle(10, 20, 0))
 assert(sets.Step[16] == 1 and math.abs(scene - 1.5 / 8) < 1e-9 and math.abs(lens["$c2_w"] - 8) < 1e-9 and lens["$c0_z"] == 1)
-assert(focus["$c2_z"] == 8 and glow["$c1_w"] == 8 and moved["$c0_w"] == 8 and lens["$c1_x"] == 1 and lens["$c0_w"] == 1 and tone.x == 1.5)
+assert(focus["$c2_z"] == 8 and glow["$c1_w"] == 8 and lens["$c1_x"] == 1 and lens["$c0_w"] == 1 and tone.x == 1.5)
 -- A lamp as bright as the white of the game stays strong light when the exposure goes down, but not all the way.
 for gain, white in pairs({ [0.75] = 0.75, [0.25] = 0.6 }) do
     state.gain = gain
@@ -425,10 +492,10 @@ Near(parts[256], { 0, 0, 1, 1 })
 -- Put away: the lamps go out and the tape stops.
 holding = false
 for _ = 1, 30 do Frame(Angle()) end
-assert(lamps == 0 and calls.Stop == 2 and not RECAM.State())
+assert(lamps == 0 and calls.Stop == 3 and not RECAM.State())
 RunConsoleCommand("recam_tape_enable", "1")
 for _ = 1, 30 do Frame(Angle()) end
-assert(calls.Start == 3 and not RECAM.ShowsDisplay())
+assert(calls.Start == 4 and not RECAM.ShowsDisplay())
 """)
 
 # The way of points by the numbers for the shader, and by where they really were.

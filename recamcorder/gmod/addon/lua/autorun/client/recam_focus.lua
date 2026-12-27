@@ -280,9 +280,9 @@ local function FlareIris(state)
     return { state.iris_blades, corner, GHOST * (0.4 + 0.6 * state.iris), scale > 0 and scale or 1 }
 end
 
--- Takes what is bright from the picture. Called before anything is blurred: the blur
--- makes bright spots stronger to stand for the light that the game has cut off, and
--- glare and flare would grow with that.
+-- Takes what is bright from the picture. Called before anything is blurred: out of
+-- focus, bright spots are made stronger to stand for the light that the game has cut
+-- off, and what moves gets below the brightness from which there is glare.
 function RECAM.Focus.TakeLights()
     glowLight, flareLight = nil, nil
     local state, spots, flare = RECAM.State(), Spots(), FlareSpots()

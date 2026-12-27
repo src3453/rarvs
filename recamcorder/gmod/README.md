@@ -19,6 +19,7 @@ pwsh -File recamcorder\gmod\update.ps1
 ```
 
 `garrysmod/lua/bin/gmcl_recamcorder_win64.dll` と `garrysmod/addons/recamcorder` ができる。消すときはこの 2 つを削除する。
+SSAO / SSGI は別のアドオン `garrysmod/addons/recam_ssao` として一緒に入る ([SSAO / SSGI](#ssao--ssgi))。
 
 以前の RARVS という名前の版が入っていると、導入は止まる。`gmcl_rarvs_win64.dll` と `addons/rarvs` を先に削除する。
 `data/rarvs` のパラメータファイルは、最初の起動で `data/recamcorder` に写される。
@@ -172,7 +173,7 @@ python recamcorder/gmod/build-shader.py
 これで白の 8 倍までの光が残り、グレア・スミア・ボケ・モーションブラーがその強さで決まる。絞ると白飛びの中身も戻る。
 ランプやスプライトの多くは、ゲームの中では白までの明るさしかない。そこで、ゲームの白に届いた光は強い光とみなし、白を超えた分はその上に足す。
 この間、ゲームの自動露出は止まり、カムコーダーの露出だけが働く。効いているかは `recam_stats` で分かる。
-HDR のマップで、ゲームの HDR が有効なときだけ使える。それ以外とナイトビジョンでは、今までどおり白飛びした映像から推測する。
+HDR のマップで、ゲームの HDR が有効なときだけ使える。それ以外とナイトビジョンでは、今までどおり白飛びした映像から推測する (モーションブラーは推測せず、映像の明るさのまま伸ばす)。
 `RenderScreenspaceEffects` で絵を加工するほかのアドオンや、マップの色補正は、暗い絵を受け取るため見え方が変わることがある。
 
 | 変数 | 内容 |
@@ -194,7 +195,35 @@ HDR のマップで、ゲームの HDR が有効なときだけ使える。そ�
 | `recam_motion_blur` | モーションブラー 0〜400 %。100 は実機と同じ 1/60 秒、200 は 1/30 秒のシャッター |
 | `recam_breathing` | ピントを動かしたときの画角の変化 0〜300 % |
 
-### ライト
+### SSAO / SSGI
+
+面どうしが近い所に付く影 (SSAO) と、面の色が近くの面に移る照り返し (SSGI)。どちらも画面に映っている物だけから計算する。
+DLL も reCamcorder も使わない独立したアドオン (`ssao/`) で、これだけでも動く。reCamcorder があるときは、既定ではカムコーダー越しの映像にだけ、レンズより前に掛かる。
+設定は Utilities → reCamcorder → SSAO / SSGI。
+
+これだけを入れるときは次のとおり (ビルド不要)。
+
+```powershell
+powershell -ExecutionPolicy Bypass -File recamcorder\gmod\install.ps1 -OnlySsao
+```
+
+| 変数 | 内容 |
+| --- | --- |
+| `recam_ssao` | 0 使わない、1 カムコーダーのときだけ (既定。reCamcorder がなければ常に)、2 常に。SSGI もこれに従う |
+| `recam_ssao_strength` | 影の強さ 0〜300 %、既定 100 |
+| `recam_ssao_radius` | 影の届く距離 4〜200 ユニット、既定 48 (約 0.9 m) |
+| `recam_ssao_full` | 1 で全画素で探す。0 (既定) は縦横半分で探し、元の解像度に戻す。見た目の差は小さい |
+| `recam_ssgi` | 照り返しの強さ 0〜300 %。0 でなし (既定) |
+| `recam_ssgi_radius` | 照り返しの届く距離 16〜600 ユニット、既定 160 |
+| `recam_ssao_late` | 1 でシーンの最後に掛ける。既定の 0 では、ガラス・煙・手に持った武器を描く前に掛けるので、それらに影が乗らない |
+| `recam_ssao_show` | 確認用。1 影だけ、2 照り返しだけを表示 |
+
+- 画面の外や物の裏にある面は見えないので、画面の端では影や照り返しが変わる
+- 光の当たり方は区別しないので、日なたの隅も暗くなる。マップの照明にはもともと照り返しが焼き込まれているため、SSGI はその上に足される
+- 手に持った武器も深度に入るので、一人称では 64 ユニットより近い物は影も照り返しも作らない (カムコーダー越しでは近い物も作る)
+- 霧の中では薄くなり、4000 ユニット先までに消える
+
+画面ごとに、深度から面の向きを求め、点の周りの水平線を探して見える空の割合を計算する (GTAO)。水平線を持ち上げた面の色が、隠した分だけ届く光になる。
 
 電球色のライトをレンズの横で点ける。約 10 m まで届き、暗い所のオートフォーカスも助ける。点けている間は電池が 1.8 倍の速さで減り、画面に LIGHT と出る。
 明かりは自分の画面だけに映り、ほかのプレイヤーには見えない。
@@ -267,7 +296,7 @@ DLL はフックを残すため、ゲームを終了するまでアンロード�
 
 ## 確認
 
-`check-lua.py` は、ゲームと DLL の代わりを置いてアドオンの Lua を動かす。`lens` は、レンズとノイズのシェーダーを D3D9 で画像に掛ける。`shock` は、衝撃を受けたテープの映像を書き出す。
+`check-lua.py` は、ゲームと DLL の代わりを置いてアドオンの Lua を動かす。`lens` は、レンズとノイズのシェーダーを D3D9 で画像に掛ける。`ssao` は、画像と深度に SSAO / SSGI を掛けて処理時間も出す。`shock` は、衝撃を受けたテープの映像を書き出す。
 
 ```powershell
 uv run --no-project --with lupa recamcorder/gmod/check-lua.py
@@ -275,6 +304,10 @@ uv run --no-project --with lupa recamcorder/gmod/check-lua.py
 
 ```powershell
 cargo run -p recam-gmod --example lens --profile gmod -- in.png out.png
+```
+
+```powershell
+cargo run -p recam-gmod --example ssao --profile gmod -- in.png depth.bin out.png 75
 ```
 
 ```powershell

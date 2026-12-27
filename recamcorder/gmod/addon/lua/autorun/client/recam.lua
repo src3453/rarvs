@@ -299,6 +299,8 @@ end
 function RECAM.Filming() return running and Camera() ~= nil and RECAM.State() ~= nil end
 
 hook.Add("RenderScreenspaceEffects", "Recam", function()
+    -- The add-on of recamcorder/gmod/ssao, if it is there. Most of the time it is done by now.
+    if RECAM_SSAO then RECAM_SSAO.Finish() end
     if running and Camera() then
         RECAM.Focus.TakeLights()
         RECAM.Focus.Draw()

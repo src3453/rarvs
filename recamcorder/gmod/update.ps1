@@ -76,21 +76,24 @@ try {
     Assert-Closed
     $target = if ($GarrysMod) { @{ GarrysMod = $GarrysMod } } else { @{} }
     & (Join-Path $PSScriptRoot 'install.ps1') @target 6>&1 | Tee-Object -Variable log | Out-Host
-    $dll, $addon = $log | ForEach-Object { if ("$_" -match '^Installed: (.+)$') { $Matches[1] } }
-    if (-not $addon) { throw 'install.ps1 did not say where it installed' }
+    $dll, $addon, $ssao = $log | ForEach-Object { if ("$_" -match '^Installed: (.+)$') { $Matches[1] } }
+    if (-not $ssao) { throw 'install.ps1 did not say where it installed' }
 
     Write-Step 'Compare the installed files'
-    $source = Join-Path $PSScriptRoot 'addon'
     $pairs = @(, @((Resolve-Path 'target\gmod\recam_gmod.dll').Path, $dll))
-    $names = Get-ChildItem $source -Recurse -File | ForEach-Object { [IO.Path]::GetRelativePath($source, $_.FullName) }
-    foreach ($n in $names) { $pairs += , @((Join-Path $source $n), (Join-Path $addon $n)) }
+    $extra = @()
+    foreach ($a in @(@('addon', $addon), @('ssao', $ssao))) {
+        $source, $installed = (Join-Path $PSScriptRoot $a[0]), $a[1]
+        $names = Get-ChildItem $source -Recurse -File | ForEach-Object { [IO.Path]::GetRelativePath($source, $_.FullName) }
+        foreach ($n in $names) { $pairs += , @((Join-Path $source $n), (Join-Path $installed $n)) }
+        # Left for the user to delete: they may not be ours.
+        $extra += Get-ChildItem $installed -Recurse -File | Where-Object { [IO.Path]::GetRelativePath($installed, $_.FullName) -notin $names } | ForEach-Object FullName
+    }
     foreach ($p in $pairs) {
         if ((Get-FileHash -LiteralPath $p[0]).Hash -ne (Get-FileHash -LiteralPath $p[1]).Hash) { throw "Not the same after installing: $($p[1])" }
     }
     Write-Host "$($pairs.Count) files are the same"
-    # Left for the user to delete: they may not be ours.
-    $extra = Get-ChildItem $addon -Recurse -File | ForEach-Object { [IO.Path]::GetRelativePath($addon, $_.FullName) } | Where-Object { $_ -notin $names }
-    if ($extra) { Write-Warning "In $addon but not in the repository:`n$($extra -join "`n")" }
+    if ($extra) { Write-Warning "Installed but not in the repository:`n$($extra -join "`n")" }
 
     Write-Host "`nUpdated. Start the game to use it." -ForegroundColor Green
 }

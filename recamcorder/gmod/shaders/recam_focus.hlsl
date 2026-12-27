@@ -22,6 +22,10 @@ float4 Iris : register(c2);
 static const int TAPS = 96;
 // How much brighter than white a clipped spot is taken for.
 static const float CLIPPED = 2.5;
+// That counts for small spots only: the larger the part of the iris that sees something
+// bright, the more it is a wall or a sky, which must not get brighter out of focus. This
+// is how fast it fades with that part. Edges stay smooth, as the sum still grows steadily.
+static const float FADE = 6;
 // Height / width of the iris, and the part of its width that is left on the blunt side.
 static const float TALL = 1.27;
 static const float BLUNT = 0.8;
@@ -47,11 +51,12 @@ float Edge(float2 direction)
 }
 
 // What the game has cut off comes back: its white stands for more than that. Light
-// that the picture has above white makes up for a part of it.
-float3 Restore(float3 light, float more)
+// that the picture has above white makes up for a part of it. Returns what is
+// missing, and in w whether the point is bright.
+float4 Missing(float3 light, float more)
 {
     float level = dot(light, float3(0.2126, 0.7152, 0.0722)) * (Iris.z > 0 ? Iris.z : 1);
-    return light * max((1 + more * smoothstep(0.7, 1, level)) / max(level, 1), 1);
+    return float4(light * max((1 + more * smoothstep(0.7, 1, level)) / max(level, 1) - 1, 0), smoothstep(0.4, 0.7, level));
 }
 
 // Depth, and the radius of the blur at that depth. The far end counts as infinity.
@@ -103,7 +108,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
         turn = first;
         // The brightness that the game has cut off comes back as the blur grows.
         float more = CLIPPED * saturate(reach / Screen.y / 4 - 0.25);
-        sum = Restore(sum, more);
+        float4 missing = Missing(sum, more);
         for (int i = 0; i < TAPS; i++)
         {
             turn = Rotate(turn);
@@ -114,12 +119,14 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
             // What is behind must not spread over something sharp in front.
             float size = there.x > here.x ? min(there.y, here.y * 1.5) : there.y;
             float covers = smoothstep(distance - edge, distance + edge, size);
-            float3 light = Restore(tex2Dlod(Picture, float4(at, 0, 0)).rgb, more);
+            float3 light = tex2Dlod(Picture, float4(at, 0, 0)).rgb;
             // The points lie further apart towards the corners and stand for more.
             float weight = reached * reached;
             sum += lerp(sum / count, light, covers) * weight;
+            missing += lerp(missing / count, Missing(light, more), covers) * weight;
             count += weight;
         }
+        sum += missing.rgb * pow(saturate(1 - missing.w / count), FADE);
     }
     return float4(sum / count, 1);
 }

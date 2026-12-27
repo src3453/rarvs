@@ -7,25 +7,14 @@ sampler Picture : register(s0); // linear when read
 sampler Ways : register(s1); // from recam_motion.hlsl
 sampler Longest : register(s2); // from recam_motion_tile.hlsl
 
-// x, y: size of a pixel, z: width / height, w: 0 = the picture is cut off at white,
-// else what brings the white of the game to 1 in a picture that still has more.
-// Below 0, it has only the light for glare and flare, which must not get any stronger.
+// x, y: size of a pixel, z: width / height
 float4 Screen : register(c0);
 
 static const int PAIRS = 20;
 static const float2 TILES = float2(40, 24);
-// How much brighter than white a clipped spot is taken for, as in recam_focus.hlsl.
-static const float CLIPPED = 2.5;
-
-// Light at a point; what the game has cut off comes back where the spot moves,
-// as in recam_focus.hlsl.
-float3 Light(float2 uv, float size)
-{
-    float3 light = tex2Dlod(Picture, float4(uv, 0, 0)).rgb;
-    float more = Screen.w < 0 ? 0 : CLIPPED * saturate(size / Screen.x / 8 - 0.25);
-    float level = dot(light, float3(0.2126, 0.7152, 0.0722)) * (Screen.w > 0 ? Screen.w : 1);
-    return light * max((1 + more * smoothstep(0.7, 1, level)) / max(level, 1), 1);
-}
+// As it is, without making up for what the game has cut off at white: a bright wall
+// must not get brighter when the camera moves.
+float3 Light(float2 uv) { return tex2Dlod(Picture, float4(uv, 0, 0)).rgb; }
 
 float Covers(float distance, float size) { return smoothstep(-Screen.x, Screen.x, size * 0.5 - distance); }
 
@@ -40,7 +29,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
     float2 longest = tex2Dlod(Longest, float4(uv + (float2(start, other) - 0.5) * 0.5 / TILES, 0, 0)).rg;
     float3 here = tex2Dlod(Ways, float4(uv, 0, 0)).rgb;
     float own = length(here.rg * square);
-    float3 centre = Light(uv, own);
+    float3 centre = Light(uv);
     float3 sum = centre;
     float count = 1;
 
@@ -64,7 +53,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
             {
                 float2 at = uv + way * (side > 0 ? part : -part);
                 float3 there = tex2Dlod(Ways, float4(at, 0, 0)).rgb;
-                light[side] = Light(at, length(there.rg * square));
+                light[side] = Light(at);
                 // Something nearer gets here by its own way; what is behind shows
                 // where this point moves out of the way.
                 float behind = saturate((there.b - here.b) / (here.b * 0.05) + 0.5);

@@ -1,9 +1,11 @@
 # Build the Garry's Mod module and copy it and the Lua add-on into the game.
 #
-#   powershell -ExecutionPolicy Bypass -File recamcorder\gmod\install.ps1 [-GarrysMod <folder>]
+#   powershell -ExecutionPolicy Bypass -File recamcorder\gmod\install.ps1 [-GarrysMod <folder>] [-OnlySsao]
 #
+# -OnlySsao copies nothing but the SSAO / SSGI add-on, which works by itself and
+# needs no build.
 # Close the game first: it keeps the DLL open until it exits.
-param([string]$GarrysMod)
+param([string]$GarrysMod, [switch]$OnlySsao)
 $ErrorActionPreference = 'Stop'
 
 if (-not $GarrysMod) {
@@ -16,6 +18,17 @@ if (-not $GarrysMod) {
 }
 $game = Join-Path $GarrysMod 'garrysmod'
 if (-not (Test-Path (Join-Path $game 'lua'))) { throw "$GarrysMod is not a Garry's Mod folder" }
+
+function Install-Ssao {
+    $ssao = Join-Path $game 'addons\recam_ssao'
+    New-Item -ItemType Directory -Force $ssao | Out-Null
+    Copy-Item (Join-Path $PSScriptRoot 'ssao\*') $ssao -Recurse -Force
+    Write-Host "Installed: $ssao"
+}
+if ($OnlySsao) {
+    Install-Ssao
+    return
+}
 
 $root = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 Push-Location $root
@@ -36,6 +49,7 @@ try {
     Copy-Item 'recamcorder\gmod\addon\*' $addon -Recurse -Force
     Write-Host "Installed: $bin\gmcl_recamcorder_win64.dll"
     Write-Host "Installed: $addon"
+    Install-Ssao
 }
 finally {
     Pop-Location

@@ -223,14 +223,13 @@ local function Active()
     return state and state.shutter > 0 and camera[2] and state or nil
 end
 
-local function Spread(material, source, all, longest, width, height, white)
+local function Spread(material, source, all, longest, width, height)
     material:SetTexture("$basetexture", source)
     material:SetTexture("$texture1", all)
     material:SetTexture("$texture2", longest)
     material:SetFloat("$c0_x", 1 / width)
     material:SetFloat("$c0_y", 1 / height)
     material:SetFloat("$c0_z", ScrW() / ScrH())
-    material:SetFloat("$c0_w", white)
 end
 
 -- Blurs what is on the screen. Called before the lens.
@@ -276,7 +275,7 @@ function RECAM.Motion.Draw()
     local tone = render.GetToneMappingScaleLinear()
     render.SetToneMappingScaleLinear(Vector(1, 1, 1))
     render.UpdateScreenEffectTexture()
-    Spread(blur, render.GetScreenEffectTexture(), all, longest, w, h, RECAM.Focus.WhiteScale())
+    Spread(blur, render.GetScreenEffectTexture(), all, longest, w, h)
     render.SetMaterial(blur)
     render.DrawScreenQuad()
     render.SetToneMappingScaleLinear(tone)
@@ -284,13 +283,13 @@ function RECAM.Motion.Draw()
 end
 
 -- The same for the small picture `source` of what is bright, for the "glow" or the
--- "flare". Its light is spread, but does not grow. Returns the picture to use.
+-- "flare". Returns the picture to use.
 function RECAM.Motion.Spread(name, source, width, height)
     local material = Lights[name]()
     if not current or not material then return source end
     local target = GetRenderTargetEx("recam_motion_" .. name .. "_v1", width, height, RT_SIZE_LITERAL,
         MATERIAL_RT_DEPTH_NONE, bit.bor(4, 8, 256, 512), 0, IMAGE_FORMAT_BGRA8888)
-    Spread(material, source, current[1], current[2], width, height, -1)
+    Spread(material, source, current[1], current[2], width, height)
     Pass(target, width, height, material)
     return target
 end
