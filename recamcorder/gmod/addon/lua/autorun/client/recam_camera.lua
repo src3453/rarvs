@@ -79,6 +79,7 @@ local SETTINGS = {
 local WHOLE = { picture = true, osd = true, clock = true, year = true, month = true, day = true, hour = true, minute = true,
     stamp = true, date_format = true, iris_blades = true }
 
+CreateClientConVar("recam_osd_language", "0", true, false, "Camcorder: language of the display: 0 = that of the game's menu, 1 = English, 2 = Japanese", 0, 2)
 CreateClientConVar("recam_mic", "1", true, false, "Camcorder: hear the game through its microphone", 0, 1)
 
 local CV = {}
@@ -98,19 +99,25 @@ function RECAM.ApplyCamera()
         end
         out[i] = string.format('"%s":%s', s[2], text)
     end
+    local language = GetConVar("recam_osd_language"):GetInt()
+    out[#out + 1] = string.format('"osd_japanese":%s', tostring(language == 2 or language == 0 and RECAM.T("ja", "en") == "ja"))
     RECAM.Osd.Fields(out)
     local ok, err = recamcorder.SetCamera("{" .. table.concat(out, ",") .. "}")
     if not ok then RECAM.Say(err) end
 end
 
-for _, s in ipairs(SETTINGS) do
-    local name = "recam_" .. s[1]
-    CV[s[1]] = CreateClientConVar(name, tostring(s[3]), true, false, "Camcorder: " .. s[6], s[4], s[5])
+local function ApplyOnChange(name)
     cvars.AddChangeCallback(name, function()
         -- A slider sends many values a second.
         timer.Create("Recam_ApplyCamera", 0.05, 1, RECAM.ApplyCamera)
     end, "Recam_Camera")
 end
+for _, s in ipairs(SETTINGS) do
+    local name = "recam_" .. s[1]
+    CV[s[1]] = CreateClientConVar(name, tostring(s[3]), true, false, "Camcorder: " .. s[6], s[4], s[5])
+    ApplyOnChange(name)
+end
+ApplyOnChange("recam_osd_language")
 
 function RECAM.Setting(name) return CV[name] end
 

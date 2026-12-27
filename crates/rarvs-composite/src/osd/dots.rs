@@ -67,8 +67,7 @@ mod tests {
     #[test]
     fn reads_the_source() {
         let g = &builtin().glyphs;
-        // 半角カナは描いている途中なので、ここでは求めない
-        assert!((' '..='~').chain("▶◀■●".chars()).all(|c| g[&c].w == HALF));
+        assert!((' '..='~').chain('｡'..='ﾟ').chain("▶◀■●".chars()).all(|c| g[&c].w == HALF));
         assert!(parse("name: x\n\nU+0041 A\n#.\n").is_err());
         let icon = format!("U+E000 hi8\n{}", "#.#\n".repeat(HEIGHT));
         let font = parse(&icon).unwrap();

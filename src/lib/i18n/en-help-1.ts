@@ -352,7 +352,7 @@ export const help1: Record<string, string> = {
   "tbc.bits": "Line-memory A/D bits. Fewer bits coarsen tone. 0 means no quantization.",
   "tbc.regenerate_sync":
     "Regenerates and outputs sync and blanking. TBC-induced offsets can no longer be corrected by the receiver's AFC. Off passes the original sync (the receiver's AFC partially cancels TBC errors).",
-  "rf.enabled": "Models receiving the deck's RF output (antenna jack) on the TV tuner.",
+  "rf.enabled": "Models reception through a tuner (over the air or via the antenna jack). Placement selects where it happens.",
   "rf.placement":
     "Deck → TV: the played deck's RF goes to the TV (after tape degradation).\nBroadcast → recording: a broadcast received over the air is recorded (snow and ghosts are recorded too, then suffer tape degradation).\nBoth: watch a recorded broadcast over RF; the two noise stages are independent.",
   "rf.snow_ire": "Amount of received noise (snow). The static seen with a weak signal.",

@@ -31,7 +31,7 @@ export function setRfStage(p: Params, stage: RfStage, on: boolean): void {
   if (stage === "before") stages.before = on;
   else stages.after = on;
   p.rf.enabled = stages.before || stages.after;
-  p.rf.placement = stages.before && stages.after ? "both" : stages.before ? "before_tape" : "after_tape";
+  p.rf.placement = stages.before && stages.after ? "both" : stages.after ? "after_tape" : "before_tape";
   // 放送に載せるにはコンポジット信号が要る (DV / Digital8 の取り込み設定は壊さない)
   if (on && !isDigitalFormat(p.tape.format)) p.encoder.enabled = true;
 }

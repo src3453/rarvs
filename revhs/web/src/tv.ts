@@ -7,7 +7,7 @@ import type { Frame, Link, TvButton, TvState } from "./link.ts";
 import { models } from "./model.ts";
 import { type Touch, touchable } from "./touch.ts";
 import { canvas, type Grain, OSD } from "./textures.ts";
-import { osd, say } from "./words.ts";
+import { say } from "./words.ts";
 
 export const SCREEN = { w: 4.07, h: 3.05 };
 
@@ -71,8 +71,8 @@ function drawMenu(g: CanvasRenderingContext2D, title: string, row: string, scan:
     const tall = i === scan ? 28 : i === 0 ? 16 : 6;
     g.fillRect(320 + i * 16 - 2, 248 - tall / 2, i === scan ? 8 : 4, tall);
   }
-  put(osd("< >:ﾁｮｳｾｲ OK:ﾋｮｳｼﾞｭﾝ", "< >:ADJUST OK:RESET"), 284);
-  put(osd("BACK:ｵﾜﾘ", "BACK:EXIT"), 320);
+  put(say("< >:ﾁｮｳｾｲ OK:ﾋｮｳｼﾞｭﾝ", "< >:ADJUST OK:RESET"), 284);
+  put(say("BACK:ｵﾜﾘ", "BACK:EXIT"), 320);
 }
 
 function drawOsd(g: CanvasRenderingContext2D, w: number, h: number, text: string, scan: number): void {

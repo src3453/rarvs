@@ -6,7 +6,7 @@
 //!
 //! - `{battery}` icon, `{battery_min}`, `{battery_pct}`
 //! - `{mode}` REC or STBY in colour, `{rec}` and `{stby}` only one of them
-//! - `{counter}` 0:12:34, `{tape_min}` minutes left
+//! - `{counter}` 0:12:34, `{tape_min}` minutes left, `{min}` the unit after them
 //! - `{steady}` icon, `{af}` icon that blinks while the autofocus searches
 //! - `{mf}` MF while it is focused by hand
 //! - `{night}`, `{light}`, `{iris}`, `{spot}`: only while they are on
@@ -14,6 +14,8 @@
 //! - `{zoom_x}` magnification, `{focus}` distance in focus
 //! - `{stamp}`, `{date}`, `{time}` as set for the clock, and its parts `{Y}` `{M}`
 //!   `{MON}` `{D}` `{h}` `{h12}` `{ampm}` `{m}` `{s}`
+//!
+//! The words are in the language of `Settings::osd_japanese`.
 //!
 //! A line whose words are all empty takes no room, and neither does one that
 //! has only tags. What is unknown here is left to the markup, like `{icon:tape}`.
@@ -34,9 +36,9 @@ const LIGHT_DRAIN: f64 = 0.8;
 pub const LONGEST: usize = 4000;
 /// What the user starts from: it looks like `Settings::osd` = 1.
 pub const TEXT: &str = "\
-<edge=black><pos=56,40><align=left>{battery}  {battery_min}min
+<edge=black><pos=56,40><align=left>{battery}  {battery_min}{min}
 <pos=698,40><align=right>{mode}  {counter}
-<pos=698,72><align=right>SP  {icon:tape} {tape_min}min
+<pos=698,72><align=right>SP  {icon:tape} {tape_min}{min}
 <pos=56,72><align=left>{steady}
 <pos=98,72><align=left>{af}{mf}
 <pos=56,104><align=left>
@@ -233,13 +235,13 @@ impl Display {
 
         let word = |name: &str| self.word(name, s, zoom, out).unwrap_or_default();
         if s.osd_battery {
-            put(56, 40, "left", &format!("{}  {}min", word("battery"), word("battery_min")));
+            put(56, 40, "left", &format!("{}  {}{}", word("battery"), word("battery_min"), word("min")));
         }
         if s.osd_counter {
             put(698, 40, "right", &format!("{}  {}", word("mode"), word("counter")));
         }
         if s.osd_tape {
-            put(698, 72, "right", &format!("SP  {{icon:tape}} {}min", word("tape_min")));
+            put(698, 72, "right", &format!("SP  {{icon:tape}} {}{}", word("tape_min"), word("min")));
         }
         if s.osd_steady {
             put(56, 72, "left", &word("steady"));
@@ -280,9 +282,11 @@ impl Display {
     /// What a word in braces stands for now; None = no word of the camcorder.
     fn word(&self, name: &str, s: &Settings, zoom: &Zoom, out: &Output) -> Option<String> {
         let only = |on: bool, text: &str| if on { text.to_string() } else { String::new() };
+        let say = |ja: &'static str, en: &'static str| if s.osd_japanese { ja } else { en };
         let left = 1.0 - self.used / 60.0 / s.battery_minutes as f64;
         let tape = self.tape as i64;
-        let (rec, stby) = ("<color=#ff4030>⏺</color> REC", "<color=#40ff60>STBY</color>");
+        let rec = say("<color=#ff4030>⏺</color> ﾛｸｶﾞ", "<color=#ff4030>⏺</color> REC");
+        let stby = say("<color=#40ff60>ｽﾀﾝﾊﾞｲ</color>", "<color=#40ff60>STBY</color>");
         let iris = format!("F{:.1}", s.iris.max(super::exposure::OPEN));
         let now = self.now(s);
         let ((year, month, day), rest) = (date_of(now.div_euclid(86_400)), now.rem_euclid(86_400));
@@ -303,26 +307,27 @@ impl Display {
             "stby" => only(!self.recording, stby),
             "counter" => format!("{}:{:02}:{:02}", tape / 3600, tape / 60 % 60, tape % 60),
             "tape_min" => (s.tape_minutes as i64 - tape / 60).max(0).to_string(),
+            "min" => say("分", "min").into(),
             "steady" => if s.steady { "{icon:steadyshot}" } else { "{icon:steady_off}" }.into(),
             // It blinks while the lens looks for the subject.
             "af" => only(out.searching && self.time * 3.0 % 1.0 < 0.6, "{icon:af}"),
             "mf" => only(s.manual_focus && s.autofocus && !out.searching, "MF"),
-            "night" => only(s.night, "{icon:nightvision} NIGHTVISION"),
-            "light" => only(s.light, "LIGHT"),
+            "night" => only(s.night, say("{icon:nightvision} ﾅｲﾄﾋﾞｼﾞｮﾝ", "{icon:nightvision} NIGHTVISION")),
+            "light" => only(s.light, say("ﾗｲﾄ", "LIGHT")),
             "iris" => only(s.iris > 0.0 && !s.night, &iris),
-            "spot" => only(!s.ae_whole && (s.auto_exposure || s.night), "SPOT AE"),
+            "spot" => only(!s.ae_whole && (s.auto_exposure || s.night), say("ｽﾎﾟｯﾄ ｿｯｺｳ", "SPOT AE")),
             "iris_change" => {
                 let now = match s.iris {
-                    _ if s.night => "OPEN",
-                    0.0 => "AUTO",
+                    _ if s.night => say("ｶｲﾎｳ", "OPEN"),
+                    0.0 => say("ｼﾞﾄﾞｳ", "AUTO"),
                     _ => &iris,
                 };
-                only(self.iris_at.is_some_and(|at| self.time - at < IRIS_SHOWN), &format!("IRIS {now}"))
+                only(self.iris_at.is_some_and(|at| self.time - at < IRIS_SHOWN), &format!("{} {now}", say("ｼﾎﾞﾘ", "IRIS")))
             }
             "zoom" => self.zoom_scale(zoom, out),
             "zoom_x" => times(out.magnification),
             // Farther than this it is sharp to the horizon.
-            "focus" if out.focus < 0.02 => "INF".into(),
+            "focus" if out.focus < 0.02 => say("ﾑｹﾞﾝ", "INF").into(),
             "focus" => {
                 let metres = 1.0 / out.focus;
                 if metres < 0.995 { format!("{metres:.2}m") } else { format!("{metres:.1}m") }
@@ -330,7 +335,7 @@ impl Display {
             "focus_change" => {
                 let turned = self.focus_at.is_some_and(|at| self.time - at < IRIS_SHOWN);
                 let metres = self.word("focus", s, zoom, out).unwrap_or_default();
-                only(turned && s.manual_focus && s.autofocus, &format!("FOCUS {metres}"))
+                only(turned && s.manual_focus && s.autofocus, &format!("{} {metres}", say("ﾋﾟﾝﾄ", "FOCUS")))
             }
             "stamp" => stamp(s, now),
             "time" => time_and_date(s, now).0,

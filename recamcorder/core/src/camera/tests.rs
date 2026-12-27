@@ -300,6 +300,37 @@ fn the_display_can_be_chosen() {
     assert_eq!(long.osd_text.unwrap().chars().count(), 4000);
 }
 
+/// Every word comes in both languages, and the built-in font can draw it.
+#[test]
+fn the_display_speaks_japanese() {
+    let face = rarvs_composite::osd::face::vcr(1.0);
+    let show = |japanese: bool, s: &str| {
+        let s = format!(r#"{{"osd_japanese":{japanese},"ae_whole":false,"manual_focus":true,"clock":2,{s}}}"#);
+        let mut c = Camera::new(Settings::from_json(&s).unwrap(), Features::ALL, 1);
+        c.step(&still());
+        let new = Settings { iris: if c.settings().iris > 0.0 { 0.0 } else { 2.8 }, ..c.settings().clone() };
+        c.set_settings(new);
+        c.step(&Input { recording: s.contains("light"), focus: 1.0, ..still() });
+        c.osd((754, 480)).unwrap().display
+    };
+    for (settings, japanese, english) in [
+        (r#""night":true"#, ["ｽﾀﾝﾊﾞｲ", "110分", "ﾅｲﾄﾋﾞｼﾞｮﾝ", "ｽﾎﾟｯﾄ ｿｯｺｳ", "ｼﾎﾞﾘ ｶｲﾎｳ"], ["STBY", "110min", "NIGHTVISION", "SPOT AE", "IRIS OPEN"]),
+        (r#""light":true,"iris":2.8"#, ["ﾛｸｶﾞ", "120分", "ﾗｲﾄ", "ﾋﾟﾝﾄ ", "ｼﾎﾞﾘ ｼﾞﾄﾞｳ"], ["REC", "120min", "LIGHT", "FOCUS ", "IRIS AUTO"]),
+    ] {
+        // The items, and the text that the user starts from.
+        for osd in [1, 3] {
+            let settings = format!(r#"{settings},"osd":{osd}"#);
+            for (on, words, others) in [(true, japanese, english), (false, english, japanese)] {
+                let text = show(on, &settings);
+                for (word, other) in words.iter().zip(others) {
+                    assert!(text.contains(word) && !text.contains(other), "{word} {other} in {text}");
+                }
+                assert!(text.chars().all(|c| c == '\n' || face.has(c)), "{text}");
+            }
+        }
+    }
+}
+
 #[test]
 fn the_light_empties_the_battery() {
     let minutes = |light| {

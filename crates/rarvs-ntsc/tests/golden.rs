@@ -46,6 +46,7 @@ fn full() -> Params {
     p.tape.dropout_rate = p.tape.dropout_rate.max(0.001);
     p.transport.tracking_error = 0.2;
     p.rf.enabled = true;
+    p.rf.placement = rarvs_ntsc::params::RfPlacement::AfterTape;
     p.rf.snow_ire = 3.0;
     p.rf.ghost_gain = 0.1;
     p.rf.interference_ire = 1.0;

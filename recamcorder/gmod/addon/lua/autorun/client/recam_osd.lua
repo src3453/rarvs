@@ -27,6 +27,7 @@ local WORDS = {
     { "{mode} {rec} {stby}", "REC / STBY、録画中だけ、待機中だけ", "REC / STBY, only while recording, only while not" },
     { "{counter} {tape_min}", "テープのカウンタ、残り (分)", "Tape counter, minutes left" },
     { "{battery} {battery_min} {battery_pct}", "電池のアイコン、残り (分)、残り (%)", "Battery icon, minutes left, percent left" },
+    { "{min}", "残りの後に付ける単位 (分 / min)", "The unit after what is left (min)" },
     { "{steady} {af} {mf}", "手振れ補正、ピントを探す間だけ点滅、マニュアルフォーカスの間だけ", "Stabiliser, blinks while the focus searches, only with manual focus" },
     { "{night} {light} {iris} {spot}", "使っている間だけ出る", "Only while they are in use" },
     { "{iris_change} {focus_change} {zoom}", "変えた直後の 2 秒だけ出る", "For 2 seconds after a change" },

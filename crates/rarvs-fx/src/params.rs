@@ -132,9 +132,9 @@ impl Default for DeinterlaceParams {
 #[serde(rename_all = "snake_case")]
 pub enum RfPlacement {
     /// テープの前: 放送を受信して録画した (受信時の劣化ごとテープに記録される)
+    #[default]
     BeforeTape,
     /// テープの後: デッキの RF 出力をテレビのアンテナ端子で受けた
-    #[default]
     AfterTape,
     /// 両方: 放送を録画し、さらにデッキから RF でテレビに入れた (雑音は独立)
     Both,
@@ -208,7 +208,7 @@ impl Default for RfParams {
     fn default() -> Self {
         Self {
             enabled: false,
-            placement: RfPlacement::AfterTape,
+            placement: RfPlacement::BeforeTape,
             snow_ire: 3.0,
             ghost_delay_us: 1.2,
             ghost_gain: 0.12,

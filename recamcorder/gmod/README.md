@@ -97,6 +97,7 @@ Weapons → reCamcorder → reCamcorder (`weapon_recamcorder`)。手に持って
 | `recam_fov` | 広角端の画角 30〜100° |
 | `recam_osd` | 0 表示なし (全パラメータの「OSD」を有効にしていればそちらが出る)、1 下の項目のうち選んだもの (既定)、2 日時だけ、3 自分で書いた内容 |
 | `recam_osd_battery` / `counter` / `tape` / `steady` / `af` / `modes` / `iris` / `zoom` / `date` | `recam_osd 1` で出す項目。順に、電池、REC とカウンタ、テープの残り、手振れ補正、ピントを探している印とマニュアルフォーカス、ナイトビジョン・ライト・絞り・スポット測光、絞りを変えた直後の値、ズームの目盛り、日時。既定はすべて 1 |
+| `recam_osd_language` | 表示の言語。0 ゲームのメニューの言語に合わせる (既定)、1 英語、2 日本語 (半角カナ)。日付の書き方は `recam_date_format` で選ぶ |
 | `recam_osd_edit` | 表示の内容を書くウィンドウを開き、`recam_osd 3` にする (コマンド) |
 | `recam_tape` / `battery` | テープの長さと電池の持ち 5〜480 分 |
 | `recam_clock` | 0 PC の時計、1 設定した日時から進む、2 設定した日時で止める |

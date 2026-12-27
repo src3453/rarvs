@@ -95,6 +95,8 @@ pub struct Settings {
     /// 0 = nothing, 1 = the items below, 2 = only the date and time,
     /// 3 = the texts `osd_text` and `osd_tape_text`
     pub osd: u8,
+    /// The words of the display are Japanese instead of English.
+    pub osd_japanese: bool,
     pub osd_battery: bool,
     pub osd_counter: bool,
     pub osd_tape: bool,
@@ -171,6 +173,7 @@ impl Default for Settings {
             night_noise: 100.0,
             picture: 0,
             osd: 1,
+            osd_japanese: false,
             osd_battery: true,
             osd_counter: true,
             osd_tape: true,

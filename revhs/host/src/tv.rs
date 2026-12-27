@@ -5,7 +5,7 @@
 use crate::media::{FIELD_RATE, HEIGHT, Reel, WIDTH, sample_at};
 use crate::osd::Key;
 use crate::programs;
-use crate::words::osd;
+use crate::words::say;
 use rarvs_fx::audio::AudioProcessor;
 use rarvs_ntsc::params::{AudioMode, Connection, Params, RfParams, RfPlacement};
 use rarvs_ntsc::{Pipeline, RgbFrame, RgbaFrame};
@@ -69,8 +69,8 @@ impl Cable {
 
     fn name(self) -> &'static str {
         match self {
-            Cable::Composite => osd("ﾋﾞﾃﾞｵ 1", "VIDEO 1"),
-            Cable::SVideo => osd("Sﾋﾞﾃﾞｵ 1", "S-VIDEO 1"),
+            Cable::Composite => say("ﾋﾞﾃﾞｵ 1", "VIDEO 1"),
+            Cable::SVideo => say("Sﾋﾞﾃﾞｵ 1", "S-VIDEO 1"),
         }
     }
 }
@@ -213,9 +213,9 @@ impl Tv {
         let s = self.status;
         let text = match b {
             TvButton::Input | TvButton::ChUp | TvButton::ChDown => self.source(),
-            TvButton::BrightUp | TvButton::BrightDown => format!("{} {:2}", osd("ｱｶﾙｻ", "BRIGHT"), s.brightness),
-            _ if s.mute => osd("ｼｮｳｵﾝ", "MUTE").to_owned(),
-            _ => format!("{} {:2}", osd("ｵﾝﾘｮｳ", "VOL"), s.volume),
+            TvButton::BrightUp | TvButton::BrightDown => format!("{} {:2}", say("ｱｶﾙｻ", "BRIGHT"), s.brightness),
+            _ if s.mute => say("ｼｮｳｵﾝ", "MUTE").to_owned(),
+            _ => format!("{} {:2}", say("ｵﾝﾘｮｳ", "VOL"), s.volume),
         };
         self.osd = Some((text, 150));
     }
@@ -224,8 +224,8 @@ impl Tv {
     fn show_menu(&mut self) {
         self.status.menu = true;
         let scan = self.status.overscan;
-        let name = if scan < 0 { osd("ｱﾝﾀﾞｰｽｷｬﾝ", "UNDERSCAN") } else { osd("ｵｰﾊﾞｰｽｷｬﾝ", "OVERSCAN") };
-        self.osd = Some((format!("{}\n>{name:<9} {:2}%", osd("ﾃﾚﾋﾞ ﾒﾆｭｰ", "TV MENU"), scan.unsigned_abs()), MENU_FIELDS));
+        let name = if scan < 0 { say("ｱﾝﾀﾞｰｽｷｬﾝ", "UNDERSCAN") } else { say("ｵｰﾊﾞｰｽｷｬﾝ", "OVERSCAN") };
+        self.osd = Some((format!("{}\n>{name:<9} {:2}%", say("ﾃﾚﾋﾞ ﾒﾆｭｰ", "TV MENU"), scan.unsigned_abs()), MENU_FIELDS));
     }
 
     /// メニューが出ているあいだの、リモコンの矢印と OK と BACK

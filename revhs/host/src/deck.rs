@@ -6,7 +6,7 @@
 use crate::library::{Library, Loaded, fade, now, slot_seconds, this_year};
 use crate::media::{FIELD_RATE, HEIGHT, Reel, WIDTH, sample_at};
 use crate::osd::{Action, Item, Key, Menu, Settings, Values, speed_name, tracking_bar};
-use crate::words::{osd, say};
+use crate::words::say;
 use crate::record::{GOP, Recorder, Saved};
 use crate::sound::MechanismSound;
 use rarvs_decksound::assets::Shot;
@@ -113,23 +113,23 @@ enum After {
 // 何か所かで出す、画面の文字。字の選び方は [`crate::osd`] と同じ
 
 fn stopped() -> &'static str {
-    osd("ﾃｲｼ ■", "STOP ■")
+    say("ﾃｲｼ ■", "STOP ■")
 }
 
 fn forward() -> &'static str {
-    osd("ﾊﾔｵｸﾘ ▶▶", "FF ▶▶")
+    say("ﾊﾔｵｸﾘ ▶▶", "FF ▶▶")
 }
 
 fn rewind() -> &'static str {
-    osd("ﾏｷﾓﾄﾞｼ ◀◀", "REW ◀◀")
+    say("ﾏｷﾓﾄﾞｼ ◀◀", "REW ◀◀")
 }
 
 fn no_tape() -> &'static str {
-    osd("ﾃｰﾌﾟｶﾞｱﾘﾏｾﾝ", "NO TAPE")
+    say("ﾃｰﾌﾟｶﾞｱﾘﾏｾﾝ", "NO TAPE")
 }
 
 fn no_signal() -> &'static str {
-    osd("ｼﾝｺﾞｳｶﾞｱﾘﾏｾﾝ", "NO SIGNAL")
+    say("ｼﾝｺﾞｳｶﾞｱﾘﾏｾﾝ", "NO SIGNAL")
 }
 
 /// ビデオスイッチで選んだ、テレビに出す映像
@@ -145,8 +145,8 @@ pub enum Source {
 impl Source {
     fn name(self) -> &'static str {
         match self {
-            Source::Deck => osd("ﾃﾞｯｷ", "DECK"),
-            Source::Line => osd("ﾗｲﾝﾆｭｳﾘｮｸ", "LINE IN"),
+            Source::Deck => say("ﾃﾞｯｷ", "DECK"),
+            Source::Line => say("ﾗｲﾝﾆｭｳﾘｮｸ", "LINE IN"),
         }
     }
 }
@@ -567,7 +567,7 @@ impl Deck {
             Button::TrackUp | Button::TrackDown => {
                 let step = if b == Button::TrackUp { 0.05 } else { -0.05 };
                 self.manual = (self.manual + step).clamp(-1.0, 1.0);
-                self.osd = Some((format!("{}\n{}", osd("ﾄﾗｯｷﾝｸﾞ", "TRACKING"), tracking_bar(self.manual)), OSD_FIELDS));
+                self.osd = Some((format!("{}\n{}", say("ﾄﾗｯｷﾝｸﾞ", "TRACKING"), tracking_bar(self.manual)), OSD_FIELDS));
             }
             Button::Reset => {
                 let pos = self.transport.position();
@@ -601,7 +601,7 @@ impl Deck {
     }
 
     fn rec_text(&self) -> &'static str {
-        if self.take.as_ref().is_some_and(|t| t.paused) { osd("ﾛｸｶﾞ ｲﾁｼﾞﾃｲｼ", "REC PAUSE") } else { osd("ﾛｸｶﾞ ●", "REC ●") }
+        if self.take.as_ref().is_some_and(|t| t.paused) { say("ﾛｸｶﾞ ｲﾁｼﾞﾃｲｼ", "REC PAUSE") } else { say("ﾛｸｶﾞ ●", "REC ●") }
     }
 
     fn recording(&self) -> bool {
@@ -611,8 +611,8 @@ impl Deck {
     /// 録画ボタン。つめの残ったテープが止まっていて、入力に映像が来ているときだけ効く
     fn record(&mut self) {
         let refusal = match (&self.tape, self.phase) {
-            (Some(t), Phase::Stop) if self.saving(&t.id) => osd("ｵﾏﾁｸﾀﾞｻｲ", "PLEASE WAIT"),
-            (Some(t), Phase::Stop) if t.protected => osd("ﾛｸｶﾞﾃﾞｷﾏｾﾝ", "CANNOT REC"),
+            (Some(t), Phase::Stop) if self.saving(&t.id) => say("ｵﾏﾁｸﾀﾞｻｲ", "PLEASE WAIT"),
+            (Some(t), Phase::Stop) if t.protected => say("ﾛｸｶﾞﾃﾞｷﾏｾﾝ", "CANNOT REC"),
             (Some(_), Phase::Stop) if self.line.is_none() => no_signal(),
             (Some(_), Phase::Stop) => {
                 self.go(TapeMode::Play);
@@ -812,10 +812,10 @@ impl Deck {
 
     fn go(&mut self, mode: TapeMode) {
         self.show(Some(match mode {
-            TapeMode::Play => osd("ｻｲｾｲ ▶", "PLAY ▶"),
+            TapeMode::Play => say("ｻｲｾｲ ▶", "PLAY ▶"),
             TapeMode::Cue => forward(),
             TapeMode::Review => rewind(),
-            TapeMode::Still => osd("ｲﾁｼﾞﾃｲｼ", "PAUSE"),
+            TapeMode::Still => say("ｲﾁｼﾞﾃｲｼ", "PAUSE"),
             TapeMode::Stop => stopped(),
         }));
         match self.phase {

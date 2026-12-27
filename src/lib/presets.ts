@@ -241,7 +241,7 @@ export const presetCategories: PresetCategory[] = [
           },
           encoder: { chroma_gain: 0, burst_level_pct: 0 },
           tape: { enabled: false },
-          rf: { enabled: true, snow_ire: 4, ghost_gain: 0.15 },
+          rf: { enabled: true, placement: "after_tape", snow_ire: 4, ghost_gain: 0.15 },
           audio: { enabled: false },
         },
       },
@@ -431,7 +431,7 @@ export const presetCategories: PresetCategory[] = [
         osd: { ja: "ｼﾂﾅｲ ｱﾝﾃﾅ", en: "RABBIT EARS" },
         diff: {
           tape: { enabled: false },
-          rf: { enabled: true, snow_ire: 7, ghost_gain: 0.22, ghost_delay_us: 2, interference_ire: 1.5, sound_beat: 0.4 },
+          rf: { enabled: true, placement: "after_tape", snow_ire: 7, ghost_gain: 0.22, ghost_delay_us: 2, interference_ire: 1.5, sound_beat: 0.4 },
           audio: { enabled: false },
         },
       },
@@ -488,7 +488,7 @@ export const presetCategories: PresetCategory[] = [
         osd: { ja: "ｹﾞｰﾑ RF", en: "GAME RF" },
         diff: {
           tape: { enabled: false },
-          rf: { enabled: true, snow_ire: 2.5, ghost_gain: 0.05, ghost_delay_us: 0.6, interference_ire: 1.5, sound_beat: 0.4 },
+          rf: { enabled: true, placement: "after_tape", snow_ire: 2.5, ghost_gain: 0.05, ghost_delay_us: 0.6, interference_ire: 1.5, sound_beat: 0.4 },
           audio: { enabled: false },
         },
       },

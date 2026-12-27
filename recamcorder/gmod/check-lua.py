@@ -476,6 +476,14 @@ panels[1]:OnRemove()
 assert(files["recamcorder/osd_tape.txt"] == "CAM 2" and sets.SetCamera[1]:find('"osd_tape_text":"CAM 2"', 1, true))
 RunConsoleCommand("recam_osd", "1")
 
+-- The display speaks the language of the menu, or the one that is chosen.
+for _, case in ipairs({ { "ja", "0", true }, { "en", "0", false }, { "ja", "1", false }, { "en", "2", true }, { "ja", "0", true } }) do
+    cvarlist.gmod_language.v = case[1]
+    RunConsoleCommand("recam_osd_language", case[2])
+    RECAM.ApplyCamera()
+    assert(sets.SetCamera[1]:find('"osd_japanese":' .. tostring(case[3]), 1, true), table.concat({ case[1], case[2] }, " "))
+end
+
 -- Night vision measures the middle fifth of the filmed 3/4 of the screen, then all of that.
 local parts = {}
 surface.DrawTexturedRectUV = function(x, y, w, h, u0, v0, u1, v1) if w == h then parts[w] = { u0, v0, u1, v1 } end end

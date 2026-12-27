@@ -17,3 +17,6 @@ rarvs-fx = { path = "../../crates/rarvs-fx" }
 rayon.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+rarvs-composite = { path = "../../crates/rarvs-composite", default-features = false }

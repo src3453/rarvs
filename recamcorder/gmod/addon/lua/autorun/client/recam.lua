@@ -480,6 +480,8 @@ hook.Add("PopulateToolMenu", "Recam", function()
         panel:Help(T("表示", "Display"))
         Combo(panel, T("表示するもの", "Show"), "recam_osd",
             { T("なし", "Nothing"), T("下で選んだもの", "What is ticked below"), T("日時だけ", "Date and time only"), T("自分で書いた内容", "My own text") })
+        Combo(panel, T("表示の言語", "Language"), "recam_osd_language",
+            { T("ゲームの言語に合わせる", "As the game's menu"), "English", "日本語" })
         panel:CheckBox(T("電池", "Battery"), "recam_osd_battery")
         panel:CheckBox(T("REC とカウンタ", "REC and the counter"), "recam_osd_counter")
         panel:CheckBox(T("テープの残り", "Tape left"), "recam_osd_tape")

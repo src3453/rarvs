@@ -179,11 +179,13 @@ impl Face {
                 (g.dots.clone(), g.w, dots::HEIGHT, uw, uh, 0.0, 0.0)
             }
             _ => {
-                // 内蔵の 5×7 ドットの字 (外部フォントの代用時はベースラインを揃える)
+                // 内蔵の 5×7 ドットの字 (外部フォントの代用時はベースラインを揃える)。
+                // ドットフォントの英数字は 1 ドット下げて描いてあるので、それにそろえる
+                let down = if let Face::Dots { .. } = self { dot_lines(size) } else { 0.0 };
                 let (uw, uh) = self.builtin_unit(size);
                 let raster =
                     glyph(ch).iter().flat_map(|row| (0..GLYPH_W).map(move |c| (row >> (GLYPH_W - 1 - c)) & 1)).collect();
-                (raster, GLYPH_W, GLYPH_H, uw, uh, 0.0, base - GLYPH_H as f32 * uh)
+                (raster, GLYPH_W, GLYPH_H, uw, uh, 0.0, base - GLYPH_H as f32 * uh + down)
             }
         };
         let n = smoothing.factor();

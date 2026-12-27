@@ -5301,8 +5301,8 @@
      "Receive over RF"
     ],
     "h": [
-     "デッキの RF 出力 (アンテナ端子) をテレビのチューナで受けた状態にする。",
-     "Models receiving the deck's RF output (antenna jack) on the TV tuner."
+     "電波や RF 接続 (アンテナ端子) をチューナで受けた状態にする。どこで受けるかは「経路」で選ぶ。",
+     "Models reception through a tuner (over the air or via the antenna jack). Placement selects where it happens."
     ],
     "k": "bool"
    },
