@@ -13,37 +13,61 @@ NTSC-CRT などの既存プロジェクトは主に NTSC のエンコード/デ�
 ```
 crates/rarvs-core          共通 DSP、SIMD、決定論的 RNG、画像バッファ
 crates/rarvs-magnetic-core 磁性体モデル (tanh / Jiles–Atherton)
-crates/rarvs-tape          共通 FM チャネル、ヘッド損失、ドロップアウト
+crates/rarvs-tape          共通 FM チャネル、ヘッド損失、ドロップアウト、デッキの走行
 crates/rarvs-composite     NTSC/PAL コンポジット符号化・受信・OSD・GPU (ntsc / pal の親クレート)
-crates/rarvs-ntsc          NTSC/VHS テープ経路とパイプライン (コンポジット本体は rarvs-composite)
+crates/rarvs-ntsc          NTSC/PAL のテープ経路とパイプライン (コンポジット本体は rarvs-composite)
 crates/rarvs-pal           PAL の GPU シェーダーヘルパー (CPU 色処理は rarvs-composite)
 crates/rarvs-fx            RF / TBC / キャプチャ / インターレース解除 / 音声の効果
 crates/rarvs-cc            EIA/CEA-608 字幕の符号化・受信・表示
+crates/rarvs-jtes          JTES 文字多重のデータ・符号・波形
+crates/rarvs-tubecam       撮像管カメラ CPU/GPU 経路
 crates/rarvs-dv            DV / Digital8 の 25 Mbps 記録・再生モデル
 crates/rarvs-betacam       ベータカム / ベータカム SP (輝度と色差の 2 トラック、CTDM)
 crates/rarvs-typec         1 インチ VTR (Type C、コンポジットのダイレクト FM 記録)
-crates/rarvs-dvdvideo      DVD-Video の MPEG-2 記録・再生とプレイヤー接続
-crates/rarvs-ld           LaserDisc (CAV/CLV・ビデオ FM・VBI・ディスク欠陥)
+crates/rarvs-mpeg1         MPEG-1 映像の符号化・復号 (Video CD / DVD-Video で使う)
+crates/rarvs-mpeg2         MPEG-2 映像の符号化・復号 (DVD-Video で使う)
+crates/rarvs-dvdvideo      DVD-Video の記録・再生とプレイヤー接続
+crates/rarvs-vcd           Video CD 2.0 (MPEG-1 System、CD-ROM XA セクター、ディスクの誤り)
+crates/rarvs-ld            LaserDisc (CAV/CLV・ビデオ FM・VBI・ディスク欠陥)
 crates/rarvs-ced           RCA SelectaVision CED (溝と針・静電容量の読み取り・プレイヤー)
-crates/rarvs-tubecam       撮像管カメラ CPU/GPU 経路
 crates/rarvs-muse          MUSE CPU/GPU 経路 (ITU-R BO.786, Slang → wgpu)
 crates/rarvs-wvhs          W-VHS HD モード (rarvs-core / magnetic-core / tape に依存)
-crates/rarvs-jtes          JTES 文字多重のデータ・符号・波形
+crates/rarvs-hdr           HDR 映像 (PQ / HLG) からシーンリニアへの変換
+crates/rarvs-livein        ウィンドウ・NDI・Spout の取り込みと、NDI・Spout の送信
+crates/rarvs-decksound     VHS デッキの動作音
 crates/rarvs-ffi           レンダーホスト向け C ABI
-recamcorder       ゲームの画面をカムコーダーの映像にする派生プロジェクト (recamcorder/README.md)
-src-tauri                  Tauri バックエンド (入力・処理スレッド・録画)
-                 Cargo package: rarvs-gui
-src               Svelte フロントエンド (プレビュー・パラメータ UI)
-integrations      Blender アドオン、Unity URP/HDRP パッケージ、OpenFX プラグイン
+crates/rarvs-ofx           OpenFX プラグイン
+crates/rarvs-mobile        モバイル版の信号処理 (JNI)
+src-tauri                  Tauri バックエンド (入力・処理スレッド・録画、パッケージ名は rarvs-gui)
+src                        Svelte フロントエンド (プレビュー・パラメータ UI)
+integrations               Blender アドオン、Unity URP/HDRP パッケージ、OpenFX プラグインの導入
+mobile                     Android のカメラアプリ
+revhs                      ビデオデッキのシミュレータ reVHS
+recamcorder                ゲームの画面をカムコーダーの映像にする reCamcorder
+site                       紹介ページ (GitHub Pages)
 obsolete/vhs_next.py       旧実装 (参照用)
 ```
+
+クレートの分け方と依存関係は [docs/crate-architecture.md](docs/crate-architecture.md) にある。
+
+### 派生アプリ
+
+同じ信号処理を使うアプリが 3 つある。
+
+| | 内容 |
+| --- | --- |
+| [reVHS](revhs/README.md) | 部屋の棚からテープを選び、デッキに入れてブラウン管で見るビデオデッキのシミュレータ |
+| [reCamcorder](recamcorder/README.md) | ゲームの画面をカムコーダーで撮った映像にする。Garry's Mod 用のアドオンと、ほかのゲームから使う C ABI |
+| [rarvs camera](mobile/README.md) | カメラの映像と端末内の動画に VHS の効果を掛ける Android アプリ |
 
 ### 信号の流れ
 
 ```
-RGB 画像 ─ encoder ─▶ コンポジット信号 (4fsc, 910 サンプル/ライン, IRE)
+RGB 画像 ─ input ───▶ 画質調整 → 撮像管カメラ                             ※任意
+         ─ encoder ─▶ コンポジット信号 (4fsc, NTSC は 910 サンプル/ライン, IRE)
          ─ rf ──────▶ 放送受信 (録画前の RF)                           ※任意
-         ─ tape ────▶ 記録/再生経路 → 媒体欠陥 → 走行系 (時間軸誤差)
+         ─ tape ────▶ 記録/再生経路 → 媒体欠陥 → 走行系 (時間軸誤差)   ※ダビングの回数だけ繰り返す
+         ─ tbc ─────▶ TBC (同期を検出して時間軸を直す)                 ※任意
          ─ rf ──────▶ RF 接続 (スノー, ゴースト, ビート妨害)            ※任意
                       (rf.placement: after_tape / before_tape / both)
          ─ decoder ─▶ 受像機 (水平 AFC, Y/C 分離, バースト同期検波) ─▶ RGBA
@@ -52,7 +76,7 @@ RGB 画像 ─ encoder ─▶ コンポジット信号 (4fsc, 910 サンプル/�
 音声 (書き出し・動画ファイル再生時) ─ audio ─▶ テープ音声トラック → 再生機・キャプチャ機器 ─▶ AAC
 ```
 
-- VHS/NTSC の経路は 1 入力フレームを 1 フィールド (59.94 Hz) として処理し、754×480 で出力する (4:3 で表示)。MUSE/W-VHS は 1122×1032 の 16:9、DV はフレーム単位の処理となる
+- VHS/NTSC の経路は 1 入力フレームを 1 フィールド (NTSC は 59.94 Hz、PAL は 50 Hz) として処理し、NTSC は 754×480、PAL は 922×576 で出力する (4:3 で表示)。MUSE/W-VHS は 1122×1032 の 16:9、DV はフレーム単位の処理となる
 - 信号はすべて 1 次元のコンポジット信号として扱う。ドットクロールやクロスカラーは
   画素単位のエフェクトではなく、デコーダの Y/C 分離の結果として現れる
 - 時間軸誤差は同期信号とバーストを含むライン全体をずらす。補正は受像機側の AFC と
@@ -71,9 +95,9 @@ RGB 画像 ─ encoder ─▶ コンポジット信号 (4fsc, 910 サンプル/�
 
 | 経路 | 現在のモデル |
 | --- | --- |
-| 輝度 (FM) | Y/C 分離 → 帯域制限 → エンファシス → ホワイトクリップ → FM 記録 (磁性体は tanh または JA PoC) → 再生帯域・ノイズ → 復調 (FM を計算するモデルでは[検波方式を選べる](docs/fm-demodulators.md)) → ディエンファシス → 再生ピーキング → パラメトリック EQ (4 バンド) |
+| 輝度 (FM) | Y/C 分離 → 帯域制限 → エンファシス → ホワイトクリップ → FM 記録 (磁性体は下の行) → 再生帯域・ノイズ → 復調 (FM を計算するモデルでは[検波方式を選べる](docs/fm-demodulators.md)) → ディエンファシス → 再生ピーキング → パラメトリック EQ (4 バンド) |
 | 色 (低域変換) | 複素包絡線で等価的に処理: 狭帯域化 → 磁気飽和 → AM/位相ノイズ → Y/C 遅延 |
-| 磁性体 | tanh / 線形。Jiles–Atherton は FM 輝度 RF のみ、ラインごとに初期化して 4 倍処理する PoC |
+| 磁性体 | tanh / 線形 / Jiles–Atherton (ヒステリシス)。Jiles–Atherton はテープの種類ごとの係数を持ち、FM 輝度の RF はラインごとに初期化して 4・8・16 倍で計算する (表引きか RK4)。色とリニア音声には、前もって解いた曲線の表を使う |
 | 媒体 | ドロップアウト (DOC あり/なし)、縦傷 (同じ高さに残る短い筋)、しわ (流れる帯状ノイズ)、ヘッド目詰まり (一瞬の砂嵐) |
 | 走行系 | ジッタ、ワウフラッタ、スキュー、ヘッド切替、トラッキングずれ (ノイズバー)、垂直揺れ |
 
@@ -111,9 +135,11 @@ TBC とベロシティ補正、副搬送波の位相が合うドロップアウ�
 ### DVD-Video
 
 `crates/rarvs-dvdvideo` は DVD-Video を **実際の MPEG-2 エレメンタリストリーム** として扱う。
-I/P フレーム、4:2:0、720×480 / 720×576、量子化マトリクス、動き補償、GOP、レート制御を備え、
+I/P/B フレーム、4:2:0、720×480 / 720×576、量子化マトリクス、動き補償、GOP、レート制御を備え、
 出力した `.m2v` は ffmpeg でそのまま復号できる。ディスクの傷・読み取り誤りはビットストリームに与え、
 デコーダはスライスを再同期してマクロブロック単位で隠す。
+
+映像コーデックは MPEG-1 (352×240 / 352×288) にもできる。
 
 プレイヤー出力は `DvdOutput` で選ぶ。`Direct` (HDMI) は復号した YCbCr を DAC・色差アップサンプリングして
 そのまま返す。`Composite` / `SVideo` / `Component` はプレイヤーの RGB 出力を `rarvs-composite` の
@@ -151,15 +177,23 @@ GPL の ld-decode / videosynth のコードは使っていない。GUI の「Las
 溝飛びは DAXI のフィールド番号で検出して補正する。音声は作らない。
 仕様の出典、仮定した値、実測は [docs/ced.md](docs/ced.md) にまとめてある。
 
+### Video CD
+
+`crates/rarvs-vcd` は Video CD 2.0 を実際の MPEG-1 ストリーム (352×240 / 352×288、既定 1,152 kbps) として扱う。
+MPEG-1 System のパックに多重化して CD-ROM XA のセクターに載せ、ディスクの傷・読み取り誤りを与えてから復号する。
+GUI の「Video CD (VCD 2.0)」で有効にする。ディスク側の音声は符号化しない。
+
 ### 撮像管カメラ、字幕、文字放送
 
 入力カメラには撮像管の残像・焼き付き・フレアなどのモデルを適用できる。VBI には EIA-608 クローズドキャプション、PAL WST / NTSC NABTS の文字多重と、日本の JTES 送出・受信モデルがある。
 字幕・文字放送はアナログ経路の帯域やノイズの影響を受けるため、テープ通過後に読み取れない場合がある。
 
-垂直同期のエミュレーションは未完成。現在の `Field` は有効映像ラインだけを保持し、垂直帰線区間や
-垂直同期パルス列 (等化パルス・セレーションを含む) を信号として表現していない。「信号劣化」の
-垂直同期ジッタは画像の上下移動として、レベル減衰と雑音は簡易なロック外れ判定として近似する。
-垂直同期波形や実機の垂直ロック動作を再現するものではない。
+### 垂直同期と受像機の発振器
+
+`Field` は有効映像だけでなく、等化パルス・切り込み付きの垂直同期・VBI を含む全ラスタを持つ。
+「信号劣化」の垂直同期の減衰と雑音は幅広パルスそのものに掛かり、受像機の垂直同期分離 (積分回路) が同期を取り損ねると、
+垂直発振器が自走して画面が上下に流れる。受像機の色副搬送波・水平・垂直の発振器には、周波数のずれ・ドリフト・ワウ・フラッタ・ジッタを
+個別に設定できる。
 
 ### 画面の縦横比 (4:3 / 16:9)
 
@@ -186,7 +220,7 @@ GUI の「MUSE (ハイビジョン)」で有効にすると、VHS / NTSC の経�
 MUSE エンコード → 伝送路 (帯域制限・白色雑音・利得誤差) → デコードを通す。Slang による GPU 経路を選べ、利用できない場合は CPU 経路に切り替わる。入力は処理格子 1122×1032 (16:9) に
 合わせ、30 フレーム/s で扱う。CPU 経路では処理が重いため、プレビューは別スレッドで
 処理して間のフレームを捨てる。GPU 経路の速度は GPU と設定による。動画の書き出しは全フレームを処理し、書き出し先を `.u16` にすると
-MUSE 信号を museld の `muse-16` 形式で書き出す。MUSE のあいだは CRT シェーダー・スコープは使わない。
+MUSE 信号を museld の `muse-16` 形式で書き出す。MUSE と W-VHS のあいだは CRT シェーダー・スコープは使わない。
 
 ### W-VHS (ハイビジョン VTR)
 
@@ -195,25 +229,68 @@ GUI の「W-VHS (ハイビジョン VTR)」で有効にすると、`crates/rarvs
 走行系 (ワウ・ジッタ・トラック間のスキュー)、トラックごとの TBC・CAL・ドロップアウト補償、ヘッドの目詰まり
 (片トラックが読めないと縦の解像度が半分になり、Pb か Pr が消える)、テンポラル・エンファシスを扱う。
 垂直ブランキングの DATA ライン (128 ビット NRZ) は、オプションで画面の上端に 1 行だけ出せる。
-MUSE も有効なら MUSE の受信画を W-VHS で録る。CPU で 1 フレーム 15 ms 前後 (16 スレッド、1122×1032 の RGBA 出力まで)。詳細は `docs/wvhs-implementation-plan.md`。
+MUSE も有効なら MUSE の受信画を W-VHS で録る。CPU で 1 フレーム 15 ms 前後 (16 スレッド、1122×1032 の RGBA 出力まで)。詳細は [docs/wvhs-implementation-plan.md](docs/wvhs-implementation-plan.md)。
+
+### CRT シェーダー
+
+「ブラウン管 (CRT シェーダー)」で、RetroArch の slang シェーダープリセット (`.slangp`) を最終出力に掛けられる。
+シェーダーは同梱していない。プレビューは画面の画素数で、録画・書き出しは「録画・書き出しの高さ」で指定した高さで描く。
+MUSE / W-VHS の経路には掛からない。
+
+### 信号の表示
+
+プレビューの下のパネルで、処理中の信号を見られる。
+
+| パネル | 内容 |
+| --- | --- |
+| スコープ | 映像波形とベクトルスコープ |
+| オシロスコープ | コンポジット・Y・C・Pb・Pr を、ライン番号を選んで波形で見る |
+| 音声オシロ | 処理した音声の波形 |
+| 生信号 | コンポジット信号を復号せずに白黒の画像で見る (同期と帰線区間も含む) |
+| パフォーマンス / デバッグ | 段ごとの処理時間の推移 / ffmpeg などのログ |
 
 ## 実行
 
-必要なもの: Rust, Node.js, ffmpeg (PATH 上、または環境変数 `VHS_FFMPEG`)
+### ビルド済みのアプリ
+
+master から自動で作ったビルドが [nightly リリース](https://github.com/src3453/rarvs/releases/tag/nightly)にある
+(Windows のインストーラー、Linux の deb、macOS の dmg、Windows 用の `revhs.exe`)。
+
+### ソースから
+
+必要なもの: Rust, Node.js。Linux で必要なパッケージは [release.yml](.github/workflows/release.yml) の一覧を参照。
 
 ```powershell
 npm install
 npm run tauri dev
 ```
 
+インストーラーまで作るときは `npm run tauri build`。
+
+### ffmpeg
+
+カメラ・動画の読み込みと、録画・書き出しに使う。Windows と Linux では、ビルド時に LGPL 版を取得してアプリに同梱する。
+macOS には同梱しないので、Homebrew などで入れて PATH に通す。
+別の ffmpeg を使うときは、「設定」の「ffmpeg を選ぶ…」か環境変数 `VHS_FFMPEG` で指定する (設定が優先)。
+
+### 入力と再生
+
 入力はテストパターン、カメラ (Windows は DirectShow、macOS は AVFoundation。OBS 仮想カメラも可)、ウィンドウ (Windows / macOS)、NDI、Spout、動画、静止画。
-macOS (12.3 以降) では「システム設定 > プライバシーとセキュリティ」でカメラと画面収録の許可が要る (画面収録は許可したあとアプリを起動し直す)。ウィンドウはタイトルバーごと取り込み、音声は取り込まない。
+macOS (12.3 以降) では「システム設定 > プライバシーとセキュリティ」でカメラと画面収録の許可が要る (画面収録は許可したあとアプリを起動し直す)。ウィンドウはタイトルバーごと取り込む。
+ウィンドウのアプリの音声は、Windows でだけ取り込める (Windows 10 2004 以降)。
 カメラ・動画・ウィンドウの入力は「映像入力 (カメラ・動画)」のスケーリング方法で、引き伸ばし・アスペクト比を保つ (余白は帯)・切り落として画面を覆う・オリジナルサイズ (画素数を維持) を選べる。帯の色やぼかしもここで選び、静止画の余白にも効く (最終画面の帯とは別の設定で、こちらはテープや受像機を通る)。変えると開いている入力を開き直す (動画は今の位置から)。
 動画ファイルを開くと、映像はテープ経路に通し、音声はテープ音声トラックの処理 (リニア / Hi-Fi・ヒス・ワウフラッタなど) を通して既定の出力デバイスで鳴らす。録画中ならその音声も映像と一緒に記録する。
 動画ファイルは画面下のシークバーと、再生 / 一時停止 / 先頭から再生のボタンで操作する (終わりまで再生すると止まる)。Space キーでも再生 / 一時停止できる。VHS のテープを通しているときは、一時停止がテープのスチルになり、映像を見ながらの早送り・巻き戻し (Shift+→ / Shift+←) も使える ([仕組みと資料](docs/vcr-trick-play.md))。一時停止中もパラメータの変更は画面に反映される。
 VHS のテープを通しているときは、設定の「早送り・巻き戻し・スチル」の「デッキの動作音」で、カセットの挿入やテープの装填、ドラムやサーチの音をスピーカーから鳴らせる (既定はオン。音が終わるまで再生の開始を待つが、同じ所で待たない設定にもできる。動画の音声の邪魔になるなら、動作音だけにローパスを掛けられる。録画・書き出しには既定では入らないが、入れる設定と、書き出しをテープの挿入から始める設定がある。[仕組み](docs/deck-sound-design.md))。
 スピーカーの音量は画面下とウィンドウ取り込みメニューのスライダーで変えられる (録音・書き出しの音声には掛からない)。
-録画とオフライン書き出し (音声付き) は ffmpeg (libx264) で行う。
+HDR (PQ / HLG) の動画ファイルは、トーンマップせずにシーンリニアで読み込む。白を超える光は撮像管カメラにそのまま届き、カメラを使わないときは白で切る。
+
+### 録画・書き出し
+
+録画とオフライン書き出し (音声付き) は MP4 で保存する。映像は既定で AV1 (libsvtav1)、音声は AAC。
+H.264 (libx264) は同梱の LGPL 版 ffmpeg には入っていないので、GPL 版の ffmpeg を選んだときだけ使える。選んだエンコーダーが無ければ、もう一方で録画する。
+テープ・放送の経路では、書き出し先を `.s8` / `.u8` / `.s16` にするとコンポジット信号のサンプル列を書き出せる (fl2k_file などで実機のテレビに出す用途)。
+早送り・巻き戻し・スチルは録画には入るが、書き出しには掛からない。
 
 ### NDI / Spout
 
@@ -221,7 +298,7 @@ VHS のテープを通しているときは、設定の「早送り・巻き戻�
 
 | | 相手 | 音声 | 対応 OS | 必要なもの |
 | --- | --- | --- | --- | --- |
-| NDI | ネットワーク上の機器・アプリ | 入力 (Windows のみ)・出力 (Windows のみ) | Windows / macOS / Linux | NDI ランタイム ([NDI Tools](https://ndi.video/tools/) に含まれる) |
+| NDI | ネットワーク上の機器・アプリ | 入力 (Windows のみ)・出力 | Windows / macOS / Linux | NDI ランタイム ([NDI Tools](https://ndi.video/tools/) に含まれる) |
 | Spout | 同じ PC のアプリ (同じ GPU) | なし | Windows | なし |
 
 - NDI ランタイムは同梱していない。既定の場所にないときは、環境変数 `RARVS_NDI_LIB` にライブラリのフルパスを指定する
@@ -261,7 +338,8 @@ npm run tauri dev -- -- --detail
 | 取り込み・ネット動画 | DVD レコーダー、パソコン取り込み、転載動画 |
 | DV テープ / DVD・Video CD・LaserDisc・CED / アナログハイビジョン | 各フォーマットの標準と劣化 |
 
-選ぶと設定を初期値に戻してから適用する。CRT シェーダー・OSD・画像と映像入力の配置は変わらない。
+自分の設定は「保存」「読込」で JSON ファイルに書き出し、読み込める。
+プリセットを選ぶと設定を初期値に戻してから適用する。CRT シェーダー・OSD・画像と映像入力の配置は変わらない。
 かんたんモードとモバイル版には、テープ・放送の経路で動くものだけが出る。
 
 ### ファイルを開く
@@ -323,7 +401,10 @@ ffmpeg -i in.mp4 -vn -ac 2 -ar 48000 -f f32le - | cargo run -p rarvs-ntsc --rele
 
 ### GPU 経路とレンダーホスト連携
 
-`crates/rarvs-composite` はクリーンなコンポジット符号化→受像機復号と撮像管カメラを GPU に移植した試作で、Unity の GPU Composite 経路では同一フレームに処理する。この経路はテープ、RF、TBC、3D comb、再生 NR、デインターレース、キャプチャ、OSD を処理しない。
+コンポジット符号化→受像機復号 (`crates/rarvs-composite`) と撮像管カメラ (`crates/rarvs-tubecam`) には GPU 版があり、Unity の GPU Composite 経路では同一フレームに処理する。Unity のこの経路はテープ、RF、TBC、3D comb、再生 NR、デインターレース、キャプチャ、OSD を処理しない。
+
+テープの GPU 版 (`crates/rarvs-ntsc/src/tape/gpu.rs`) はモバイル版で使う。対応するのは輝度の簡易モデルと、線形・tanh の磁性体だけで、それ以外の設定は CPU で処理する。
+デスクトップ版のテープ・放送の経路は CPU で処理する。MUSE と DVD-Video は GPU を選べる。
 
 `rarvs-ffi` はシーンリニアな `float32 RGBA` を受け取り、フレーム間のテープ状態を保持する。Blender アドオンはレンダー結果と連番画像を VHS 化して PNG で書き出す。Unity パッケージには URP / HDRP 向けの非同期読み戻し経路があり、処理完了後のフレームを表示する。
 `crates/rarvs-ofx` は OpenFX のフィルタで、DaVinci Resolve などの OFX ホストから同じテープ経路を使える。TV 方式・テープ形式・4 つの劣化つまみ・シード・入力の伝達関数を操作でき、全パラメータは `Params` JSON で上書きできる。シークや順序の飛びではテープ状態を作り直し、同じフレームの再描画はキャッシュする。ビルドと導入は [integrations/openfx/README.md](integrations/openfx/README.md) を参照。
@@ -331,7 +412,7 @@ ffmpeg -i in.mp4 -vn -ac 2 -ar 48000 -f f32le - | cargo run -p rarvs-ntsc --rele
 
 ## 今後
 
-垂直同期波形の明示的なモデル化、標準 QTGMC 相当のデインターレース、DV ビットストリーム互換、GPU 経路へのテープ/RF等の追加は未実装または簡易モデルの範囲外。実装上の制約は各節と [docs](docs/) を参照。
+標準 QTGMC 相当のデインターレース、DV ビットストリーム互換、DVD-Video の VOB/IFO、ディスク側の音声、GPU 経路への FM 輝度モデル・RF などの追加は未実装または簡易モデルの範囲外。実装上の制約は各節と [docs](docs/) を参照。
 
 ## ライセンス
 

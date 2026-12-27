@@ -3,7 +3,7 @@
 [日本語](README.md) | English
 
 A tool that simulates magnetic tape (VHS) recording and playback to degrade video.
-It is a rewrite of the old Python version (`rarvs.py`) in Rust + Tauri.
+It is a rewrite of the old Python version (`obsolete/vhs_next.py`) in Rust + Tauri.
 
 Projects such as NTSC-CRT mainly handle NTSC encoding/decoding and CRT display.
 This project focuses on physically modeling the **magnetic tape recording and playback path** that sits between them.
@@ -13,37 +13,61 @@ This project focuses on physically modeling the **magnetic tape recording and pl
 ```
 crates/rarvs-core          Shared DSP, SIMD, deterministic RNG, image buffers
 crates/rarvs-magnetic-core Magnetic media models (tanh / Jiles–Atherton)
-crates/rarvs-tape          Shared FM channel, head loss, dropouts
+crates/rarvs-tape          Shared FM channel, head loss, dropouts, deck transport
 crates/rarvs-composite     NTSC/PAL composite encoding, reception, OSD, GPU (parent of ntsc / pal)
-crates/rarvs-ntsc          NTSC/VHS tape path and pipeline (the composite itself lives in rarvs-composite)
+crates/rarvs-ntsc          NTSC/PAL tape path and pipeline (the composite itself lives in rarvs-composite)
 crates/rarvs-pal           PAL GPU shader helpers (CPU color processing lives in rarvs-composite)
 crates/rarvs-fx            RF / TBC / capture / deinterlacing / audio effects
 crates/rarvs-cc            EIA/CEA-608 caption encoding, reception and display
+crates/rarvs-jtes          JTES teletext data, codes and waveforms
+crates/rarvs-tubecam       Camera-tube camera CPU/GPU paths
 crates/rarvs-dv            DV / Digital8 25 Mbps recording and playback model
 crates/rarvs-betacam       Betacam / Betacam SP (separate luma and chroma tracks, CTDM)
 crates/rarvs-typec         1-inch VTR (Type C, direct composite FM recording)
-crates/rarvs-dvdvideo      DVD-Video MPEG-2 recording/playback and player connections
-crates/rarvs-ld           LaserDisc (CAV/CLV, video FM, VBI, disc defects)
+crates/rarvs-mpeg1         MPEG-1 video encoder and decoder (used by Video CD / DVD-Video)
+crates/rarvs-mpeg2         MPEG-2 video encoder and decoder (used by DVD-Video)
+crates/rarvs-dvdvideo      DVD-Video recording/playback and player connections
+crates/rarvs-vcd           Video CD 2.0 (MPEG-1 System, CD-ROM XA sectors, disc errors)
+crates/rarvs-ld            LaserDisc (CAV/CLV, video FM, VBI, disc defects)
 crates/rarvs-ced           RCA SelectaVision CED (groove and stylus, capacitive pickup, player)
-crates/rarvs-tubecam       Camera-tube camera CPU/GPU paths
 crates/rarvs-muse          MUSE CPU/GPU paths (ITU-R BO.786, Slang → wgpu)
 crates/rarvs-wvhs          W-VHS HD mode (depends on rarvs-core / magnetic-core / tape)
-crates/rarvs-jtes          JTES teletext data, codes and waveforms
+crates/rarvs-hdr           HDR video (PQ / HLG) to scene-linear conversion
+crates/rarvs-livein        Window, NDI and Spout capture, and NDI / Spout sending
+crates/rarvs-decksound     VHS deck mechanism sounds
 crates/rarvs-ffi           C ABI for render hosts
-recamcorder       Derived project: makes a game look filmed with a camcorder (recamcorder/README.md)
-src-tauri                  Tauri backend (input, processing thread, recording)
-                           Cargo package: rarvs-gui
+crates/rarvs-ofx           OpenFX plug-in
+crates/rarvs-mobile        Signal processing for the mobile app (JNI)
+src-tauri                  Tauri backend (input, processing thread, recording; package name rarvs-gui)
 src                        Svelte frontend (preview and parameter UI)
-integrations               Blender add-on, Unity URP/HDRP packages, OpenFX plug-in
-rarvs.py                   Old implementation (for reference)
+integrations               Blender add-on, Unity URP/HDRP package, OpenFX bundling
+mobile                     Android camera app
+revhs                      reVHS, a VCR simulator
+recamcorder                reCamcorder, which makes a game look filmed with a camcorder
+site                       Project page (GitHub Pages)
+obsolete/vhs_next.py       Old implementation (for reference)
 ```
+
+See [docs/crate-architecture.md](docs/crate-architecture.md) for how the crates are split and depend on each other.
+
+### Related apps
+
+Three apps use the same signal processing. Their READMEs are in Japanese.
+
+| | Contents |
+| --- | --- |
+| [reVHS](revhs/README.md) | A VCR simulator: pick a tape from the shelf in a room, put it in the deck and watch it on a CRT |
+| [reCamcorder](recamcorder/README.md) | Makes a game look filmed with a camcorder. A Garry's Mod add-on, plus a C ABI for other games |
+| [rarvs camera](mobile/README.md) | An Android app that applies the VHS effect to the camera and to videos on the device |
 
 ### Signal flow
 
 ```
-RGB image ─ encoder ─▶ composite signal (4fsc, 910 samples/line, IRE)
+RGB image ─ input ───▶ picture adjustment → camera-tube camera                 *optional
+          ─ encoder ─▶ composite signal (4fsc, 910 samples/line for NTSC, IRE)
           ─ rf ──────▶ broadcast reception (RF before recording)              *optional
-          ─ tape ────▶ record/playback path → media defects → transport (time-base error)
+          ─ tape ────▶ record/playback path → media defects → transport (time-base error)  *repeated for each dub
+          ─ tbc ─────▶ TBC (detects sync and corrects the time base)           *optional
           ─ rf ──────▶ RF connection (snow, ghosts, beat interference)         *optional
                        (rf.placement: after_tape / before_tape / both)
           ─ decoder ─▶ receiver (horizontal AFC, Y/C separation, burst synchronous detection) ─▶ RGBA
@@ -52,7 +76,7 @@ RGB image ─ encoder ─▶ composite signal (4fsc, 910 samples/line, IRE)
 Audio (on export / video file playback) ─ audio ─▶ tape audio track → player / capture device ─▶ AAC
 ```
 
-- The VHS/NTSC path processes one input frame as one field (59.94 Hz) and outputs 754×480 (displayed at 4:3). MUSE/W-VHS use 1122×1032 at 16:9; DV is processed per frame.
+- The VHS/NTSC path processes one input frame as one field (59.94 Hz for NTSC, 50 Hz for PAL) and outputs 754×480 for NTSC or 922×576 for PAL (displayed at 4:3). MUSE/W-VHS use 1122×1032 at 16:9; DV is processed per frame.
 - All signals are handled as one-dimensional composite signals. Dot crawl and cross-color are not per-pixel effects; they emerge from the decoder's Y/C separation.
 - Time-base error shifts the whole line, including sync and burst. Correction is left to the receiver's AFC and burst phase lock, so slow variations are absorbed and fast ones remain.
 
@@ -69,10 +93,10 @@ Combines text, level meter and dot-art elements (`crates/rarvs-composite/src/osd
 
 | Path | Current model |
 | --- | --- |
-| Luma (FM) | Y/C separation → bandwidth limit → emphasis → white clip → FM recording (tanh or JA PoC magnetic media) → playback bandwidth/noise → demodulation → de-emphasis → playback peaking → parametric EQ (4 bands) |
+| Luma (FM) | Y/C separation → bandwidth limit → emphasis → white clip → FM recording (magnetic media: see below) → playback bandwidth/noise → demodulation ([selectable method](docs/fm-demodulators.md) in the model that computes the FM signal; in Japanese) → de-emphasis → playback peaking → parametric EQ (4 bands) |
 | Chroma (color-under) | Processed equivalently as a complex envelope: narrowbanding → magnetic saturation → AM/phase noise → Y/C delay |
-| Magnetic media | tanh / linear. Jiles–Atherton applies only to FM luma RF, initialized per line and processed at 4× as a PoC |
-| Media | Dropouts (with/without DOC), creases (streaming band noise), head clogs (brief snow) |
+| Magnetic media | tanh / linear / Jiles–Atherton (hysteresis). Jiles–Atherton has coefficients for each tape type; the FM luma RF is initialized per line and computed at 4×, 8× or 16× (table lookup or RK4), while chroma and linear audio use precomputed curves |
+| Media | Dropouts (with/without DOC), scratches (short streaks that stay at the same height), creases (streaming band noise), head clogs (brief snow) |
 | Transport | Jitter, wow/flutter, skew, head switching, tracking error (noise bar), vertical jitter |
 
 ### Playback and viewing-environment model
@@ -110,9 +134,11 @@ vertical interval the video head cannot record ([docs/type-c.md](docs/type-c.md)
 ### DVD-Video
 
 `crates/rarvs-dvdvideo` treats DVD-Video as an **actual MPEG-2 elementary stream**.
-It includes I/P frames, 4:2:0, 720×480 / 720×576, quantization matrices, motion compensation, GOP and rate control;
+It includes I/P/B frames, 4:2:0, 720×480 / 720×576, quantization matrices, motion compensation, GOP and rate control;
 the emitted `.m2v` can be decoded directly by ffmpeg. Disc scratches and read errors are applied to the bitstream,
 and the decoder resynchronizes slices and conceals per macroblock.
+
+The video codec can also be MPEG-1 (352×240 / 352×288).
 
 The player output is selected with `DvdOutput`. `Direct` (HDMI) takes decoded YCbCr through the DAC and chroma upsampling
 and returns it as-is. `Composite` / `SVideo` / `Component` pass the player's RGB output through `rarvs-composite`'s
@@ -153,15 +179,23 @@ substitution with the previous line, the comb filter and the color conversion. D
 so a defect that spans several grooves returns every four frames. Groove skips are detected and corrected from the DAXI field numbers. Audio is not generated.
 Sources, assumed values and measurements are in [docs/ced.md](docs/ced.md) (Japanese).
 
+### Video CD
+
+`crates/rarvs-vcd` treats Video CD 2.0 as an actual MPEG-1 stream (352×240 / 352×288, 1,152 kbps by default).
+It is multiplexed into MPEG-1 System packs, placed in CD-ROM XA sectors, damaged by scratches and read errors, and decoded.
+Enable it with "Video CD (VCD 2.0)" in the GUI. Disc audio is not encoded.
+
 ### Camera-tube camera, captions, teletext
 
 The input camera can apply models for camera-tube lag, burn-in, flare and so on. VBI supports EIA-608 closed captions, PAL WST / NTSC NABTS teletext, and Japan's JTES transmission/reception model.
 Captions and teletext are affected by the analog path's bandwidth and noise, so they may become unreadable after passing through tape.
 
-Vertical sync emulation is incomplete. The current `Field` holds only active video lines and does not represent the vertical blanking interval or
-vertical sync pulse train (including equalizing pulses and serrations) as a signal. The "signal impairments"
-vertical sync jitter approximates vertical picture shift, while level attenuation and noise approximate lock loss simply.
-It does not reproduce vertical sync waveforms or real vertical lock behavior.
+### Vertical sync and receiver oscillators
+
+`Field` holds the whole raster: active video plus equalizing pulses, serrated vertical sync and VBI.
+In "signal impairments", vertical sync attenuation and noise apply to the broad pulses themselves. When the receiver's vertical sync separator
+(an integrator) misses sync, the vertical oscillator free-runs and the picture rolls. Frequency offset, drift, wow, flutter and jitter
+can be set separately for the receiver's color subcarrier, horizontal and vertical oscillators.
 
 ### Screen aspect (4:3 / 16:9)
 
@@ -188,7 +222,7 @@ Enabling "MUSE (HDTV)" in the GUI uses `crates/rarvs-muse`'s
 MUSE encode → channel (bandwidth limit, white noise, gain error) → decode instead of the VHS / NTSC path. A Slang GPU path can be selected, falling back to the CPU path when unavailable. The input is fitted to the 1122×1032 (16:9) processing grid
 and handled at 30 frames/s. The CPU path is heavy, so the preview processes on a separate thread
 and drops intermediate frames. GPU path speed depends on the GPU and settings. Export processes every frame; choosing `.u16` as the export target
-writes the MUSE signal in museld's `muse-16` format. CRT shaders and scopes are not used while MUSE is active.
+writes the MUSE signal in museld's `muse-16` format. CRT shaders and scopes are not used while MUSE or W-VHS is active.
 
 ### W-VHS (HDTV VTR)
 
@@ -197,25 +231,68 @@ into two channels by odd/even field lines, converting to TCI signals and FM-reco
 It handles transport (wow, jitter, inter-track skew), per-track TBC / CAL / dropout compensation, head clogs
 (if one track is unreadable, vertical resolution halves and either Pb or Pr disappears) and temporal emphasis.
 The vertical-blanking DATA line (128-bit NRZ) can optionally be shown as a single row at the top of the picture.
-With MUSE also enabled, the MUSE received picture is recorded on W-VHS. About 15 ms per frame on the CPU (16 threads, through the 1122×1032 RGBA output). See `docs/wvhs-implementation-plan.md` for details.
+With MUSE also enabled, the MUSE received picture is recorded on W-VHS. About 15 ms per frame on the CPU (16 threads, through the 1122×1032 RGBA output). See [docs/wvhs-implementation-plan.md](docs/wvhs-implementation-plan.md) for details.
+
+### CRT shader
+
+"CRT (shader)" applies a RetroArch slang shader preset (`.slangp`) to the final output.
+No shaders are bundled. The preview is drawn at the screen's pixel size; recordings and exports use the height set in the same section.
+It does not apply to the MUSE / W-VHS routes.
+
+### Signal views
+
+The panels below the preview show the signal being processed.
+
+| Panel | Contents |
+| --- | --- |
+| Scopes | Waveform monitor and vectorscope |
+| Oscilloscope | Composite, Y, C, Pb and Pr waveforms for a chosen line |
+| Audio scope | Waveform of the processed audio |
+| Raw signal | The composite signal as a black-and-white picture without decoding, including sync and blanking |
+| Performance / Debug | Processing time per stage over time / logs from ffmpeg and others |
 
 ## Running
 
-Requirements: Rust, Node.js, ffmpeg (on PATH or via the `VHS_FFMPEG` environment variable)
+### Prebuilt app
+
+Automated builds from master are in the [nightly release](https://github.com/src3453/rarvs/releases/tag/nightly)
+(Windows installer, Linux deb, macOS dmg, and `revhs.exe` for Windows).
+
+### From source
+
+Requirements: Rust and Node.js. For the packages needed on Linux, see the list in [release.yml](.github/workflows/release.yml).
 
 ```powershell
 npm install
 npm run tauri dev
 ```
 
+Use `npm run tauri build` to build the installers.
+
+### ffmpeg
+
+ffmpeg reads cameras and videos, and writes recordings and exports. On Windows and Linux, the build downloads an LGPL build and bundles it with the app.
+It is not bundled on macOS, so install it with Homebrew or similar and put it on PATH.
+To use another ffmpeg, choose it in Settings or set the `VHS_FFMPEG` environment variable (the setting takes priority).
+
+### Input and playback
+
 Inputs are test patterns, cameras (DirectShow on Windows, AVFoundation on macOS; OBS virtual camera works too), windows (Windows / macOS), NDI, Spout, videos and still images.
-macOS (12.3 or later) needs the Camera and Screen Recording permissions under System Settings > Privacy & Security (restart the app after allowing screen recording). Windows are captured with their title bar and without audio.
+macOS (12.3 or later) needs the Camera and Screen Recording permissions under System Settings > Privacy & Security (restart the app after allowing screen recording). Windows are captured with their title bar.
+The audio of the captured window's app is available only on Windows (Windows 10 2004 or later).
 Camera, video and window inputs can use the "Video Input (Camera / File)" scaling: stretch, keep aspect ratio (with bars), crop to fill the screen, or original size (keep pixels). The bar color or blur is set there too, separately from the final screen bars, and also applies around still images; these bars go through the tape and receiver. Changing it reopens the open input (a video resumes from its current position).
 Opening a video file runs its picture through the tape chain and its audio through the tape audio track (linear/Hi-Fi, hiss, wow/flutter, ...), played on the default output device; while recording, that audio is recorded with the picture.
 Video files have a seek bar below the screen and play / pause / restart buttons (playback stops at the end). When the picture goes through a VHS tape, pause becomes a tape still and fast forward / rewind with picture are available (Shift+→ / Shift+←; [details and sources](docs/vcr-trick-play.md), in Japanese). Space also toggles play/pause, and parameter changes apply to the picture while paused.
 With a VHS tape in the path, "Deck mechanism sounds" in the Search & Still settings plays the sounds of the deck itself (cassette insert, tape loading, drum, search) through the speakers. On by default, and playback waits for the loading sounds unless you turn that off in the same section; an optional low-pass filter keeps them out of the way of the video's audio, and recordings and exports leave the sounds out by default, with options to include them and to start exports from the tape insert ([design](docs/deck-sound-design.md), in Japanese).
 Speaker volume is adjustable from the slider below the screen and in the window capture menu (it does not affect recorded or exported audio).
-Recording and offline export (with audio) use ffmpeg (libx264).
+HDR (PQ / HLG) video files are read as scene-linear light without tone mapping. Light above white reaches the camera-tube camera as is; without the camera it is clipped at white.
+
+### Recording and export
+
+Recordings and offline exports (with audio) are saved as MP4. Video is AV1 (libsvtav1) by default, and audio is AAC.
+H.264 (libx264) is not in the bundled LGPL ffmpeg, so it is available only when you choose a GPL build. If the chosen encoder is missing, the other one is used.
+On the tape and broadcast path, exporting to `.s8` / `.u8` / `.s16` writes the composite signal as raw samples (for example, to feed a real TV with fl2k_file).
+Fast forward, rewind and still are included in recordings but do not apply to exports.
 
 ### NDI / Spout
 
@@ -223,13 +300,30 @@ Send the processed picture to other apps ("Output"), or use other apps' video as
 
 | | Peers | Audio | OS | Requires |
 | --- | --- | --- | --- | --- |
-| NDI | Devices and apps on the network | In and out (both Windows only) | Windows / macOS / Linux | NDI runtime (included in [NDI Tools](https://ndi.video/tools/)) |
+| NDI | Devices and apps on the network | In (Windows only) and out | Windows / macOS / Linux | NDI runtime (included in [NDI Tools](https://ndi.video/tools/)) |
 | Spout | Apps on the same PC (same GPU) | None | Windows | Nothing |
 
 - The NDI runtime is not bundled. If it is not in the default location, set the environment variable `RARVS_NDI_LIB` to the full path of the library
 - By default the output is converted to square pixels (NTSC 754×480 becomes 640×480). Turn off "Convert to square pixels" to send the processed pixels as they are; NDI then carries the aspect ratio
 - If a sender disappears, the last picture stays until a sender with the same name returns
 - NDI® is a registered trademark of Vizrt NDI AB
+
+### Display modes
+
+The right panel switches between Simple (a connection patch bay and a few knobs) and Detail (all parameters).
+Simple is the default, and the chosen mode is kept for the next launch. The mode can also be given on the command line
+(it then becomes the default for later launches too).
+
+| Option | Mode at launch |
+| --- | --- |
+| `--simple` / `--mode=simple` / `--mode simple` | Simple |
+| `--detail` / `--mode=detail` / `--mode detail` | Detail |
+| None | The mode used last time |
+
+```powershell
+npm run tauri dev -- -- --detail
+# With a built binary: target/debug/rarvs-gui.exe --detail
+```
 
 ### Presets
 
@@ -246,7 +340,8 @@ Send the processed picture to other apps ("Output"), or use other apps' video as
 | Captures & Web Video | DVD recorder, PC capture, reuploaded video |
 | DV Tape / DVD, Video CD, LaserDisc & CED / Analog HDTV | Standard and degraded versions of each format |
 
-Choosing one resets the settings to their defaults first. The CRT shader, OSD, and image and video input placement stay as they are.
+Your own settings can be saved to and loaded from a JSON file with Save and Load.
+Choosing a preset resets the settings to their defaults first. The CRT shader, OSD, and image and video input placement stay as they are.
 Simple mode and the mobile app list only the presets that use the tape and broadcast path.
 
 ### Opening files
@@ -277,7 +372,8 @@ Playback controls work while a video file is open, and are also in the menu unde
 
 For video files, the deck's state (play, pause, fast forward, rewind, stop) and a counter appear on screen.
 They stay up during search and stop, and disappear after a few seconds for play and pause. Auto tracking is shown while it runs.
-The blue stop screen and the tracking shift are set in the fast forward / rewind / still section.
+The blue stop screen and the tracking shift are set in the "Search & Still" section.
+"Digital still" in the same section makes pause show a noise-free picture held in the deck's memory instead of rereading the tape.
 
 Turn on Settings → "Show the deck OSD outside immersive mode" to overlay the deck state, counter, auto tracking and REC
 outside immersive mode too (it is also recorded). The menu itself works only in immersive mode.
@@ -307,7 +403,10 @@ This CLI's input is **demodulated baseband composite**; it does not directly dem
 
 ### GPU paths and render-host integration
 
-`crates/rarvs-composite` is a prototype that ports clean composite encoding → receiver decoding and the camera-tube camera to the GPU; the Unity GPU Composite path processes them within the same frame. This path does not handle tape, RF, TBC, 3D comb, playback NR, deinterlacing, capture or OSD.
+Composite encoding → receiver decoding (`crates/rarvs-composite`) and the camera-tube camera (`crates/rarvs-tubecam`) have GPU versions, and the Unity GPU Composite path processes them within the same frame. This Unity path does not handle tape, RF, TBC, 3D comb, playback NR, deinterlacing, capture or OSD.
+
+The GPU version of the tape (`crates/rarvs-ntsc/src/tape/gpu.rs`) is used by the mobile app. It supports only the simple luma model with linear or tanh media; other settings are processed on the CPU.
+The desktop app processes the tape and broadcast path on the CPU. MUSE and DVD-Video can use the GPU.
 
 `rarvs-ffi` accepts scene-linear `float32 RGBA` and keeps tape state between frames. The Blender add-on writes VHS versions of renders and image sequences as PNG. The Unity package has an asynchronous readback path for URP / HDRP and displays frames after processing completes.
 `crates/rarvs-ofx` is an OpenFX filter that exposes the same tape path to OFX hosts such as DaVinci Resolve. It exposes the TV standard, tape format, the four damage macros, a seed, and an input-transfer switch; every parameter can be overridden with the `Params` JSON field. Seeks and skipped ranges restart the tape, and repeated renders of one frame are cached. See [integrations/openfx/README.md](integrations/openfx/README.md) for the build and installation.
@@ -315,7 +414,7 @@ See [docs/render-hosts.md](docs/render-hosts.md) and [integrations/unity/README.
 
 ## Future work
 
-Explicit modeling of vertical sync waveforms, standard-QTGMC-equivalent deinterlacing, DV bitstream compatibility, and adding tape/RF and so on to GPU paths are unimplemented or outside the simplified model. See each section and [docs](docs/) for implementation constraints.
+Standard-QTGMC-equivalent deinterlacing, DV bitstream compatibility, DVD-Video VOB/IFO, disc audio, and adding the FM luma model, RF and so on to the GPU paths are unimplemented or outside the simplified model. See each section and [docs](docs/) for implementation constraints.
 
 ## License
 
