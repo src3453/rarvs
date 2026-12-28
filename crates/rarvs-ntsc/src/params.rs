@@ -14,7 +14,7 @@ pub use rarvs_core::aspect::{AspectMode, BarColor, BarFill, BarParams, ScreenAsp
 pub use rarvs_composite::vbi::TimecodeClock;
 pub use rarvs_core::config::Setup;
 pub use rarvs_fx::params::{
-    AgcMode, AudioMode, AudioParams, CaptureLevels, CaptureParams, ChromaSubsampling, Deinterlace,
+    AgcMode, AudioMode, AudioParams, CaptureCodec, CaptureLevels, CaptureParams, ChromaSubsampling, Deinterlace,
     DeinterlaceParams, RfParams, RfPlacement, TbcParams,
 };
 pub use rarvs_ced::CedParams;

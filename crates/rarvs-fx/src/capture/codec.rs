@@ -30,7 +30,7 @@ const Q_MAX: f32 = 112.0;
 
 /// (run, |level|) の VLC 長のおおよその値 [bit] (MPEG-2 表 B.14 の傾向に合わせた近似)
 #[inline]
-fn vlc_bits(run: u32, level: u32) -> u32 {
+pub(super) fn vlc_bits(run: u32, level: u32) -> u32 {
     let lv = 32 - level.leading_zeros(); // ceil(log2(level+1)) 相当
     let rn = if run == 0 {
         0

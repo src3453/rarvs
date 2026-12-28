@@ -1,20 +1,30 @@
 //! デジタルキャプチャのシミュレーション。
 //!
-//! アナログ映像 (受像機の出力) を家庭用キャプチャ機器で取り込み、MPEG 系の形式で保存した
+//! アナログ映像 (受像機の出力) を家庭用キャプチャ機器で取り込み、圧縮して保存した
 //! ときの見た目を作る。処理は実際の機器の順序に沿う:
 //!
 //! 1. ADC: RGB → YCbCr (BT.601)。レベル (16-235 / 0-255) の取り違え、量子化ビット数
 //! 2. 色差間引き: 4:2:2 / 4:2:0 / 4:1:1。4:2:0 はインターレース素材の上下フィールドの色を
 //!    混ぜてしまうので、動きのある所で色がにじむ (クロマアップサンプリングエラー)
-//! 3. 圧縮: 8×8 DCT・量子化・動き補償予測・GOP・レート制御 (`codec`)
+//! 3. 圧縮。どれもビットストリームは作らず、画質への影響と符号量の見積もりだけを扱う
+//!    - MPEG-2: 8×8 DCT・量子化・動き補償予測・GOP・レート制御 (`codec`)
+//!    - Motion JPEG: フレームごとに独立した JPEG (`mjpeg`)
+//!    - H.264 / VP9 / AV1: 可変ブロック・イントラ予測・ループ内フィルタ (`modern`)
 //! 4. 再生側: 色差の補間 (水平は線形、垂直は最近傍) と RGB への変換
 //!
 //! コマ落ち (取り込みが間に合わず前のフレームを繰り返す) もここで扱う。
 
 pub(crate) mod codec;
+mod loopfilter;
+mod mjpeg;
+mod modern;
+mod predict;
+mod transform;
 
-use crate::params::{CaptureLevels, CaptureParams, ChromaSubsampling};
+use crate::params::{CaptureCodec, CaptureLevels, CaptureParams, ChromaSubsampling};
 use codec::Codec;
+use mjpeg::Mjpeg;
+use modern::{Modern, SUPERBLOCK};
 use rarvs_core::rng::Rng;
 use rarvs_core::video::RgbaFrame;
 use rayon::prelude::*;
@@ -64,6 +74,10 @@ pub struct CaptureSim {
     full_cb: Plane,
     full_cr: Plane,
     codec: Codec,
+    mjpeg: Mjpeg,
+    modern: Modern,
+    /// 直前のフレームに使ったコーデック
+    used: CaptureCodec,
 }
 
 impl CaptureSim {
@@ -76,7 +90,11 @@ impl CaptureSim {
     }
 
     pub fn codec_stats(&self) -> CodecStats {
-        self.codec.stats
+        match self.used {
+            CaptureCodec::Mpeg2 => self.codec.stats,
+            CaptureCodec::Mjpeg => self.mjpeg.stats,
+            CaptureCodec::H264 | CaptureCodec::Vp9 | CaptureCodec::Av1 => self.modern.stats,
+        }
     }
 
     /// `frame_rate`: 映像のフレーム周波数 [Hz] (圧縮の符号量の割り当てに使う)
@@ -100,9 +118,11 @@ impl CaptureSim {
         }
 
         let (w, h) = (input.width, input.height);
-        // マクロブロック (16×16) の倍数に広げる
-        let pw = w.div_ceil(16) * 16;
-        let ph = h.div_ceil(16) * 16;
+        let modern = p.codec && matches!(p.codec_type, CaptureCodec::H264 | CaptureCodec::Vp9 | CaptureCodec::Av1);
+        // 符号化の単位 (マクロブロックは 16×16) の倍数に広げる
+        let unit = if modern { SUPERBLOCK } else { 16 };
+        let pw = w.div_ceil(unit) * unit;
+        let ph = h.div_ceil(unit) * unit;
         let (fx, fy) = chroma_factor(p.chroma_subsampling);
 
         self.adc(input, pw, ph, p);
@@ -110,11 +130,21 @@ impl CaptureSim {
         downsample(&self.full_cb, &mut self.planes[1], cw, ch, fx, fy);
         downsample(&self.full_cr, &mut self.planes[2], cw, ch, fx, fy);
 
-        if p.codec {
+        if modern {
+            self.modern.encode(&mut self.planes, p, frame_rate, fx, fy);
+        } else if p.codec && p.codec_type == CaptureCodec::Mjpeg {
+            self.mjpeg.encode(&mut self.planes, p, frame_rate);
+        } else if p.codec {
             self.codec.encode(&mut self.planes, p, frame_rate);
-        } else {
+        }
+        // 使っていないほうの参照画像は捨てる
+        if !modern {
+            self.modern.reset();
+        }
+        if !p.codec || p.codec_type != CaptureCodec::Mpeg2 {
             self.codec.reset();
         }
+        self.used = p.codec_type;
 
         let out = self.out.get_or_insert_with(|| RgbaFrame::new(w, h));
         if out.width != w || out.height != h {
@@ -232,4 +262,104 @@ fn reconstruct(
 #[inline(always)]
 fn to_u8(v: f32) -> u8 {
     (v * 255.0 + 0.5).clamp(0.0, 255.0) as u8
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CODECS: [CaptureCodec; 5] =
+        [CaptureCodec::Mpeg2, CaptureCodec::Mjpeg, CaptureCodec::H264, CaptureCodec::Vp9, CaptureCodec::Av1];
+
+    /// 細かい模様とグラデーション、ノイズのある画像を横に動かす
+    fn scene(w: usize, h: usize, shift: usize, frame: u64) -> RgbaFrame {
+        let mut f = RgbaFrame::new(w, h);
+        let mut rng = Rng::derive(7, frame, 0, 1);
+        for (i, px) in f.data.chunks_exact_mut(4).enumerate() {
+            let (x, y) = ((i % w + shift) as f32, (i / w) as f32);
+            let n = (rng.uniform() - 0.5) * 12.0;
+            let t = 40.0 * (x * 0.31).sin() * (y * 0.23).cos() + if (x as usize / 40 + y as usize / 40) % 2 == 0 { 40.0 } else { 0.0 };
+            px[0] = (90.0 + y * 0.4 + t + n) as u8;
+            px[1] = (80.0 + t + n) as u8;
+            px[2] = (120.0 - y * 0.3 + n) as u8;
+            px[3] = 255;
+        }
+        f
+    }
+
+    fn psnr(a: &RgbaFrame, b: &RgbaFrame) -> f32 {
+        let s: f64 = a.data.iter().zip(&b.data).map(|(&a, &b)| (a as f64 - b as f64).powi(2)).sum();
+        (10.0 * (255.0 * 255.0 / (s / a.data.len() as f64).max(1e-9)).log10()) as f32
+    }
+
+    /// 最後の 30 フレームの平均: (PSNR, 1 フレームの符号量)
+    fn run(p: &CaptureParams, frames: u64) -> (f32, f32) {
+        let mut sim = CaptureSim::default();
+        let (mut q, mut bits) = (0.0, 0.0);
+        for i in 0..frames {
+            let src = scene(320, 240, i as usize, i);
+            let out = psnr(&src, sim.process(&src, p, 1, i, 30.0));
+            if i + 30 >= frames {
+                q += out / 30.0;
+                bits += sim.codec_stats().bits as f32 / 30.0;
+            }
+        }
+        (q, bits)
+    }
+
+    fn params(codec_type: CaptureCodec, bitrate_kbps: f32) -> CaptureParams {
+        CaptureParams { enabled: true, codec_type, bitrate_kbps, gop: 30, ..Default::default() }
+    }
+
+    #[test]
+    fn every_codec_reaches_its_bitrate_and_gains_from_more_bits() {
+        for c in CODECS {
+            let (low, high) = (run(&params(c, 700.0), 90), run(&params(c, 4000.0), 90));
+            eprintln!("{c:?}: {low:?} {high:?}");
+            assert!(high.0 > low.0 + 1.0, "{c:?}: {low:?} {high:?}");
+            let ratio = low.1 / (700_000.0 / 30.0);
+            assert!((0.7..1.4).contains(&ratio), "{c:?}: {ratio}");
+        }
+    }
+
+    /// 同じビットレートなら Motion JPEG、MPEG-2、それより新しい方式の順に原画へ近づく。
+    /// (この画像は大半が予測できないノイズなので、新しい 3 つの差はほとんど出ない)
+    #[test]
+    fn newer_codecs_are_more_efficient() {
+        let q = CODECS.map(|c| run(&params(c, 700.0), 90).0);
+        assert!(q[1] + 1.0 < q[0], "{q:?}");
+        assert!(q[2..].iter().all(|&v| v > q[0] + 1.0), "{q:?}");
+    }
+
+    /// 間引き方・画面の大きさ・GOP・動き探索の端の値でも動き、コーデックを切り替えられる
+    #[test]
+    fn all_settings_run_and_switch() {
+        let mut sim = CaptureSim::default();
+        for (i, c) in CODECS.into_iter().chain(CODECS).enumerate() {
+            for s in [ChromaSubsampling::S444, ChromaSubsampling::S422, ChromaSubsampling::S420, ChromaSubsampling::S411] {
+                for (gop, motion_search) in [(1, 0), (4, 32)] {
+                    let p = CaptureParams { chroma_subsampling: s, gop, motion_search, ..params(c, 20000.0) };
+                    let (w, h) = if i < 5 { (150, 98) } else { (64, 32) };
+                    for k in 0..4 {
+                        let src = scene(w, h, 3 * k, k as u64);
+                        let out = sim.process(&src, &p, 1, k as u64, 30.0);
+                        assert_eq!((out.width, out.height), (w, h));
+                        assert!(psnr(&src, out) > 20.0, "{c:?} {s:?} gop {gop}: {}", psnr(&src, out));
+                    }
+                    assert!(sim.codec_stats().intra_frame || (gop > 1 && c != CaptureCodec::Mjpeg));
+                }
+            }
+        }
+    }
+
+    /// Motion JPEG は前のフレームの影響を受けない (レート制御を除く)
+    #[test]
+    fn mjpeg_frames_are_independent() {
+        let p = params(CaptureCodec::Mjpeg, 3000.0);
+        let still = scene(128, 96, 0, 0);
+        let (mut a, mut b) = (CaptureSim::default(), CaptureSim::default());
+        a.process(&scene(128, 96, 50, 9), &p, 1, 0, 30.0);
+        a.mjpeg = Mjpeg::default();
+        assert_eq!(a.process(&still, &p, 1, 1, 30.0).data, b.process(&still, &p, 1, 1, 30.0).data);
+    }
 }

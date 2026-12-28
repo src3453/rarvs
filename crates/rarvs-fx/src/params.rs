@@ -256,20 +256,39 @@ pub enum ChromaSubsampling {
     S411,
 }
 
-/// デジタルキャプチャ (アナログキャプチャボード → MPEG 系エンコーダ)
+/// キャプチャの圧縮方式
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CaptureCodec {
+    /// MPEG-2: 8×8 DCT と動き補償。DVD レコーダー、2000 年代のキャプチャボード
+    #[default]
+    Mpeg2,
+    /// Motion JPEG: フレームごとに独立した JPEG。初期のキャプチャボード、安価な USB キャプチャ
+    Mjpeg,
+    /// H.264: イントラ予測とデブロッキング。現在のキャプチャ機器と動画サイト
+    H264,
+    /// VP9: 64×64 までの可変ブロックと 32 点変換。動画サイト
+    Vp9,
+    /// AV1: VP9 に細かい方向予測・64 点変換・CDEF を加えたもの
+    Av1,
+}
+
+/// デジタルキャプチャ (アナログキャプチャボード → エンコーダ)
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct CaptureParams {
     pub enabled: bool,
     pub levels: CaptureLevels,
     pub chroma_subsampling: ChromaSubsampling,
-    /// DCT ブロック圧縮 (MPEG-2 風) を行う
+    /// 圧縮を行う
     pub codec: bool,
+    /// 圧縮方式
+    pub codec_type: CaptureCodec,
     /// 目標ビットレート [kbps] (29.97 fps 換算)
     pub bitrate_kbps: f32,
-    /// GOP 長 (I フレーム間隔) [フレーム]
+    /// GOP 長 (I フレーム間隔) [フレーム]。Motion JPEG では使わない
     pub gop: u32,
-    /// 動き探索範囲 [画素] (0 で動き補償なし)
+    /// 動き探索範囲 [画素] (0 で動き補償なし)。Motion JPEG では使わない
     pub motion_search: u32,
     /// レート制御の追従の速さ (0..1)。大きいほど画質が「呼吸」する
     pub rate_control: f32,
@@ -286,6 +305,7 @@ impl Default for CaptureParams {
             levels: CaptureLevels::Correct,
             chroma_subsampling: ChromaSubsampling::S420,
             codec: true,
+            codec_type: CaptureCodec::Mpeg2,
             bitrate_kbps: 4000.0,
             gop: 15,
             motion_search: 7,

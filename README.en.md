@@ -71,7 +71,7 @@ RGB image ─ input ───▶ picture adjustment → camera-tube camera      
           ─ rf ──────▶ RF connection (snow, ghosts, beat interference)         *optional
                        (rf.placement: after_tape / before_tape / both)
           ─ decoder ─▶ receiver (horizontal AFC, Y/C separation, burst synchronous detection) ─▶ RGBA
-          ─ capture ─▶ ADC → chroma subsampling → DCT compression (MPEG-2 style)  *optional ─▶ RGBA
+          ─ capture ─▶ ADC → chroma subsampling → compression (MPEG-2 / MJPEG / H.264 / VP9 / AV1 style)  *optional ─▶ RGBA
 
 Audio (on export / video file playback) ─ audio ─▶ tape audio track → player / capture device ─▶ AAC
 ```
@@ -106,7 +106,7 @@ This stage goes beyond NTSC fidelity to model what it actually looks and sounds 
 | Stage | Model |
 | --- | --- |
 | RF connection (`rf.rs`) | Kept as composite: tuner-bandwidth white noise (also on sync), reflection ghosts, beat interference, 920 kHz beat with the sound carrier |
-| Capture (`capture/`) | BT.601 conversion and level mismatches (raised/crushed black), ADC bits, 4:2:0 / 4:1:1 / 4:2:2 subsampling (color bleed on interlaced material), 8×8 DCT + MPEG-2 quantization matrices, motion-compensated P frames (closed loop), GOP, rate control driven by bit estimation (noise consumes bits and quality breathes), dropped frames |
+| Capture (`capture/`) | BT.601 conversion and level mismatches (raised/crushed black), ADC bits, 4:2:0 / 4:1:1 / 4:2:2 subsampling (color bleed on interlaced material), compression (MPEG-2: 8×8 DCT + quantization matrices; Motion JPEG: every picture on its own; H.264 / VP9 / AV1: variable blocks, directional prediction, quarter-pixel motion, 4- to 64-point transforms and in-loop filters; no bitstream is produced), motion-compensated P frames (closed loop), GOP, rate control driven by bit estimation (noise consumes bits and quality breathes), dropped frames |
 | Audio (`audio.rs`) | Linear: stereo (separate left/right tracks), band-limited, head bump, magnetic saturation, warmth saturation (even and odd harmonics), wow/flutter (modulated delay line), hiss with selectable white/pink/brown spectrum whose level slowly drifts, inter-track crosstalk, dropouts. Hi-Fi FM: pre-emphasis → 2:1 compander (compress) → deviation-limit soft clip → **actual 1.3/1.7 MHz (NTSC) and 1.4/1.8 MHz (PAL) FM carriers** → carrier loss / RF noise → **I/Q mixing and phase-difference demodulation** (RF noise level adjustable) → compander (expand) → de-emphasis. 59.94 Hz head-switch buzz (worse with tracking error). Peripherals: mains hum, AGC pumping, ADC sample rate/bits, AAC bitrate. **Defects shared with the video** (`video_sync`): video and audio sit on the same tape, so the video's tracking error, creases, dropouts, wow and head switching hit the audio at the same moments (`rarvs-tape/src/defects.rs`; Hi-Fi loses carrier as the noise bar passes, linear goes dull on creases and dropouts; head clogging and tracking only affect the rotating heads, so not the linear track) |
 
 The receiver's sync separator integrates and then slices like a real set, so horizontal sync is maintained even with some snow.
@@ -337,7 +337,7 @@ npm run tauri dev -- -- --detail
 | VHS & Beta Decks | SP and EP, rental tape, multi-generation dubs, degraded tape, S-VHS, PAL |
 | TV Broadcasts | Indoor antenna, weak-signal recording, closed captions, teletext |
 | Game Consoles & Computers | RF, composite, CGA / Apple II |
-| Captures & Web Video | DVD recorder, PC capture, reuploaded video |
+| Captures & Web Video | DVD recorder, PC capture, Motion JPEG USB capture, VP9 video site, reuploaded video |
 | DV Tape / DVD, Video CD, LaserDisc & CED / Analog HDTV | Standard and degraded versions of each format |
 
 Your own settings can be saved to and loaded from a JSON file with Save and Load.

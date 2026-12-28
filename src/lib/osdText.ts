@@ -465,7 +465,8 @@ export const controlLabels: Record<string, string> = {
   "capture.levels": "ﾚﾍﾞﾙ",
   "capture.chroma_subsampling": "ｼｷｻ ﾏﾋﾞｷ",
   "capture.adc_bits": "ADC ﾋﾞｯﾄ",
-  "capture.codec": "DCT ｱｯｼｭｸ",
+  "capture.codec": "ｱｯｼｭｸ",
+  "capture.codec_type": "ｱｯｼｭｸ ﾎｳｼｷ",
   "capture.bitrate_kbps": "ﾋﾞｯﾄﾚｰﾄ",
   "capture.gop": "GOP",
   "capture.motion_search": "ｳｺﾞｷ ﾀﾝｻｸ",
@@ -720,6 +721,7 @@ export const optionLabels: Record<string, Record<string, string>> = {
   "output.aspect_mode": { stretch: "ﾋｷﾉﾊﾞｼ", fit: "ﾋﾘﾂ ｲｼﾞ", crop: "ｷﾘｵﾄｼ" },
   "output.bars.fill": { color: "ﾀﾝｼｮｸ", blur: "ﾎﾞｶｼ" },
   "source.bars.fill": { color: "ﾀﾝｼｮｸ", blur: "ﾎﾞｶｼ" },
+  "capture.codec_type": { mpeg2: "MPEG-2", mjpeg: "M-JPEG", h264: "H.264", vp9: "VP9", av1: "AV1" },
   "capture.chroma_subsampling": { "444": "4:4:4", "420": "4:2:0" },
 };
 
@@ -754,6 +756,9 @@ export const optionLabelsEn: Record<string, string> = {
   "output.deinterlace:qtgmc": "QTGMC",
   "capture.levels:washed_out": "WASHED",
   "capture.levels:crushed": "CRUSHED",
+  "capture.codec_type:mpeg2": "MPEG-2",
+  "capture.codec_type:mjpeg": "M-JPEG",
+  "capture.codec_type:h264": "H.264",
   "capture.chroma_subsampling:420": "4:2:0",
   "capture.chroma_subsampling:411": "4:1:1",
   "capture.chroma_subsampling:422": "4:2:2",

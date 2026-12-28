@@ -530,6 +530,24 @@ export const presetCategories: PresetCategory[] = [
         },
       },
       {
+        name: "安価な USB キャプチャ (Motion JPEG)",
+        note: "1 枚ずつ JPEG で取り込む機器。平らな所がタイル状になる",
+        osd: { ja: "USB M-JPEG", en: "USB M-JPEG" },
+        diff: {
+          capture: { enabled: true, codec_type: "mjpeg", chroma_subsampling: "422", bitrate_kbps: 6000, frame_drop_rate: 0.005 },
+          audio: { hum_db: -62, codec_kbps: 128 },
+        },
+      },
+      {
+        name: "動画サイトに上げた VHS (VP9)",
+        note: "テープのノイズが圧縮で塗りつぶされ、のっぺりした画になる",
+        osd: { ja: "ﾈｯﾄ VP9", en: "WEB VP9" },
+        diff: {
+          capture: { enabled: true, codec_type: "vp9", chroma_subsampling: "420", bitrate_kbps: 600, gop: 150, motion_search: 16 },
+          audio: { codec_kbps: 128 },
+        },
+      },
+      {
         name: "転載を重ねたネット動画",
         note: "初期の動画サイト風。ブロックノイズだらけで音もこもる",
         osd: { ja: "ﾃﾝｻｲ ﾄﾞｳｶﾞ", en: "WEB REUPLOAD" },

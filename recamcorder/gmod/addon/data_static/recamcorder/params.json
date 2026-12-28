@@ -7999,14 +7999,58 @@
    {
     "p": "capture.codec",
     "l": [
-     "DCT 圧縮",
-     "DCT compression"
+     "圧縮する",
+     "Compress"
     ],
     "h": [
-     "MPEG-2 風の DCT ブロック圧縮を行う。ブロックノイズやモスキートノイズが出る。",
-     "Applies MPEG-2-style DCT block compression, producing block and mosquito noise."
+     "取り込んだ映像を圧縮する。ビットレートが足りないと、圧縮方式ごとに違う崩れ方をする。",
+     "Compresses the captured video. When the bitrate is too low, each codec breaks up in its own way."
     ],
     "k": "bool"
+   },
+   {
+    "p": "capture.codec_type",
+    "l": [
+     "圧縮方式",
+     "Codec"
+    ],
+    "h": [
+     "圧縮方式。MPEG-2 は 8×8 のブロックノイズとモスキートノイズが出る。Motion JPEG は 1 枚ずつ独立に圧縮するので動きでは崩れないが、同じ画質に数倍のビットレートが要り、足りないと画面全体がタイル状になる (5000 kbps 以上が目安)。H.264 / VP9 / AV1 はブロックの境目をならすため、足りないときはノイズや細かい模様が消えて塗りつぶしたようにぼける。後のものほど大きいブロックと細かい予測を使う。処理は重く、AV1 が最も重い。",
+     "Compression codec. MPEG-2 shows 8×8 block and mosquito noise. Motion JPEG compresses every picture on its own, so motion does not break it up, but it needs several times the bitrate and turns into tiles when starved (aim for 5000 kbps or more). H.264 / VP9 / AV1 smooth over block borders, so noise and fine texture vanish into a painted-over blur instead. The later ones use larger blocks and finer prediction. They take more processing, AV1 the most."
+    ],
+    "k": "select",
+    "o": [
+     {
+      "v": "mpeg2",
+      "l": [
+       "MPEG-2"
+      ]
+     },
+     {
+      "v": "mjpeg",
+      "l": [
+       "Motion JPEG"
+      ]
+     },
+     {
+      "v": "h264",
+      "l": [
+       "H.264"
+      ]
+     },
+     {
+      "v": "vp9",
+      "l": [
+       "VP9"
+      ]
+     },
+     {
+      "v": "av1",
+      "l": [
+       "AV1"
+      ]
+     }
+    ]
    },
    {
     "p": "capture.bitrate_kbps",
@@ -8033,12 +8077,12 @@
      "GOP length"
     ],
     "h": [
-     "I フレームの間隔。長いと I フレームで画質が周期的に切り替わる (ポンピング)。",
-     "I-frame interval. Long GOPs make quality pulse periodically at I-frames."
+     "I フレームの間隔。長いと I フレームで画質が周期的に切り替わる (ポンピング)。Motion JPEG では使わない。",
+     "I-frame interval. Long GOPs make quality pulse periodically at I-frames. Not used by Motion JPEG."
     ],
     "k": "range",
     "min": 1,
-    "max": 60,
+    "max": 300,
     "step": 1,
     "u": [
      "frame"
@@ -8051,8 +8095,8 @@
      "Motion search range"
     ],
     "h": [
-     "動き補償の探索範囲。0 で動き補償なし (動きのある部分が崩れやすい)。",
-     "Motion-compensation search range. 0 disables motion compensation (moving parts break up easily)."
+     "動き補償の探索範囲。0 で動き補償なし (動きのある部分が崩れやすい)。Motion JPEG では使わない。",
+     "Motion-compensation search range. 0 disables motion compensation (moving parts break up easily). Not used by Motion JPEG."
     ],
     "k": "range",
     "min": 0,
@@ -8094,8 +8138,8 @@
    }
   ],
   "n": [
-   "受像した映像をキャプチャ機器で取り込み MPEG 系で圧縮したときの見た目。ビットレートは 29.97 fps 換算。",
-   "The look of capturing the received picture with a capture device and compressing it with MPEG. Bitrate is normalized to 29.97 fps."
+   "受像した映像をキャプチャ機器で取り込み、圧縮したときの見た目。ビットレートは 29.97 fps 換算。",
+   "The look of capturing the received picture with a capture device and compressing it. Bitrate is normalized to 29.97 fps."
   ]
  },
  {

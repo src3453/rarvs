@@ -116,7 +116,7 @@ const notes: Record<string, string> = {
   "出力 (インターレース解除)":
     "The controls switch per method. Weave and Bob adjust field blending; motion-adaptive methods adjust motion detection and interpolation; QTGMC adjusts the motion search of an unfinished lightweight implementation.",
   "キャプチャ (デジタル化)":
-    "The look of capturing the received picture with a capture device and compressing it with MPEG. Bitrate is normalized to 29.97 fps.",
+    "The look of capturing the received picture with a capture device and compressing it. Bitrate is normalized to 29.97 fps.",
   "ダビング (多重コピー)":
     "Records the played-back composite signal straight onto the next deck and plays it again, without decoding it. Sync and burst wear and timing errors build up with each generation (the signal goes through the tape and TBC once per copy, so processing time grows with the count).",
   "早送り・巻き戻し・スチル":
@@ -555,7 +555,8 @@ const labels: Record<string, string> = {
   "output.deinterlace_params.qtgmc_sharpness_pct": "QTGMC: sharpness",
   "capture.enabled": "Use capture",
   "capture.adc_bits": "ADC bits",
-  "capture.codec": "DCT compression",
+  "capture.codec": "Compress",
+  "capture.codec_type": "Codec",
   "capture.bitrate_kbps": "Bitrate",
   "capture.gop": "GOP length",
   "capture.motion_search": "Motion search range",
@@ -940,6 +941,8 @@ const presets: Record<string, string> = {
   "CGA・Apple II のコンポジット出力": "CGA / Apple II Composite Output",
   "VHS を DVD レコーダーで保存": "VHS Saved with a DVD Recorder",
   "2000 年代のパソコン取り込み": "2000s PC Capture",
+  "安価な USB キャプチャ (Motion JPEG)": "Cheap USB Capture (Motion JPEG)",
+  "動画サイトに上げた VHS (VP9)": "VHS on a Video Site (VP9)",
   "転載を重ねたネット動画": "Web Video Reuploaded Many Times",
   "DV をデジタルのまま取り込み": "DV Digital Transfer",
   "DV を S 映像でテレビに出力": "DV to TV over S-Video",
@@ -1051,6 +1054,10 @@ const presetNotes: Record<string, string> = {
     "Tape picture plus block noise in fast motion",
   "USB キャプチャで取り込んだ VHS。黒が浮き、ときどきコマ落ちする":
     "VHS through a USB capture device. Raised blacks and occasional dropped frames",
+  "1 枚ずつ JPEG で取り込む機器。平らな所がタイル状になる":
+    "A device that captures every picture as a JPEG. Flat areas turn into tiles",
+  "テープのノイズが圧縮で塗りつぶされ、のっぺりした画になる":
+    "Compression paints over the tape noise, leaving a smeared, flat picture",
   "初期の動画サイト風。ブロックノイズだらけで音もこもる":
     "Early video-site quality. Full of block noise, with muffled sound",
   "FireWire 接続。DV 圧縮の劣化だけが付く":

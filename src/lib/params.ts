@@ -313,6 +313,7 @@ export type Params = {
     levels: "correct" | "washed_out" | "crushed";
     chroma_subsampling: "444" | "422" | "420" | "411";
     codec: boolean;
+    codec_type: "mpeg2" | "mjpeg" | "h264" | "vp9" | "av1";
     bitrate_kbps: number;
     gop: number;
     motion_search: number;
@@ -1699,7 +1700,7 @@ export const groups: Group[] = [
   },
   {
     title: "キャプチャ (デジタル化)",
-    note: "受像した映像をキャプチャ機器で取り込み MPEG 系で圧縮したときの見た目。ビットレートは 29.97 fps 換算。",
+    note: "受像した映像をキャプチャ機器で取り込み、圧縮したときの見た目。ビットレートは 29.97 fps 換算。",
     controls: [
       b("capture.enabled", "キャプチャを通す"),
       {
@@ -1720,9 +1721,19 @@ export const groups: Group[] = [
         ],
       },
       r("capture.adc_bits", "ADC ビット数", 3, 8, 1, "bit"),
-      b("capture.codec", "DCT 圧縮"),
+      b("capture.codec", "圧縮する"),
+      {
+        kind: "select", path: "capture.codec_type", label: "圧縮方式",
+        options: [
+          { value: "mpeg2", label: "MPEG-2" },
+          { value: "mjpeg", label: "Motion JPEG" },
+          { value: "h264", label: "H.264" },
+          { value: "vp9", label: "VP9" },
+          { value: "av1", label: "AV1" },
+        ],
+      },
       r("capture.bitrate_kbps", "ビットレート", 200, 15000, 50, "kbps"),
-      r("capture.gop", "GOP 長", 1, 60, 1, "frame"),
+      r("capture.gop", "GOP 長", 1, 300, 1, "frame"),
       r("capture.motion_search", "動き探索範囲", 0, 32, 1, "px"),
       r("capture.rate_control", "レート制御の追従", 0, 1, 0.01),
       r("capture.frame_drop_rate", "コマ落ち", 0, 0.3, 0.001),
@@ -2583,10 +2594,15 @@ export const help: Record<string, string> = {
     "黒つぶれ・白飛びが起きる。",
   "capture.chroma_subsampling": "色差の間引き方。4:2:0 は縦横、4:1:1 は横方向に強く色解像度が落ちる。",
   "capture.adc_bits": "ADC の量子化ビット数。少ないほどグラデーションに段 (バンディング) が出る。",
-  "capture.codec": "MPEG-2 風の DCT ブロック圧縮を行う。ブロックノイズやモスキートノイズが出る。",
+  "capture.codec": "取り込んだ映像を圧縮する。ビットレートが足りないと、圧縮方式ごとに違う崩れ方をする。",
+  "capture.codec_type":
+    "圧縮方式。MPEG-2 は 8×8 のブロックノイズとモスキートノイズが出る。" +
+    "Motion JPEG は 1 枚ずつ独立に圧縮するので動きでは崩れないが、同じ画質に数倍のビットレートが要り、足りないと画面全体がタイル状になる (5000 kbps 以上が目安)。" +
+    "H.264 / VP9 / AV1 はブロックの境目をならすため、足りないときはノイズや細かい模様が消えて塗りつぶしたようにぼける。" +
+    "後のものほど大きいブロックと細かい予測を使う。処理は重く、AV1 が最も重い。",
   "capture.bitrate_kbps": "目標ビットレート (29.97 fps 換算)。低いほどブロックノイズが増える。",
-  "capture.gop": "I フレームの間隔。長いと I フレームで画質が周期的に切り替わる (ポンピング)。",
-  "capture.motion_search": "動き補償の探索範囲。0 で動き補償なし (動きのある部分が崩れやすい)。",
+  "capture.gop": "I フレームの間隔。長いと I フレームで画質が周期的に切り替わる (ポンピング)。Motion JPEG では使わない。",
+  "capture.motion_search": "動き補償の探索範囲。0 で動き補償なし (動きのある部分が崩れやすい)。Motion JPEG では使わない。",
   "capture.rate_control": "レート制御の追従の速さ。大きいほど場面ごとに画質が「呼吸」するように変わる。",
   "capture.frame_drop_rate": "コマ落ち (前フレームの繰り返し) の確率。",
 
@@ -2955,8 +2971,9 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
   // キャプチャ
   "capture.": (p) => p.capture.enabled,
   "capture.bitrate_kbps": (p) => p.capture.codec,
-  "capture.gop": (p) => p.capture.codec,
-  "capture.motion_search": (p) => p.capture.codec,
+  "capture.codec_type": (p) => p.capture.codec,
+  "capture.gop": (p) => p.capture.codec && p.capture.codec_type !== "mjpeg",
+  "capture.motion_search": (p) => p.capture.codec && p.capture.codec_type !== "mjpeg",
   "capture.rate_control": (p) => p.capture.codec,
 
   // 音声
