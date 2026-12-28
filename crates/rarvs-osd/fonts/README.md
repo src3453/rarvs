@@ -11,7 +11,7 @@ RARVS と reVHS の画面の文字とアイコンに使う、高さ 16 ドット
 ## 字とアイコンを描く
 
 ```
-node crates/rarvs-composite/fonts/editor/serve.mjs
+node crates/rarvs-osd/fonts/editor/serve.mjs
 ```
 
 <http://localhost:7395> を開く。保存すると、原本と TTF の両方を書き換える。画面には、次のビルドから出る。
@@ -42,3 +42,45 @@ RARVS のメニューは、1 字 12 ドットの等幅として並べている�
 - 半角カナ: まだない。濁点、半濁点、句読点、かぎ括弧だけがある。
 
 以前使っていた VCR-JP のデータは入っていない。ブロック記号や `E` `H` などの単純な字は、同じ大きさの格子に描くので形が一致する。
+
+# jiskan24.bin、8x16rk.bin、12x24rk.bin
+
+OSD の書体 `jiskan16` と `jiskan24` で使う、漢字 ROM の字形。`jiskan16` の全角は [rarvs-jtes の jiskan16.bin](../../rarvs-jtes/fonts/README.md) を使う。
+どちらの書体でも、ここにない字 (`▶`、`\`、アイコンなど) は RARVS OSD の字で描く。
+
+出典は GNU intlfonts 1.4.2 (`https://ftp.gnu.org/gnu/intlfonts/intlfonts-1.4.2.tar.gz`) の `Japanese.X/` にある同じ名前の BDF。字形は変えていない。
+
+| ファイル | 中身 | 形式 |
+| --- | --- | --- |
+| `jiskan24.bin` | JIS X 0208-1983 の 24 × 24 ドット字形 | 区 1〜94 × 点 1〜94 の順に 1 字 72 バイト (24 行 × 3 バイト) |
+| `8x16rk.bin` | JIS X 0201 の英数字と半角カナ、8 × 16 ドット。`jiskan16` の半角 | 0x20〜0xDF の順に 1 字 16 バイト (16 行 × 1 バイト) |
+| `12x24rk.bin` | 同じく 12 × 24 ドット。`jiskan24` の半角 | 0x20〜0xDF の順に 1 字 48 バイト (24 行 × 2 バイト。右の 4 ビットは空き) |
+
+各行は上位ビットが左。字形のない位置は 0。どれも下の 2 行がベースラインより下。
+
+- jiskan24: JIS X 9052-1983「ドットプリンタ用 24 ドット字形」由来。`COPYRIGHT "from JIS X 9052-1983, by permission to use"`。
+  intlfonts の README では "JISX 9051-1984 permits free use"
+- 8x16rk、12x24rk:
+
+```
+Copyright 1989 by Sony Corp.
+
+Permission to use, copy, modify, and distribute this software and
+its documentation for any purpose and without fee is hereby granted,
+provided that the above copyright notices appear in all copies and
+that both those copyright notices and this permission notice appear
+in supporting documentation, and that the name of Sony Corp.
+not be used in advertising or publicity pertaining to distribution
+of the software without specific, written prior permission.  Sony
+Corp. makes no representations about the suitability of this
+software for any purpose.  It is provided "as is" without express or
+implied warranty.
+
+SONY DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS
+SOFTWARE, INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
+FITNESS, IN NO EVENT SHALL SONY BE LIABLE FOR ANY
+SPECIAL, INDIRECT OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER
+RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF
+CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
+CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+```

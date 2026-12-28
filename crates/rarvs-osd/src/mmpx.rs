@@ -9,7 +9,7 @@ pub(super) fn mmpx(src: &[u8], w: usize, h: usize) -> Vec<u8> {
     let mut out = vec![0; 4 * w * h];
     for y in 0..h {
         for x in 0..w {
-            let g = |dx: isize, dy: isize| super::smooth::at(src, w, h, x as isize + dx, y as isize + dy);
+            let g = |dx: isize, dy: isize| crate::smooth::at(src, w, h, x as isize + dx, y as isize + dy);
             let cell = pixel(&g);
             let i = 2 * y * 2 * w + 2 * x;
             out[i..i + 2].copy_from_slice(&cell[..2]);

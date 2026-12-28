@@ -168,7 +168,7 @@ for (const [key, text] of Object.entries(en.chrome)) if (JA.test(text)) report("
 // ---- エンジンのメッセージ ----
 /** 画面に出ないもの: 入力名 (sourceName が訳す)、デバッグログ */
 const NOT_SHOWN = /debuglog::push|unreachable!|SourceSpec::|let text = format!|途中で切れたフレーム|^\s*"(?:画像|動画): \{\}",/;
-for (const path of [...files("src-tauri/src", /\.rs$/), "crates/rarvs-composite/src/osd/face.rs"]) {
+for (const path of [...files("src-tauri/src", /\.rs$/), "crates/rarvs-osd/src/face.rs"]) {
   const code = read(path).split(/^#\[cfg\(test\)\]\nmod /m)[0];
   stripComments(code).split("\n").forEach((line, i) => {
     if (NOT_SHOWN.test(line)) return;

@@ -18,18 +18,21 @@
   let {
     osd = $bindable(),
     standard,
-    pillarbox = false,
-    cropped = false,
+    hd = false,
+    wide = false,
+    placement = "",
     aspect,
     warning = "",
     onclose,
   }: {
     osd: OsdParams;
     standard: Standard;
-    /** 4:3 の映像を 16:9 の中央に置いている (映像の幅は画面の 3/4) */
-    pillarbox?: boolean;
-    /** 4:3 の画面の上下を切り落として 16:9 にしている */
-    cropped?: boolean;
+    /** ハイビジョン (MUSE / W-VHS) の経路 */
+    hd?: boolean;
+    /** 16:9 で表示する経路 (ハイビジョンと 16:9 の DVD) */
+    wide?: boolean;
+    /** 縦横比の違う画面への置き方。収める: 左右の帯 / 上下の帯、覆う: 上下 / 左右を切り落とす */
+    placement?: "" | "pillarbox" | "letterbox" | "crop-y" | "crop-x";
     /** 画面の縦横比 (CSS の値) */
     aspect: string;
     /** 今の設定で OSD が出ない理由 */
@@ -38,7 +41,7 @@
   } = $props();
 
   type Rect = [number, number, number, number];
-  type Layout = { width: number; height: number; rects: (Rect | null)[] };
+  type Layout = { width: number; height: number; markup: [number, number]; rects: (Rect | null)[] };
 
   // ---- 映像 ----
   let canvas: HTMLCanvasElement;
@@ -74,7 +77,7 @@
   const stageName = (s: OsdStage) => t(STAGE_SHORT[s][0], STAGE_SHORT[s][1]);
 
   // ---- 枠の位置 (Rust 側で計算する) ----
-  let layout = $state.raw<Layout>({ width: 754, height: 480, rects: [] });
+  let layout = $state.raw<Layout>({ width: 754, height: 480, markup: [754, 480], rects: [] });
   let busy = false;
   let again = false;
   async function measure() {
@@ -86,7 +89,7 @@
     do {
       again = false;
       try {
-        layout = await invoke<Layout>("osd_layout", { osd: untrack(() => $state.snapshot(osd)), standard: untrack(() => standard) });
+        layout = await invoke<Layout>("osd_layout", { params: untrack(() => $state.snapshot(osd)), ...untrack(() => ({ standard, hd, wide })) });
       } catch (x) {
         console.error(x);
       }
@@ -107,7 +110,7 @@
   }
   $effect(() => {
     void json;
-    void standard;
+    void [standard, hd, wide];
     measure();
     clearTimeout(timer);
     // つまみやドラッグの途中は 1 回の変更にまとめる
@@ -186,7 +189,7 @@
     selected = to;
   }
   function split() {
-    osd.elements.unshift(...splitMarkup($state.snapshot(osd) as OsdParams, layout.width, layout.height));
+    osd.elements.unshift(...splitMarkup($state.snapshot(osd) as OsdParams, ...layout.markup));
     osd.markup = "";
     selected = null;
   }
@@ -417,8 +420,7 @@
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div
           class="area"
-          class:pillarbox
-          class:cropped
+          data-placement={placement}
           class:grab={drag?.kind === "move"}
           bind:this={area}
           onpointerdown={(e) => down(e, "move")}
@@ -630,11 +632,17 @@
     inset: 0;
     touch-action: none;
   }
-  .area.pillarbox {
+  .area[data-placement="pillarbox"] {
     inset: 0 12.5%;
   }
-  .area.cropped {
+  .area[data-placement="letterbox"] {
+    inset: 12.5% 0;
+  }
+  .area[data-placement="crop-y"] {
     inset: -16.667% 0;
+  }
+  .area[data-placement="crop-x"] {
+    inset: 0 -16.667%;
   }
   .area.grab {
     cursor: grabbing;

@@ -211,6 +211,10 @@ export const controlLabels: Record<string, string> = {
   "osd.font_index": "TTC ﾊﾞﾝｺﾞｳ",
   "osd.font_dots": "ﾄﾞｯﾄｽｳ",
   "osd.scale": "ﾓｼﾞ ｻｲｽﾞ",
+  "osd.width": "ﾓｼﾞ ﾖｺ ﾊﾞｲﾘﾂ",
+  "osd.height": "ﾓｼﾞ ﾀﾃ ﾊﾞｲﾘﾂ",
+  "osd.letter_spacing": "ｼﾞｶﾝ",
+  "osd.line_spacing": "ｷﾞｮｳｶﾝ",
   "osd.opacity": "ﾌﾄｳﾒｲﾄﾞ",
 
   "tape.enabled": "ﾃｰﾌﾟ",

@@ -1,5 +1,5 @@
 use super::*;
-use crate::timing::{NTSC, PAL};
+use rarvs_core::timing::{NTSC, PAL, Standard};
 
 fn input(std: &Standard, field_index: u64) -> SceneInput {
     SceneInput { field_index, timecode: Timecode::from_frame(std, field_index / 2), audio: None }
@@ -117,6 +117,53 @@ fn graphic_follows_the_battery() {
     assert_eq!([100.0, 67.0, 66.0, 34.0, 33.0, 1.0, 0.0].map(&mut width), [3, 3, 2, 2, 1, 1, 0]);
 }
 
+/// 縦横 2 倍の画面では、縁取り・影・余白まで含めて 2 倍に描く
+#[test]
+fn bigger_screens_scale_everything() {
+    let mut p = with(vec![
+        OsdElement { x: 20.0, y: 20.0, bg: "blue".into(), shadow: "red".into(), ..text("録画 REC") },
+        OsdElement { x: 20.0, y: 60.0, font: "5x7".into(), ..text("PLAY") },
+        OsdElement { x: 60.0, y: 60.0, content: OsdContent::Meter(OsdMeter::default()), ..Default::default() },
+    ]);
+    let rects = |p: &OsdParams, s: Screen| {
+        let mut scene = OsdScene::new(s);
+        scene.update(p, &input(&NTSC, 0));
+        let all = scene.rects(p, &input(&NTSC, 0)).into_iter().flatten().collect::<Vec<_>>();
+        (all, ink(scene.layer(OsdMode::Composite).unwrap()))
+    };
+    for size in [1, 2] {
+        p.elements.iter_mut().for_each(|e| e.size = size);
+        let (w, h) = NTSC.image_size();
+        let (small, small_ink) = rects(&p, (&NTSC).into());
+        let (big, big_ink) = rects(&p, Screen::interlaced(2 * w, 2 * h, (4, 3), NTSC.field_rate));
+        for (a, b) in small.iter().chain([&small_ink]).zip(big.iter().chain([&big_ink])) {
+            assert!(a.iter().zip(b).all(|(a, b)| (2 * a - b).abs() <= 8), "{a:?} {b:?}");
+        }
+    }
+}
+
+/// 漢字 ROM の字でも、倍角と字間が枠と描画の両方に効く
+#[test]
+fn kanji_double_size_and_spacing() {
+    let size = |font: &str, e: OsdElement| {
+        let p = with(vec![OsdElement { font: font.into(), bg: "blue".into(), bg_pad: 0, edge: String::new(), x: 20.0, y: 20.0, ..e }]);
+        let mut s = OsdScene::new(&NTSC);
+        let r = s.rects(&p, &input(&NTSC, 0))[0].unwrap();
+        s.update(&p, &input(&NTSC, 0));
+        assert_eq!(ink(s.layer(OsdMode::Composite).unwrap()), r);
+        (r[2] - r[0], r[3] - r[1])
+    };
+    for font in ["", "jiskan16", "jiskan24"] {
+        let (w, h) = size(font, text("日月"));
+        assert_eq!(h, 24);
+        assert_eq!(size(font, OsdElement { height: 2.0, ..text("日月") }), (w, 48));
+        assert_eq!(size(font, text("<height=2>日</height>月")), (w, 48));
+        assert!((size(font, OsdElement { width: 2.0, ..text("日月") }).0 - 2 * w).abs() <= 1);
+        let gap = (8.0 * 1.5 * NTSC.sample_aspect()).round() as i32;
+        assert_eq!(size(font, OsdElement { letter_spacing: 8.0, ..text("日月") }).0, w + gap);
+    }
+}
+
 /// どの補間でも、隣り合う 2 色の境目が透けない
 #[test]
 fn colour_seams_stay_opaque() {
@@ -163,7 +210,7 @@ fn tape_and_battery_run_down() {
     (p.sim.tape_minutes, p.sim.tape_used, p.sim.rate) = (120.0, 0.0, 60.0);
     let at = |sec: f32| {
         let i = input(&NTSC, (sec * NTSC.field_rate) as u64);
-        State::new(&p, &i, &NTSC, Ballistics::default(), Ballistics::default())
+        State::new(&p, &i, &(&NTSC).into(), Ballistics::default(), Ballistics::default())
     };
     assert!(at(0.0).tape == 1.0 && at(0.0).battery == 1.0);
     assert!((at(60.0).tape - 0.5).abs() < 0.01);
@@ -193,6 +240,8 @@ fn hostile_values_are_harmless() {
                 y: v,
                 width: v,
                 height: v,
+                letter_spacing: v,
+                line_spacing: v,
                 size: 99,
                 opacity: v,
                 blink_hz: v,

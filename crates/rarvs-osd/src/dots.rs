@@ -29,7 +29,7 @@ pub struct Font {
 /// 内蔵の原本
 pub fn builtin() -> &'static Font {
     static FONT: OnceLock<Font> = OnceLock::new();
-    FONT.get_or_init(|| parse(include_str!("../../fonts/rarvs_osd.txt")).expect("内蔵のドットフォント"))
+    FONT.get_or_init(|| parse(include_str!("../fonts/rarvs_osd.txt")).expect("内蔵のドットフォント"))
 }
 
 /// 名前の付いたアイコンの字

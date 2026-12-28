@@ -1,37 +1,49 @@
-//! OSD (オンスクリーン表示) のシミュレーション。
+//! OSD (オンスクリーン表示)。文字・ドット絵・メーターを描き、映像に重ねる。
+//!
+//! 映像方式には依存しない。画面の大きさ・画素の縦横比・更新の速さを [`Screen`] で渡せば、NTSC / PAL でも
+//! ハイビジョンでも、同じ設定が同じ見た目になる (文字の大きさは画面の行数に合わせて整数倍になる)。
 //!
 //! 文字だけの表示 ([`Osd`]) はマークアップで記述する (書式は [`markup`] を参照)。
-//! 文字・図柄・メーターを要素ごとに組み合わせる表示は [`scene`] にある。合成先は主に 2 通り:
+//! 文字・図柄・メーターを要素ごとに組み合わせる表示は [`scene`] にある。どちらも [`Overlay`] に描く。
 //!
-//! - [`OsdMode::Tape`](crate::params::OsdMode::Tape): エンコード前の RGB 画像に焼き込む。カメラの日付表示のように
-//!   テープに記録された文字を再現し、テープの劣化 (にじみ・ノイズ・ジッタ) を一緒に受ける。
-//! - [`OsdMode::Composite`](crate::params::OsdMode::Composite): テープ再生・TBC 後のコンポジット信号に挿入する。
-//!   同期分離で得たタイミングに文字発生器を同期させ、映像ミキサーで出力へ重ねる VCR の OSD を再現する。
-//!   文字自体はテープ処理を受けないが、後段の RF・復調処理を受け、同期に残るジッタで位置も揺れる。
+//! 要素とマークアップには、重ねる段 ([`OsdMode`](params::OsdMode)) がある。どの段で映像に重ねるかは、使う側が決める。
+//! コンポジット信号への差し込みは `rarvs-composite` の `osd` にある。
+//!
+//! ```
+//! use rarvs_osd::{Osd, Screen, params::OsdParams};
+//! let mut osd = Osd::new(Screen::progressive(1920, 1080, (16, 9), 24.0));
+//! let mut frame = rarvs_core::video::RgbFrame::new(1920, 1080);
+//! if osd.update(&OsdParams { markup: "<pos=56,48>PLAY ▶".into(), ..Default::default() }, 0) {
+//!     osd.burn_into_rgb(&mut frame, 1.0);
+//! }
+//! assert!(frame.data.iter().any(|&v| v > 200));
+//! ```
 
 mod dots;
 pub mod face;
-pub(crate) use rarvs_core::font;
+mod jis;
 pub mod markup;
 pub mod overlay;
+pub mod params;
 pub mod scene;
+pub mod screen;
 mod mmpx;
 mod omniscale;
 pub mod smooth;
 
-use crate::params::{OsdParams, OsdSmoothing};
-use crate::timing::*;
+use params::{OsdParams, OsdSmoothing};
 use face::{Face, Mask};
 use markup::{Context, Glyph};
 pub use overlay::Overlay;
 pub use scene::{OsdScene, SceneInput};
+pub use screen::Screen;
 use smooth::Smoothing;
 use std::collections::HashMap;
 use std::sync::Arc;
 
 /// OSD のオーバーレイ (乗算済みアルファの RGBA, 0..1) とその状態
 pub struct Osd {
-    std: &'static Standard,
+    screen: Screen,
     overlay: Overlay,
     /// 前回描画した表示リスト (変化がなければ描き直さない)
     last: Vec<Glyph>,
@@ -41,23 +53,18 @@ pub struct Osd {
     face_error: Option<String>,
     /// 書体を固定する (`OsdParams` のフォント設定を無視する。デッキのメニュー表示用)
     fixed_face: bool,
-    /// (文字, サイズ) → (文字マスク, 縁取りマスク)
-    cache: HashMap<(char, u32), Arc<(Mask, Mask)>>,
-}
-
-impl Default for Osd {
-    fn default() -> Self {
-        Self::new(&NTSC)
-    }
+    /// (文字, サイズ, 縦横の倍率) → (文字マスク, 縁取りマスク)
+    cache: HashMap<(char, u32, [u32; 2]), Arc<(Mask, Mask)>>,
 }
 
 impl Osd {
-    pub fn new(std: &'static Standard) -> Self {
+    pub fn new(screen: impl Into<Screen>) -> Self {
+        let screen = screen.into();
         Self {
-            std,
-            overlay: Overlay::new(std),
+            screen,
+            overlay: Overlay::new(screen.width, screen.height),
             last: Vec::new(),
-            face: Arc::new(Face::Builtin),
+            face: Arc::new(Face::Builtin { pixel: screen.pixel }),
             face_key: None,
             face_error: None,
             fixed_face: false,
@@ -66,8 +73,9 @@ impl Osd {
     }
 
     /// 書体を固定した OSD (デッキのメニュー表示用。内蔵のドットフォントを使う)
-    pub fn with_vcr_face(std: &'static Standard) -> Self {
-        Self { face: Arc::new(face::vcr(std.sample_aspect())), fixed_face: true, ..Self::new(std) }
+    pub fn with_vcr_face(screen: impl Into<Screen>) -> Self {
+        let screen = screen.into();
+        Self { face: Arc::new(face::vcr(screen.sample_aspect)), fixed_face: true, ..Self::new(screen) }
     }
 }
 
@@ -80,7 +88,7 @@ impl Osd {
     /// 文字 (背景の帯を含む) の外枠を、画面の端から `margin` (横, 縦) [画素] 離して置く。
     /// `at` は (横, 縦) の位置で、0 = 左・上、1 = 中央、2 = 右・下 (中央では余白は使わない)
     pub fn update_anchored(&mut self, p: &OsdParams, field_index: u64, at: (u8, u8), margin: (i32, i32)) -> bool {
-        let aspect = self.std.sample_aspect();
+        let aspect = self.screen.sample_aspect;
         self.update_with(p, field_index, |glyphs, (w, h)| {
             let pad = |g: &Glyph| 2 * g.style.size as i32;
             let place = |lo: Option<i32>, hi: Option<i32>, size: usize, at: u8, margin: i32| {
@@ -116,8 +124,14 @@ impl Osd {
 
     fn update_with(&mut self, p: &OsdParams, field_index: u64, arrange: impl FnOnce(&mut Vec<Glyph>, (usize, usize))) -> bool {
         let font_changed = self.update_face(p);
-        let ctx = Context::new(&p.start_datetime, field_index, self.std.field_rate);
-        let mut glyphs = markup::layout(&p.markup, p.scale.clamp(1, 8), &ctx, &*self.face);
+        let ctx = Context::on(&self.screen, &p.start_datetime, field_index);
+        let style = markup::Style {
+            stretch: markup::stretch(p.width, p.height),
+            gap: markup::gap(p.letter_spacing),
+            leading: markup::gap(p.line_spacing),
+            ..markup::Style::plain(p.scale.clamp(1, 8) * self.screen.scale)
+        };
+        let mut glyphs = markup::layout_from(&p.markup, style, ctx.place(markup::ORIGIN), markup::Align::Left, &ctx, &*self.face);
         arrange(&mut glyphs, (self.overlay.w, self.overlay.h));
         glyphs.retain(|g| !g.style.blink || ctx.blink_on());
         if font_changed || glyphs != self.last || (self.overlay.is_empty() && !glyphs.is_empty()) {
@@ -132,7 +146,6 @@ impl Osd {
         self.face_error.as_deref()
     }
 
-    /// フォント設定が変わっていれば読み直す
     /// `other` と同じフォントを使う。同じフォントファイルを 2 度読まないよう、読み込みは `other` に任せて共有する
     pub fn share_face(&mut self, other: &mut Osd, p: &OsdParams) {
         other.update_face(p);
@@ -147,6 +160,7 @@ impl Osd {
         }
     }
 
+    /// フォント設定が変わっていれば読み直す
     fn update_face(&mut self, p: &OsdParams) -> bool {
         if self.fixed_face {
             return false;
@@ -157,16 +171,12 @@ impl Osd {
         if self.face_key.as_ref() == Some(&key) {
             return false;
         }
-        let (face, error) = if path.is_empty() {
-            (face::vcr(self.std.sample_aspect()), None)
-        } else {
-            match face::load(path, key.1, key.2, self.std.sample_aspect()) {
-                Ok(mut f) => {
-                    face::set_smoothing(&mut f, smoothing);
-                    (f, None)
-                }
-                Err(e) => (face::vcr(self.std.sample_aspect()), Some(e)),
+        let (face, error) = match face::open(path, key.1, key.2, &self.screen) {
+            Ok(mut f) => {
+                face::set_smoothing(&mut f, smoothing);
+                (f, None)
             }
+            Err(e) => (face::vcr(self.screen.sample_aspect), Some(e)),
         };
         (self.face, self.face_error) = (Arc::new(face), error);
         self.face_key = Some(key);
@@ -174,14 +184,16 @@ impl Osd {
         true
     }
 
-    fn glyph_masks(&mut self, ch: char, size: u32) -> Arc<(Mask, Mask)> {
+    fn glyph_masks(&mut self, ch: char, style: &markup::Style) -> Arc<(Mask, Mask)> {
         let face = &self.face;
+        let (sx, sy) = style.stretch;
+        // 縁取りは横 2 サンプル、縦 2 ライン (NTSC / PAL では 1 フィールドライン) 太らせる
+        let (ex, ey) = self.screen.pixels(2);
         self.cache
-            .entry((ch, size))
+            .entry((ch, style.size, [sx.to_bits(), sy.to_bits()]))
             .or_insert_with(|| {
-                let m = face.mask(ch, size);
-                // 縁取りは横 2 サンプル、縦 2 ライン (= 1 フィールドライン) 太らせる
-                let e = m.dilate(2, 2);
+                let m = face.mask_scaled(ch, style.size, style.stretch);
+                let e = m.dilate(ex as usize, ey as usize);
                 Arc::new((m, e))
             })
             .clone()
@@ -190,14 +202,15 @@ impl Osd {
     fn render(&mut self, glyphs: &[Glyph]) {
         self.overlay.clear();
         // 背景 → 影 → 縁取り → 文字 の順に重ねる
-        for ([l, t, r, b], bg) in markup::bands(glyphs, self.std.sample_aspect()) {
+        for ([l, t, r, b], bg) in markup::bands(glyphs, self.screen.sample_aspect) {
             self.overlay.fill(l, t, r, b, bg);
         }
-        let masks: Vec<_> = glyphs.iter().map(|g| self.glyph_masks(g.ch, g.style.size)).collect();
+        let masks: Vec<_> = glyphs.iter().map(|g| self.glyph_masks(g.ch, &g.style)).collect();
         for (g, m) in glyphs.iter().zip(&masks) {
             if let Some(c) = g.style.shadow {
                 let d = 2 * g.style.size as i32;
-                self.overlay.blit(&m.0, g.x + d, g.y + d, c);
+                let dx = (d as f32 * self.screen.pixel).round() as i32;
+                self.overlay.blit(&m.0, g.x + dx, g.y + d, c);
             }
         }
         for (g, m) in glyphs.iter().zip(&masks) {

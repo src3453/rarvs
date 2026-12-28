@@ -1,5 +1,5 @@
 //! What the camcorder writes into the picture, in the markup of
-//! `rarvs_composite::osd`.
+//! `rarvs_osd`.
 //!
 //! The user can write it, too (`Settings::osd` = 3): the same markup, with
 //! `<pos=x,y>` for a picture of 754x480, and with these words:

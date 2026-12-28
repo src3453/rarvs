@@ -3915,11 +3915,11 @@ name = "rarvs-composite"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
- "fontdue",
  "pollster",
  "rarvs-cc",
  "rarvs-core",
  "rarvs-jtes",
+ "rarvs-osd",
  "rayon",
  "serde",
  "wgpu",
@@ -4015,6 +4015,7 @@ dependencies = [
  "rarvs-livein",
  "rarvs-muse",
  "rarvs-ntsc",
+ "rarvs-osd",
  "rarvs-vcd",
  "rarvs-wvhs",
  "rayon",
@@ -4132,6 +4133,7 @@ dependencies = [
  "rarvs-fx",
  "rarvs-ld",
  "rarvs-magnetic-core",
+ "rarvs-osd",
  "rarvs-tape",
  "rarvs-tubecam",
  "rarvs-typec",
@@ -4149,6 +4151,16 @@ dependencies = [
  "rarvs-ffi",
  "rarvs-ntsc",
  "serde_json",
+]
+
+[[package]]
+name = "rarvs-osd"
+version = "0.1.0"
+dependencies = [
+ "fontdue",
+ "rarvs-core",
+ "rarvs-jtes",
+ "serde",
 ]
 
 [[package]]
@@ -4257,13 +4269,13 @@ name = "recam-core"
 version = "0.1.0"
 dependencies = [
  "rarvs-ced",
- "rarvs-composite",
  "rarvs-core",
  "rarvs-dvdvideo",
  "rarvs-ffi",
  "rarvs-fx",
  "rarvs-ld",
  "rarvs-ntsc",
+ "rarvs-osd",
  "rarvs-vcd",
  "rayon",
  "serde",
@@ -4417,13 +4429,13 @@ dependencies = [
  "nanomp3",
  "objc2",
  "objc2-app-kit",
- "rarvs-composite",
  "rarvs-core",
  "rarvs-decksound",
  "rarvs-ffi",
  "rarvs-fx",
  "rarvs-livein",
  "rarvs-ntsc",
+ "rarvs-osd",
  "rarvs-tape",
  "rayon",
  "serde",

@@ -19,6 +19,7 @@ rarvs-core = { path = "../crates/rarvs-core" }
 rarvs-hdr = { path = "../crates/rarvs-hdr" }
 rarvs-ntsc = { path = "../crates/rarvs-ntsc" }
 rarvs-composite = { path = "../crates/rarvs-composite" }
+rarvs-osd = { path = "../crates/rarvs-osd" }
 rarvs-fx = { path = "../crates/rarvs-fx" }
 rarvs-dvdvideo = { path = "../crates/rarvs-dvdvideo" }
 rarvs-vcd = { path = "../crates/rarvs-vcd" }

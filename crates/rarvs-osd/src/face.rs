@@ -1,4 +1,4 @@
-//! OSD の書体: 内蔵のドットフォント ([`super::dots`]) と、外部の TrueType / OpenType フォント。
+//! OSD の書体: 内蔵のドットフォント ([`crate::dots`])、漢字 ROM の字形 ([`crate::jis`])、外部の TrueType / OpenType フォント。
 //!
 //! 外部フォントは 2 通りで描ける。
 //! - ドット表示 (`dots` > 0): 1 em を `dots` ドットでラスタライズして 2 値化し、ドットを
@@ -7,10 +7,12 @@
 //!
 //! どちらも最後は「セル左上を原点とした、サンプル × ライン単位のカバレッジマスク」にする。
 
-use super::dots;
-use super::font::{GLYPH_H, GLYPH_W, glyph};
-use super::markup::Metrics;
-use super::smooth::Smoothing;
+use crate::dots;
+use rarvs_core::font::{GLYPH_H, GLYPH_W, glyph};
+use crate::jis::Jis;
+use crate::Screen;
+use crate::markup::Metrics;
+use crate::smooth::Smoothing;
 
 /// 外部フォントの em の高さ [ライン / サイズ]。大文字の高さが内蔵フォント (14 ライン/サイズ) と同程度になる
 const EM_LINES_PER_SIZE: f32 = 18.0;
@@ -52,14 +54,18 @@ impl Mask {
 }
 
 pub enum Face {
-    Builtin,
-    /// `aspect`: 画面上の正方形 1 つが何サンプル幅になるか ([`Standard::sample_aspect`](crate::timing::Standard::sample_aspect))
+    /// 5×7 ドットの字。`pixel`: 横幅の倍率 ([`Screen::pixel`])。NTSC / PAL の画素で 1
+    Builtin { pixel: f32 },
+    /// `aspect`: 画面上の正方形 1 つが何サンプル幅になるか ([`Standard::sample_aspect`](rarvs_core::timing::Standard::sample_aspect))
     /// `em_lines`: サイズ 1 での em の高さ [ライン]。
     /// `smoothing`: ドット表示の斜めの段差の補間。
-    External { font: Box<fontdue::Font>, dots: u32, ascent: f32, descent: f32, aspect: f32, em_lines: f32, smoothing: Smoothing },
+    External { font: Box<fontdue::Font>, dots: u32, ascent: f32, descent: f32, aspect: f32, em_lines: f32, smoothing: Smoothing, pixel: f32 },
     /// 内蔵のドットフォント (ASCII・半角カナ・記号・アイコン)。1 ドット = 0.75 ライン × サイズ。角の補間はしない。
     /// フォントにない字は、内蔵の 5×7 ドットの字を、同じ高さと送りで描く
     Dots { font: &'static dots::Font, aspect: f32 },
+    /// jiskan16 / jiskan24。1 字の高さは内蔵のドットフォントと同じ (12 ライン × サイズ)。
+    /// ここにない字 (▶ やアイコン) は、内蔵のドットフォントの字で描く
+    Jis { font: Jis, aspect: f32, smoothing: Smoothing },
 }
 
 /// 内蔵のドットフォント。サイズ 2 で 1 ドット = 1.5 ライン、1 字の高さは 24 ライン
@@ -69,15 +75,34 @@ pub fn vcr(aspect: f32) -> Face {
 
 /// ドット表示の文字の角の補間を設定する。
 pub fn set_smoothing(face: &mut Face, smooth: Smoothing) {
-    if let Face::External { smoothing, .. } = face {
+    if let Face::External { smoothing, .. } | Face::Jis { smoothing, .. } = face {
         *smoothing = smooth;
     }
 }
 
 impl Default for Face {
     fn default() -> Self {
-        Face::Builtin
+        Face::Builtin { pixel: 1.0 }
     }
+}
+
+/// 設定の値から書体を作る。空は内蔵のドットフォント、"5x7" "jiskan16" "jiskan24" は内蔵の書体、ほかはファイルのパス
+pub fn open(name: &str, index: u32, dots: u32, screen: &Screen) -> Result<Face, String> {
+    let aspect = screen.sample_aspect;
+    let jis = |font| Face::Jis { font, aspect, smoothing: Smoothing::NONE };
+    Ok(match name {
+        "" => vcr(aspect),
+        "5x7" => Face::Builtin { pixel: screen.pixel },
+        "jiskan16" => jis(Jis::Dots16),
+        "jiskan24" => jis(Jis::Dots24),
+        path => {
+            let mut face = load(path, index, dots, aspect)?;
+            if let Face::External { pixel, .. } = &mut face {
+                *pixel = screen.pixel;
+            }
+            face
+        }
+    })
 }
 
 /// フォントファイルを読む。`index` は .ttc 内のフォント番号。
@@ -95,7 +120,7 @@ pub fn load_bytes(data: Vec<u8>, index: u32, dots: u32, aspect: f32) -> Result<F
         .map(|m| (m.ascent, -m.descent))
         .filter(|(a, d)| *a > 0.0 && *d >= 0.0)
         .unwrap_or((0.8, 0.2));
-    Ok(Face::External { font: Box::new(font), dots, ascent, descent, aspect, em_lines: EM_LINES_PER_SIZE, smoothing: Smoothing::NONE })
+    Ok(Face::External { font: Box::new(font), dots, ascent, descent, aspect, em_lines: EM_LINES_PER_SIZE, smoothing: Smoothing::NONE, pixel: 1.0 })
 }
 
 /// フォント名 (分かれば) を返す。GUI での確認用。
@@ -123,8 +148,18 @@ fn dot_lines(size: u32) -> f32 {
     0.75 * size as f32
 }
 
-fn builtin_advance(size: u32) -> i32 {
-    (GLYPH_W as i32 + 1) * 2 * size as i32
+/// 漢字 ROM の字形の、1 ドットの高さ [ライン]
+fn jis_lines(font: Jis, size: u32) -> f32 {
+    dots::HEIGHT as f32 * dot_lines(size) / font.height() as f32
+}
+
+/// ドットで持つ字形
+struct Bitmap {
+    dots: Vec<u8>,
+    w: usize,
+    h: usize,
+    /// 1 ドットの高さ [ライン]
+    unit: f32,
 }
 
 impl Face {
@@ -132,25 +167,47 @@ impl Face {
     fn builtin_unit(&self, size: u32) -> (f32, f32) {
         match self {
             // 5×7 の 1 ドットは、ドットフォントの 2 ドット
-            Face::Dots { aspect, .. } => (2.0 * dot_lines(size) * aspect, 2.0 * dot_lines(size)),
-            _ => (2.0 * size as f32, 2.0 * size as f32),
+            Face::Dots { aspect, .. } | Face::Jis { aspect, .. } => (2.0 * dot_lines(size) * aspect, 2.0 * dot_lines(size)),
+            Face::Builtin { pixel } | Face::External { pixel, .. } => (2.0 * size as f32 * pixel, 2.0 * size as f32),
+        }
+    }
+
+    /// 内蔵のドットフォントと漢字 ROM の字形
+    fn bitmap(&self, ch: char, size: u32) -> Option<Bitmap> {
+        let vcr = |font: &dots::Font| {
+            let g = font.glyphs.get(&ch)?;
+            Some(Bitmap { dots: g.dots.clone(), w: g.w, h: dots::HEIGHT, unit: dot_lines(size) })
+        };
+        match self {
+            Face::Dots { font, .. } => vcr(font),
+            Face::Jis { font, .. } => match font.glyph(ch) {
+                Some((dots, w)) => Some(Bitmap { dots, w, h: font.height(), unit: jis_lines(*font, size) }),
+                None => vcr(dots::builtin()),
+            },
+            _ => None,
         }
     }
 
     /// この書体に文字があるか (なければ内蔵の 5×7 ドットの字で代用する)
     pub fn has(&self, ch: char) -> bool {
         match self {
-            Face::Builtin => false,
+            Face::Builtin { .. } => false,
             Face::External { font, .. } => ch == ' ' || font.lookup_glyph_index(ch) != 0,
             Face::Dots { font, .. } => font.glyphs.contains_key(&ch),
+            Face::Jis { .. } => self.bitmap(ch, 1).is_some(),
         }
     }
 
     /// 文字のマスクを作る (セル左上が原点)
     pub fn mask(&self, ch: char, size: u32) -> Mask {
+        self.mask_scaled(ch, size, (1.0, 1.0))
+    }
+
+    /// 縦横の倍率 (横, 縦) を指定し、書体に設定された角の補間でマスクを作る
+    pub fn mask_scaled(&self, ch: char, size: u32, scale: (f32, f32)) -> Mask {
         match self {
-            Face::External { smoothing, .. } if self.has(ch) => self.mask_with(ch, size, (1.0, 1.0), *smoothing),
-            _ => self.mask_with(ch, size, (1.0, 1.0), Smoothing::NONE),
+            Face::External { smoothing, .. } | Face::Jis { smoothing, .. } if self.has(ch) => self.mask_with(ch, size, scale, *smoothing),
+            _ => self.mask_with(ch, size, scale, Smoothing::NONE),
         }
     }
 
@@ -173,15 +230,14 @@ impl Face {
                 (bytes.iter().map(|&b| (b >= 128) as u8).collect::<Vec<_>>(), m.width, m.height, uw, uh, ox, oy)
             }
             // 線がラインの間に来てぼけないように、セルの上端にそろえる
-            Face::Dots { font, aspect } if self.has(ch) => {
-                let (g, uh) = (&font.glyphs[&ch], dot_lines(size));
-                let uw = uh * aspect;
-                (g.dots.clone(), g.w, dots::HEIGHT, uw, uh, 0.0, 0.0)
+            Face::Dots { aspect, .. } | Face::Jis { aspect, .. } if self.has(ch) => {
+                let g = self.bitmap(ch, size).unwrap();
+                (g.dots, g.w, g.h, g.unit * aspect, g.unit, 0.0, 0.0)
             }
             _ => {
                 // 内蔵の 5×7 ドットの字 (外部フォントの代用時はベースラインを揃える)。
                 // ドットフォントの英数字は 1 ドット下げて描いてあるので、それにそろえる
-                let down = if let Face::Dots { .. } = self { dot_lines(size) } else { 0.0 };
+                let down = if let Face::Dots { .. } | Face::Jis { .. } = self { dot_lines(size) } else { 0.0 };
                 let (uw, uh) = self.builtin_unit(size);
                 let raster =
                     glyph(ch).iter().flat_map(|row| (0..GLYPH_W).map(move |c| (row >> (GLYPH_W - 1 - c)) & 1)).collect();
@@ -204,26 +260,40 @@ impl Metrics for Face {
             Face::Dots { font, aspect } => {
                 (font.glyphs.get(&ch).map_or(dots::HALF, |g| g.w) as f32 * dot_lines(size) * aspect).round() as i32
             }
-            _ => builtin_advance(size),
+            Face::Jis { aspect, .. } => {
+                let (w, unit) = self.bitmap(ch, size).map_or((dots::HALF, dot_lines(size)), |g| (g.w, g.unit));
+                (w as f32 * unit * aspect).round() as i32
+            }
+            _ => ((GLYPH_W + 1) as f32 * self.builtin_unit(size).0).round() as i32,
+        }
+    }
+
+    fn dot(&self, size: u32) -> (f32, f32) {
+        match self {
+            Face::Builtin { pixel } => (size as f32 * pixel, size as f32),
+            Face::Dots { aspect, .. } | Face::Jis { aspect, .. } | Face::External { aspect, .. } => {
+                (dot_lines(size) * aspect, dot_lines(size))
+            }
         }
     }
 
     fn spacing(&self, ch: char, size: u32) -> i32 {
-        if self.has(ch) || matches!(self, Face::Dots { .. }) { 0 } else { 2 * size as i32 }
+        if self.has(ch) || matches!(self, Face::Dots { .. } | Face::Jis { .. }) { 0 } else { self.builtin_unit(size).0.round() as i32 }
     }
 
     fn baseline(&self, size: u32) -> i32 {
         match self {
-            Face::Builtin => GLYPH_H as i32 * 2 * size as i32,
+            Face::Builtin { .. } => GLYPH_H as i32 * 2 * size as i32,
             Face::External { ascent, em_lines, .. } => (ascent * em_lines * size as f32).round() as i32,
             Face::Dots { .. } => (dots::ASCENT as f32 * dot_lines(size)).round() as i32,
+            Face::Jis { font, .. } => (font.ascent() as f32 * jis_lines(*font, size)).round() as i32,
         }
     }
 
     fn cell_height(&self, size: u32) -> i32 {
         match self {
-            Face::Builtin => GLYPH_H as i32 * 2 * size as i32,
-            Face::Dots { .. } => (dots::HEIGHT as f32 * dot_lines(size)).round() as i32,
+            Face::Builtin { .. } => GLYPH_H as i32 * 2 * size as i32,
+            Face::Dots { .. } | Face::Jis { .. } => (dots::HEIGHT as f32 * dot_lines(size)).round() as i32,
             Face::External { ascent, descent, em_lines, .. } => {
                 ((ascent + descent) * em_lines * size as f32).round() as i32
             }
@@ -282,7 +352,7 @@ mod tests {
 
     #[test]
     fn builtin_mask_is_exact_dots() {
-        let m = Face::Builtin.mask('I', 2);
+        let m = Face::default().mask('I', 2);
         assert_eq!((m.x, m.y, m.w, m.h), (0, 0, 20, 28));
         // 'I' の 1 行目は 01110 → 4..16 サンプルが 1
         let want: Vec<f32> = (0..20).map(|x| if (4..16).contains(&x) { 1.0 } else { 0.0 }).collect();
@@ -309,7 +379,7 @@ mod tests {
     /// 書き出した TTF が、原本と同じ (原本を手で直したら `node fonts/editor/serve.mjs --build`)
     #[test]
     fn exported_ttf_matches_the_source() {
-        let ttf = include_bytes!("../../fonts/rarvs_osd.ttf");
+        let ttf = include_bytes!("../fonts/rarvs_osd.ttf");
         let font = fontdue::Font::from_bytes(&ttf[..], fontdue::FontSettings::default()).unwrap();
         let glyphs = &dots::builtin().glyphs;
         assert_eq!(font.chars().len(), glyphs.len());

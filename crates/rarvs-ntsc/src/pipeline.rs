@@ -11,7 +11,8 @@ use rarvs_fx::deinterlace::Deinterlacer;
 use rarvs_dv::{DvFormat, DvSim, DvStats};
 use rarvs_composite::encoder::{encode_field_full, encode_field_full_yiq, encode_field_yc, encode_field_yc_with_signal};
 use rarvs_composite::frame::{Field, LinearFrame, RgbFrame, RgbaFrame, VideoFrame, YiqFrame};
-use rarvs_composite::osd::{Osd, OsdScene, SceneInput};
+use rarvs_composite::osd;
+use rarvs_osd::{Osd, OsdScene, SceneInput};
 use crate::params::{Connection, DecoderParams, DigitalStill, OsdMode, OsdParams, Params};
 use rarvs_fx::rf::RfSim;
 use crate::still::StillMemory;
@@ -176,7 +177,7 @@ impl Pipeline {
 
     /// デッキのメニュー表示 (OSD マークアップ) を設定する。None で消す。
     /// 内蔵の VCR 風ドットフォントで描き、テープ再生後のコンポジット信号に重畳する。
-    /// 座標系・タグは通常の OSD と同じ ([`crate::osd::markup`])。
+    /// 座標系・タグは通常の OSD と同じ ([`rarvs_osd::markup`])。
     pub fn set_menu(&mut self, markup: Option<String>) {
         self.menu_params = markup.map(|markup| OsdParams { enabled: true, markup, scale: 2, ..OsdParams::default() });
     }
@@ -385,7 +386,7 @@ impl Pipeline {
         }
         let burned_yiq = yiq.filter(|_| burn_osd).map(|f| {
             let mut f = f.clone();
-            layers(OsdMode::Tape).for_each(|o| o.burn_into_yiq(&mut f, opacity));
+            layers(OsdMode::Tape).for_each(|o| osd::burn_into_yiq(o, &mut f, opacity));
             f
         });
         let yiq = burned_yiq.as_ref().or(yiq);
@@ -519,15 +520,15 @@ impl Pipeline {
             }
             if read_tcr {
                 if update_tcr(&mut self.tcr, p, read, self.timecode, &self.field) {
-                    self.tcr.insert_composite(&mut self.field, opacity);
+                    osd::insert(&self.tcr, &mut self.field, opacity);
                 }
             }
             // デッキ OSD は再生信号に同期してテープ後の出力へ混ぜる。後段の RF・復調処理は受ける。
             for o in layers(OsdMode::Composite) {
-                o.insert_composite(&mut self.field, opacity);
+                osd::insert(o, &mut self.field, opacity);
             }
             if menu {
-                self.menu.insert_composite(&mut self.field, 1.0);
+                osd::insert(&self.menu, &mut self.field, 1.0);
             }
             t2 = Instant::now();
             if p.rf.enabled && p.rf.placement.after_tape() {
@@ -1023,7 +1024,7 @@ mod timecode_tests {
         let lit = |d: &[f32]| d.iter().filter(|&&v| v > 0.5).count();
         assert!(lit(&base) > 0);
         assert!(lit(&draw(|p| p.osd.scale = 3)) > lit(&base) * 3 / 2);
-        const FONT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../rarvs-composite/fonts/rarvs_osd.ttf");
+        const FONT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../rarvs-osd/fonts/rarvs_osd.ttf");
         assert_ne!(draw(|p| p.osd.font = FONT.into()), base);
         assert!(draw(|p| p.osd.opacity = 0.0).iter().all(|&v| v == 0.0));
         assert_eq!(draw(|p| p.osd.markup = "X".into()), base);

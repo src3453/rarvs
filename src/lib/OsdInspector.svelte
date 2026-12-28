@@ -6,7 +6,7 @@
   import { numeric } from "#lib/numeric.ts";
   import ColorField from "#lib/ColorField.svelte";
   import {
-    SMOOTHINGS, TOKENS, addGraphic, battery, cassette, newGraphic, usedScale,
+    BUILTIN_FONTS, SMOOTHINGS, TOKENS, addGraphic, battery, cassette, isFontFile, isKanjiRom, newGraphic, usedScale,
     type OsdElement, type OsdParams, type OsdStage,
   } from "#lib/osd.ts";
 
@@ -25,12 +25,12 @@
   ];
   const stage = $derived(STAGES.find((s) => s.value === e.stage)!);
 
-  const isFile = $derived(e.font !== "" && e.font !== "5x7");
+  const isFile = $derived(isFontFile(e.font));
   let fontStatus = $state<{ text: string; error: boolean } | null>(null);
   $effect(() => {
     const [path, index] = [e.font, e.font_index];
     fontStatus = null;
-    if (!path || path === "5x7") return;
+    if (!isFontFile(path)) return;
     let stale = false;
     invoke<string>("check_font", { path, index })
       .then((name) => !stale && (fontStatus = { text: engineMessage(name), error: false }))
@@ -43,6 +43,7 @@
   async function setFont(v: string) {
     if (v !== "file") {
       e.font = v;
+      if (isKanjiRom(v)) e.smoothing = "none";
       return;
     }
     const target = e;
@@ -83,7 +84,13 @@
 
   const smoothing = $derived(SMOOTHINGS.find((s) => s.value === e.smoothing)!);
   /** 補間は、なめらかに描く外部フォントとメーターには効かない */
-  const dotted = $derived(e.content.type === "graphic" || (e.content.type === "text" && (e.font === "5x7" || (isFile && e.font_dots > 0))));
+  const dotted = $derived(e.content.type === "graphic" || (e.content.type === "text" && (e.font === "5x7" || isKanjiRom(e.font) || (isFile && e.font_dots > 0))));
+  const DOUBLES = [
+    { w: 1, h: 1, key: "osdEd.double.none", ja: "等倍" },
+    { w: 2, h: 1, key: "osdEd.double.wide", ja: "横倍角" },
+    { w: 1, h: 2, key: "osdEd.double.tall", ja: "縦倍角" },
+    { w: 2, h: 2, key: "osdEd.double.both", ja: "4 倍角" },
+  ];
   const show = (v: number, step: number) => (step >= 1 ? String(Math.round(v)) : v.toFixed(step >= 0.1 ? 1 : 2));
 </script>
 
@@ -104,7 +111,7 @@
 </label>
 
 <h3>{t("osdEd.stage", "重ねる場所")}</h3>
-<div class="stages" role="group" aria-label={t("osdEd.stage", "重ねる場所")}>
+<div class="segments" role="group" aria-label={t("osdEd.stage", "重ねる場所")}>
   {#each STAGES as s (s.value)}
     <button class:on={e.stage === s.value} aria-pressed={e.stage === s.value} onclick={() => (e.stage = s.value)}>{t(s.key, s.ja)}</button>
   {/each}
@@ -114,7 +121,7 @@
 {#if e.content.type === "text"}
   <h3>{t("osdEd.text", "文字")}</h3>
   <textarea rows="3" spellcheck="false" bind:this={area} bind:value={e.content.text} aria-label={t("osdEd.text", "文字")}
-    data-tip={t("osdEd.text.title", "改行できる。<color=#f00>…</color> <size=3>…</size> <blink>…</blink> で一部だけ変えられる")}></textarea>
+    data-tip={t("osdEd.text.title", "改行できる。<color=#f00>…</color> <size=3>…</size> <width=2>…</width> <height=2>…</height> <spacing=8>…</spacing> <leading=4>…</leading> <blink>…</blink> で一部だけ変えられる")}></textarea>
   <select
     class="full"
     aria-label={t("osdEd.insert", "値を差し込む…")}
@@ -129,8 +136,7 @@
   <label class="row wide">
     <span class="name">{t("osdEd.font", "フォント")}</span>
     <select value={isFile ? "current" : e.font} onchange={(x) => { const v = x.currentTarget.value; x.currentTarget.value = isFile ? "current" : e.font; setFont(v); }}>
-      <option value="">{t("osdEd.font.vcr", "内蔵ドットフォント")}</option>
-      <option value="5x7">{t("osdEd.font.5x7", "内蔵 5×7 ドット")}</option>
+      {#each BUILTIN_FONTS as f (f.value)}<option value={f.value}>{t(f.key, f.ja)}</option>{/each}
       {#if isFile}<option value="current">{e.font.replace(/^.*[\\/]/, "")}</option>{/if}
       <option value="file">{t("osdEd.font.file", "ファイルを選ぶ…")}</option>
     </select>
@@ -204,8 +210,20 @@
 
 <h3>{t("osdEd.look", "見た目")}</h3>
 {@render range(t("osdEd.size", "大きさ"), e, "size", 1, 8, 1)}
+{#if e.content.type === "text"}
+  <div class="segments" role="group" aria-label={t("osdEd.double", "倍角")}>
+    {#each DOUBLES as d (d.key)}
+      {@const on = e.width === d.w && e.height === d.h}
+      <button class:on aria-pressed={on} onclick={() => ([e.width, e.height] = [d.w, d.h])}>{t(d.key, d.ja)}</button>
+    {/each}
+  </div>
+{/if}
 {@render range(t("osdEd.widthPct", "横の倍率"), e, "width", 25, 400, 1, "%", 100)}
 {@render range(t("osdEd.heightPct", "縦の倍率"), e, "height", 25, 400, 1, "%", 100)}
+{#if e.content.type === "text"}
+  {@render range(t("osdEd.letterSpacing", "字間"), e, "letter_spacing", -8, 32, 0.5, t("osdEd.unit.dot", "ドット"), 1, t("osdEd.letterSpacing.title", "字と字の間に足す幅。16 で全角 1 字ぶん空く"))}
+  {@render range(t("osdEd.lineSpacing", "行間"), e, "line_spacing", -8, 32, 0.5, t("osdEd.unit.dot", "ドット"), 1, t("osdEd.lineSpacing.title", "行と行の間に足す高さ。16 で 1 字ぶん空く"))}
+{/if}
 <ColorField label={t("osdEd.color", "色")} fallback="#ffffff" bind:value={e.color} />
 <ColorField label={t("osdEd.bg", "背景")} optional bind:value={e.bg} />
 {#if e.bg}{@render range(t("osdEd.bgPad", "背景の余白"), e, "bg_pad", 0, 40, 1, "px")}{/if}
@@ -315,25 +333,25 @@
     flex-wrap: wrap;
     gap: 0 14px;
   }
-  .stages {
+  .segments {
     display: grid;
     grid-template-columns: repeat(4, auto);
   }
-  .stages button {
+  .segments button {
     padding: 5px 2px;
     font-size: 12px;
     white-space: nowrap;
     border-radius: 0;
     margin-left: -1px;
   }
-  .stages button:first-child {
+  .segments button:first-child {
     border-radius: 4px 0 0 4px;
     margin-left: 0;
   }
-  .stages button:last-child {
+  .segments button:last-child {
     border-radius: 0 4px 4px 0;
   }
-  .stages .on {
+  .segments .on {
     background: var(--accent);
     border-color: var(--accent);
     color: #0b0d12;

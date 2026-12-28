@@ -11,6 +11,7 @@ mod maccap;
 #[cfg(not(windows))]
 mod monitor;
 mod muse;
+mod osd;
 mod outputs;
 mod procaudio;
 mod scope;
@@ -32,8 +33,9 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use tauri::{Manager, State};
 use tauri::ipc::Response;
-use rarvs_composite::osd::{OsdScene, SceneInput};
-use rarvs_composite::vbi::Timecode;
+use rarvs_core::aspect::{FOUR_THREE, SIXTEEN_NINE};
+use rarvs_core::timecode::Timecode;
+use rarvs_osd::{OsdScene, SceneInput, Screen};
 use rarvs_ntsc::Params;
 use rarvs_ntsc::params::{OsdParams, TvStandard};
 
@@ -525,29 +527,34 @@ async fn load_osd(path: PathBuf) -> Result<OsdParams, String> {
 struct OsdLayout {
     width: usize,
     height: usize,
+    /// マークアップの `<pos=X,Y>` の座標の範囲
+    markup: (usize, usize),
     /// 要素と同じ順の (左, 上, 右, 下) [画素]。描くものがなければ null
     rects: Vec<Option<[i32; 4]>>,
 }
 
 #[tauri::command]
-async fn osd_layout(osd: OsdParams, standard: TvStandard) -> OsdLayout {
+async fn osd_layout(params: OsdParams, standard: TvStandard, hd: bool, wide: bool) -> OsdLayout {
     // 書体を読み直さないよう使い回す
-    static SCENE: Mutex<Option<(TvStandard, OsdScene)>> = Mutex::new(None);
-    let std = standard.spec();
+    static SCENE: Mutex<Option<(Screen, OsdScene)>> = Mutex::new(None);
+    let screen = if hd {
+        osd::hd_screen(muse::FORMAT.size)
+    } else {
+        osd::sd_screen(standard.spec(), if wide { SIXTEEN_NINE } else { FOUR_THREE })
+    };
     let mut slot = SCENE.lock().unwrap();
-    if slot.as_ref().is_none_or(|s| s.0 != standard) {
-        *slot = Some((standard, OsdScene::new(std)));
+    if slot.as_ref().is_none_or(|s| s.0 != screen) {
+        *slot = Some((screen, OsdScene::new(screen)));
     }
     let scene = &mut slot.as_mut().unwrap().1;
-    let input = SceneInput { field_index: 0, timecode: Timecode::from_frame(std, 0), audio: None };
-    let (width, height) = std.image_size();
-    OsdLayout { width, height, rects: scene.rects(&osd, &input) }
+    let input = SceneInput { field_index: 0, timecode: Timecode::from_frame(screen.timecode, 0), audio: None };
+    OsdLayout { width: screen.width, height: screen.height, markup: screen.markup_size, rects: scene.rects(&params, &input) }
 }
 
 /// フォントファイルを読めるか確かめ、フォント名を返す
 #[tauri::command]
 async fn check_font(path: String, index: u32) -> Result<String, String> {
-    rarvs_composite::osd::face::describe(&path, index)
+    rarvs_osd::face::describe(&path, index)
 }
 
 /// 起動時の表示モード (`--simple` / `--detail` / `--mode simple|detail`)。

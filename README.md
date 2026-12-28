@@ -14,7 +14,8 @@ NTSC-CRT などの既存プロジェクトは主に NTSC のエンコード/デ�
 crates/rarvs-core          共通 DSP、SIMD、決定論的 RNG、画像バッファ
 crates/rarvs-magnetic-core 磁性体モデル (tanh / Jiles–Atherton)
 crates/rarvs-tape          共通 FM チャネル、ヘッド損失、ドロップアウト、デッキの走行
-crates/rarvs-composite     NTSC/PAL コンポジット符号化・受信・OSD・GPU (ntsc / pal の親クレート)
+crates/rarvs-composite     NTSC/PAL コンポジット符号化・受信・GPU (ntsc / pal の親クレート)
+crates/rarvs-osd           OSD (文字・ドット絵・メーター)。映像方式に依存しない
 crates/rarvs-ntsc          NTSC/PAL のテープ経路とパイプライン (コンポジット本体は rarvs-composite)
 crates/rarvs-pal           PAL の GPU シェーダーヘルパー (CPU 色処理は rarvs-composite)
 crates/rarvs-fx            RF / TBC / キャプチャ / インターレース解除 / 音声の効果
@@ -84,12 +85,12 @@ RGB 画像 ─ input ───▶ 画質調整 → 撮像管カメラ           
 
 ### OSD (画面表示)
 
-文字・レベルメーター・ドット絵の要素を組み合わせる (`crates/rarvs-composite/src/osd/scene.rs`)。アプリの「OSD を編集…」で、映像の上に重ねて編集する。
+文字・レベルメーター・ドット絵の要素を組み合わせる (`crates/rarvs-osd/src/scene.rs`)。アプリの「OSD を編集…」で、映像の上に重ねて編集する。
 
 - 要素ごとに重ねる場所を選ぶ: テープの前 (記録され、テープの劣化を受ける) / テープの後 (デッキの出力) / 取り込みの前 / 最後 (劣化しない)
 - テープの残りとバッテリーはシミュレーション。レベルメーターは処理後の音声に合わせて動き、音声のない入力ではシミュレーションになる
 - 角の補間: SAA5050、EPX (Scale2x / 3x)、MMPX、OmniScale。移植元のライセンスは [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
-- MUSE / W-VHS / DVD-Video / LaserDisc / CED / Video CD の経路では出ない
+- MUSE / W-VHS / DVD-Video / LaserDisc / CED / Video CD の経路でも出る。「テープの前」は符号化する前の映像に焼き込み、ほかは復号した後の映像に重ねる。タイムコードの表示 (`timecode`) は NTSC / PAL のテープの経路だけ
 
 ### テープモデル (`crates/rarvs-tape/` と `crates/rarvs-ntsc/src/tape/`)
 
@@ -351,8 +352,8 @@ npm run tauri dev -- -- --detail
 ツールバーの「イマーシブ」か F11 で、UI を隠して映像だけを全画面に出し、デッキのメニュー表示で操作する。
 メニューはビデオデッキのキャラクタジェネレータのように再生出力 (コンポジット / S 映像) に重畳するので、
 RF・受像機・CRT シェーダーの劣化を映像と一緒に受ける (録画にも映る)。文字は内蔵の 16 ドットのフォント
-(`crates/rarvs-composite/fonts/rarvs_osd.txt`、半角カナ対応) で描く。字やアイコンは
-[付属のエディタ](crates/rarvs-composite/fonts/README.md)で足せる。
+(`crates/rarvs-osd/fonts/rarvs_osd.txt`、半角カナ対応) で描く。字やアイコンは
+[付属のエディタ](crates/rarvs-osd/fonts/README.md)で足せる。
 
 | キー | メニューなし | メニュー中 |
 | --- | --- | --- |

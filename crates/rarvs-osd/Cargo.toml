@@ -1,0 +1,13 @@
+[package]
+name = "rarvs-osd"
+description = "On-screen display (text, dot art, meters) for any picture size, pixel aspect and rate"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rarvs-core = { path = "../rarvs-core" }
+# JIS X 0208 の区点と jiskan16
+rarvs-jtes = { path = "../rarvs-jtes" }
+serde.workspace = true
+fontdue = "0.9"

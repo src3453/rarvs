@@ -2425,8 +2425,8 @@
      "Markup compositing stage"
     ],
     "h": [
-     "ダイレクト: すべての映像処理の後で画面に重ねる (文字はテープや受像機の劣化を受けない)。\nキャプチャ段のみ: アナログ映像処理後、キャプチャ処理の直前に重ねる。キャプチャ処理が有効なとき表示され、キャプチャ由来の劣化を受ける。\nデッキ出力に重畳: テープ再生・TBC 後のコンポジット信号に同期して文字をミックスする。文字自体はテープ処理を受けず、後段の RF・復調処理を受ける。TBC に残る同期ジッターでは位置が揺れる。\nテープに焼き込み: 録画時に記録された文字 (カメラの日付など)。テープの劣化を一緒に受ける。",
-     "Direct: overlaid after all video processing (text escapes tape and receiver degradation).\nCapture stage only: overlaid after analog video processing, just before capture. Visible when capture is enabled and degraded by it.\nComposite onto deck output: mixes text synchronized into the post-tape/TBC composite signal. Text itself escapes tape but receives RF and demodulation stages; TBC residual jitter shakes its position.\nBurned into tape: recorded with the video (e.g. a camera date), degraded with the tape."
+     "ダイレクト: すべての映像処理の後で画面に重ねる (文字はテープや受像機の劣化を受けない)。\nキャプチャ段のみ: アナログ映像処理後、キャプチャ処理の直前に重ねる。キャプチャ処理が有効なとき表示され、キャプチャ由来の劣化を受ける。\nデッキ出力に重畳: テープ再生・TBC 後のコンポジット信号に同期して文字をミックスする。文字自体はテープ処理を受けず、後段の RF・復調処理を受ける。TBC に残る同期ジッターでは位置が揺れる。\nテープに焼き込み: 録画時に記録された文字 (カメラの日付など)。テープの劣化を一緒に受ける。\nLaserDisc・CED・DVD-Video・Video CD・MUSE・W-VHS の経路では、テープに焼き込みは符号化する前の映像に焼き込み、ほかは復号した後の映像に重ねる。",
+     "Direct: overlaid after all video processing (text escapes tape and receiver degradation).\nCapture stage only: overlaid after analog video processing, just before capture. Visible when capture is enabled and degraded by it.\nComposite onto deck output: mixes text synchronized into the post-tape/TBC composite signal. Text itself escapes tape but receives RF and demodulation stages; TBC residual jitter shakes its position.\nBurned into tape: recorded with the video (e.g. a camera date), degraded with the tape.\nOn the LaserDisc, CED, DVD-Video, Video CD, MUSE and W-VHS routes, Burned into tape goes into the picture before encoding, and the others are overlaid on the decoded picture."
     ],
     "k": "select",
     "o": [
@@ -2643,8 +2643,8 @@
      "Font"
     ],
     "h": [
-     "表示に使うフォントファイル (.ttf / .otf / .ttc)。空なら内蔵のドットフォント (半角カナ対応)。\n例: C:\\Windows\\Fonts\\msgothic.ttc (日本語も表示できる)。フォントにない文字は内蔵フォントで代用する。",
-     "Font file used for display (.ttf / .otf / .ttc). Empty uses the built-in dot font (half-width katakana capable).\nExample: C:\\Windows\\Fonts\\msgothic.ttc (can display Japanese). Glyphs missing from the font fall back to the built-in font."
+     "表示に使うフォント。内蔵の書体か、フォントファイル (.ttf / .otf / .ttc) を選ぶ。\nRARVS OSD: 英数字と記号、一部の漢字。jiskan16 / jiskan24: JIS 第一・第二水準の漢字とかな。漢字 ROM を積んだデッキ風になる。\n例: C:\\Windows\\Fonts\\msgothic.ttc (日本語も表示できる)。フォントにない文字は内蔵フォントで代用する。",
+     "Font used for display: a built-in one or a font file (.ttf / .otf / .ttc).\nRARVS OSD: letters, symbols and some kanji. jiskan16 / jiskan24: kana and JIS level 1 and 2 kanji, like a deck with a kanji ROM.\nExample: C:\\Windows\\Fonts\\msgothic.ttc (can display Japanese). Glyphs missing from the font fall back to the built-in font."
     ],
     "k": "text"
    },
@@ -2688,8 +2688,8 @@
      "Corner smoothing"
     ],
     "h": [
-     "ドット表示の斜めの角を滑らかにする方式。外部フォントをドットで描くときにだけ効く。\nSAA5050: テレテキストの文字発生器の方式。斜めの角を半ドットで埋める。\nEPX (Scale2x / 3x): 色を混ぜずに段差を細かくする。角は丸くなる。\nMMPX: EPX の改良。直角を保ったまま斜めを滑らかにする。色は混ざらない。\nOmniScale: HQnx の改良。曲線と斜めをアンチエイリアスする。",
-     "How the diagonal corners of dots are smoothed. Only affects external fonts drawn as dots.\nSAA5050: the teletext character generator's method; fills diagonal corners with half dots.\nEPX (Scale2x / 3x): refines the steps without blending colours. Corners become round.\nMMPX: an improved EPX. Smooths diagonals while keeping right angles, without blending.\nOmniScale: an improved HQnx. Antialiases curves and diagonals."
+     "ドット表示の斜めの角を滑らかにする方式。外部フォントをドットで描くときと、jiskan16 / jiskan24 に効く。\nSAA5050: テレテキストの文字発生器の方式。斜めの角を半ドットで埋める。\nEPX (Scale2x / 3x): 色を混ぜずに段差を細かくする。角は丸くなる。\nMMPX: EPX の改良。直角を保ったまま斜めを滑らかにする。色は混ざらない。\nOmniScale: HQnx の改良。曲線と斜めをアンチエイリアスする。",
+     "How the diagonal corners of dots are smoothed. Affects external fonts drawn as dots, jiskan16 and jiskan24.\nSAA5050: the teletext character generator's method; fills diagonal corners with half dots.\nEPX (Scale2x / 3x): refines the steps without blending colours. Corners become round.\nMMPX: an improved EPX. Smooths diagonals while keeping right angles, without blending.\nOmniScale: an improved HQnx. Antialiases curves and diagonals."
     ],
     "k": "select",
     "o": [
@@ -2761,6 +2761,80 @@
     "step": 1
    },
    {
+    "p": "osd.width",
+    "l": [
+     "文字の横の倍率",
+     "Text width factor"
+    ],
+    "h": [
+     "文字の幅の倍率。2 で横倍角。<width=> タグで部分的に変えられ、その値はこの倍率に掛かる。",
+     "Character width factor. 2 is double width. The <width=> tag changes it locally and multiplies this factor."
+    ],
+    "k": "range",
+    "min": 0.25,
+    "max": 4,
+    "step": 0.05,
+    "u": [
+     "倍",
+     "×"
+    ]
+   },
+   {
+    "p": "osd.height",
+    "l": [
+     "文字の縦の倍率",
+     "Text height factor"
+    ],
+    "h": [
+     "文字の高さの倍率。2 で縦倍角。<height=> タグで部分的に変えられ、その値はこの倍率に掛かる。",
+     "Character height factor. 2 is double height. The <height=> tag changes it locally and multiplies this factor."
+    ],
+    "k": "range",
+    "min": 0.25,
+    "max": 4,
+    "step": 0.05,
+    "u": [
+     "倍",
+     "×"
+    ]
+   },
+   {
+    "p": "osd.letter_spacing",
+    "l": [
+     "字間",
+     "Letter spacing"
+    ],
+    "h": [
+     "字と字の間に足す幅。16 で全角 1 字ぶん空く。負の値で詰まる。<spacing=> タグで部分的に変更できる。",
+     "Width added between characters. 16 leaves one full-width character; negative values tighten. The <spacing=> tag changes it locally."
+    ],
+    "k": "range",
+    "min": -8,
+    "max": 32,
+    "step": 0.5,
+    "u": [
+     "dot"
+    ]
+   },
+   {
+    "p": "osd.line_spacing",
+    "l": [
+     "行間",
+     "Line spacing"
+    ],
+    "h": [
+     "行と行の間に足す高さ。16 で 1 字ぶん空く。負の値で詰まる。<leading=> タグで部分的に変更できる。",
+     "Height added between lines. 16 leaves one character; negative values tighten. The <leading=> tag changes it locally."
+    ],
+    "k": "range",
+    "min": -8,
+    "max": 32,
+    "step": 0.5,
+    "u": [
+     "dot"
+    ]
+   },
+   {
     "p": "osd.opacity",
     "l": [
      "不透明度",
@@ -2789,7 +2863,7 @@
    }
   ],
   "n": [
-   "タグ: <color=色> <bg=色> <edge=色> <shadow=色> <size=1〜8> <blink> は </名前> で閉じる。<pos=X,Y> (NTSC 754×480 / PAL 922×576 座標) と <align=left|center|right> は単独。色は #rgb / #rrggbb / #rrggbbaa / white, black, red, green, blue, yellow, cyan, magenta, gray, orange, none。置換: {counter} {date} {time} {Y} {M} {D} {h} {m} {s} {MON} {h12} {ampm} {f}。記号: ▶ ◀ ■ ● ▲ ▼ ⏸ ❚ █ °。\\< \\{ で記号そのもの。タイムコードの書式: 上のタグと置換に加えて {tc} (時:分:秒:フレーム) {hh} {mm} {ss} {ff} {sep} (フレームの前の ; か :) {frame} (通しのフレーム数) {field} (フィールド 1 / 2)、\\n で改行。数は {hh:1} でゼロ埋めなし、{frame:6} で 6 桁のゼロ埋め、{hh:_2} で空白埋め。フォント・文字サイズ・不透明度・開始日時は OSD とタイムコードで共通。",
+   "タグ: <color=色> <bg=色> <edge=色> <shadow=色> <size=1〜8> <width=倍率> <height=倍率> <spacing=字間> <leading=行間> <blink> は </名前> で閉じる。<pos=X,Y> (NTSC 754×480 / PAL 922×576 座標) と <align=left|center|right> は単独。色は #rgb / #rrggbb / #rrggbbaa / white, black, red, green, blue, yellow, cyan, magenta, gray, orange, none。置換: {counter} {date} {time} {Y} {M} {D} {h} {m} {s} {MON} {h12} {ampm} {f}。記号: ▶ ◀ ■ ● ▲ ▼ ⏸ ❚ █ °。\\< \\{ で記号そのもの。タイムコードの書式: 上のタグと置換に加えて {tc} (時:分:秒:フレーム) {hh} {mm} {ss} {ff} {sep} (フレームの前の ; か :) {frame} (通しのフレーム数) {field} (フィールド 1 / 2)、\\n で改行。数は {hh:1} でゼロ埋めなし、{frame:6} で 6 桁のゼロ埋め、{hh:_2} で空白埋め。フォント・文字サイズ・不透明度・開始日時は OSD とタイムコードで共通。",
    "Tags: <color=color> <bg=color> <edge=color> <shadow=color> <size=1–8> <blink> are closed with </name>. <pos=X,Y> (NTSC 754×480 / PAL 922×576 coordinates) and <align=left|center|right> stand alone. Colors: #rgb / #rrggbb / #rrggbbaa / white, black, red, green, blue, yellow, cyan, magenta, gray, orange, none. Substitutions: {counter} {date} {time} {Y} {M} {D} {h} {m} {s} {MON} {h12} {ampm} {f}. Symbols: ▶ ◀ ■ ● ▲ ▼ ⏸ ❚ █ °. Use \\< \\{ for the literal characters. Timecode format: besides the tags and substitutions above, {tc} (HH:MM:SS:FF), {hh}, {mm}, {ss}, {ff}, {sep} (; or : before the frames), {frame} (total frames), {field} (field 1 / 2), and \\n for a new line. Numbers take a digit count: {hh:1} without zero padding, {frame:6} zero-padded to 6 digits, {hh:_2} padded with spaces. Font, text size, opacity and start date are shared by the OSD and the timecode."
   ]
  },

@@ -1,4 +1,4 @@
-// OSD (画面表示) の要素・ドット絵のデータ。形は Rust 側の OsdParams (rarvs-composite/src/params.rs) と同じ。
+// OSD (画面表示) の要素・ドット絵のデータ。形は Rust 側の OsdParams (rarvs-osd/src/params.rs) と同じ。
 
 export type OsdStage = "tape" | "composite" | "capture" | "direct";
 export type OsdAnchor = "start" | "center" | "end";
@@ -35,6 +35,9 @@ export type OsdElement = {
   size: number;
   width: number;
   height: number;
+  /** 字間・行間に足すドット数 */
+  letter_spacing: number;
+  line_spacing: number;
   font: string;
   font_index: number;
   font_dots: number;
@@ -80,6 +83,10 @@ export type OsdParams = {
   mode: OsdStage;
   markup: string;
   scale: number;
+  width: number;
+  height: number;
+  letter_spacing: number;
+  line_spacing: number;
   opacity: number;
   start_datetime: string;
   font: string;
@@ -91,6 +98,18 @@ export type OsdParams = {
   graphics: OsdGraphic[];
   sim: OsdSim;
 };
+
+/** 内蔵の書体 (Rust 側の face::open と同じ名前)。ほかの値はフォントファイルのパス */
+export const BUILTIN_FONTS: { value: string; key: string; ja: string }[] = [
+  { value: "", key: "osdEd.font.vcr", ja: "内蔵 RARVS OSD (16 ドット)" },
+  { value: "jiskan16", key: "osdEd.font.jiskan16", ja: "内蔵 jiskan16 (漢字 16 ドット)" },
+  { value: "jiskan24", key: "osdEd.font.jiskan24", ja: "内蔵 jiskan24 (漢字 24 ドット)" },
+  { value: "5x7", key: "osdEd.font.5x7", ja: "内蔵 5×7 ドット" },
+];
+
+export const isFontFile = (font: string) => !BUILTIN_FONTS.some((f) => f.value === font.trim());
+/** 漢字 ROM の字形。選んだ時は、当時の機器と同じくドットのまま見せる (補間はあとから付けられる) */
+export const isKanjiRom = (font: string) => font === "jiskan16" || font === "jiskan24";
 
 /** 角の補間の方式と、選べる倍率 */
 export const SMOOTHINGS: { value: OsdSmoothing; label: string; scales: number[] }[] = [
@@ -119,6 +138,8 @@ export function element(over: Partial<OsdElement> = {}): OsdElement {
     size: 2,
     width: 1,
     height: 1,
+    letter_spacing: 0,
+    line_spacing: 0,
     font: "",
     font_index: 0,
     font_dots: 16,
@@ -326,15 +347,19 @@ export function battery(name: string, segments = 3): OsdGraphic {
 
 // ---- マークアップを要素に分ける ----
 
-const PAIRED = ["color", "bg", "edge", "shadow", "size", "blink"];
+const PAIRED = ["color", "bg", "edge", "shadow", "size", "width", "height", "spacing", "leading", "blink"];
 
 /** 全体を囲むタグを要素の属性に移す */
 function hoist(e: OsdElement, body: string): string {
   for (;;) {
-    const m = /^<(color|bg|edge|shadow|size)=([^<>]+)>([\s\S]*)<\/\1>$/.exec(body);
+    const m = /^<(color|bg|edge|shadow|size|width|height|spacing|leading)=([^<>]+)>([\s\S]*)<\/\1>$/.exec(body);
     if (!m || new RegExp(`</?${m[1]}[=>]`).test(m[3])) return body;
     const [, tag, value, inner] = m;
-    if (tag === "size") e.size = Math.min(8, Math.max(1, Math.round(Number(value)) || 1));
+    const n = Number(value);
+    if (tag === "size") e.size = Math.min(8, Math.max(1, Math.round(n) || 1));
+    else if (tag === "width" || tag === "height") e[tag] *= n || 1;
+    else if (tag === "spacing") e.letter_spacing = n || 0;
+    else if (tag === "leading") e.line_spacing = n || 0;
     else e[tag as "color" | "bg" | "edge" | "shadow"] = value.trim();
     body = inner;
   }
@@ -359,6 +384,10 @@ export function splitMarkup(osd: OsdParams, w: number, h: number): OsdElement[] 
         y: (pos[1] / h) * 100,
         align,
         size: osd.scale,
+        width: osd.width,
+        height: osd.height,
+        letter_spacing: osd.letter_spacing,
+        line_spacing: osd.line_spacing,
         font: osd.font,
         font_index: osd.font_index,
         font_dots: osd.font_dots,
@@ -466,6 +495,20 @@ export function templates(t: Namer): OsdTemplate[] {
           element({ name: name.remain(), stage: "composite", x: 92, y: 90, align: "end", valign: "end", content: text("REMAIN {remain}") }),
         ],
       }),
+    },
+    {
+      key: "osdEd.template.deckKanji",
+      ja: "据え置きデッキの再生 (漢字)",
+      build: () => {
+        const kanji = { font: "jiskan16", smoothing: "none" } as const;
+        return {
+          graphics: [],
+          elements: [
+            element({ ...kanji, name: name.state(), x: 79.5, y: 11, width: 0.95, height: 4 / 3, letter_spacing: 8, content: text("再生") }),
+            element({ ...kanji, name: name.speed(), x: 11, y: 90, valign: "end", width: 0.75, height: 1.15, content: text("標準") }),
+          ],
+        };
+      },
     },
   ];
 }

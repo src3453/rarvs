@@ -12,10 +12,14 @@
 //! - `<edge=色>` 縁取り
 //! - `<shadow=色>` 右下の影
 //! - `<size=N>` ドットの大きさ (1〜8)
+//! - `<width=N>` `<height=N>` 文字の横・縦の倍率 (0.1〜8)。`<height=2>` で縦倍角、`<width=2><height=2>` で 4 倍角。
+//!   全体の倍率の設定があれば、それに掛かる
+//! - `<spacing=N>` 字間に足すドット数 (負なら詰める)。1 ドットは、内蔵のドットフォントの 1 ドット (全角の幅の 1/16) で、横の倍率に従う
+//! - `<leading=N>` 行間に足すドット数。縦の倍率に従う
 //! - `<blink>` 約 1 Hz で点滅
 //!
 //! 単独タグ:
-//! - `<pos=X,Y>` 以降の行の基準位置 (754×480 の画素座標)
+//! - `<pos=X,Y>` 以降の行の基準位置 (NTSC は 754×480、PAL は 922×576 の画素座標。ほかの画面では 754×480 とみなす)
 //! - `<align=left|center|right>` 基準位置に対する行の揃え
 //!
 //! 色は `#rgb` `#rrggbb` `#rrggbbaa` か色名 (white, black, red, green, blue, yellow, cyan,
@@ -23,18 +27,18 @@
 //!
 //! # 置換
 //! `{counter}` (H:MM:SS テープカウンタ), `{date}` (NOV.23 2026), `{time}` (14:30:00),
-//! `{Y}` `{M}` `{D}` `{h}` `{m}` `{s}` `{MON}` `{h12}` `{ampm}` `{f}` (フレーム 00〜29)。
+//! `{Y}` `{M}` `{D}` `{h}` `{m}` `{s}` `{MON}` `{h12}` `{ampm}` `{f}` (フレーム。30 fps なら 00〜29)。
 //! 時刻は `start_datetime` から経過フィールド数だけ進む。
-//! 要素の表示 ([`super::scene`]) では `{remain}` (テープ残量 H:MM), `{remain_min}` (分), `{battery}` (%),
+//! 要素の表示 ([`crate::scene`]) では `{remain}` (テープ残量 H:MM), `{remain_min}` (分), `{battery}` (%),
 //! `{tc}` `{hh}` `{mm}` `{ss}` `{ff}` `{sep}` `{frame}` `{field}` (タイムコード。`{hh:1}` のように桁数を付けられる。
-//! [`crate::vbi::Timecode::expand`]) も使える。
+//! [`rarvs_core::timecode::Timecode::expand`]) も使える。
 //!
 //! `{icon:名前}` は、内蔵のドットフォントのアイコン (`fonts/rarvs_osd.txt`)。ほかの書体では出ない。
 //!
 //! `\<` `\{` `\\` で記号そのものを書ける。解釈できないタグや置換はそのまま表示する。
 
-use crate::timing::Standard;
-use crate::vbi::Timecode;
+use crate::Screen;
+use rarvs_core::timecode::{Timecode, TimecodeRate};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rgba {
@@ -98,6 +102,39 @@ pub struct Style {
     pub shadow: Option<Rgba>,
     pub blink: bool,
     pub size: u32,
+    /// 文字の横・縦の倍率
+    pub stretch: (f32, f32),
+    /// 字間・行間に足す量 [ドット]
+    pub gap: f32,
+    pub leading: f32,
+}
+
+impl Style {
+    /// 色だけが付いた、大きさ `size` の文字
+    pub fn plain(size: u32) -> Self {
+        Self {
+            color: Rgba::WHITE,
+            bg: None,
+            edge: None,
+            shadow: None,
+            blink: false,
+            size,
+            stretch: (1.0, 1.0),
+            gap: 0.0,
+            leading: 0.0,
+        }
+    }
+}
+
+/// 横・縦の倍率を、描ける範囲に収める
+pub(crate) fn stretch(width: f32, height: f32) -> (f32, f32) {
+    let within = |v: f32| if v.is_finite() { v.clamp(0.1, 8.0) } else { 1.0 };
+    (within(width), within(height))
+}
+
+/// 字間・行間に足すドット数を、扱える範囲に収める
+pub(crate) fn gap(v: f32) -> f32 {
+    if v.is_finite() { v.clamp(-64.0, 256.0) } else { 0.0 }
 }
 
 /// 配置済みの 1 文字 (x, y はセル左上の画素座標)
@@ -149,6 +186,8 @@ pub trait Metrics {
     fn spacing(&self, ch: char, size: u32) -> i32;
     /// セル上端からベースラインまで
     fn baseline(&self, size: u32) -> i32;
+    /// 字間・行間を数える 1 ドットの大きさ [サンプル, ライン]
+    fn dot(&self, size: u32) -> (f32, f32);
     /// セルの高さ
     fn cell_height(&self, size: u32) -> i32;
     /// 行送り
@@ -173,23 +212,39 @@ pub struct Context {
     /// 要素の表示でだけ使える置換 (名前, 値)
     vars: Vec<(&'static str, String)>,
     /// 要素の表示でだけ使えるタイムコード (値, テレビ方式, フィールド)
-    timecode: Option<(Timecode, &'static Standard, u8)>,
+    timecode: Option<(Timecode, TimecodeRate, u8)>,
+    /// 1 秒のフレーム数 (呼び値)
+    fps: u32,
+    /// 大きさの倍率 ([`Screen::scale`]) と、`<pos>` の座標に掛ける倍率
+    scale: u32,
+    pos: (f32, f32),
 }
 
 impl Context {
-    /// `field_rate`: フィールド周波数 [Hz]
+    /// NTSC / PAL の画面の置換。`field_rate`: フィールド周波数 [Hz]
     pub fn new(start_datetime: &str, field_index: u64, field_rate: f32) -> Self {
         let elapsed = field_index as f64 / field_rate as f64;
         let start = parse_datetime(start_datetime).unwrap_or(946_684_800); // 2000-01-01
-        Self { elapsed, now: start + elapsed as i64, vars: Vec::new(), timecode: None }
+        Self { elapsed, now: start + elapsed as i64, vars: Vec::new(), timecode: None, fps: (field_rate / 2.0).round() as u32, scale: 1, pos: (1.0, 1.0) }
+    }
+
+    /// 画面 `s` で `index` 回目の更新のときの置換と座標
+    pub fn on(s: &Screen, start_datetime: &str, index: u64) -> Self {
+        let pos = (s.width as f32 / s.markup_size.0 as f32, s.height as f32 / s.markup_size.1 as f32);
+        Self { fps: s.timecode.fps() as u32, scale: s.scale, pos, ..Self::new(start_datetime, index, s.rate) }
+    }
+
+    /// `<pos>` の座標を、画面の画素の位置にする
+    pub(crate) fn place(&self, (x, y): (i32, i32)) -> (i32, i32) {
+        ((x as f32 * self.pos.0).round() as i32, (y as f32 * self.pos.1).round() as i32)
     }
 
     pub(crate) fn with_vars(self, vars: Vec<(&'static str, String)>) -> Self {
         Self { vars, ..self }
     }
 
-    pub(crate) fn with_timecode(self, tc: Timecode, std: &'static Standard, parity: u8) -> Self {
-        Self { timecode: Some((tc, std, parity)), ..self }
+    pub(crate) fn with_timecode(self, tc: Timecode, rate: TimecodeRate, parity: u8) -> Self {
+        Self { timecode: Some((tc, rate, parity)), ..self }
     }
 
     pub(crate) fn elapsed(&self) -> f64 {
@@ -211,11 +266,11 @@ impl Context {
         if let Some((_, v)) = self.vars.iter().find(|(k, _)| *k == key) {
             return Some(v.clone());
         }
-        if let Some(v) = self.timecode.and_then(|(tc, std, parity)| tc.expand(std, parity, key)) {
+        if let Some(v) = self.timecode.and_then(|(tc, rate, parity)| tc.expand(rate, parity, key)) {
             return Some(v);
         }
         if let Some(name) = key.strip_prefix("icon:") {
-            return super::dots::icon(name.trim()).map(String::from);
+            return crate::dots::icon(name.trim()).map(String::from);
         }
         Some(match key {
             "counter" => format!("{}:{:02}:{:02}", el / 3600, el / 60 % 60, el % 60),
@@ -230,7 +285,7 @@ impl Context {
             "MON" => MON[mo as usize - 1].to_string(),
             "h12" => h12.to_string(),
             "ampm" => (if h < 12 { "AM" } else { "PM" }).to_string(),
-            "f" => format!("{:02}", ((self.elapsed.fract()) * 30.0) as u32),
+            "f" => format!("{:02}", (self.elapsed.fract() * self.fps as f64) as u32),
             _ => return None,
         })
     }
@@ -293,46 +348,62 @@ struct Layout<'a> {
     m: &'a dyn Metrics,
 }
 
+fn scaled(v: i32, by: f32) -> i32 {
+    (v as f32 * by).round() as i32
+}
+
 impl Layout<'_> {
     /// 現在の行を確定して配置する
     fn flush(&mut self) {
         let (line, m) = (&mut self.line, self.m);
-        let width: i32 = line.chars.iter().map(|&(c, s)| m.advance(c, s.size)).sum::<i32>()
-            - line.chars.last().map_or(0, |&(c, s)| m.spacing(c, s.size));
+        // 送りと、そのうちの字間
+        let step = |c: char, s: &Style| {
+            let gap = (s.gap * m.dot(s.size).0 * s.stretch.0).round() as i32;
+            (scaled(m.advance(c, s.size), s.stretch.0) + gap, scaled(m.spacing(c, s.size), s.stretch.0) + gap)
+        };
+        let base = |s: &Style| scaled(m.baseline(s.size), s.stretch.1);
+        let width: i32 =
+            line.chars.iter().map(|(c, s)| step(*c, s).0).sum::<i32>() - line.chars.last().map_or(0, |(c, s)| step(*c, s).1);
         let mut x = match line.align {
             Align::Left => line.x,
             Align::Center => line.x - width / 2,
             Align::Right => line.x - width,
         };
         // 大きさの違う文字はベースラインを揃える
-        let max_base = line.chars.iter().map(|(_, s)| m.baseline(s.size)).max().unwrap_or(0);
+        let max_base = line.chars.iter().map(|(_, s)| base(s)).max().unwrap_or(0);
         for (ch, style) in line.chars.drain(..) {
-            let advance = m.advance(ch, style.size);
+            let (advance, spacing) = step(ch, &style);
             self.out.push(Glyph {
                 x,
-                y: line.y + max_base - m.baseline(style.size),
+                y: line.y + max_base - base(&style),
                 ch,
                 style,
                 advance,
-                spacing: m.spacing(ch, style.size),
-                height: m.cell_height(style.size),
+                spacing,
+                height: scaled(m.cell_height(style.size), style.stretch.1),
             });
             x += advance;
         }
     }
 
-    fn newline(&mut self, cur_size: u32) {
-        let size = self.line.chars.iter().map(|(_, s)| s.size).max().unwrap_or(cur_size);
+    /// 行送りは、行の中でいちばん大きいもの (空の行では `cur`) に合わせる
+    fn newline(&mut self, cur: Style) {
+        let height = |s: &Style| {
+            scaled(self.m.line_height(s.size), s.stretch.1) + (s.leading * self.m.dot(s.size).1 * s.stretch.1).round() as i32
+        };
+        let height = self.line.chars.iter().map(|(_, s)| height(s)).max().unwrap_or_else(|| height(&cur));
         self.flush();
-        self.line.y += self.m.line_height(size);
+        self.line.y += height;
     }
 }
 
 /// マークアップを解釈して配置済みの文字列を返す
 pub fn layout(src: &str, default_size: u32, ctx: &Context, metrics: &dyn Metrics) -> Vec<Glyph> {
-    let base = Style { color: Rgba::WHITE, bg: None, edge: None, shadow: None, blink: false, size: default_size };
-    layout_from(src, base, (48, 40), Align::Left, ctx, metrics)
+    layout_from(src, Style::plain(default_size * ctx.scale), ctx.place(ORIGIN), Align::Left, ctx, metrics)
 }
+
+/// `<pos>` のないときの基準位置
+pub(crate) const ORIGIN: (i32, i32) = (48, 40);
 
 /// 既定の書式・基準位置・揃えを指定する [`layout`]
 pub(crate) fn layout_from(
@@ -348,6 +419,10 @@ pub(crate) fn layout_from(
     let mut edges = vec![base.edge];
     let mut shadows = vec![base.shadow];
     let mut sizes = vec![base.size];
+    let mut widths = vec![1.0];
+    let mut heights = vec![1.0];
+    let mut gaps = vec![base.gap];
+    let mut leadings = vec![base.leading];
     let mut blink = 0u32;
     let mut lay =
         Layout { out: Vec::new(), line: Line { x, y, align, chars: Vec::new() }, m: metrics };
@@ -362,11 +437,14 @@ pub(crate) fn layout_from(
             shadow: *shadows.last().unwrap(),
             blink: blink > 0,
             size: *sizes.last().unwrap(),
+            stretch: stretch(base.stretch.0 * widths.last().unwrap(), base.stretch.1 * heights.last().unwrap()),
+            gap: *gaps.last().unwrap(),
+            leading: *leadings.last().unwrap(),
         };
         let c = chars[i];
         match c {
             '\r' => {}
-            '\n' => lay.newline(style.size),
+            '\n' => lay.newline(style),
             '\\' if i + 1 < chars.len() && matches!(chars[i + 1], '<' | '{' | '\\') => {
                 lay.line.chars.push((chars[i + 1], style));
                 i += 1;
@@ -391,12 +469,16 @@ pub(crate) fn layout_from(
                                 "edge" => pop(&mut edges),
                                 "shadow" => pop(&mut shadows),
                                 "size" => pop(&mut sizes),
+                                "width" => pop(&mut widths),
+                                "height" => pop(&mut heights),
+                                "spacing" => pop(&mut gaps),
+                                "leading" => pop(&mut leadings),
                                 "blink" => blink = blink.saturating_sub(1),
                                 _ => {}
                             }
                             matches!(
                                 name.trim().to_ascii_lowercase().as_str(),
-                                "color" | "bg" | "edge" | "shadow" | "size" | "blink"
+                                "color" | "bg" | "edge" | "shadow" | "size" | "width" | "height" | "spacing" | "leading" | "blink"
                             )
                         } else {
                             let (name, val) = match tag.split_once('=') {
@@ -416,11 +498,21 @@ pub(crate) fn layout_from(
                                 ("shadow", Some(v)) => parse_color(v).map(|c| shadows.push(c)).is_some(),
                                 ("size", Some(v)) => match v.parse::<u32>() {
                                     Ok(n) => {
-                                        sizes.push(n.clamp(1, 8));
+                                        sizes.push(n.clamp(1, 8) * ctx.scale);
                                         true
                                     }
                                     Err(_) => false,
                                 },
+                                ("width" | "height" | "spacing" | "leading", Some(v)) => {
+                                    let v = v.parse::<f32>().ok().filter(|v| v.is_finite());
+                                    v.map(|v| match name.as_str() {
+                                        "width" => widths.push(stretch(v, 1.0).0),
+                                        "height" => heights.push(stretch(1.0, v).1),
+                                        "spacing" => gaps.push(gap(v)),
+                                        _ => leadings.push(gap(v)),
+                                    })
+                                    .is_some()
+                                }
                                 ("blink", None) => {
                                     blink += 1;
                                     true
@@ -434,8 +526,7 @@ pub(crate) fn layout_from(
                                         if !lay.line.chars.is_empty() {
                                             lay.flush();
                                         }
-                                        lay.line.x = xy[0];
-                                        lay.line.y = xy[1];
+                                        (lay.line.x, lay.line.y) = ctx.place((xy[0], xy[1]));
                                         true
                                     } else {
                                         false
@@ -480,15 +571,36 @@ pub(crate) fn layout_from(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::osd::face::Face;
+    use crate::face::Face;
+
+    /// 画素が正方形の画面
+    fn square() -> Screen {
+        Screen::progressive(640, 480, (4, 3), 30.0)
+    }
+
+    /// 大きな画面でも、同じマークアップが画面の同じ割合の所に出る。フレームの置換は画面の速さで数える
+    #[test]
+    fn other_screens() {
+        let hd = Screen::progressive(1508, 960, (4, 3), 24.0);
+        let at = |s: &Screen, index| {
+            let ctx = Context::on(s, "2000-01-01", index);
+            layout("<pos=100,50>A<size=3>{f}", 2, &ctx, &crate::face::vcr(s.sample_aspect))
+        };
+        let (sd, hd) = (at(&(&rarvs_core::timing::NTSC).into(), 0), at(&hd, 23));
+        // 縦の位置は、字の置き場所の丸めで 1 画素ずれることがある
+        assert_eq!((hd[0].x, hd[0].height), (2 * sd[0].x, 2 * sd[0].height));
+        assert!((hd[0].y - 2 * sd[0].y).abs() <= 1);
+        assert_eq!(hd[1].style.size, 6);
+        assert_eq!(hd[1..].iter().map(|g| g.ch).collect::<String>(), "23");
+    }
 
     #[test]
     fn date_roundtrip() {
         let t = parse_datetime("1995-08-12 14:30:05").unwrap();
-        let ctx = Context { elapsed: 0.0, now: t, vars: Vec::new(), timecode: None };
+        let ctx = Context { elapsed: 0.0, now: t, ..Context::new("", 0, 60.0) };
         assert_eq!(ctx.expand("date").unwrap(), "AUG.12 1995");
         assert_eq!(ctx.expand("time").unwrap(), "14:30:05");
-        let ctx = Context { elapsed: 3725.5, now: parse_datetime("2000-02-29 23:59:59").unwrap() + 1, vars: Vec::new(), timecode: None };
+        let ctx = Context { elapsed: 3725.5, now: parse_datetime("2000-02-29 23:59:59").unwrap() + 1, ..Context::new("", 0, 60.0) };
         assert_eq!(ctx.expand("counter").unwrap(), "1:02:05");
         assert_eq!(ctx.expand("date").unwrap(), "MAR.1 2000");
         assert_eq!(ctx.expand("ampm").unwrap(), "AM");
@@ -498,10 +610,10 @@ mod tests {
     /// 要素の文字ではタイムコードの置換が使え、時計の置換と混ざらない
     #[test]
     fn timecode_tokens() {
-        let ntsc = &crate::timing::NTSC;
+        let ntsc = &rarvs_core::timing::NTSC;
         let ctx = Context::new("2000-01-01 12:34:56", 0, ntsc.field_rate);
         assert_eq!(ctx.expand("hh"), None);
-        let ctx = ctx.with_timecode(Timecode::from_frame(ntsc, 1800), ntsc, 1);
+        let ctx = ctx.with_timecode(Timecode::from_frame(ntsc, 1800), ntsc.into(), 1);
         let get = |k| ctx.expand(k).unwrap();
         assert_eq!([get("tc"), get("mm:1"), get("sep"), get("frame:6"), get("field")], ["00:01:00;02", "1", ";", "001800", "2"]);
         assert_eq!([get("h"), get("m"), get("s")], ["12", "34", "56"]);
@@ -509,8 +621,8 @@ mod tests {
 
     #[test]
     fn tags_and_layout() {
-        let ctx = Context::new("2000-01-01", 0, crate::timing::NTSC.field_rate);
-        let g = layout("<pos=100,50><color=red>AB</color>C\n<size=3>D</size>\\<x<bogus>", 2, &ctx, &Face::Builtin);
+        let ctx = Context::new("2000-01-01", 0, rarvs_core::timing::NTSC.field_rate);
+        let g = layout("<pos=100,50><color=red>AB</color>C\n<size=3>D</size>\\<x<bogus>", 2, &ctx, &Face::default());
         let s: String = g.iter().map(|g| g.ch).collect();
         assert_eq!(s, "ABCD<x<bogus>");
         assert_eq!((g[0].x, g[0].y), (100, 50));
@@ -526,8 +638,8 @@ mod tests {
     /// 帯は両端と上下にだけ余白を持ち、途中では重ならずに接する (半透明の色が二重に塗られない)
     #[test]
     fn bands_pad_only_the_ends() {
-        let ctx = Context::new("2000-01-01", 0, crate::timing::NTSC.field_rate);
-        let face = crate::osd::face::vcr(1.0);
+        let ctx = Context::new("2000-01-01", 0, rarvs_core::timing::NTSC.field_rate);
+        let face = crate::face::vcr(1.0);
         let g = layout("<pos=100,50><bg=black>T</bg><bg=red>C<size=4>R</size></bg> <bg=blue>X</bg>", 2, &ctx, &face);
         let b: Vec<[i32; 4]> = bands(&g, 1.0).into_iter().map(|(r, _)| r).collect();
         assert_eq!(b.len(), 4);
@@ -537,10 +649,37 @@ mod tests {
         assert_eq!((b[3][0], b[3][2]), (g[4].x - 4, g[4].x + g[4].advance + 4));
     }
 
+    /// 倍角は送りと高さに効き、大きさの違う字とはベースラインで揃う
+    #[test]
+    fn stretched_characters() {
+        let ctx = Context::new("2000-01-01", 0, rarvs_core::timing::NTSC.field_rate);
+        let face = crate::face::open("jiskan16", 0, 0, &square()).unwrap();
+        let g = layout("<pos=0,0><width=2><height=2>再</height></width>生<height=2>標</height>\n準", 2, &ctx, &face);
+        assert_eq!(g.iter().map(|g| (g.x, g.y, g.advance, g.height)).collect::<Vec<_>>(), [
+            (0, 0, 48, 48),
+            (48, 21, 24, 24),
+            (72, 0, 24, 48),
+            (0, 72, 24, 24),
+        ]);
+        let g = layout("<height=x>A</width>", 2, &ctx, &face);
+        assert_eq!(g.iter().map(|g| g.ch).collect::<String>(), "<height=x>A");
+    }
+
+    /// 字間は行の終わりには付かず、行間は次の行だけを動かす
+    #[test]
+    fn letter_and_line_spacing() {
+        let ctx = Context::new("2000-01-01", 0, rarvs_core::timing::NTSC.field_rate);
+        let face = crate::face::open("jiskan24", 0, 0, &square()).unwrap();
+        let xy = |s: &str| layout(s, 2, &ctx, &face).iter().map(|g| (g.x, g.y)).collect::<Vec<_>>();
+        assert_eq!(xy("<pos=100,0><align=right>再生\n標"), [(52, 0), (76, 0), (76, 36)]);
+        assert_eq!(xy("<pos=100,0><align=right><spacing=8><leading=4>再生\n標"), [(40, 0), (76, 0), (76, 42)]);
+        assert_eq!(xy("<pos=0,0><width=2><spacing=-2>再生"), [(0, 0), (42, 0)]);
+    }
+
     #[test]
     fn align_right() {
-        let ctx = Context::new("2000-01-01", 0, crate::timing::NTSC.field_rate);
-        let g = layout("<pos=700,0><align=right>AB", 2, &ctx, &Face::Builtin);
+        let ctx = Context::new("2000-01-01", 0, rarvs_core::timing::NTSC.field_rate);
+        let g = layout("<pos=700,0><align=right>AB", 2, &ctx, &Face::default());
         // 幅 = 2 文字 * 24 - 字間 4 = 44
         assert_eq!(g[0].x, 700 - 44);
     }

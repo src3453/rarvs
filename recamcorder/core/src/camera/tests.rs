@@ -303,7 +303,7 @@ fn the_display_can_be_chosen() {
 /// Every word comes in both languages, and the built-in font can draw it.
 #[test]
 fn the_display_speaks_japanese() {
-    let face = rarvs_composite::osd::face::vcr(1.0);
+    let face = rarvs_osd::face::vcr(1.0);
     let show = |japanese: bool, s: &str| {
         let s = format!(r#"{{"osd_japanese":{japanese},"ae_whole":false,"manual_focus":true,"clock":2,{s}}}"#);
         let mut c = Camera::new(Settings::from_json(&s).unwrap(), Features::ALL, 1);

@@ -14,7 +14,8 @@ This project focuses on physically modeling the **magnetic tape recording and pl
 crates/rarvs-core          Shared DSP, SIMD, deterministic RNG, image buffers
 crates/rarvs-magnetic-core Magnetic media models (tanh / Jiles–Atherton)
 crates/rarvs-tape          Shared FM channel, head loss, dropouts, deck transport
-crates/rarvs-composite     NTSC/PAL composite encoding, reception, OSD, GPU (parent of ntsc / pal)
+crates/rarvs-composite     NTSC/PAL composite encoding, reception, GPU (parent of ntsc / pal)
+crates/rarvs-osd           OSD (text, dot art, meters), independent of the video system
 crates/rarvs-ntsc          NTSC/PAL tape path and pipeline (the composite itself lives in rarvs-composite)
 crates/rarvs-pal           PAL GPU shader helpers (CPU color processing lives in rarvs-composite)
 crates/rarvs-fx            RF / TBC / capture / deinterlacing / audio effects
@@ -82,12 +83,12 @@ Audio (on export / video file playback) ─ audio ─▶ tape audio track → pl
 
 ### OSD (on-screen display)
 
-Combines text, level meter and dot-art elements (`crates/rarvs-composite/src/osd/scene.rs`). "Edit OSD…" in the app edits them on top of the live picture.
+Combines text, level meter and dot-art elements (`crates/rarvs-osd/src/scene.rs`). "Edit OSD…" in the app edits them on top of the live picture.
 
 - Each element chooses where it is added: before tape (recorded, so it degrades with the tape) / after tape (deck output) / before capture / last (not degraded)
 - Tape remaining and battery are simulated. Level meters follow the processed audio, or a simulation when the input has no sound
 - Corner smoothing: SAA5050, EPX (Scale2x / 3x), MMPX, OmniScale. Licenses of the ported code are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
-- Not shown on the MUSE / W-VHS / DVD-Video / LaserDisc / CED / Video CD routes
+- It also appears on the MUSE / W-VHS / DVD-Video / LaserDisc / CED / Video CD routes. "Before tape" is burned into the picture before encoding, and the others are overlaid on the decoded picture. The timecode display (`timecode`) is only for the NTSC / PAL tape route
 
 ### Tape model (`crates/rarvs-tape/` and `crates/rarvs-ntsc/src/tape/`)
 
@@ -353,8 +354,8 @@ Besides "Open file…", you can drag and drop a video or image file onto the win
 The toolbar's "Immersive" button or F11 hides the UI, shows only the video fullscreen, and lets you operate via the deck's on-screen menu.
 The menu is superimposed on the playback output (composite / S-Video) like a VCR character generator,
 so it receives RF, receiver and CRT shader degradation along with the video (and is recorded too). Text is drawn with the built-in 16-dot font
-(`crates/rarvs-composite/fonts/rarvs_osd.txt`, half-width katakana capable). Glyphs and icons can be added with
-[the bundled editor](crates/rarvs-composite/fonts/README.md).
+(`crates/rarvs-osd/fonts/rarvs_osd.txt`, half-width katakana capable). Glyphs and icons can be added with
+[the bundled editor](crates/rarvs-osd/fonts/README.md).
 
 | Key | Menu closed | Menu open |
 | --- | --- | --- |
