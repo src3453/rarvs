@@ -86,6 +86,7 @@ const others = {
     range("osd.sim.tape_low", "OSD: テープの警告 (分)", "OSD: tape warning (min)", 0, 60, 1),
     range("osd.sim.rate", "OSD: 時間の進む速さ", "OSD: speed of time", 0, 100, 0.1),
     { p: "osd.elements", l: ["OSD の部品 (JSON)", "OSD elements (JSON)"], k: "json" },
+    { p: "osd.pages", l: ["OSD のページ (JSON)", "OSD pages (JSON)"], k: "json" },
     { p: "osd.graphics", l: ["OSD の画像 (JSON)", "OSD graphics (JSON)"], k: "json" },
   ],
 };

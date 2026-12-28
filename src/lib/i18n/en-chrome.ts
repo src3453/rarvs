@@ -249,6 +249,7 @@ export const chrome: Record<string, string> = {
   "error.exportFailed": "Export failed: {error}",
   "error.exportDone": "Export finished",
   "dialog.videoImage": "Video / image",
+  "dialog.image": "Image",
   "dialog.all": "All files",
   "dialog.video": "Video",
   "dialog.json": "JSON",

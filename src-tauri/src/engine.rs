@@ -8,6 +8,8 @@ use crate::ffmpeg::{
     probe_duration, process_audio,
 };
 use crate::osd::{RouteOsd, hd_screen, sd_screen};
+use rarvs_osd::params::OsdTransport;
+use rarvs_osd::{SharedDirector, Signals};
 use crate::outputs::Outputs;
 use crate::muse::{HdChain, MuseChain, MuseIn, MuseOwnedIn, MuseWorker};
 use crate::scope::{self, ScopeField, ScopeRing};
@@ -444,6 +446,20 @@ fn mechanism(p: &Playback, tape: u32, pending: bool) -> DeckState {
     DeckState { mechanism, tape, ..DeckState::EMPTY }
 }
 
+/// OSD のページを切り替える合図。動画以外の入力は、再生しているものとして扱う
+fn osd_signals(p: &Playback, pending: bool, recording: bool, position: Option<f64>, audio: Option<[f32; 2]>) -> Signals {
+    let transport = match p.mode() {
+        _ if pending => OsdTransport::Loading,
+        TapeMode::Play => OsdTransport::Play,
+        TapeMode::Cue => OsdTransport::Cue,
+        TapeMode::Review => OsdTransport::Review,
+        TapeMode::Still => OsdTransport::Still,
+        TapeMode::Stop => OsdTransport::Stop,
+    };
+    let now = chrono::Local::now().naive_local().and_utc().timestamp();
+    Signals { transport, recording, tracking: p.tracking.1, position, duration: p.duration, audio, now: Some(now) }
+}
+
 /// 動作音に渡すデッキの状態。`velocity` は特殊再生中のテープの速さ
 fn deck_state(state: DeckState, velocity: Option<f64>, tv: &Standard, track_shift: f32, gain: f32) -> DeckState {
     let motion = Motion {
@@ -498,6 +514,8 @@ pub struct Shared {
     stats_interval_ms: AtomicU32,
     /// 鳴らしている音声のピーク (OSD のレベルメーター)
     pub(crate) audio_levels: AudioLevels,
+    /// OSD のページの進行役 (どの経路でも同じものを使う)
+    pub(crate) director: SharedDirector,
     /// NDI / Spout への送信
     pub outputs: Outputs,
 }
@@ -764,6 +782,7 @@ impl Engine {
             deck_sound: Mutex::default(),
             stats_interval_ms: AtomicU32::new(500),
             audio_levels: AudioLevels::default(),
+            director: SharedDirector::default(),
             outputs: Outputs::default(),
         });
         let (tx, rx) = channel();
@@ -1085,6 +1104,8 @@ fn export_tape(
             // タイムコードは動画の頭から数える
             pipeline.set_timecode(Some(done.saturating_sub(lead) / 2));
         }
+        // 装填音のあいだは、テープがまだ動いていない
+        pipeline.director().lock().unwrap().signals.transport = if done < lead { OsdTransport::Loading } else { OsdTransport::Play };
         pipeline.set_audio_levels(envelope.map(|e| if done < lead { [0.0; 2] } else { e.get(done - lead) }));
         let out = pipeline.process_field(frame);
         let conv = aspect::convert(
@@ -1759,6 +1780,9 @@ fn send_outputs(
 
 fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
     let mut pipeline = Pipeline::new(shared.params.lock().unwrap().clone());
+    pipeline.set_director(shared.director.clone());
+    // 一時停止中に、OSD のページを最後に進めた時刻
+    let mut paused_osd: Option<Instant> = None;
     let mut hd_adjust = InputAdjust::default();
     let mut crt_params = shared.params.lock().unwrap().crt.clone();
     let mut crt = Crt::new(true);
@@ -1818,7 +1842,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
     let mut ced_ms = 0.0f32;
     let mut ced_stats = CedStats::default();
     // コンポジットを通らない経路の OSD
-    let mut route_osd = RouteOsd::default();
+    let mut route_osd = RouteOsd::with_director(shared.director.clone());
     let mut muse_worker: Option<MuseWorker> = None;
     // 最後に復号した MUSE のフレーム (RGBA)。復号が入力より遅いので、届くまでこれを出し続ける
     let mut muse_rgba: Vec<u8> = Vec::new();
@@ -2503,6 +2527,17 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
         let profile = if searching { Vec::new() } else { tracking::rf_profile(&pipeline.params().deck, offset, tv.raster_lines) };
         pipeline.set_tracking(profile);
         if paused {
+            // 絵は止まっていても、OSD のページは実時間で進める。見た目が変わるときだけ描き直す
+            // (描き直しは両フィールドを通すので、フレームの周期より速くは進めない)
+            let p = &pipeline.params().osd;
+            let dt = paused_osd.map_or(0.0, |t| t.elapsed().as_secs_f64());
+            if p.enabled && (paused_osd.is_none() || dt >= 2.0 / tv.field_rate as f64) {
+                paused_osd = Some(Instant::now());
+                let play = shared.playback.lock().unwrap();
+                let signals = osd_signals(&play, pending.is_some(), recorder.is_some(), Some(play.position()), None);
+                drop(play);
+                paused_dirty |= shared.director.lock().unwrap().drive(p, signals, dt);
+            }
             // 止めている間にオシロスコープを開いたり信号を選び直したりしたら、その信号を取るために描き直す
             let scope_now = shared.scope_active.load(Ordering::Relaxed);
             let scope_opened = scope_now & !std::mem::replace(&mut scope_seen, scope_now) != 0;
@@ -2521,6 +2556,9 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                 std::thread::sleep(Duration::from_millis(10));
                 continue;
             }
+        }
+        if !paused {
+            paused_osd = None;
         }
         if holding_tail {
             let (duration, position) = {
@@ -2694,6 +2732,15 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                 EngineInput::Rgb(f)
             }
         };
+
+        // ---- OSD のページ ----
+        if !paused && pipeline.params().osd.enabled {
+            let play = shared.playback.lock().unwrap();
+            let signals = osd_signals(&play, pending.is_some(), recorder.is_some(), seconds, audio_levels);
+            drop(play);
+            let dt = video_format(tv, muse_on).period().as_secs_f64();
+            shared.director.lock().unwrap().drive(&pipeline.params().osd, signals, dt);
+        }
 
         // ---- MUSE ----
         // VHS / NTSC の経路の代わりに MUSE のエンコード → 伝送路 → デコードを通す。

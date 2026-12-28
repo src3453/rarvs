@@ -19,6 +19,7 @@
   import ScopeOverlay from "#lib/ScopeOverlay.svelte";
   import LumaEq from "#lib/LumaEq.svelte";
   import Immersive from "#lib/Immersive.svelte";
+  import OsdCues from "#lib/OsdCues.svelte";
   import OsdEditor from "#lib/OsdEditor.svelte";
   import Menu from "#lib/Menu.svelte";
   import Tooltip from "#lib/Tooltip.svelte";
@@ -1334,6 +1335,7 @@
       {/if}
     </div>
 
+    {#if params?.osd.enabled}<OsdCues pages={params.osd.pages} />{/if}
     {#if playback?.duration != null}
       <div class="playbar">
         <button class="small" onclick={() => seekTo(0)} data-tip={t("playback.restart", "先頭から再生")} aria-label={t("playback.restart", "先頭から再生")}><Icon name="skip_previous" /></button>

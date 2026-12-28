@@ -9,6 +9,8 @@
 //! 要素とマークアップには、重ねる段 ([`OsdMode`](params::OsdMode)) がある。どの段で映像に重ねるかは、使う側が決める。
 //! コンポジット信号への差し込みは `rarvs-composite` の `osd` にある。
 //!
+//! 再生・停止・巻き戻しなどに応じて表示を切り替えるときは、要素をページに分け、[`director`] に状態を知らせる。
+//!
 //! ```
 //! use rarvs_osd::{Osd, Screen, params::OsdParams};
 //! let mut osd = Osd::new(Screen::progressive(1920, 1080, (16, 9), 24.0));
@@ -19,6 +21,7 @@
 //! assert!(frame.data.iter().any(|&v| v > 200));
 //! ```
 
+pub mod director;
 mod dots;
 pub mod face;
 mod jis;
@@ -27,6 +30,8 @@ pub mod overlay;
 pub mod params;
 pub mod scene;
 pub mod screen;
+#[cfg(feature = "script")]
+pub mod script;
 mod mmpx;
 mod omniscale;
 pub mod smooth;
@@ -34,6 +39,7 @@ pub mod smooth;
 use params::{OsdParams, OsdSmoothing};
 use face::{Face, Mask};
 use markup::{Context, Glyph};
+pub use director::{Cue, Director, Playout, SharedDirector, Signals};
 pub use overlay::Overlay;
 pub use scene::{OsdScene, SceneInput};
 pub use screen::Screen;

@@ -48,8 +48,14 @@ pub struct OsdParams {
     pub smoothing: OsdSmoothing,
     /// 角の補間の倍率 (使える値は方式ごとに違う。[`crate::smooth`])
     pub smoothing_scale: u32,
-    /// 要素 (後ろにあるものほど手前に描く)
+    /// いつも出す要素 (後ろにあるものほど手前に描く)
     pub elements: Vec<OsdElement>,
+    /// 条件で出し入れするページ。`elements` より手前に、並び順に重ねる ([`crate::director`])
+    pub pages: Vec<OsdPage>,
+    /// ページを切り替える Lua のスクリプト ([`crate::script`])。空なら使わない
+    pub script: String,
+    /// `{date}` `{time}` などが示す時刻
+    pub clock: OsdClock,
     /// 要素から使うドット絵
     pub graphics: Vec<OsdGraphic>,
     /// テープ残量・バッテリーのシミュレーション
@@ -60,7 +66,8 @@ impl OsdParams {
     /// 音声のレベルメーターを表示しているか
     pub fn shows_audio(&self) -> bool {
         let audio = |c: &OsdContent| matches!(c, OsdContent::Meter(m) if m.source == OsdMeterSource::Audio);
-        self.enabled && self.elements.iter().any(|e| e.enabled && audio(&e.content))
+        let mut elements = self.elements.iter().chain(self.pages.iter().flat_map(|p| &p.elements));
+        self.enabled && (elements.any(|e| e.enabled && audio(&e.content)) || self.script.contains("audio"))
     }
 }
 
@@ -165,6 +172,12 @@ pub struct OsdElement {
     /// 点滅の 1 周期のうち表示している割合
     pub blink_duty: f32,
     pub blink_when: OsdBlinkWhen,
+    /// 流す向き。流すあいだ、その向きの位置は使わない
+    pub scroll: OsdScroll,
+    /// 流す速さ [画面の幅か高さの % / 秒]
+    pub scroll_speed: f32,
+    /// 流れ終わったら、また初めから流す
+    pub scroll_repeat: bool,
     pub content: OsdContent,
 }
 
@@ -199,6 +212,9 @@ impl Default for OsdElement {
             blink_hz: 0.0,
             blink_duty: 0.5,
             blink_when: OsdBlinkWhen::Always,
+            scroll: OsdScroll::None,
+            scroll_speed: 15.0,
+            scroll_repeat: true,
             content: OsdContent::default(),
         }
     }
@@ -211,6 +227,8 @@ pub enum OsdContent {
     Text(OsdText),
     Graphic(OsdGraphicUse),
     Meter(OsdMeter),
+    Box(OsdBox),
+    Image(OsdImage),
 }
 
 impl Default for OsdContent {
@@ -224,6 +242,166 @@ impl Default for OsdContent {
 #[serde(default)]
 pub struct OsdText {
     pub text: String,
+}
+
+/// 四角 (テロップの下敷きの帯など)。`color` で塗る
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct OsdBox {
+    /// 大きさ [画面の %]
+    pub w: f32,
+    pub h: f32,
+}
+
+impl Default for OsdBox {
+    fn default() -> Self {
+        Self { w: 80.0, h: 12.0 }
+    }
+}
+
+/// 画像ファイル (ロゴなど)。縦横比は保つ
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct OsdImage {
+    pub path: String,
+    /// 高さ [画面の %]
+    pub h: f32,
+}
+
+impl Default for OsdImage {
+    fn default() -> Self {
+        Self { path: String::new(), h: 15.0 }
+    }
+}
+
+/// 要素を流す向き
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum OsdScroll {
+    #[default]
+    None,
+    /// 右の端から左へ
+    Left,
+    /// 下の端から上へ
+    Up,
+}
+
+/// 日付と時刻の元
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum OsdClock {
+    /// `start_datetime` から進める
+    #[default]
+    Start,
+    /// いまの時刻。使う側が時刻を渡さなければ `Start` と同じ
+    Wall,
+}
+
+/// デッキの動作
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum OsdTransport {
+    /// カセットを入れてから、テープが動き出すまで
+    Loading,
+    #[default]
+    Play,
+    Cue,
+    Review,
+    Still,
+    Stop,
+}
+
+impl OsdTransport {
+    /// スクリプトと JSON での名前
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Loading => "loading",
+            Self::Play => "play",
+            Self::Cue => "cue",
+            Self::Review => "review",
+            Self::Still => "still",
+            Self::Stop => "stop",
+        }
+    }
+}
+
+/// 条件で出し入れする、要素の束
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct OsdPage {
+    /// スクリプトと、操作のボタンで指す名前
+    pub id: String,
+    pub name: String,
+    pub enabled: bool,
+    pub elements: Vec<OsdElement>,
+    pub when: OsdWhen,
+    /// 同じ番号のページは同時に 1 つしか出さず、並びの先にあるものを優先する (0 = ほかのページと関係なく出す)
+    pub group: u32,
+    /// 条件が揃ってから出すまで [秒]
+    pub delay: f32,
+    /// 出している長さ [秒] (0 = 条件が揃っているあいだ)
+    pub hold: f32,
+    pub enter: OsdTransition,
+    pub leave: OsdTransition,
+}
+
+impl Default for OsdPage {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            enabled: true,
+            elements: Vec::new(),
+            when: OsdWhen::default(),
+            group: 0,
+            delay: 0.0,
+            hold: 0.0,
+            enter: OsdTransition::default(),
+            leave: OsdTransition::default(),
+        }
+    }
+}
+
+/// ページを出す条件。指定したものがすべて揃ったときに出す。何も指定しなければいつも出す
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct OsdWhen {
+    /// 操作のボタンかスクリプトで出す (ほかの条件は使わない)
+    pub manual: bool,
+    /// このどれかの動作のとき (空 = どれでも)
+    pub transport: Vec<OsdTransport>,
+    /// 録画中 / 録画していないとき
+    pub recording: Option<bool>,
+    /// トラッキングを自動で合わせているあいだ
+    pub tracking: bool,
+    pub tape_low: bool,
+    pub battery_low: bool,
+    /// 映像の中の位置 [秒]
+    pub from: Option<f64>,
+    pub to: Option<f64>,
+}
+
+/// ページの出し方・消し方
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct OsdTransition {
+    pub kind: OsdTransitionKind,
+    pub seconds: f32,
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum OsdTransitionKind {
+    #[default]
+    Cut,
+    Fade,
+    /// 要素の左から右へ現れる
+    Wipe,
+    /// 画面のその端から入り、その端へ出る
+    Left,
+    Right,
+    Top,
+    Bottom,
 }
 
 /// ドット絵のどのコマを出すか
@@ -347,6 +525,23 @@ pub struct OsdSim {
     pub rate: f32,
 }
 
+impl OsdSim {
+    /// 始めてから `seconds` 秒後の、テープの残り [分] とバッテリーの残り (0..1)
+    pub(crate) fn left(&self, seconds: f64) -> (f32, f32) {
+        let within = |v: f32, lo: f32, hi: f32, other: f32| if v.is_finite() { v.clamp(lo, hi) } else { other };
+        let minutes = (seconds / 60.0) as f32 * within(self.rate, 0.0, 10_000.0, 1.0);
+        let total = self.tape_total();
+        let tape = (total - within(self.tape_used, 0.0, total, 0.0) - minutes).max(0.0);
+        let battery = within(self.battery_start, 0.0, 100.0, 100.0) / 100.0 - minutes / within(self.battery_minutes, 0.1, 100_000.0, 90.0);
+        (tape, battery.max(0.0))
+    }
+
+    /// テープの長さ [分]
+    pub(crate) fn tape_total(&self) -> f32 {
+        if self.tape_minutes.is_finite() { self.tape_minutes.clamp(0.1, 10_000.0) } else { 120.0 }
+    }
+}
+
 impl Default for OsdSim {
     fn default() -> Self {
         Self {
@@ -382,6 +577,9 @@ impl Default for OsdParams {
             smoothing: OsdSmoothing::Saa5050,
             smoothing_scale: 4,
             elements: Vec::new(),
+            pages: Vec::new(),
+            script: String::new(),
+            clock: OsdClock::Start,
             graphics: Vec::new(),
             sim: OsdSim::default(),
         }

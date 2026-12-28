@@ -52,9 +52,14 @@ impl Overlay {
 
     /// 別の画像を (x, y) に重ねる (はみ出す分は切る)
     pub(crate) fn draw(&mut self, src: &Overlay, x: i32, y: i32, opacity: f32) {
+        self.draw_until(src, x, y, opacity, i32::MAX);
+    }
+
+    /// 横の位置が `right` より左にある部分だけを重ねる
+    pub(crate) fn draw_until(&mut self, src: &Overlay, x: i32, y: i32, opacity: f32, right: i32) {
         let Some((r0, r1)) = src.rows else { return };
         let ys = (y + r0 as i32).max(0)..(y + r1 as i32).min(self.h as i32);
-        let xs = x.max(0)..(x + src.w as i32).min(self.w as i32);
+        let xs = x.max(0)..(x + src.w as i32).min(self.w as i32).min(right);
         if ys.is_empty() || xs.is_empty() || opacity <= 0.0 {
             return;
         }

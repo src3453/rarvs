@@ -12,7 +12,7 @@ use rarvs_dv::{DvFormat, DvSim, DvStats};
 use rarvs_composite::encoder::{encode_field_full, encode_field_full_yiq, encode_field_yc, encode_field_yc_with_signal};
 use rarvs_composite::frame::{Field, LinearFrame, RgbFrame, RgbaFrame, VideoFrame, YiqFrame};
 use rarvs_composite::osd;
-use rarvs_osd::{Osd, OsdScene, SceneInput};
+use rarvs_osd::{Osd, OsdScene, SceneInput, SharedDirector};
 use crate::params::{Connection, DecoderParams, DigitalStill, OsdMode, OsdParams, Params};
 use rarvs_fx::rf::RfSim;
 use crate::still::StillMemory;
@@ -78,6 +78,8 @@ pub struct Pipeline {
     osd: Osd,
     /// OSD の要素 (文字・ドット絵・メーター)。段ごとの画像を持つ
     scene: OsdScene,
+    /// OSD のページの進行役
+    director: SharedDirector,
     /// 音声の左右のピーク (レベルメーター用)。None ならシミュレーションする
     audio_levels: Option<[f32; 2]>,
     /// デッキのメニュー表示 (キャラクタジェネレータ)。テープ再生後のコンポジット信号に重畳する
@@ -139,6 +141,7 @@ impl Pipeline {
             capture: CaptureSim::default(),
             osd: Osd::new(std),
             scene: OsdScene::new(std),
+            director: SharedDirector::default(),
             audio_levels: None,
             menu: Osd::with_vcr_face(std),
             menu_params: None,
@@ -167,12 +170,24 @@ impl Pipeline {
         if !std::ptr::eq(params.tv(), self.field.std) {
             let index = self.field_index;
             let menu = self.menu_params.take();
+            let director = self.director.clone();
             *self = Self::new(params);
+            self.director = director;
             self.field_index = index;
             self.menu_params = menu;
         } else {
             self.params = params;
         }
+    }
+
+    /// OSD のページの進行役。使う側が [`rarvs_osd::Director::drive`] で進めなければ、1 フィールド処理するたびに進む
+    pub fn director(&self) -> &SharedDirector {
+        &self.director
+    }
+
+    /// 進行役を、ほかの経路の OSD と共有する
+    pub fn set_director(&mut self, director: SharedDirector) {
+        self.director = director;
     }
 
     /// デッキのメニュー表示 (OSD マークアップ) を設定する。None で消す。
@@ -341,7 +356,8 @@ impl Pipeline {
         if p.osd.enabled {
             let frame = self.timecode.unwrap_or(self.field.frame);
             let timecode = p.timecode.clock().at(self.field.std, frame);
-            self.scene.update(&p.osd, &SceneInput { field_index: self.field_index, timecode, audio: self.audio_levels });
+            let playout = self.director.lock().unwrap().follow(&p.osd, 1.0 / self.field.std.field_rate as f64);
+            self.scene.update(&p.osd, &SceneInput { field_index: self.field_index, timecode, audio: self.audio_levels }, &playout);
         } else {
             self.scene.clear();
         }

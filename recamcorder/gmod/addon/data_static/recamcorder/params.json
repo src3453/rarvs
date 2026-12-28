@@ -8950,6 +8950,14 @@
     "k": "json"
    },
    {
+    "p": "osd.pages",
+    "l": [
+     "OSD のページ (JSON)",
+     "OSD pages (JSON)"
+    ],
+    "k": "json"
+   },
+   {
     "p": "osd.graphics",
     "l": [
      "OSD の画像 (JSON)",

@@ -87,6 +87,7 @@ rarvs-gui ── rarvs-composite, rarvs-ntsc, rarvs-fx, rarvs-pal,
 7. DV・字幕・効果 — 完了
    - `rarvs-dv`, `rarvs-cc`, `rarvs-fx` (RF/TBC/capture/deinterlace/audio) を抽出済み
    - OSD は `rarvs-osd` が所有。コンポジット信号への差し込みだけ `rarvs-composite` に置く
+   - OSD のページの切り替えは `Director` が決める ([docs/osd-pages.md](docs/osd-pages.md))。アプリでは Pipeline と `RouteOsd` が 1 つを共有する
 
 ---
 

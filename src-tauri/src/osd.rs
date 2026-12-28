@@ -8,7 +8,7 @@ use rarvs_core::aspect::FOUR_THREE;
 use rarvs_ntsc::params::{OsdMode, OsdParams};
 use rarvs_ntsc::{Params, Standard, VideoFrame};
 use rarvs_osd::overlay::Overlay;
-use rarvs_osd::{Osd, OsdScene, SceneInput, Screen};
+use rarvs_osd::{Osd, OsdScene, Playout, SceneInput, Screen, SharedDirector};
 
 /// `(w, h)` 画素のハイビジョンの絵。経路の外から来る絵は、大きさが処理格子と違うことがある
 pub fn hd_screen((w, h): (usize, usize)) -> Screen {
@@ -36,10 +36,10 @@ impl Layers {
         Self { screen, osd: Osd::new(screen), scene: OsdScene::new(screen), markup: None }
     }
 
-    fn update(&mut self, p: &OsdParams, input: &SceneInput) {
+    fn update(&mut self, p: &OsdParams, input: &SceneInput, playout: &Playout) {
         self.markup = (p.enabled && self.osd.update(p, input.field_index)).then_some(p.mode);
         if p.enabled {
-            self.scene.update(p, input);
+            self.scene.update(p, input, playout);
         } else {
             self.scene.clear();
         }
@@ -54,6 +54,8 @@ impl Layers {
 pub struct RouteOsd {
     /// 出力の絵のもの。入力の大きさが出力と違うときだけ、2 つ目に入力のものを持つ
     layers: Vec<Layers>,
+    /// ページの進行役
+    director: SharedDirector,
     menu: Option<OsdParams>,
     menu_osd: Option<(Screen, Osd)>,
     menu_shown: bool,
@@ -62,6 +64,11 @@ pub struct RouteOsd {
 }
 
 impl RouteOsd {
+    /// 進行役を、コンポジットの経路の OSD と共有する
+    pub fn with_director(director: SharedDirector) -> Self {
+        Self { director, ..Self::default() }
+    }
+
     /// デッキのメニュー表示 (設定の OSD とは別に、いちばん手前に出す)
     pub fn set_menu(&mut self, markup: Option<String>) {
         self.menu = markup.map(|markup| OsdParams { enabled: true, markup, scale: 2, ..OsdParams::default() });
@@ -83,7 +90,8 @@ impl RouteOsd {
         let at = seconds.map_or(self.index, |t| (t * output.rate as f64).round() as u64);
         let timecode = p.timecode.clock().at(output.timecode, at / output.fields as u64);
         let scene = SceneInput { field_index: self.index, timecode, audio };
-        self.layers.iter_mut().for_each(|l| l.update(&p.osd, &scene));
+        let playout = if p.osd.enabled { self.director.lock().unwrap().follow(&p.osd, 1.0 / output.rate as f64) } else { Default::default() };
+        self.layers.iter_mut().for_each(|l| l.update(&p.osd, &scene, &playout));
         self.opacity = p.osd.opacity.clamp(0.0, 1.0);
         self.menu_shown = false;
         if let Some(m) = &self.menu {

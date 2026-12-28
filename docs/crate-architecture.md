@@ -14,7 +14,7 @@
 | --- | --- | --- |
 | `rarvs-core` | Shared filters, SIMD, deterministic RNG, setup, raster/timing primitives, and shared image frame types | Implemented in `crates/rarvs-core`; timing and raster stay here as low-level shared primitives |
 | `rarvs-composite` | Base composite signal crate: `Field`/`YiqFrame`, timing re-exports, encoder/receiver, component output, OSD insertion into the signal, VBI, raw output, and the composite GPU host/shaders | Implemented in `crates/rarvs-composite`; parent of `rarvs-ntsc` and `rarvs-pal` |
-| `rarvs-osd` | On-screen display: fonts, markup, scene elements, and settings. Draws on a `Screen` (size, pixel aspect, rate), so it knows no video system | Implemented in `crates/rarvs-osd`; depends on `rarvs-core` and `rarvs-jtes`. `rarvs-composite` inserts the drawn overlay into the composite signal |
+| `rarvs-osd` | On-screen display: fonts, markup, scene elements, pages with their director (optional Lua, feature `script`), and settings. Draws on a `Screen` (size, pixel aspect, rate), so it knows no video system | Implemented in `crates/rarvs-osd`; depends on `rarvs-core` and `rarvs-jtes`. `rarvs-composite` inserts the drawn overlay into the composite signal |
 | `rarvs-ntsc` | NTSC/VHS product pipeline: tape model, parameter aggregation, input adjustment, and orchestration | Implemented in `crates/rarvs-ntsc`; depends on `rarvs-composite` |
 | `rarvs-pal` | PAL GPU shader module (`shaders/pal.slang`) and PAL-facing re-exports | Implemented in `crates/rarvs-pal`; depends on `rarvs-composite`. PAL CPU color math lives in the parent because the shared encoder/receiver calls it |
 | `rarvs-tubecam` | Tube-camera CPU model and matching GPU implementation | Implemented in `crates/rarvs-tubecam` |

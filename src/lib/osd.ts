@@ -24,6 +24,12 @@ export type OsdMeter = {
   peak_hold: boolean;
 };
 
+/** 四角。大きさは画面の % */
+export type OsdBox = { type: "box"; w: number; h: number };
+/** 画像ファイル。高さは画面の % */
+export type OsdImage = { type: "image"; path: string; h: number };
+export type OsdScroll = "none" | "left" | "up";
+
 export type OsdElement = {
   name: string;
   enabled: boolean;
@@ -54,8 +60,49 @@ export type OsdElement = {
   blink_hz: number;
   blink_duty: number;
   blink_when: "always" | "battery_low" | "tape_low";
-  content: OsdText | OsdGraphicUse | OsdMeter;
+  scroll: OsdScroll;
+  /** 流す速さ [画面の幅か高さの % / 秒] */
+  scroll_speed: number;
+  scroll_repeat: boolean;
+  content: OsdText | OsdGraphicUse | OsdMeter | OsdBox | OsdImage;
 };
+
+export type OsdTransport = "loading" | "play" | "cue" | "review" | "still" | "stop";
+export type OsdTransitionKind = "cut" | "fade" | "wipe" | "left" | "right" | "top" | "bottom";
+export type OsdTransition = { kind: OsdTransitionKind; seconds: number };
+
+/** ページを出す条件。指定したものがすべて揃ったときに出す */
+export type OsdWhen = {
+  manual: boolean;
+  /** 空 = どの動作でも */
+  transport: OsdTransport[];
+  recording: boolean | null;
+  tracking: boolean;
+  tape_low: boolean;
+  battery_low: boolean;
+  /** 映像の中の位置 [秒] */
+  from: number | null;
+  to: number | null;
+};
+
+/** 条件で出し入れする、要素の束 */
+export type OsdPage = {
+  id: string;
+  name: string;
+  enabled: boolean;
+  elements: OsdElement[];
+  when: OsdWhen;
+  /** 同じ番号のページは同時に 1 つしか出さない (0 = 関係なく出す) */
+  group: number;
+  delay: number;
+  /** 出している長さ [秒] (0 = 条件が揃っているあいだ) */
+  hold: number;
+  enter: OsdTransition;
+  leave: OsdTransition;
+};
+
+/** 出ているページと、スクリプトの状態 (Rust 側の director::Status) */
+export type OsdStatus = { shown: string[]; script_error: string | null; log: string[] };
 
 export type OsdGraphic = {
   id: string;
@@ -94,7 +141,13 @@ export type OsdParams = {
   font_dots: number;
   smoothing: OsdSmoothing;
   smoothing_scale: number;
+  /** いつも出す要素 */
   elements: OsdElement[];
+  pages: OsdPage[];
+  /** ページを切り替える Lua */
+  script: string;
+  /** 日付と時刻の元。wall = いまの時刻 */
+  clock: "start" | "wall";
   graphics: OsdGraphic[];
   sim: OsdSim;
 };
@@ -106,6 +159,9 @@ export const BUILTIN_FONTS: { value: string; key: string; ja: string }[] = [
   { value: "jiskan24", key: "osdEd.font.jiskan24", ja: "内蔵 jiskan24 (漢字 24 ドット)" },
   { value: "5x7", key: "osdEd.font.5x7", ja: "内蔵 5×7 ドット" },
 ];
+
+/** 画像の要素で読めるもの */
+export const IMAGE_FILES = ["png", "jpg", "jpeg", "bmp", "webp"];
 
 export const isFontFile = (font: string) => !BUILTIN_FONTS.some((f) => f.value === font.trim());
 /** 漢字 ROM の字形。選んだ時は、当時の機器と同じくドットのまま見せる (補間はあとから付けられる) */
@@ -156,6 +212,9 @@ export function element(over: Partial<OsdElement> = {}): OsdElement {
     blink_hz: 0,
     blink_duty: 0.5,
     blink_when: "always",
+    scroll: "none",
+    scroll_speed: 15,
+    scroll_repeat: true,
     content: { type: "text", text: "" },
     ...over,
   };
@@ -188,6 +247,60 @@ export function graphicUse(graphic: string, over: Partial<OsdGraphicUse> = {}): 
   return { type: "graphic", graphic, drive: "fixed", frame: 0, fps: 4, ...over };
 }
 
+export function box(w: number, h: number): OsdBox {
+  return { type: "box", w, h };
+}
+
+// ---- ページ ----
+
+export const TRANSPORTS: { value: OsdTransport; key: string; ja: string }[] = [
+  { value: "loading", key: "osdEd.transport.loading", ja: "装填中" },
+  { value: "play", key: "osdEd.transport.play", ja: "再生" },
+  { value: "cue", key: "osdEd.transport.cue", ja: "早送り" },
+  { value: "review", key: "osdEd.transport.review", ja: "巻き戻し" },
+  { value: "still", key: "osdEd.transport.still", ja: "一時停止" },
+  { value: "stop", key: "osdEd.transport.stop", ja: "停止" },
+];
+
+export const TRANSITIONS: { value: OsdTransitionKind; key: string; ja: string }[] = [
+  { value: "cut", key: "osdEd.transition.cut", ja: "すぐに" },
+  { value: "fade", key: "osdEd.transition.fade", ja: "フェード" },
+  { value: "wipe", key: "osdEd.transition.wipe", ja: "ワイプ" },
+  { value: "left", key: "osdEd.transition.left", ja: "左の端" },
+  { value: "right", key: "osdEd.transition.right", ja: "右の端" },
+  { value: "top", key: "osdEd.transition.top", ja: "上の端" },
+  { value: "bottom", key: "osdEd.transition.bottom", ja: "下の端" },
+];
+
+type PageInit = Partial<Omit<OsdPage, "when">> & { when?: Partial<OsdWhen> };
+
+export function page({ when, ...over }: PageInit = {}): OsdPage {
+  return {
+    id: "page",
+    name: "",
+    enabled: true,
+    elements: [],
+    when: { manual: false, transport: [], recording: null, tracking: false, tape_low: false, battery_low: false, from: null, to: null, ...when },
+    group: 0,
+    delay: 0,
+    hold: 0,
+    enter: { kind: "cut", seconds: 0.5 },
+    leave: { kind: "cut", seconds: 0.5 },
+    ...over,
+  };
+}
+
+/** ページを足し、その id を返す。同じ id があれば番号を付ける */
+export function addPage(list: OsdPage[], p: OsdPage, at = list.length): string {
+  let id = p.id;
+  for (let n = 2; list.some((x) => x.id === id); n++) id = `${p.id}${n}`;
+  list.splice(at, 0, { ...structuredClone(p), id });
+  return id;
+}
+
+/** ページを含む、すべての要素 */
+export const allElements = (osd: OsdParams) => [...osd.elements, ...osd.pages.flatMap((p) => p.elements)];
+
 /** 文字に差し込める値 */
 export const TOKENS: { token: string; key: string; ja: string }[] = [
   { token: "{counter}", key: "osdEd.token.counter", ja: "カウンタ (H:MM:SS)" },
@@ -201,6 +314,7 @@ export const TOKENS: { token: string; key: string; ja: string }[] = [
   { token: "{ampm} {h12}:{m}:{s}", key: "osdEd.token.time12", ja: "時刻 (AM / PM)" },
   { token: "{remain}", key: "osdEd.token.remain", ja: "テープの残り (H:MM)" },
   { token: "{remain_min}", key: "osdEd.token.remainMin", ja: "テープの残り (分)" },
+  { token: "{var:name}", key: "osdEd.token.var", ja: "スクリプトの決めた値" },
   { token: "{battery}", key: "osdEd.token.battery", ja: "バッテリーの残り (%)" },
 ];
 

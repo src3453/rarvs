@@ -16,6 +16,13 @@ Copyright (c) 2015-2026 Lior Halphon
 
 Copyright 2020 Morgan McGuire & Mara Gagiu
 
+## Lua
+
+- 出典: https://www.lua.org/ (Lua 5.4。`mlua` の `vendored` で組み込む)
+- 使用箇所: `crates/rarvs-osd/src/script.rs` (OSD のスクリプト)
+
+Copyright (c) 1994-2025 Lua.org, PUC-Rio.
+
 ## crt-beans
 
 - 出典: https://github.com/libretro/slang-shaders (`crt/shaders/crt-beans`)

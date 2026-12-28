@@ -6,7 +6,7 @@
   import { numeric } from "#lib/numeric.ts";
   import ColorField from "#lib/ColorField.svelte";
   import {
-    BUILTIN_FONTS, SMOOTHINGS, TOKENS, addGraphic, battery, cassette, isFontFile, isKanjiRom, newGraphic, usedScale,
+    BUILTIN_FONTS, IMAGE_FILES, SMOOTHINGS, TOKENS, addGraphic, allElements, battery, cassette, isFontFile, isKanjiRom, newGraphic, usedScale,
     type OsdElement, type OsdParams, type OsdStage,
   } from "#lib/osd.ts";
 
@@ -80,7 +80,14 @@
     const id = graphic?.id;
     osd.graphics = osd.graphics.filter((g) => g.id !== id);
   }
-  const users = $derived(graphic ? osd.elements.filter((x) => x.content.type === "graphic" && x.content.graphic === graphic.id).length : 0);
+  const users = $derived(graphic ? allElements(osd).filter((x) => x.content.type === "graphic" && x.content.graphic === graphic.id).length : 0);
+
+  async function pickImage() {
+    const target = e.content;
+    if (target.type !== "image") return;
+    const file = await open({ filters: [{ name: t("dialog.image", "画像"), extensions: IMAGE_FILES }] });
+    if (typeof file === "string") target.path = file;
+  }
 
   const smoothing = $derived(SMOOTHINGS.find((s) => s.value === e.smoothing)!);
   /** 補間は、なめらかに描く外部フォントとメーターには効かない */
@@ -179,6 +186,17 @@
       <p class="note">{t("osdEd.drive.note", "最初のコマが空、最後のコマが満タン。")}</p>
     {/if}
   {/if}
+{:else if e.content.type === "box"}
+  <h3>{t("osdEd.box", "四角")}</h3>
+  {@render range(t("osdEd.boxW", "幅"), e.content, "w", 0.5, 100, 0.1, "%")}
+  {@render range(t("osdEd.boxH", "高さ"), e.content, "h", 0.5, 100, 0.1, "%")}
+{:else if e.content.type === "image"}
+  <h3>{t("osdEd.image", "画像")}</h3>
+  <div class="line">
+    <span class="grow file" data-tip={e.content.path}>{e.content.path.replace(/^.*[\\/]/, "") || t("osdEd.noGraphic", "選んでいない")}</span>
+    <button onclick={pickImage}>{t("osdEd.font.file", "ファイルを選ぶ…")}</button>
+  </div>
+  {@render range(t("osdEd.boxH", "高さ"), e.content, "h", 1, 100, 0.1, "%")}
 {:else}
   {@const sound = e.content.source === "audio" || e.content.source === "simulated"}
   <h3>{t("osdEd.meter", "メーター")}</h3>
@@ -209,7 +227,7 @@
 {/if}
 
 <h3>{t("osdEd.look", "見た目")}</h3>
-{@render range(t("osdEd.size", "大きさ"), e, "size", 1, 8, 1)}
+{#if e.content.type !== "box" && e.content.type !== "image"}{@render range(t("osdEd.size", "大きさ"), e, "size", 1, 8, 1)}{/if}
 {#if e.content.type === "text"}
   <div class="segments" role="group" aria-label={t("osdEd.double", "倍角")}>
     {#each DOUBLES as d (d.key)}
@@ -224,7 +242,7 @@
   {@render range(t("osdEd.letterSpacing", "字間"), e, "letter_spacing", -8, 32, 0.5, t("osdEd.unit.dot", "ドット"), 1, t("osdEd.letterSpacing.title", "字と字の間に足す幅。16 で全角 1 字ぶん空く"))}
   {@render range(t("osdEd.lineSpacing", "行間"), e, "line_spacing", -8, 32, 0.5, t("osdEd.unit.dot", "ドット"), 1, t("osdEd.lineSpacing.title", "行と行の間に足す高さ。16 で 1 字ぶん空く"))}
 {/if}
-<ColorField label={t("osdEd.color", "色")} fallback="#ffffff" bind:value={e.color} />
+{#if e.content.type !== "image"}<ColorField label={t("osdEd.color", "色")} fallback="#ffffff" bind:value={e.color} />{/if}
 <ColorField label={t("osdEd.bg", "背景")} optional bind:value={e.bg} />
 {#if e.bg}{@render range(t("osdEd.bgPad", "背景の余白"), e, "bg_pad", 0, 40, 1, "px")}{/if}
 <ColorField label={t("osdEd.edge", "縁取り")} optional bind:value={e.edge} />
@@ -260,6 +278,20 @@
       <option value="tape_low">{t("osdEd.blinkWhen.tape", "テープが残り少ない時")}</option>
     </select>
   </label>
+{/if}
+
+<h3>{t("osdEd.scroll", "流す")}</h3>
+<label class="row wide">
+  <span class="name">{t("osdEd.scrollTo", "向き")}</span>
+  <select bind:value={e.scroll}>
+    <option value="none">{t("osdEd.scroll.none", "流さない")}</option>
+    <option value="left">{t("osdEd.scroll.left", "右から左へ")}</option>
+    <option value="up">{t("osdEd.scroll.up", "下から上へ")}</option>
+  </select>
+</label>
+{#if e.scroll !== "none"}
+  {@render range(t("osdEd.scrollSpeed", "速さ"), e, "scroll_speed", 1, 100, 1, t("osdEd.unit.screen", "%/秒"), 1, t("osdEd.scrollSpeed.title", "100 % なら 1 秒で画面 1 つぶん動く"))}
+  <label class="check"><input type="checkbox" bind:checked={e.scroll_repeat} />{t("osdEd.scrollRepeat", "くり返す")}</label>
 {/if}
 
 <h3>{t("osdEd.position", "位置")}</h3>
@@ -317,6 +349,12 @@
   .grow {
     flex: 1;
     min-width: 0;
+  }
+  .file {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    align-self: center;
   }
   .full {
     width: 100%;

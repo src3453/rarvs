@@ -11,8 +11,12 @@
   import OsdDots from "#lib/OsdDots.svelte";
   import OsdInspector from "#lib/OsdInspector.svelte";
   import {
-    addGraphic, battery, cassette, element, graphicUse, meter, newGraphic, splitMarkup, templates, text, type OsdElement, type OsdParams, type OsdStage,
+    IMAGE_FILES, addGraphic, addPage, allElements, battery, box as boxContent, cassette, element, graphicUse, meter, newGraphic, page as newPage, splitMarkup, templates, text,
+    type OsdElement, type OsdPage, type OsdParams, type OsdStage, type OsdStatus,
   } from "#lib/osd.ts";
+  import OsdPageSettings from "#lib/OsdPage.svelte";
+  import OsdScript from "#lib/OsdScript.svelte";
+  import { pagePresets, programs } from "#lib/osdPrograms.ts";
   import type { Standard } from "#lib/params.ts";
 
   let {
@@ -55,9 +59,19 @@
   }
 
   // ---- 選択 ----
-  /** 選んでいる要素の番号。"markup" はマークアップの表示、null は全体の設定 */
-  let selected = $state<number | "markup" | null>(null);
-  const current = $derived(typeof selected === "number" ? osd.elements[selected] : undefined);
+  /** 編集しているページの id。null はいつも出す要素 */
+  let pageId = $state<string | null>(null);
+  const page = $derived(osd.pages.find((p) => p.id === pageId));
+  const elements = $derived(page ? page.elements : osd.elements);
+  /** 選んでいる要素の番号。"markup" はマークアップの表示、"script" はスクリプト、null はページ (いつも出す要素なら全体) の設定 */
+  let selected = $state<number | "markup" | "script" | null>(null);
+  const current = $derived(typeof selected === "number" ? elements[selected] : undefined);
+  const markupHere = $derived(!page && !!osd.markup.trim());
+  function openPage(id: string | null) {
+    pageId = id;
+    selected = null;
+    drawing = null;
+  }
   let drawing = $state<string | null>(null);
   const drawn = $derived(osd.graphics.findIndex((g) => g.id === drawing));
 
@@ -65,6 +79,8 @@
     if (e.name) return e.name;
     const c = e.content;
     if (c.type === "text") return c.text.replace(/<[^<>]*>/g, "").split("\n")[0].trim() || t("osdEd.text", "文字");
+    if (c.type === "box") return t("osdEd.box", "四角");
+    if (c.type === "image") return c.path.replace(/^.*[\\/]/, "") || t("osdEd.image", "画像");
     if (c.type === "graphic") return osd.graphics.find((g) => g.id === c.graphic)?.name || t("osdEd.dots", "ドット絵");
     return t("osdEd.meter", "メーター");
   }
@@ -89,7 +105,7 @@
     do {
       again = false;
       try {
-        layout = await invoke<Layout>("osd_layout", { params: untrack(() => $state.snapshot(osd)), ...untrack(() => ({ standard, hd, wide })) });
+        layout = await invoke<Layout>("osd_layout", { params: untrack(() => ({ ...$state.snapshot(osd), elements: $state.snapshot(elements), pages: [], script: "" })), ...untrack(() => ({ standard, hd, wide })) });
       } catch (x) {
         console.error(x);
       }
@@ -110,7 +126,7 @@
   }
   $effect(() => {
     void json;
-    void [standard, hd, wide];
+    void [standard, hd, wide, pageId];
     measure();
     clearTimeout(timer);
     // つまみやドラッグの途中は 1 回の変更にまとめる
@@ -123,14 +139,15 @@
     if (to < 0 || to >= history.length) return;
     at = to;
     osd = JSON.parse(history[to]);
-    if (typeof selected === "number" && selected >= osd.elements.length) selected = null;
+    if (pageId !== null && !osd.pages.some((p) => p.id === pageId)) openPage(null);
+    if (typeof selected === "number" && selected >= elements.length) selected = null;
     if (selected === "markup" && !osd.markup.trim()) selected = null;
   }
 
   // ---- 要素の操作 ----
   function add(e: OsdElement) {
-    osd.elements.push(e);
-    selected = osd.elements.length - 1;
+    elements.push(e);
+    selected = elements.length - 1;
     osd.enabled = true;
   }
   const center = { x: 50, y: 50, align: "center", valign: "center" } as const;
@@ -160,6 +177,12 @@
           content: graphicUse(addGraphic(osd.graphics, cassette(t("osdEd.name.tapeIcon", "テープ")))),
         }),
     },
+    { key: "osdEd.add.clock", ja: "時計", make: () => element({ ...center, name: t("osdEd.name.time", "時刻"), size: 3, content: text("{h}:{m}") }) },
+    {
+      key: "osdEd.add.crawl", ja: "流れる文字",
+      make: () => element({ ...center, name: t("osdEd.name.crawl", "流れる文字"), y: 85, scroll: "left", content: text("TEXT") }),
+    },
+    { key: "osdEd.add.box", ja: "四角 (文字の下敷き)", make: () => element({ ...center, name: t("osdEd.box", "四角"), color: "#000000a0", edge: "", content: boxContent(60, 12) }) },
     {
       key: "osdEd.add.draw", ja: "ドット絵を描く",
       make: () => {
@@ -177,15 +200,15 @@
   }
   function remove() {
     if (selected === "markup") osd.markup = "";
-    else if (typeof selected === "number") osd.elements.splice(selected, 1);
+    else if (typeof selected === "number") elements.splice(selected, 1);
     selected = null;
   }
   function reorder(d: number) {
     if (typeof selected !== "number") return;
     const to = selected + d;
-    if (to < 0 || to >= osd.elements.length) return;
-    const [e] = osd.elements.splice(selected, 1);
-    osd.elements.splice(to, 0, e);
+    if (to < 0 || to >= elements.length) return;
+    const [e] = elements.splice(selected, 1);
+    elements.splice(to, 0, e);
     selected = to;
   }
   function split() {
@@ -195,14 +218,75 @@
   }
   function useTemplate(i: number) {
     const made = templates(t)[i].build();
-    osd.elements = made.elements;
-    // 使っていた絵は残す。同じ id のものは作り直さず、別の id で足す
-    const ids = new Map(made.graphics.map((g) => [g.id, addGraphic(osd.graphics, g)]));
-    for (const e of osd.elements) if (e.content.type === "graphic") e.content.graphic = ids.get(e.content.graphic) ?? e.content.graphic;
-    osd.markup = "";
+    if (page) page.elements = made.elements;
+    else {
+      osd.elements = made.elements;
+      osd.markup = "";
+    }
+    adopt(made.graphics, elements);
     osd.enabled = true;
     selected = null;
     drawing = null;
+  }
+
+  /** 見本の絵を取り込む。使っていた絵は残す。同じ id のものは作り直さず、別の id で足す */
+  function adopt(graphics: OsdParams["graphics"], users: OsdElement[]) {
+    const ids = new Map(graphics.map((g) => [g.id, addGraphic(osd.graphics, g)]));
+    for (const e of users) if (e.content.type === "graphic") e.content.graphic = ids.get(e.content.graphic) ?? e.content.graphic;
+  }
+  /** ページもスクリプトも、まとめて置き換える */
+  function useProgram(i: number) {
+    const { graphics, ...made } = programs(t)[i].build();
+    Object.assign(osd, made);
+    osd.markup = "";
+    osd.enabled = true;
+    adopt(graphics, allElements(osd));
+    openPage(null);
+    previewing = false;
+  }
+  async function addImage() {
+    const file = await open({ filters: [{ name: t("dialog.image", "画像"), extensions: IMAGE_FILES }] });
+    if (typeof file === "string") add(element({ ...center, edge: "", content: { type: "image", path: file, h: 20 } }));
+  }
+
+  // ---- ページの操作 ----
+  function insertPage(p: OsdPage) {
+    openPage(addPage(osd.pages, p));
+    osd.enabled = true;
+  }
+  function copyPage() {
+    if (!page) return;
+    const p = $state.snapshot(page) as OsdPage;
+    openPage(addPage(osd.pages, { ...p, name: p.name && `${p.name} 2` }, osd.pages.indexOf(page) + 1));
+  }
+  function removePage() {
+    osd.pages = osd.pages.filter((p) => p.id !== pageId);
+    openPage(null);
+  }
+  function movePage(d: number) {
+    const i = osd.pages.findIndex((p) => p.id === pageId);
+    const to = i + d;
+    if (i < 0 || to < 0 || to >= osd.pages.length) return;
+    const [p] = osd.pages.splice(i, 1);
+    osd.pages.splice(to, 0, p);
+  }
+  function renamePage(id: string) {
+    if (!page) return;
+    page.id = id;
+    pageId = id;
+  }
+
+  /** 編集中のページを、条件によらず出したままにする */
+  let previewing = $state(true);
+  $effect(() => {
+    // いつも出す要素とスクリプトの編集では、実際の動作を見せる
+    const on = previewing && !!page && selected !== "script";
+    invoke("osd_preview", { on, page: on ? pageId : null }).catch(console.error);
+  });
+  let status = $state.raw<OsdStatus>({ shown: [], script_error: null, log: [] });
+  function cue(p: OsdPage, show: boolean) {
+    previewing = false;
+    invoke("osd_cue", { page: p.id, show }).catch(console.error);
   }
 
   // ---- ファイル ----
@@ -223,8 +307,7 @@
       const path = await open({ filters });
       if (typeof path !== "string") return;
       osd = await invoke<OsdParams>("load_osd", { path });
-      selected = null;
-      drawing = null;
+      openPage(null);
     } catch (x) {
       message = String(x);
     }
@@ -249,7 +332,7 @@
   function hit(x: number, y: number): number | null {
     const near = 6;
     // 手前の要素から。選んでいる要素に重なっていればそれを優先する
-    const inside = osd.elements.flatMap((e, i) => {
+    const inside = elements.flatMap((e, i) => {
       const r = layout.rects[i];
       return e.enabled && r && x >= r[0] - near && x <= r[2] + near && y >= r[1] - near && y <= r[3] + near ? [i] : [];
     });
@@ -260,7 +343,7 @@
     ev.stopPropagation();
     const [x, y] = point(ev);
     if (kind === "move") selected = hit(x, y);
-    const e = typeof selected === "number" ? osd.elements[selected] : undefined;
+    const e = typeof selected === "number" ? elements[selected] : undefined;
     const r = typeof selected === "number" ? layout.rects[selected] : null;
     if (!e || !r) return;
     if (drawing && !(e.content.type === "graphic" && e.content.graphic === drawing)) drawing = null;
@@ -285,6 +368,19 @@
       const ay = e.valign === "end" ? b : e.valign === "center" ? (tp + b) / 2 : tp;
       const far = (px: number, py: number) => Math.hypot(px - ax, py - ay);
       const ratio = far(x, y) / Math.max(1, far(drag.x, drag.y));
+      const c = e.content;
+      const percent = (v: number) => Math.round(Math.min(100, Math.max(0.5, v)) * 10) / 10;
+      if (c.type === "box") {
+        // 四角は縦と横を別々に決める
+        const centered = (a: string) => (a === "center" ? 2 : 1);
+        c.w = percent(((Math.abs(x - ax) * centered(e.align)) / layout.width / e.width) * 100);
+        c.h = percent(((Math.abs(y - ay) * centered(e.valign)) / layout.height / e.height) * 100);
+        return;
+      }
+      if (c.type === "image") {
+        c.h = percent((((b - tp) * ratio) / layout.height / e.height) * 100);
+        return;
+      }
       e.size = Math.min(8, Math.max(1, Math.round(drag.from.size * ratio)));
       return;
     }
@@ -292,7 +388,7 @@
     guides = { x: null, y: null };
     if (!ev.altKey) {
       // 画面の中央・安全域 (上下左右 10 %) と、ほかの要素の端に寄せる
-      const others = layout.rects.filter((o, i): o is Rect => !!o && i !== selected && osd.elements[i]?.enabled);
+      const others = layout.rects.filter((o, i): o is Rect => !!o && i !== selected && elements[i]?.enabled);
       const pad = (e.bg ? e.bg_pad : 0);
       const sx = snap([l + pad + dx, (l + r) / 2 + dx, r - pad + dx], [w * 0.1, w / 2, w * 0.9, ...others.flatMap((o) => [o[0], o[2]])], 5);
       const sy = snap([tp + pad + dy, (tp + b) / 2 + dy, b - pad + dy], [h * 0.1, h / 2, h * 0.9, ...others.flatMap((o) => [o[1], o[3]])], 5);
@@ -339,6 +435,17 @@
   onMount(() => {
     history = [JSON.stringify(osd)];
     root.focus();
+    const timer = setInterval(async () => {
+      try {
+        status = await invoke<OsdStatus>("osd_status");
+        // スクリプトの値は設定を変えなくても変わるので、枠を測り直す
+        if (elements.some((e) => e.content.type === "text" && e.content.text.includes("{var:"))) measure();
+      } catch {}
+    }, 200);
+    return () => {
+      clearInterval(timer);
+      invoke("osd_preview", { on: false, page: null }).catch(console.error);
+    };
   });
 </script>
 
@@ -360,9 +467,17 @@
         {#each ADDERS as a (a.key)}
           <button class="item" onclick={() => { close(); add(a.make()); }}>{t(a.key, a.ja)}</button>
         {/each}
+        <button class="item" onclick={() => { close(); addImage(); }}>{t("osdEd.add.image", "画像…")}</button>
       {/snippet}
     </Menu>
-    <Menu label={t("osdEd.templates", "テンプレート")} title={t("osdEd.templates.title", "今の要素と置き換える (元に戻せる)")}>
+    <Menu label={t("osdEd.programs", "プログラム")} title={t("osdEd.programs.title", "状況で切り替わるページの見本。いつも出す要素・ページ・スクリプトをすべて置き換える (元に戻せる)")}>
+      {#snippet children(close)}
+        {#each programs(t) as x, i (x.key)}
+          <button class="item" onclick={() => { close(); useProgram(i); }}>{t(x.key, x.ja)}</button>
+        {/each}
+      {/snippet}
+    </Menu>
+    <Menu label={t("osdEd.templates", "テンプレート")} title={t("osdEd.templates.title", "開いているページの要素と置き換える (元に戻せる)")}>
       {#snippet children(close)}
         {#each templates(t) as x, i (x.key)}
           <button class="item" onclick={() => { close(); useTemplate(i); }}>{t(x.key, x.ja)}</button>
@@ -373,6 +488,9 @@
     <button onclick={() => travel(1)} disabled={at >= history.length - 1} data-tip="Ctrl+Y">{t("osdEd.redo", "やり直す")}</button>
     <span class="grow"></span>
     {#if message}<span class="err">{engineMessage(message)}</span>{/if}
+    <label class="check" data-tip={t("osdEd.preview.title", "条件に関係なく、選んだページだけを映像に出しておく。切ると、実際に切り替わる様子が見える")}>
+      <input type="checkbox" bind:checked={previewing} />{t("osdEd.preview", "編集中のページを出しておく")}
+    </label>
     <label class="check"><input type="checkbox" bind:checked={osd.enabled} />{t("osdEd.enabled", "OSD を表示")}</label>
     <button onclick={loadFile}>{t("osdEd.load", "読み込む…")}</button>
     <button onclick={saveFile}>{t("osdEd.save", "保存…")}</button>
@@ -380,19 +498,71 @@
   </header>
 
   <nav aria-label={t("osdEd.elements", "要素")}>
-    <button class="global" class:on={selected === null} onclick={() => (selected = null)}>{t("osdEd.global", "全体の設定")}</button>
+    <div class="pages">
+      <div class="page-row" class:on={!page && selected !== "script"}>
+        <span></span>
+        <button onclick={() => openPage(null)}><span class="title">{t("osdEd.common", "いつも出す要素")}</span></button>
+      </div>
+      {#each osd.pages as p, i (p.id)}
+        {@const live = status.shown.includes(p.id)}
+        <div class="page-row" class:on={page === p && selected !== "script"} class:off={!p.enabled}>
+          <input type="checkbox" bind:checked={osd.pages[i].enabled} aria-label={t("osdEd.usePage", "{name}を使う", { name: p.name || p.id })} />
+          <button onclick={() => openPage(p.id)}>
+            <span class="title">{p.name || p.id}</span>
+            {#if live && !p.when.manual}<span class="live">{t("osdEd.live", "表示中")}</span>{/if}
+          </button>
+          {#if p.when.manual}
+            <button class="cue" class:live-on={live} aria-pressed={live} disabled={!p.enabled} onclick={() => cue(p, !live || previewing)}>
+              {live && !previewing ? t("osdEd.cueOff", "消す") : t("osdEd.cueOn", "出す")}
+            </button>
+          {/if}
+        </div>
+      {/each}
+      <div class="page-row" class:on={selected === "script"}>
+        <span></span>
+        <button onclick={() => { openPage(null); selected = "script"; }}>
+          <span class="title">{t("osdEd.script", "スクリプト (Lua)")}</span>
+          {#if status.script_error}<span class="err">{t("osdEd.script.error", "エラー")}</span>{/if}
+        </button>
+      </div>
+    </div>
+    <div class="ops page-ops">
+      <Menu label={t("osdEd.addPage", "ページを追加")}>
+        {#snippet children(close)}
+          <button class="item" onclick={() => { close(); insertPage(newPage({ name: t("osdEd.newPage", "新しいページ") })); }}>{t("osdEd.blankPage", "空のページ")}</button>
+          {#each pagePresets(t) as x (x.key)}
+            <button class="item" onclick={() => { close(); insertPage(x.build()); }}>{t(x.key, x.ja)}</button>
+          {/each}
+        {/snippet}
+      </Menu>
+      <button disabled={!page || page === osd.pages[0]} onclick={() => movePage(-1)}>{t("osdEd.pageUp", "上へ")}</button>
+      <button disabled={!page || page === osd.pages.at(-1)} onclick={() => movePage(1)}>{t("osdEd.pageDown", "下へ")}</button>
+      <button disabled={!page} onclick={copyPage}>{t("osdEd.duplicate", "複製")}</button>
+      <button disabled={!page} onclick={removePage}>{t("osdEd.removePage", "ページを削除")}</button>
+    </div>
     <div class="list">
+      {#if page}
+        <div class="item-row" class:on={selected === null}>
+          <span></span>
+          <button onclick={() => (selected = null)}><span class="title">{t("osdEd.pageSettings", "ページの設定")}</span></button>
+        </div>
+      {:else}
+        <div class="item-row" class:on={selected === null}>
+          <span></span>
+          <button onclick={() => (selected = null)}><span class="title">{t("osdEd.global", "全体の設定")}</span></button>
+        </div>
+      {/if}
       <!-- 手前にあるものを上に並べる -->
-      {#each osd.elements.map((e, i) => ({ e, i })).reverse() as { e, i } (i)}
+      {#each elements.map((e, i) => ({ e, i })).reverse() as { e, i } (i)}
         <div class="item-row" class:on={selected === i} class:off={!e.enabled}>
-          <input type="checkbox" bind:checked={osd.elements[i].enabled} aria-label={t("osdEd.show", "{name}を表示", { name: label(e) })} />
+          <input type="checkbox" bind:checked={elements[i].enabled} aria-label={t("osdEd.show", "{name}を表示", { name: label(e) })} />
           <button onclick={() => (selected = i)}>
             <span class="title">{label(e)}</span>
             <span class="stage">{stageName(e.stage)}</span>
           </button>
         </div>
       {/each}
-      {#if osd.markup.trim()}
+      {#if markupHere}
         <div class="item-row" class:on={selected === "markup"}>
           <span></span>
           <button onclick={() => (selected = "markup")}>
@@ -401,15 +571,15 @@
           </button>
         </div>
       {/if}
-      {#if !osd.elements.length && !osd.markup.trim()}
+      {#if !elements.length && !markupHere}
         <p class="note">{t("osdEd.empty", "「追加」か「テンプレート」から始める。")}</p>
       {/if}
     </div>
     <div class="ops">
-      <button disabled={typeof selected !== "number" || selected >= osd.elements.length - 1} onclick={() => reorder(1)}>{t("osdEd.forward", "手前へ")}</button>
+      <button disabled={typeof selected !== "number" || selected >= elements.length - 1} onclick={() => reorder(1)}>{t("osdEd.forward", "手前へ")}</button>
       <button disabled={typeof selected !== "number" || selected === 0} onclick={() => reorder(-1)}>{t("osdEd.backward", "奥へ")}</button>
       <button disabled={!current} onclick={duplicate} data-tip="Ctrl+D">{t("osdEd.duplicate", "複製")}</button>
-      <button disabled={selected === null} onclick={remove} data-tip="Delete">{t("osdEd.remove", "削除")}</button>
+      <button disabled={selected === null || selected === "script"} onclick={remove} data-tip="Delete">{t("osdEd.remove", "削除")}</button>
     </div>
   </nav>
 
@@ -429,7 +599,7 @@
           onpointercancel={up}
         >
           {#each layout.rects as r, i}
-            {#if r && i !== selected && osd.elements[i]?.enabled}<div class="frame" style={box(r)}></div>{/if}
+            {#if r && i !== selected && elements[i]?.enabled}<div class="frame" style={box(r)}></div>{/if}
           {/each}
           {#if guides.x !== null}<div class="guide v" style:left="{guides.x}%"></div>{/if}
           {#if guides.y !== null}<div class="guide h" style:top="{guides.y}%"></div>{/if}
@@ -459,7 +629,13 @@
   <aside>
     {#if typeof selected === "number" && current}
       {#key selected}
-        <OsdInspector bind:e={osd.elements[selected]} bind:osd onedit={(id) => (drawing = id)} />
+        <OsdInspector bind:e={elements[selected]} bind:osd onedit={(id) => (drawing = id)} />
+      {/key}
+    {:else if selected === "script"}
+      <OsdScript bind:script={osd.script} ids={osd.pages.map((p) => p.id)} {status} />
+    {:else if page && selected === null}
+      {#key pageId}
+        <OsdPageSettings bind:page={osd.pages[osd.pages.indexOf(page)]} ids={osd.pages.filter((p) => p !== page).map((p) => p.id)} onrename={renamePage} />
       {/key}
     {:else if selected === "markup"}
       <h3>{t("osdEd.markup", "マークアップ")}</h3>
@@ -470,9 +646,18 @@
       <h3>{t("osdEd.global", "全体の設定")}</h3>
       {@render range(t("osdEd.opacity", "不透明度"), osd, "opacity", 0, 100, 1, "%", 100)}
       <label class="row wide">
-        <span class="name">{t("osdEd.start", "始まりの日時")}</span>
-        <input type="text" bind:value={osd.start_datetime} placeholder="1995-08-12 14:30:00" />
+        <span class="name">{t("osdEd.clock", "日付と時刻")}</span>
+        <select bind:value={osd.clock}>
+          <option value="start">{t("osdEd.clock.start", "決めた日時から進める")}</option>
+          <option value="wall">{t("osdEd.clock.wall", "いまの時刻")}</option>
+        </select>
       </label>
+      {#if osd.clock === "start"}
+        <label class="row wide">
+          <span class="name">{t("osdEd.start", "始まりの日時")}</span>
+          <input type="text" bind:value={osd.start_datetime} placeholder="1995-08-12 14:30:00" />
+        </label>
+      {/if}
       <h3>{t("osdEd.simTape", "テープ")}</h3>
       {@render range(t("osdEd.tapeMinutes", "長さ"), osd.sim, "tape_minutes", 5, 480, 5, t("osdEd.unit.min", "分"))}
       {@render range(t("osdEd.tapeUsed", "使った分"), osd.sim, "tape_used", 0, osd.sim.tape_minutes, 0.5, t("osdEd.unit.min", "分"))}
@@ -548,13 +733,60 @@
     min-height: 0;
     border-right: 1px solid var(--line);
   }
-  nav .global {
-    margin: 8px 8px 4px;
-    text-align: left;
-    background: none;
-    border-color: transparent;
+  .pages {
+    flex: 0 1 auto;
+    max-height: 42%;
+    overflow-y: auto;
+    padding: 8px 8px 4px;
   }
-  nav .global.on,
+  .page-row {
+    display: grid;
+    grid-template-columns: 20px minmax(0, 1fr) auto;
+    align-items: center;
+    padding-left: 4px;
+    border-radius: 4px;
+  }
+  .page-row > button:not(.cue) {
+    display: flex;
+    gap: 6px;
+    align-items: baseline;
+    justify-content: space-between;
+    padding: 5px 6px;
+    border: none;
+    background: none;
+    text-align: left;
+  }
+  .page-row.off .title {
+    color: #6a6f7b;
+  }
+  .live {
+    flex: none;
+    color: var(--accent);
+    font-size: 11px;
+  }
+  .cue {
+    margin-right: 4px;
+    padding: 2px 8px;
+    font-size: 12px;
+  }
+  .cue.live-on {
+    background: var(--danger);
+    border-color: var(--danger);
+    color: #fff;
+  }
+  .ops.page-ops {
+    border-top: none;
+    border-bottom: 1px solid var(--line);
+    margin-bottom: 6px;
+    padding-top: 4px;
+  }
+  .page-ops > :global(.menu) {
+    grid-column: 1 / -1;
+  }
+  .page-ops > :global(.menu > .trigger) {
+    width: 100%;
+  }
+  .page-row.on,
   .item-row.on {
     background: #2a3b52;
   }

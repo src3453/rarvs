@@ -534,7 +534,9 @@ struct OsdLayout {
 }
 
 #[tauri::command]
-async fn osd_layout(params: OsdParams, standard: TvStandard, hd: bool, wide: bool) -> OsdLayout {
+async fn osd_layout(engine: State<'_, Engine>, params: OsdParams, standard: TvStandard, hd: bool, wide: bool) -> Result<OsdLayout, String> {
+    // スクリプトの値と時刻は、いま映っているものに合わせる
+    let playout = engine.shared.director.lock().unwrap().playout();
     // 書体を読み直さないよう使い回す
     static SCENE: Mutex<Option<(Screen, OsdScene)>> = Mutex::new(None);
     let screen = if hd {
@@ -548,7 +550,28 @@ async fn osd_layout(params: OsdParams, standard: TvStandard, hd: bool, wide: boo
     }
     let scene = &mut slot.as_mut().unwrap().1;
     let input = SceneInput { field_index: 0, timecode: Timecode::from_frame(screen.timecode, 0), audio: None };
-    OsdLayout { width: screen.width, height: screen.height, markup: screen.markup_size, rects: scene.rects(&params, &input) }
+    let rects = scene.rects(&params, &input, &playout);
+    Ok(OsdLayout { width: screen.width, height: screen.height, markup: screen.markup_size, rects })
+}
+
+/// 出ている OSD のページと、スクリプトの状態
+#[tauri::command]
+fn osd_status(engine: State<'_, Engine>) -> rarvs_osd::director::Status {
+    let params = engine.shared.params.lock().unwrap();
+    engine.shared.director.lock().unwrap().status(&params.osd)
+}
+
+/// OSD のページを手動で出す・消す。消すと、条件に任せた状態に戻る
+#[tauri::command]
+fn osd_cue(engine: State<'_, Engine>, page: String, show: bool) {
+    let cue = if show { rarvs_osd::Cue::Restart } else { rarvs_osd::Cue::Auto };
+    engine.shared.director.lock().unwrap().cue(&page, cue);
+}
+
+/// 編集のため、条件によらず `page` だけを出す。`on` が false なら実際の動作に戻す
+#[tauri::command]
+fn osd_preview(engine: State<'_, Engine>, on: bool, page: Option<String>) {
+    engine.shared.director.lock().unwrap().set_preview(on.then_some(page));
 }
 
 /// フォントファイルを読めるか確かめ、フォント名を返す
@@ -675,6 +698,9 @@ pub fn run() {
             save_osd,
             load_osd,
             osd_layout,
+            osd_status,
+            osd_cue,
+            osd_preview,
             check_font,
             get_crt_info,
             reload_crt,

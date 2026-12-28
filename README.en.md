@@ -85,6 +85,8 @@ Audio (on export / video file playback) ─ audio ─▶ tape audio track → pl
 
 Combines text, level meter and dot-art elements (`crates/rarvs-osd/src/scene.rs`). "Edit OSD…" in the app edits them on top of the live picture.
 
+- Elements can be split into pages that switch with play, stop, rewind and so on, with recording, with the time in the video, or by hand. Lua covers switching that the conditions cannot express.
+  Pages also make name supers, crawls, clocks and subtitles, and "Programs" has samples ([details, in Japanese](docs/osd-pages.md))
 - Each element chooses where it is added: before tape (recorded, so it degrades with the tape) / after tape (deck output) / before capture / last (not degraded)
 - Tape remaining and battery are simulated. Level meters follow the processed audio, or a simulation when the input has no sound
 - Corner smoothing: SAA5050, EPX (Scale2x / 3x), MMPX, OmniScale. Licenses of the ported code are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)

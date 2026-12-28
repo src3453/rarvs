@@ -33,12 +33,16 @@
 //! `{tc}` `{hh}` `{mm}` `{ss}` `{ff}` `{sep}` `{frame}` `{field}` (タイムコード。`{hh:1}` のように桁数を付けられる。
 //! [`rarvs_core::timecode::Timecode::expand`]) も使える。
 //!
+//! `{var:名前}` は、スクリプトが `set` で決めた値 ([`crate::script`])。まだ決めていなければ何も出ない。
+//!
 //! `{icon:名前}` は、内蔵のドットフォントのアイコン (`fonts/rarvs_osd.txt`)。ほかの書体では出ない。
 //!
 //! `\<` `\{` `\\` で記号そのものを書ける。解釈できないタグや置換はそのまま表示する。
 
 use crate::Screen;
 use rarvs_core::timecode::{Timecode, TimecodeRate};
+use std::collections::BTreeMap;
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rgba {
@@ -211,6 +215,8 @@ pub struct Context {
     now: i64,
     /// 要素の表示でだけ使える置換 (名前, 値)
     vars: Vec<(&'static str, String)>,
+    /// スクリプトの決めた値
+    user: Option<Arc<BTreeMap<String, String>>>,
     /// 要素の表示でだけ使えるタイムコード (値, テレビ方式, フィールド)
     timecode: Option<(Timecode, TimecodeRate, u8)>,
     /// 1 秒のフレーム数 (呼び値)
@@ -225,7 +231,7 @@ impl Context {
     pub fn new(start_datetime: &str, field_index: u64, field_rate: f32) -> Self {
         let elapsed = field_index as f64 / field_rate as f64;
         let start = parse_datetime(start_datetime).unwrap_or(946_684_800); // 2000-01-01
-        Self { elapsed, now: start + elapsed as i64, vars: Vec::new(), timecode: None, fps: (field_rate / 2.0).round() as u32, scale: 1, pos: (1.0, 1.0) }
+        Self { elapsed, now: start + elapsed as i64, vars: Vec::new(), user: None, timecode: None, fps: (field_rate / 2.0).round() as u32, scale: 1, pos: (1.0, 1.0) }
     }
 
     /// 画面 `s` で `index` 回目の更新のときの置換と座標
@@ -241,6 +247,15 @@ impl Context {
 
     pub(crate) fn with_vars(self, vars: Vec<(&'static str, String)>) -> Self {
         Self { vars, ..self }
+    }
+
+    pub(crate) fn with_user(self, user: Arc<BTreeMap<String, String>>) -> Self {
+        Self { user: Some(user), ..self }
+    }
+
+    /// 現在時刻を差し替える
+    pub(crate) fn with_now(self, now: i64) -> Self {
+        Self { now, ..self }
     }
 
     pub(crate) fn with_timecode(self, tc: Timecode, rate: TimecodeRate, parity: u8) -> Self {
@@ -268,6 +283,9 @@ impl Context {
         }
         if let Some(v) = self.timecode.and_then(|(tc, rate, parity)| tc.expand(rate, parity, key)) {
             return Some(v);
+        }
+        if let (Some(user), Some(name)) = (&self.user, key.strip_prefix("var:")) {
+            return Some(user.get(name.trim()).cloned().unwrap_or_default());
         }
         if let Some(name) = key.strip_prefix("icon:") {
             return crate::dots::icon(name.trim()).map(String::from);
@@ -547,7 +565,13 @@ pub(crate) fn layout_from(
                     }
                     (Some(key), '{') => match ctx.expand(key.trim()) {
                         Some(text) => {
-                            lay.line.chars.extend(text.chars().map(|ch| (ch, style)));
+                            for ch in text.chars() {
+                                match ch {
+                                    '\r' => {}
+                                    '\n' => lay.newline(style),
+                                    _ => lay.line.chars.push((ch, style)),
+                                }
+                            }
                             true
                         }
                         None => false,
