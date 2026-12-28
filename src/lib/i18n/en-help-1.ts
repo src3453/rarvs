@@ -250,16 +250,20 @@ export const help1: Record<string, string> = {
   "deck.accel_ms": "Time to accelerate from standstill to 9 times normal speed.",
   "osd.enabled": "Overlays deck and camera on-screen displays (PLAY, counter, date and so on).",
   "osd.mode":
-    "Direct: overlaid after all video processing (text escapes tape and receiver degradation).\nCapture stage only: overlaid after analog video processing, just before capture. Visible when capture is enabled and degraded by it.\nComposite onto deck output: mixes text synchronized into the post-tape/TBC composite signal. Text itself escapes tape but receives RF and demodulation stages; TBC residual jitter shakes its position.\nBurned into tape: recorded with the video (e.g. a camera date), degraded with the tape.",
+    "Direct: overlaid after all video processing (text escapes tape and receiver degradation).\nCapture stage only: overlaid after analog video processing, just before capture. Visible when capture is enabled and degraded by it.\nComposite onto deck output: mixes text synchronized into the post-tape/TBC composite signal. Text itself escapes tape but receives RF and demodulation stages; TBC residual jitter shakes its position.\nBurned into tape: recorded with the video (e.g. a camera date), degraded with the tape.\nOn the LaserDisc, CED, DVD-Video, Video CD, MUSE and W-VHS routes, Burned into tape goes into the picture before encoding, and the others are overlaid on the decoded picture.",
   "osd.markup": "Markup for the display content. See the group description above for the syntax.",
   "osd.scale": "Default text size. 1 = one dot at 2×2 pixels. The <size=> tag changes it locally.",
+  "osd.width": "Character width factor. 2 is double width. The <width=> tag changes it locally and multiplies this factor.",
+  "osd.height": "Character height factor. 2 is double height. The <height=> tag changes it locally and multiplies this factor.",
+  "osd.letter_spacing": "Width added between characters. 16 leaves one full-width character; negative values tighten. The <spacing=> tag changes it locally.",
+  "osd.line_spacing": "Height added between lines. 16 leaves one character; negative values tighten. The <leading=> tag changes it locally.",
   "osd.opacity": "Overall OSD opacity. 0 transparent, 1 opaque.",
   "osd.font":
-    "Font file used for display (.ttf / .otf / .ttc). Empty uses the built-in dot font (half-width katakana capable).\nExample: C:\\Windows\\Fonts\\msgothic.ttc (can display Japanese). Glyphs missing from the font fall back to the built-in font.",
+    "Font used for display: a built-in one or a font file (.ttf / .otf / .ttc).\nRARVS OSD: letters, symbols and some kanji. jiskan16 / jiskan24: kana and JIS level 1 and 2 kanji, like a deck with a kanji ROM.\nExample: C:\\Windows\\Fonts\\msgothic.ttc (can display Japanese). Glyphs missing from the font fall back to the built-in font.",
   "osd.font_index": "Which font inside a .ttc collection to use. For msgothic.ttc, 0 = MS Gothic, 2 = MS P Gothic.",
   "osd.font_dots": "Dots per character height when drawing an external font. 16 gives kanji-ROM-like dot text; 0 draws smoothly. The built-in dot font is 16 dots.",
   "osd.smoothing":
-    "How the diagonal corners of dots are smoothed. Only affects external fonts drawn as dots.\nSAA5050: the teletext character generator's method; fills diagonal corners with half dots.\nEPX (Scale2x / 3x): refines the steps without blending colours. Corners become round.\nMMPX: an improved EPX. Smooths diagonals while keeping right angles, without blending.\nOmniScale: an improved HQnx. Antialiases curves and diagonals.",
+    "How the diagonal corners of dots are smoothed. Affects external fonts drawn as dots, jiskan16 and jiskan24.\nSAA5050: the teletext character generator's method; fills diagonal corners with half dots.\nEPX (Scale2x / 3x): refines the steps without blending colours. Corners become round.\nMMPX: an improved EPX. Smooths diagonals while keeping right angles, without blending.\nOmniScale: an improved HQnx. Antialiases curves and diagonals.",
   "osd.smoothing_scale": "How finely each dot is subdivided when smoothing. SAA5050 is fixed at 2×. EPX uses the nearest of 2, 3, 4 or 6 at or below this value, and MMPX 2 or 4.",
   "osd.start_datetime": "Start date/time for {date} {time} and similar (YYYY-MM-DD HH:MM:SS). Advances with playback time.",
   "tape.enabled": "Off bypasses tape, showing the broadcast as received.",

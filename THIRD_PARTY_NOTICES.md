@@ -5,16 +5,23 @@ RARVS と reVHS のコードは [MIT ライセンス](LICENSE)です。ここに
 ## OmniScale (SameBoy)
 
 - 出典: https://github.com/LIJI32/SameBoy (`Shaders/OmniScale.fsh`)
-- 使用箇所: `crates/rarvs-composite/src/osd/omniscale.rs`
+- 使用箇所: `crates/rarvs-osd/src/omniscale.rs`
 
 Copyright (c) 2015-2026 Lior Halphon
 
 ## MMPX
 
 - 出典: https://casual-effects.com/research/McGuire2021PixelArt/
-- 使用箇所: `crates/rarvs-composite/src/osd/mmpx.rs`
+- 使用箇所: `crates/rarvs-osd/src/mmpx.rs`
 
 Copyright 2020 Morgan McGuire & Mara Gagiu
+
+## Lua
+
+- 出典: https://www.lua.org/ (Lua 5.4。`mlua` の `vendored` で組み込む)
+- 使用箇所: `crates/rarvs-osd/src/script.rs` (OSD のスクリプト)
+
+Copyright (c) 1994-2025 Lua.org, PUC-Rio.
 
 ## crt-beans
 
@@ -86,7 +93,8 @@ SOFTWARE.
 | [DSEG](https://github.com/keshikan/DSEG) | reVHS の表示管の数字 | [SIL OFL 1.1](https://openfontlicense.org/)。Copyright (c) 2020, keshikan (https://www.keshikan.net), with Reserved Font Name "DSEG" |
 | [Covered By Your Grace](https://fonts.google.com/specimen/Covered+By+Your+Grace) | reVHS の英語の手書き文字 | [SIL OFL 1.1](https://openfontlicense.org/)。Copyright (c) 2010, Kimberly Geswein (kimberlygeswein.com) |
 | [851手書き雑フォント](https://pm85122.onamae.jp/851fontpage.html) (8:51:22 pm) を改造したもの | reVHS の日本語の手書き文字 | [独自の規約](https://pm85122.onamae.jp/851fontTerm.html)。改造、再配布、商用利用は自由。単品での販売は不可 |
-| jiskan16 | 文字放送の漢字、RARVS OSD のかなと漢字のもと | [crates/rarvs-jtes/fonts/README.md](crates/rarvs-jtes/fonts/README.md) を参照 |
+| jiskan16 | 文字放送の漢字、OSD の書体、RARVS OSD のかなと漢字のもと | [crates/rarvs-jtes/fonts/README.md](crates/rarvs-jtes/fonts/README.md) を参照 |
+| jiskan24、8x16rk・12x24rk (Copyright 1989 by Sony Corp.) | OSD の書体 | [crates/rarvs-osd/fonts/README.md](crates/rarvs-osd/fonts/README.md) を参照 |
 | 音楽 6 曲、テレビのスピーカーの応答 | reVHS | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。作者と変更点は冒頭の 2 つのファイルを参照 |
 | 8088 MPH のタイトル画面 (Desire/CRTC/Hornet) | 紹介サイト | 権利は作者にある。RARVS の出力例としての引用 |
 

@@ -280,7 +280,7 @@ fn row(item: Item, v: &Values) -> (&'static str, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rarvs_composite::osd::{face, markup};
+    use rarvs_osd::{face, markup};
 
     #[test]
     fn keys_walk_the_pages() {

@@ -159,6 +159,7 @@ for (const path of sources.filter((p) => !DATA.test(p))) {
     if (JA.test(line) && !known) report("t() を通していない日本語", `${path}:${i + 1}: ${line.trim().slice(0, 100)}`);
   });
 }
+for (const [, key] of read("src/lib/osd.ts").matchAll(/key: "([\w.]+)", ja: "/g)) need("画面の文言", en.chrome, key, `${key} (src/lib/osd.ts)`);
 // キーを変数で渡す t(p.key, p.ja) などは、キーの文字列そのものを探す
 for (const key of Object.keys(en.chrome)) {
   if (!allSource.includes(`"${key}"`) && !allSource.includes(`\`${key.replace(/\.[^.]+$/, "")}.\${`)) report("使われていない画面の文言の英訳", key);
@@ -168,7 +169,7 @@ for (const [key, text] of Object.entries(en.chrome)) if (JA.test(text)) report("
 // ---- エンジンのメッセージ ----
 /** 画面に出ないもの: 入力名 (sourceName が訳す)、デバッグログ */
 const NOT_SHOWN = /debuglog::push|unreachable!|SourceSpec::|let text = format!|途中で切れたフレーム|^\s*"(?:画像|動画): \{\}",/;
-for (const path of [...files("src-tauri/src", /\.rs$/), "crates/rarvs-composite/src/osd/face.rs"]) {
+for (const path of [...files("src-tauri/src", /\.rs$/), "crates/rarvs-osd/src/face.rs"]) {
   const code = read(path).split(/^#\[cfg\(test\)\]\nmod /m)[0];
   stripComments(code).split("\n").forEach((line, i) => {
     if (NOT_SHOWN.test(line)) return;

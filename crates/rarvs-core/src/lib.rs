@@ -9,5 +9,6 @@ pub mod raster;
 pub mod rng;
 pub mod simd;
 pub mod sync;
+pub mod timecode;
 pub mod timing;
 pub mod video;

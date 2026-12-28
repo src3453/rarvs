@@ -50,6 +50,7 @@ rarvs-ced = { path = "../rarvs-ced" }
 rarvs-fx = { path = "../rarvs-fx" }
 rarvs-magnetic-core = { path = "../rarvs-magnetic-core" }
 rarvs-composite = { path = "../rarvs-composite" }
+rarvs-osd = { path = "../rarvs-osd" }
 rarvs-tape = { path = "../rarvs-tape" }
 rarvs-typec = { path = "../rarvs-typec", default-features = false }
 rarvs-tubecam = { path = "../rarvs-tubecam", default-features = false }

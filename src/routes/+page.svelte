@@ -19,6 +19,7 @@
   import ScopeOverlay from "#lib/ScopeOverlay.svelte";
   import LumaEq from "#lib/LumaEq.svelte";
   import Immersive from "#lib/Immersive.svelte";
+  import OsdCues from "#lib/OsdCues.svelte";
   import OsdEditor from "#lib/OsdEditor.svelte";
   import Menu from "#lib/Menu.svelte";
   import Tooltip from "#lib/Tooltip.svelte";
@@ -27,6 +28,7 @@
   import Simple from "#lib/Simple.svelte";
   import type { PlaybackInfo, TapeMode } from "#lib/playback.ts";
   import { macroBase, macroValues, setStandard, setTapeFormat } from "#lib/simple.ts";
+  import { BUILTIN_FONTS, isFontFile, isKanjiRom } from "#lib/osd.ts";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { getCurrentWindow } from "@tauri-apps/api/window";
 
@@ -754,12 +756,18 @@
     if (typeof file === "string" && params) setPath(params, path, file);
   }
 
+  function pickBuiltinFont(path: string, font: string) {
+    if (!params) return;
+    setPath(params, path, font);
+    if (isKanjiRom(font)) params.osd.smoothing = "none";
+  }
+
   // 選んだフォントが読めるか確認して名前を表示する
   let fontStatus = $state<{ text: string; error: boolean } | null>(null);
   $effect(() => {
     const font = params?.osd.font ?? "";
     const index = params?.osd.font_index ?? 0;
-    if (!font) {
+    if (!isFontFile(font)) {
       fontStatus = null;
       return;
     }
@@ -816,20 +824,17 @@
     params.osd.enabled = true;
     osdOpen = true;
   }
-  /** OSD を重ねるのは NTSC / PAL のコンポジットの経路だけ */
-  let osdWarning = $derived.by(() => {
-    if (!params) return "";
-    if (!params.osd.enabled) return t("osdEd.warn.disabled", "「OSD を表示」が切れている");
-    const route = [
-      ["MUSE", params.muse.enabled],
-      ["W-VHS", params.wvhs.enabled],
-      ["DVD-Video", params.dvd.enabled],
-      ["LaserDisc", params.ld.enabled],
-      ["CED", params.ced.enabled],
-      ["Video CD", params.vcd.enabled],
-    ].find((r) => r[1]);
-    return route ? t("osdEd.warn.route", "{name} の経路では OSD は出ない", { name: String(route[0]) }) : "";
+  /** 今の経路の映像の形 (エンジンの `source_aspect` と同じ決め方) */
+  let osdShape = $derived.by(() => {
+    const hd = !!params && (params.muse.enabled || params.wvhs.enabled);
+    const wide = hd || (!!params && params.dvd.enabled && !params.ld.enabled && !params.ced.enabled && params.dvd.aspect === "sixteen_nine");
+    const { screen_aspect: screen, aspect_mode: mode } = params?.output ?? {};
+    const other = screen === (wide ? "four_three" : "sixteen_nine");
+    const placement: "" | "pillarbox" | "letterbox" | "crop-x" | "crop-y" =
+      !other || mode === "stretch" ? "" : mode === "fit" ? (wide ? "letterbox" : "pillarbox") : wide ? "crop-x" : "crop-y";
+    return { hd, wide, placement };
   });
+  let osdWarning = $derived(params && !params.osd.enabled ? t("osdEd.warn.disabled", "「OSD を表示」が切れている") : "");
 
   // イマーシブモード: UI を隠して全画面にし、デッキのメニュー表示 (映像信号に重畳) で操作する
   let immersive = $state(false);
@@ -1330,6 +1335,7 @@
       {/if}
     </div>
 
+    {#if params?.osd.enabled}<OsdCues pages={params.osd.pages} />{/if}
     {#if playback?.duration != null}
       <div class="playbar">
         <button class="small" onclick={() => seekTo(0)} data-tip={t("playback.restart", "先頭から再生")} aria-label={t("playback.restart", "先頭から再生")}><Icon name="skip_previous" /></button>
@@ -1613,16 +1619,14 @@
             {:else if c.kind === "font"}
               <div class="row" class:off data-tip={pHelp(c.path, help[c.path] ?? "")}>
                 <span class="name">{@render label(pLabel(c.path, c.label), hit)}</span>
-                <input
-                  type="text"
-                  disabled={off}
-                  placeholder={t("font.placeholder", "内蔵のドットフォント")}
-                  value={getPath(params, c.path)}
-                  onchange={(e) => setPath(params, c.path, (e.target as HTMLInputElement).value.trim())}
-                />
+                <select disabled={off} value={getPath(params, c.path)} onchange={(e) => pickBuiltinFont(c.path, e.currentTarget.value)}>
+                  {#each BUILTIN_FONTS as f (f.value)}<option value={f.value}>{t(f.key, f.ja)}</option>{/each}
+                  {#if isFontFile(getPath(params, c.path))}
+                    <option value={getPath(params, c.path)}>{String(getPath(params, c.path)).replace(/^.*[\\/]/, "")}</option>
+                  {/if}
+                </select>
                 <span class="btns">
                   <button class="small" disabled={off} onclick={() => pickFont(c.path)} data-tip={t("font.pick", "フォントファイルを選ぶ")} aria-label={t("font.pick", "フォントファイルを選ぶ")}><Icon name="more_horiz" /></button>
-                  <button class="small" disabled={off} onclick={() => setPath(params, c.path, "")} data-tip={t("font.internal.title", "内蔵のフォントに戻す")}>{t("font.internal", "内蔵")}</button>
                 </span>
               </div>
               {#if fontStatus && !off}
@@ -1812,8 +1816,7 @@
     bind:osd={params.osd}
     standard={params.standard}
     aspect={screenAspect}
-    pillarbox={params.output.screen_aspect === "sixteen_nine" && params.output.aspect_mode === "fit"}
-    cropped={params.output.screen_aspect === "sixteen_nine" && params.output.aspect_mode === "crop"}
+    {...osdShape}
     warning={osdWarning}
     onclose={() => (osdOpen = false)}
   />

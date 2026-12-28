@@ -14,7 +14,7 @@
 | クレート | 責務 | 状態 |
 | --- | --- | --- |
 | `rarvs-core` | filter / SIMD / RNG / timing / raster / sync / dct / font / config / 画像フレーム型 | 実装済み。timing と raster は低レベル共有部品としてここに残す |
-| `rarvs-composite` | `Field` / `YiqFrame`、コンポジット encoder/decoder、受像機、component、OSD、VBI、teletext、rawout、pattern、clock、NR、white point、GPU ホストとシェーダー、コーデック用パラメータ | **親クレート**。`rarvs-ntsc` と `rarvs-pal` はここに依存する |
+| `rarvs-composite` | `Field` / `YiqFrame`、コンポジット encoder/decoder、受像機、component、OSD の差し込み、VBI、teletext、rawout、pattern、clock、NR、white point、GPU ホストとシェーダー、コーデック用パラメータ | **親クレート**。`rarvs-ntsc` と `rarvs-pal` はここに依存する |
 | `rarvs-ntsc` | NTSC/VHS 製品パイプライン。テープ (`TapeSim`)、`Params` の集約、入力調整、`Pipeline`、CLI | 実装済み。コンポジット本体は `rarvs-composite` |
 | `rarvs-pal` | PAL の GPU シェーダー (`shaders/pal.slang`) と PAL 向け再エクスポート | `rarvs-composite` に依存。PAL の CPU 色処理は親の共有コーデックが使うため `rarvs-composite` 側 |
 | `rarvs-tubecam` | 撮像管カメラ CPU/GPU | 実装済み |
@@ -46,7 +46,8 @@ rarvs-core
   ├── rarvs-dvdvideo ── rarvs-composite, rarvs-mpeg2, rarvs-mpeg1
   ├── rarvs-vcd ── rarvs-mpeg1
   ├── rarvs-tubecam
-  ├── rarvs-composite ── rarvs-cc, rarvs-jtes
+  ├── rarvs-osd ── rarvs-jtes
+  ├── rarvs-composite ── rarvs-cc, rarvs-jtes, rarvs-osd
   │     ├── rarvs-ntsc ── rarvs-tape ── rarvs-magnetic-core
   │     │        └────── rarvs-fx, rarvs-dv, rarvs-tubecam
   │     └── rarvs-pal
@@ -85,7 +86,8 @@ rarvs-gui ── rarvs-composite, rarvs-ntsc, rarvs-fx, rarvs-pal,
    - `rarvs-ntsc` → `rarvs-pal` の辺を削除
 7. DV・字幕・効果 — 完了
    - `rarvs-dv`, `rarvs-cc`, `rarvs-fx` (RF/TBC/capture/deinterlace/audio) を抽出済み
-   - OSD は `rarvs-composite` が所有
+   - OSD は `rarvs-osd` が所有。コンポジット信号への差し込みだけ `rarvs-composite` に置く
+   - OSD のページの切り替えは `Director` が決める ([docs/osd-pages.md](docs/osd-pages.md))。アプリでは Pipeline と `RouteOsd` が 1 つを共有する
 
 ---
 

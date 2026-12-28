@@ -7,6 +7,9 @@ use crate::ffmpeg::{
     AUDIO_RATE, AudioTrack, FrameStream, Recorder, StreamFrame, StreamSpec, VideoFormat,
     probe_duration, process_audio,
 };
+use crate::osd::{RouteOsd, hd_screen, sd_screen};
+use rarvs_osd::params::OsdTransport;
+use rarvs_osd::{SharedDirector, Signals};
 use crate::outputs::Outputs;
 use crate::muse::{HdChain, MuseChain, MuseIn, MuseOwnedIn, MuseWorker};
 use crate::scope::{self, ScopeField, ScopeRing};
@@ -443,6 +446,20 @@ fn mechanism(p: &Playback, tape: u32, pending: bool) -> DeckState {
     DeckState { mechanism, tape, ..DeckState::EMPTY }
 }
 
+/// OSD のページを切り替える合図。動画以外の入力は、再生しているものとして扱う
+fn osd_signals(p: &Playback, pending: bool, recording: bool, position: Option<f64>, audio: Option<[f32; 2]>) -> Signals {
+    let transport = match p.mode() {
+        _ if pending => OsdTransport::Loading,
+        TapeMode::Play => OsdTransport::Play,
+        TapeMode::Cue => OsdTransport::Cue,
+        TapeMode::Review => OsdTransport::Review,
+        TapeMode::Still => OsdTransport::Still,
+        TapeMode::Stop => OsdTransport::Stop,
+    };
+    let now = chrono::Local::now().naive_local().and_utc().timestamp();
+    Signals { transport, recording, tracking: p.tracking.1, position, duration: p.duration, audio, now: Some(now) }
+}
+
 /// 動作音に渡すデッキの状態。`velocity` は特殊再生中のテープの速さ
 fn deck_state(state: DeckState, velocity: Option<f64>, tv: &Standard, track_shift: f32, gain: f32) -> DeckState {
     let motion = Motion {
@@ -497,6 +514,8 @@ pub struct Shared {
     stats_interval_ms: AtomicU32,
     /// 鳴らしている音声のピーク (OSD のレベルメーター)
     pub(crate) audio_levels: AudioLevels,
+    /// OSD のページの進行役 (どの経路でも同じものを使う)
+    pub(crate) director: SharedDirector,
     /// NDI / Spout への送信
     pub outputs: Outputs,
 }
@@ -763,6 +782,7 @@ impl Engine {
             deck_sound: Mutex::default(),
             stats_interval_ms: AtomicU32::new(500),
             audio_levels: AudioLevels::default(),
+            director: SharedDirector::default(),
             outputs: Outputs::default(),
         });
         let (tx, rx) = channel();
@@ -922,19 +942,19 @@ fn export(
         fmt,
     )?;
     if muse {
-        return export_muse(app, stream, output, audio, params, total, cancel);
+        return export_muse(app, stream, output, audio, sound.envelope.as_ref(), params, total, cancel);
     }
     if params.ld.enabled {
-        return export_ld(stream, output, audio, params, cancel, |done| emit_progress(app, done, total));
+        return export_ld(stream, output, audio, sound.envelope.as_ref(), params, cancel, |done| emit_progress(app, done, total));
     }
     if params.ced.enabled {
-        return export_ced(stream, output, audio, params, cancel, |done| emit_progress(app, done, total));
+        return export_ced(stream, output, audio, sound.envelope.as_ref(), params, cancel, |done| emit_progress(app, done, total));
     }
     if params.dvd.enabled {
-        return export_dvd(app, stream, output, audio, params, total, cancel);
+        return export_dvd(app, stream, output, audio, sound.envelope.as_ref(), params, total, cancel);
     }
     if params.vcd.enabled {
-        return export_vcd(app, stream, output, audio, params, total, cancel);
+        return export_vcd(app, stream, output, audio, sound.envelope.as_ref(), params, total, cancel);
     }
     let lead = deck.map_or(0, |d| d.lead);
     let total = total.map(|t| t + lead);
@@ -1084,6 +1104,8 @@ fn export_tape(
             // タイムコードは動画の頭から数える
             pipeline.set_timecode(Some(done.saturating_sub(lead) / 2));
         }
+        // 装填音のあいだは、テープがまだ動いていない
+        pipeline.director().lock().unwrap().signals.transport = if done < lead { OsdTransport::Loading } else { OsdTransport::Play };
         pipeline.set_audio_levels(envelope.map(|e| if done < lead { [0.0; 2] } else { e.get(done - lead) }));
         let out = pipeline.process_field(frame);
         let conv = aspect::convert(
@@ -1123,6 +1145,7 @@ fn export_vcd(
     stream: FrameStream,
     output: &Path,
     audio: Option<AudioTrack>,
+    envelope: Option<&Envelope>,
     params: Params,
     total: Option<u64>,
     cancel: &AtomicBool,
@@ -1149,6 +1172,8 @@ fn export_vcd(
     let mut rgba = RgbaFrame::new(w, h);
     let mut aspect_rgba = RgbaFrame::new(0, 0);
     let mut input = rarvs_ntsc::VideoFrame::new(w, h);
+    let mut osd = RouteOsd::default();
+    let screen = sd_screen(tv, source_aspect(&params));
     let mut n = 0u64;
     for frame in stream.rx.iter().map(crate::ffmpeg::StreamFrame::into_rgb) {
         if cancel.load(Ordering::Relaxed) {
@@ -1157,11 +1182,14 @@ fn export_vcd(
             return Err("キャンセルしました".into());
         }
         rgb_to_video(&frame, &mut input);
+        osd.begin(&params, screen, screen, None, envelope.map(|e| e.get(n)));
+        osd.burn_input(&mut input);
         let parity = (n & 1) as u8;
         let frame_no = n / 2;
         n += 1;
         let out = sim.process(&input, parity, frame_no, &params.vcd, params.seed);
         video_to_rgba(out, &mut rgba);
+        osd.burn_output(&mut rgba.data);
         let conv = aspect::convert(
             &rgba,
             aspect::FOUR_THREE,
@@ -1204,6 +1232,7 @@ fn export_ld(
     stream: FrameStream,
     output: &Path,
     audio: Option<AudioTrack>,
+    envelope: Option<&Envelope>,
     params: Params,
     cancel: &AtomicBool,
     progress: impl Fn(u64),
@@ -1211,7 +1240,7 @@ fn export_ld(
     let tv = params.tv();
     let mut sim = LdSim::new(ld_format(tv));
     sim.set_decoder_params(&params.decoder);
-    export_disc(stream, output, audio, &params, cancel, progress, |input, parity, frame, out| {
+    export_disc(stream, output, audio, envelope, &params, cancel, progress, |input, parity, frame, out| {
         video_to_rgba(sim.process(input, parity, frame, &params.ld, params.seed), out)
     })
 }
@@ -1221,13 +1250,14 @@ fn export_ced(
     stream: FrameStream,
     output: &Path,
     audio: Option<AudioTrack>,
+    envelope: Option<&Envelope>,
     params: Params,
     cancel: &AtomicBool,
     progress: impl Fn(u64),
 ) -> Result<(), String> {
     let mut sim = CedSim::new(ced_format(params.tv()));
     sim.set_decoder_params(&params.decoder);
-    export_disc(stream, output, audio, &params, cancel, progress, |input, parity, frame, out| {
+    export_disc(stream, output, audio, envelope, &params, cancel, progress, |input, parity, frame, out| {
         video_to_rgba(sim.process(input, parity, frame, &params.ced, params.seed), out)
     })
 }
@@ -1253,6 +1283,7 @@ fn export_disc(
     stream: FrameStream,
     output: &Path,
     audio: Option<AudioTrack>,
+    envelope: Option<&Envelope>,
     params: &Params,
     cancel: &AtomicBool,
     progress: impl Fn(u64),
@@ -1272,6 +1303,8 @@ fn export_disc(
     let mut rgba = RgbaFrame::new(w, h);
     let mut aspect_rgba = RgbaFrame::new(0, 0);
     let mut input = rarvs_ntsc::VideoFrame::new(w, h);
+    let mut osd = RouteOsd::default();
+    let screen = sd_screen(tv, source_aspect(params));
     let mut n = 0u64;
     for frame in stream.rx.iter().map(crate::ffmpeg::StreamFrame::into_rgb) {
         if cancel.load(Ordering::Relaxed) {
@@ -1280,10 +1313,13 @@ fn export_disc(
             return Err("キャンセルしました".into());
         }
         rgb_to_video(&frame, &mut input);
+        osd.begin(params, screen, screen, None, envelope.map(|e| e.get(n)));
+        osd.burn_input(&mut input);
         let parity = (n & 1) as u8;
         let frame_no = n / 2;
         n += 1;
         play(&input, parity, frame_no, &mut rgba);
+        osd.burn_output(&mut rgba.data);
         let conv = aspect::convert(
             &rgba,
             aspect::FOUR_THREE,
@@ -1329,6 +1365,7 @@ fn export_dvd(
     stream: FrameStream,
     output: &Path,
     audio: Option<AudioTrack>,
+    envelope: Option<&Envelope>,
     params: Params,
     total: Option<u64>,
     cancel: &AtomicBool,
@@ -1360,6 +1397,8 @@ fn export_dvd(
     let mut rgba = RgbaFrame::new(w, h);
     let mut aspect_rgba = RgbaFrame::new(0, 0);
     let mut input = rarvs_ntsc::VideoFrame::new(w, h);
+    let mut osd = RouteOsd::default();
+    let screen = sd_screen(tv, source_aspect(&params));
     let mut n = 0u64;
     for frame in stream.rx.iter().map(crate::ffmpeg::StreamFrame::into_rgb) {
         if cancel.load(Ordering::Relaxed) {
@@ -1368,6 +1407,8 @@ fn export_dvd(
             return Err("キャンセルしました".into());
         }
         rgb_to_video(&frame, &mut input);
+        osd.begin(&params, screen, screen, None, envelope.map(|e| e.get(n)));
+        osd.burn_input(&mut input);
         let parity = (n & 1) as u8;
         let frame_no = n / 2;
         n += 1;
@@ -1380,6 +1421,7 @@ fn export_dvd(
             params.dvd.output,
         );
         video_to_rgba(out, &mut rgba);
+        osd.burn_output(&mut rgba.data);
         let conv = aspect::convert(
             &rgba,
             params.dvd.aspect.ratio(),
@@ -1512,6 +1554,7 @@ fn export_muse(
     stream: FrameStream,
     output: &Path,
     audio: Option<AudioTrack<'_>>,
+    envelope: Option<&Envelope>,
     params: Params,
     total: Option<u64>,
     cancel: &AtomicBool,
@@ -1523,10 +1566,16 @@ fn export_muse(
     let mut adjust = InputAdjust::default();
     let mut rgba = Vec::new();
     let mut aspect_rgba = RgbaFrame::new(0, 0);
+    let mut osd = RouteOsd::default();
+    let mut n = 0u64;
     let mut push = |chain: &mut HdChain, frame: &RgbFrame| -> Result<(), String> {
-        let input = adjust_hd_input(&mut adjust, MuseIn::Rgb(frame), &params.input);
+        osd.begin(&params, hd_screen((frame.width, frame.height)), hd_screen((mw, mh)), None, envelope.map(|e| e.get(n)));
+        n += 1;
+        let mut input = adjust_hd_input(&mut adjust, MuseIn::Rgb(frame), &params.input);
+        osd.burn_hd_input(&mut input);
         if chain.process(input.as_in(), &params.muse, &params.wvhs) {
             chain.read_rgba(&mut rgba);
+            osd.burn_output(&mut rgba);
             let conv = aspect::convert_raw(
                 &rgba,
                 mw,
@@ -1597,12 +1646,16 @@ fn export_muse_signal(
     let fmt = rarvs_muse::signal::U16Format::default();
     let mut chain = MuseChain::new(&params.muse, params.seed);
     let mut adjust = InputAdjust::default();
+    let mut osd = RouteOsd::default();
     // 1 フレーム通し、エンコードしたフレームができていれば信号を書く
-    let step = |chain: &mut MuseChain,
+    let mut step = |chain: &mut MuseChain,
                 adjust: &mut InputAdjust,
                 frame: &RgbFrame,
                 w: &mut std::io::BufWriter<std::fs::File>| {
-        let input = adjust_hd_input(adjust, MuseIn::Rgb(frame), &params.input);
+        let mut input = adjust_hd_input(adjust, MuseIn::Rgb(frame), &params.input);
+        let screen = hd_screen((frame.width, frame.height));
+        osd.begin(&params, screen, screen, None, None);
+        osd.burn_hd_input(&mut input);
         if !chain.process(input.as_in(), &params.muse) {
             return Ok(());
         }
@@ -1727,6 +1780,9 @@ fn send_outputs(
 
 fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
     let mut pipeline = Pipeline::new(shared.params.lock().unwrap().clone());
+    pipeline.set_director(shared.director.clone());
+    // 一時停止中に、OSD のページを最後に進めた時刻
+    let mut paused_osd: Option<Instant> = None;
     let mut hd_adjust = InputAdjust::default();
     let mut crt_params = shared.params.lock().unwrap().crt.clone();
     let mut crt = Crt::new(true);
@@ -1785,6 +1841,8 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
     let mut ced_field = 0u64;
     let mut ced_ms = 0.0f32;
     let mut ced_stats = CedStats::default();
+    // コンポジットを通らない経路の OSD
+    let mut route_osd = RouteOsd::with_director(shared.director.clone());
     let mut muse_worker: Option<MuseWorker> = None;
     // 最後に復号した MUSE のフレーム (RGBA)。復号が入力より遅いので、届くまでこれを出し続ける
     let mut muse_rgba: Vec<u8> = Vec::new();
@@ -2190,7 +2248,9 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
         let v = shared.menu_version.load(Ordering::Acquire);
         if v != seen_menu {
             seen_menu = v;
-            pipeline.set_menu(shared.menu.lock().unwrap().clone());
+            let menu = shared.menu.lock().unwrap().clone();
+            route_osd.set_menu(menu.clone());
+            pipeline.set_menu(menu);
             // 一時停止中でもメニュー表示を反映する
             paused_dirty = true;
         }
@@ -2467,6 +2527,17 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
         let profile = if searching { Vec::new() } else { tracking::rf_profile(&pipeline.params().deck, offset, tv.raster_lines) };
         pipeline.set_tracking(profile);
         if paused {
+            // 絵は止まっていても、OSD のページは実時間で進める。見た目が変わるときだけ描き直す
+            // (描き直しは両フィールドを通すので、フレームの周期より速くは進めない)
+            let p = &pipeline.params().osd;
+            let dt = paused_osd.map_or(0.0, |t| t.elapsed().as_secs_f64());
+            if p.enabled && (paused_osd.is_none() || dt >= 2.0 / tv.field_rate as f64) {
+                paused_osd = Some(Instant::now());
+                let play = shared.playback.lock().unwrap();
+                let signals = osd_signals(&play, pending.is_some(), recorder.is_some(), Some(play.position()), None);
+                drop(play);
+                paused_dirty |= shared.director.lock().unwrap().drive(p, signals, dt);
+            }
             // 止めている間にオシロスコープを開いたり信号を選び直したりしたら、その信号を取るために描き直す
             let scope_now = shared.scope_active.load(Ordering::Relaxed);
             let scope_opened = scope_now & !std::mem::replace(&mut scope_seen, scope_now) != 0;
@@ -2485,6 +2556,9 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                 std::thread::sleep(Duration::from_millis(10));
                 continue;
             }
+        }
+        if !paused {
+            paused_osd = None;
         }
         if holding_tail {
             let (duration, position) = {
@@ -2513,11 +2587,13 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             period
         };
         // タイムコードは動画の位置に合わせる (動画以外は処理の通し番号)
-        pipeline.set_timecode({
+        let mut seconds = {
             let p = shared.playback.lock().unwrap();
-            p.duration.map(|_| (p.position() * tv.field_rate as f64 / 2.0) as u64)
-        });
-        pipeline.set_audio_levels(shared.audio_levels.take());
+            p.duration.map(|_| p.position())
+        };
+        pipeline.set_timecode(seconds.map(|t| (t * tv.field_rate as f64 / 2.0) as u64));
+        let audio_levels = shared.audio_levels.take();
+        pipeline.set_audio_levels(audio_levels);
         let image_params = pipeline.params().image.clone();
         let bars = pipeline.params().source.bars;
         let input = match &mut source {
@@ -2549,6 +2625,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                         let period = video_format(tv, muse_on).period().as_secs_f64();
                         let pts = t0 + n as f64 * period;
                         pipeline.set_timecode(Some(((pts / period).round() / 2.0) as u64));
+                        seconds = Some(pts);
                         if n == 0 {
                             shared.playback.lock().unwrap().reanchor(t0);
                             history.clear();
@@ -2656,10 +2733,26 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             }
         };
 
+        // ---- OSD のページ ----
+        if !paused && pipeline.params().osd.enabled {
+            let play = shared.playback.lock().unwrap();
+            let signals = osd_signals(&play, pending.is_some(), recorder.is_some(), seconds, audio_levels);
+            drop(play);
+            let dt = video_format(tv, muse_on).period().as_secs_f64();
+            shared.director.lock().unwrap().drive(&pipeline.params().osd, signals, dt);
+        }
+
         // ---- MUSE ----
         // VHS / NTSC の経路の代わりに MUSE のエンコード → 伝送路 → デコードを通す。
         // 別スレッドで回し、処理中に来た入力は捨てる (GPU なら間に合い、CPU ではコマ落ちする)
         if muse_on {
+            let output = hd_screen(crate::muse::FORMAT.size);
+            let screen = match &input {
+                EngineInput::Rgb(f) => hd_screen((f.width, f.height)),
+                EngineInput::Linear(f) => hd_screen((f.width, f.height)),
+                EngineInput::Yiq(_) => output,
+            };
+            route_osd.begin(pipeline.params(), screen, output, seconds, audio_levels);
             let worker = muse_worker.get_or_insert_with(MuseWorker::start);
             // 処理スレッドが空いているときだけ入力を渡す (処理格子への変換は処理スレッド側で行う)。
             // 一時停止中は描き直しの残り回数があるときだけ流す
@@ -2677,7 +2770,8 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                     )),
                     EngineInput::Yiq(_) => None,
                 };
-                if let Some(owned) = owned {
+                if let Some(mut owned) = owned {
+                    route_osd.burn_hd_input(&mut owned);
                     let p = pipeline.params();
                     if worker.submit(owned, &p.muse, &p.wvhs, p.seed) && paused {
                         // 一時停止中の描き直しは、出力が届くまで数フレームだけ流す
@@ -2686,7 +2780,8 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                 }
             }
             let fresh = worker.latest.lock().unwrap().take();
-            if let Some(o) = fresh {
+            if let Some(mut o) = fresh {
+                route_osd.burn_output(&mut o.rgba);
                 // 一時停止中の描き直しは、出力が届いたところで止める
                 if paused {
                     muse_render = 0;
@@ -2783,6 +2878,11 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
         // 経路の縦横比と最終画面の設定は、`process_field` の可変借用より前に控える
         let output_params = pipeline.params().output.clone();
         let dvd_aspect = pipeline.params().dvd.aspect;
+        if ld || ced || dvd || vcd {
+            let p = pipeline.params();
+            let screen = sd_screen(tv, source_aspect(p));
+            route_osd.begin(p, screen, screen, seconds, audio_levels);
+        }
         let out: &RgbaFrame = if ld {
             let p = pipeline.params();
             let owned: RgbFrame;
@@ -2812,10 +2912,12 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             let frame_no = ld_field / 2;
             ld_field += 1;
             rgb_to_video(rgb, &mut ld_input);
+            route_osd.burn_input(&mut ld_input);
             let t = Instant::now();
             let frame = sim.process(&ld_input, parity, frame_no, &p.ld, p.seed);
             ld_ms = t.elapsed().as_secs_f32() * 1e3;
             video_to_rgba(frame, &mut ld_rgba);
+            route_osd.burn_output(&mut ld_rgba.data);
             ld_stats = sim.stats();
             &ld_rgba
         } else if ced {
@@ -2835,11 +2937,13 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             let sim = ced_sim.get_or_insert_with(|| CedSim::new(ced_format(tv)));
             sim.set_decoder_params(&p.decoder);
             rgb_to_video(rgb, &mut ced_input);
+            route_osd.burn_input(&mut ced_input);
             let t = Instant::now();
             let frame = sim.process(&ced_input, (ced_field & 1) as u8, ced_field / 2, &p.ced, p.seed);
             ced_field += 1;
             ced_ms = t.elapsed().as_secs_f32() * 1e3;
             video_to_rgba(frame, &mut ced_rgba);
+            route_osd.burn_output(&mut ced_rgba.data);
             ced_stats = sim.stats();
             &ced_rgba
         } else if dvd {
@@ -2876,10 +2980,12 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             let frame_no = dvd_field / 2;
             dvd_field += 1;
             rgb_to_video(rgb, &mut dvd_input);
+            route_osd.burn_input(&mut dvd_input);
             let t = Instant::now();
             let frame = sim.process(&dvd_input, parity, frame_no, &p.dvd, p.seed, p.dvd.output);
             dvd_ms = t.elapsed().as_secs_f32() * 1e3;
             video_to_rgba(frame, &mut dvd_rgba);
+            route_osd.burn_output(&mut dvd_rgba.data);
             dvd_stats = sim.stats();
             &dvd_rgba
         } else if vcd {
@@ -2910,10 +3016,12 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             let frame_no = vcd_field / 2;
             vcd_field += 1;
             rgb_to_video(rgb, &mut vcd_input);
+            route_osd.burn_input(&mut vcd_input);
             let t = Instant::now();
             let frame = sim.process(&vcd_input, parity, frame_no, &p.vcd, p.seed);
             vcd_ms = t.elapsed().as_secs_f32() * 1e3;
             video_to_rgba(frame, &mut vcd_rgba);
+            route_osd.burn_output(&mut vcd_rgba.data);
             vcd_stats = sim.stats();
             &vcd_rgba
         } else if standby {
@@ -4458,9 +4566,9 @@ mod tests {
                 (direct.data.chunks_exact(4).map(|c| c[i] as u64).sum::<u64>() / (w * h) as u64) as i32
             });
             if ced {
-                export_ced(stream, &out, None, p, &cancel, |_| ()).unwrap();
+                export_ced(stream, &out, None, None, p, &cancel, |_| ()).unwrap();
             } else {
-                export_ld(stream, &out, None, p, &cancel, |_| ()).unwrap();
+                export_ld(stream, &out, None, None, p, &cancel, |_| ()).unwrap();
             }
             let video = read_colors(&out);
             let seconds = video.len() as f64 * fmt.rate.1 as f64 / fmt.rate.0 as f64;
@@ -4611,6 +4719,75 @@ mod tests {
         p.trick = Some(TapeMode::Stop);
         assert!(!state(&p, None).motion.drum);
         assert_eq!(mechanism(&p, 1, true).mechanism, Mechanism::Loading);
+    }
+
+    /// どの経路でも OSD が画面に出る。`OSD_ROUTES_OUT` を指定すると画面を保存する。
+    /// `cargo test -p rarvs-gui osd_on_every_route -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn osd_on_every_route() {
+        use rarvs_ntsc::params::{OsdContent, OsdElement, OsdMode, OsdText};
+        let out = std::env::var_os("OSD_ROUTES_OUT").map(PathBuf::from);
+        let engine = Engine::start();
+        let shot = |p: &Params| {
+            engine.set_params(p.clone());
+            // 前の経路の絵が残らないよう、切り替わって落ち着いた後のフレームを取る
+            std::thread::sleep(Duration::from_millis(2500));
+            let from = engine.shared.frame.lock().unwrap().id;
+            let t = Instant::now();
+            while engine.shared.frame.lock().unwrap().id < from + 2 {
+                assert!(t.elapsed() < Duration::from_secs(20), "フレームが来ない");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let b = engine.shared.frame.lock().unwrap().bytes.clone();
+            let n = |at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap());
+            (n(8), n(12), b[24..24 + (n(8) * n(12) * 4) as usize].to_vec())
+        };
+        type Set = fn(&mut Params);
+        let routes: [(&str, Set); 8] = [
+            ("ntsc", |_| ()),
+            ("ld", |p| p.ld.enabled = true),
+            ("ced", |p| p.ced.enabled = true),
+            ("dvd", |p| p.dvd.enabled = true),
+            ("dvd_wide", |p| (p.dvd.enabled, p.dvd.aspect) = (true, rarvs_dvdvideo::DvdAspect::SixteenNine)),
+            ("vcd", |p| p.vcd.enabled = true),
+            ("muse", |p| p.muse.enabled = true),
+            ("wvhs", |p| p.wvhs.enabled = true),
+        ];
+        for (name, set) in routes {
+            let mut p = Params::default();
+            set(&mut p);
+            let plain = shot(&p);
+            p.osd.enabled = true;
+            let text = |stage, y, s: &str| OsdElement {
+                stage,
+                x: 50.0,
+                y,
+                align: rarvs_ntsc::params::OsdAnchor::Center,
+                font: "jiskan16".into(),
+                bg: "#000080".into(),
+                content: OsdContent::Text(OsdText { text: s.into() }),
+                ..Default::default()
+            };
+            p.osd.markup = String::new();
+            p.osd.elements = vec![text(OsdMode::Tape, 25.0, "録画 1995"), text(OsdMode::Direct, 65.0, "再生 PLAY")];
+            let with = shot(&p);
+            assert_eq!((plain.0, plain.1), (with.0, with.1));
+            if let Some(d) = &out {
+                image::RgbaImage::from_raw(with.0, with.1, with.2.clone()).unwrap().save(d.join(format!("{name}.png"))).unwrap();
+            }
+            // 文字のある帯だけが大きく変わる
+            let changed = |y0: f32, y1: f32| {
+                let row = with.0 as usize * 4;
+                let r = (y0 * with.1 as f32) as usize * row..(y1 * with.1 as f32) as usize * row;
+                let n = r.len() / 4;
+                let d = |(a, b): (&[u8], &[u8])| (0..3).any(|k| a[k].abs_diff(b[k]) > 60);
+                plain.2[r.clone()].chunks_exact(4).zip(with.2[r].chunks_exact(4)).filter(|&p| d(p)).count() as f32 / n as f32
+            };
+            let (tape, gap, direct) = (changed(0.2, 0.3), changed(0.4, 0.5), changed(0.6, 0.7));
+            println!("{name}: {}x{} 入力側 {tape:.3} 間 {gap:.3} 出力側 {direct:.3}", with.0, with.1);
+            assert!(tape > 0.05 && direct > 0.05 && gap < 0.04, "{name}");
+        }
     }
 
     /// 停止 (ブルーバック) と、トラッキングのずれ・自動補正。`VHS_TRICK_OUT` を指定すると画面を保存する。

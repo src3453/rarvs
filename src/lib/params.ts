@@ -2,7 +2,7 @@
 // Rust 側 (crates/rarvs-ntsc/src/params.rs) を変更したらここも合わせる。
 
 import type { EqBand } from "#lib/lumaEq.ts";
-import type { OsdParams } from "#lib/osd.ts";
+import { isFontFile, isKanjiRom, type OsdParams } from "#lib/osd.ts";
 
 export type Standard = "ntsc" | "pal";
 export type TapeFormat = "vhs" | "svhs" | "beta" | "super_beta" | "video8" | "hi8" | "hi8_xr" | "vhs_c" | "svhs_c" | "dv" | "digital8" | "betacam" | "betacam_sp" | "umatic" | "umatic_sp" | "type_c" | "custom";
@@ -999,7 +999,7 @@ export const groups: Group[] = [
   {
     title: "OSD (画面表示)",
     note:
-      "タグ: <color=色> <bg=色> <edge=色> <shadow=色> <size=1〜8> <blink> は </名前> で閉じる。" +
+      "タグ: <color=色> <bg=色> <edge=色> <shadow=色> <size=1〜8> <width=倍率> <height=倍率> <spacing=字間> <leading=行間> <blink> は </名前> で閉じる。" +
       "<pos=X,Y> (NTSC 754×480 / PAL 922×576 座標) と <align=left|center|right> は単独。" +
       "色は #rgb / #rrggbb / #rrggbbaa / white, black, red, green, blue, yellow, cyan, magenta, gray, orange, none。" +
       "置換: {counter} {date} {time} {Y} {M} {D} {h} {m} {s} {MON} {h12} {ampm} {f}。" +
@@ -1064,6 +1064,10 @@ export const groups: Group[] = [
       },
       r("osd.smoothing_scale", "補間の倍率", 2, 6, 1, "倍"),
       r("osd.scale", "文字サイズ", 1, 8, 1),
+      r("osd.width", "文字の横の倍率", 0.25, 4, 0.05, "倍"),
+      r("osd.height", "文字の縦の倍率", 0.25, 4, 0.05, "倍"),
+      r("osd.letter_spacing", "字間", -8, 32, 0.5, "dot"),
+      r("osd.line_spacing", "行間", -8, 32, 0.5, "dot"),
       r("osd.opacity", "不透明度", 0, 1, 0.01),
       { kind: "text", path: "osd.start_datetime", label: "開始日時", placeholder: "1995-08-12 14:30:00" },
     ],
@@ -2121,18 +2125,24 @@ export const help: Record<string, string> = {
     "ダイレクト: すべての映像処理の後で画面に重ねる (文字はテープや受像機の劣化を受けない)。\n" +
     "キャプチャ段のみ: アナログ映像処理後、キャプチャ処理の直前に重ねる。キャプチャ処理が有効なとき表示され、キャプチャ由来の劣化を受ける。\n" +
     "デッキ出力に重畳: テープ再生・TBC 後のコンポジット信号に同期して文字をミックスする。文字自体はテープ処理を受けず、後段の RF・復調処理を受ける。TBC に残る同期ジッターでは位置が揺れる。\n" +
-    "テープに焼き込み: 録画時に記録された文字 (カメラの日付など)。テープの劣化を一緒に受ける。",
+    "テープに焼き込み: 録画時に記録された文字 (カメラの日付など)。テープの劣化を一緒に受ける。\n" +
+    "LaserDisc・CED・DVD-Video・Video CD・MUSE・W-VHS の経路では、テープに焼き込みは符号化する前の映像に焼き込み、ほかは復号した後の映像に重ねる。",
   "osd.markup": "表示内容のマークアップ。書式はグループ上部の説明を参照。",
   "osd.scale": "既定の文字サイズ。1 = 1 ドットが 2×2 画素。<size=> タグで部分的に変更できる。",
+  "osd.width": "文字の幅の倍率。2 で横倍角。<width=> タグで部分的に変えられ、その値はこの倍率に掛かる。",
+  "osd.height": "文字の高さの倍率。2 で縦倍角。<height=> タグで部分的に変えられ、その値はこの倍率に掛かる。",
+  "osd.letter_spacing": "字と字の間に足す幅。16 で全角 1 字ぶん空く。負の値で詰まる。<spacing=> タグで部分的に変更できる。",
+  "osd.line_spacing": "行と行の間に足す高さ。16 で 1 字ぶん空く。負の値で詰まる。<leading=> タグで部分的に変更できる。",
   "osd.opacity": "OSD 全体の不透明度。0 で透明、1 で不透明。",
   "osd.font":
-    "表示に使うフォントファイル (.ttf / .otf / .ttc)。空なら内蔵のドットフォント (半角カナ対応)。\n" +
+    "表示に使うフォント。内蔵の書体か、フォントファイル (.ttf / .otf / .ttc) を選ぶ。\n" +
+    "RARVS OSD: 英数字と記号、一部の漢字。jiskan16 / jiskan24: JIS 第一・第二水準の漢字とかな。漢字 ROM を積んだデッキ風になる。\n" +
     "例: C:\\Windows\\Fonts\\msgothic.ttc (日本語も表示できる)。フォントにない文字は内蔵フォントで代用する。",
   "osd.font_index": ".ttc (フォントコレクション) の中のどのフォントを使うか。msgothic.ttc なら 0 = MS ゴシック、2 = MS P ゴシック。",
   "osd.font_dots":
     "外部フォントを 1 文字の高さあたり何ドットで描くか。16 で漢字 ROM 風のドット文字になる。0 はなめらかに描く。内蔵のドットフォントは 16 ドット。",
   "osd.smoothing":
-    "ドット表示の斜めの角を滑らかにする方式。外部フォントをドットで描くときにだけ効く。\n" +
+    "ドット表示の斜めの角を滑らかにする方式。外部フォントをドットで描くときと、jiskan16 / jiskan24 に効く。\n" +
     "SAA5050: テレテキストの文字発生器の方式。斜めの角を半ドットで埋める。\n" +
     "EPX (Scale2x / 3x): 色を混ぜずに段差を細かくする。角は丸くなる。\n" +
     "MMPX: EPX の改良。直角を保ったまま斜めを滑らかにする。色は混ざらない。\n" +
@@ -2782,9 +2792,9 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
   "osd.mode": (p) => p.osd.enabled,
   "osd.markup": (p) => p.osd.enabled,
   "osd.font_index": (p) => /\.(ttc|otc)$/i.test(p.osd.font.trim()),
-  "osd.font_dots": (p) => p.osd.font.trim() !== "",
-  "osd.smoothing": (p) => p.osd.font.trim() !== "",
-  "osd.smoothing_scale": (p) => p.osd.font.trim() !== "" && p.osd.smoothing !== "none" && p.osd.smoothing !== "saa5050",
+  "osd.font_dots": (p) => isFontFile(p.osd.font),
+  "osd.smoothing": (p) => isFontFile(p.osd.font) || isKanjiRom(p.osd.font),
+  "osd.smoothing_scale": (p) => (isFontFile(p.osd.font) || isKanjiRom(p.osd.font)) && p.osd.smoothing !== "none" && p.osd.smoothing !== "saa5050",
 
   // テープ (アナログ)
   "tape.": analogTape,

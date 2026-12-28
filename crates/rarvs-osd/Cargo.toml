@@ -1,0 +1,21 @@
+[package]
+name = "rarvs-osd"
+description = "On-screen display (text, dot art, meters) for any picture size, pixel aspect and rate"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+# ページを切り替える Lua のスクリプト (同梱の Lua 5.4 をビルドするので C コンパイラが要る)
+script = ["dep:mlua"]
+# 画像ファイルの要素
+image = ["dep:image"]
+
+[dependencies]
+rarvs-core = { path = "../rarvs-core" }
+# JIS X 0208 の区点と jiskan16
+rarvs-jtes = { path = "../rarvs-jtes" }
+serde.workspace = true
+fontdue = "0.9"
+mlua = { version = "0.11", features = ["lua54", "vendored", "send"], optional = true }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "webp"], optional = true }

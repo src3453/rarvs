@@ -3,14 +3,17 @@
 //! 要素はそれぞれ書体・色・点滅などの属性と、重ねる段 ([`OsdMode`]) を持つ。段ごとに 1 枚の
 //! [`Overlay`] にまとめて描いておき、パイプラインが対応する場所で重ねる。
 //! 描いた要素は中身が変わるまで使い回す。
+//!
+//! いつも出す要素の手前に、進行役 ([`crate::director`]) が選んだページの要素を重ねる。
 
-use super::face::{self, Face, Mask};
-use super::markup::{Align, Context, Glyph, Rgba, Style, band_pad, bands, layout_from, parse_color};
-use super::overlay::Overlay;
-use super::smooth::Smoothing;
+use crate::face::{self, Face, Mask};
+use crate::director::Playout;
+use crate::markup::{self, Align, Context, Glyph, Rgba, Style, band_pad, bands, layout_from, parse_color};
+use crate::overlay::Overlay;
+use crate::smooth::Smoothing;
 use crate::params::*;
-use crate::timing::Standard;
-use crate::vbi::Timecode;
+use crate::Screen;
+use rarvs_core::timecode::Timecode;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -20,14 +23,17 @@ const DOT_LINES: f32 = 1.5;
 const MAX_DOTS: usize = 256;
 /// 縁取りの太さの上限 [画素]
 const MAX_EDGE: u32 = 16;
+/// 流す要素の画像の一辺の上限 [画素]
+const MAX_SCROLL: i32 = 16_384;
 /// 文字マスクを溜めておく数
 const MASK_CACHE: usize = 2048;
 
 const NONE: Rgba = Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 };
 
-/// 1 フィールドぶんの入力
+/// 1 回の更新 (インターレースなら 1 フィールド、順次走査なら 1 フレーム) の入力
 #[derive(Clone, Copy, Debug)]
 pub struct SceneInput {
+    /// 何回目の更新か。時計や点滅は、これと [`Screen::rate`] で進む
     pub field_index: u64,
     pub timecode: Timecode,
     /// 音声の左右のピーク (0..1)。None ならシミュレーションする
@@ -37,13 +43,15 @@ pub struct SceneInput {
 /// 要素の枠 [画素] (左, 上, 右, 下)
 pub type Rect = [i32; 4];
 
-type MaskKey = (usize, char, u32, u32, u32, Smoothing, u32);
+type MaskKey = (usize, char, u32, u32, u32, Smoothing, (u32, u32));
 
 pub struct OsdScene {
-    std: &'static Standard,
+    screen: Screen,
     layers: [Option<Layer>; 4],
     faces: HashMap<(String, u32, u32), Arc<Face>>,
     masks: HashMap<MaskKey, Arc<(Mask, Mask)>>,
+    #[cfg(feature = "image")]
+    pictures: HashMap<String, Option<Arc<Picture>>>,
     audio: Ballistics,
     simulated: Ballistics,
 }
@@ -56,10 +64,32 @@ struct Layer {
 /// 描いた要素。`look` が同じなら描き直さない
 struct Item {
     look: Look,
-    shown: bool,
+    pose: Pose,
     x: i32,
     y: i32,
+    /// 背景を含む枠 (流さないときの位置)
+    rect: Rect,
     sprite: Overlay,
+}
+
+/// 描いた要素の重ね方。変わっても、要素は描き直さずに済む
+#[derive(Clone, Copy, PartialEq)]
+struct Pose {
+    opacity: f32,
+    /// 位置のずれ [画素]
+    dx: i32,
+    dy: i32,
+    /// 左から見せる割合
+    part: f32,
+}
+
+/// 要素の属するページの出かかり具合
+#[derive(Clone, Copy)]
+struct Entrance {
+    amount: f32,
+    kind: OsdTransitionKind,
+    /// 出始めてからの時間 [秒]
+    age: f64,
 }
 
 #[derive(Clone, PartialEq)]
@@ -72,6 +102,44 @@ struct Look {
 enum Drawing {
     Text(Vec<Glyph>),
     Dots(Grid),
+    /// 四角の大きさ [画素]
+    Box(f32, f32),
+    #[cfg(feature = "image")]
+    Picture(Arc<Picture>, f32, f32),
+}
+
+/// 読み込んだ画像 (乗算済みアルファの 4 面)
+#[cfg(feature = "image")]
+struct Picture {
+    w: usize,
+    h: usize,
+    planes: [Vec<f32>; 4],
+}
+
+/// 同じ読み込みの結果なら同じ絵
+#[cfg(feature = "image")]
+impl PartialEq for Picture {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self, other)
+    }
+}
+
+#[cfg(feature = "image")]
+impl Picture {
+    fn open(path: &str) -> Option<Self> {
+        /// 画面より細かい画像を、読み込みで縮めておく大きさ
+        const MAX: u32 = 2048;
+        let mut img = image::open(path).ok()?;
+        if img.width().max(img.height()) > MAX {
+            img = img.thumbnail(MAX, MAX);
+        }
+        let img = img.to_rgba8();
+        let plane = |k: usize| {
+            let value = |p: &image::Rgba<u8>| p[k] as f32 / 255.0 * if k < 3 { p[3] as f32 / 255.0 } else { 1.0 };
+            img.pixels().map(value).collect()
+        };
+        Some(Self { w: img.width() as usize, h: img.height() as usize, planes: [0, 1, 2, 3].map(plane) })
+    }
 }
 
 /// 色番号の格子 (0 = 透明、n = colors[n - 1])
@@ -103,12 +171,14 @@ fn within(v: f32, lo: f32, hi: f32, other: f32) -> f32 {
 }
 
 impl OsdScene {
-    pub fn new(std: &'static Standard) -> Self {
+    pub fn new(screen: impl Into<Screen>) -> Self {
         Self {
-            std,
+            screen: screen.into(),
             layers: [const { None }; 4],
             faces: HashMap::new(),
             masks: HashMap::new(),
+            #[cfg(feature = "image")]
+            pictures: HashMap::new(),
             audio: Ballistics::default(),
             simulated: Ballistics::default(),
         }
@@ -125,15 +195,23 @@ impl OsdScene {
     }
 
     /// 表示内容を 1 フィールド進める
-    pub fn update(&mut self, p: &OsdParams, input: &SceneInput) {
-        if p.elements.is_empty() {
+    pub fn update(&mut self, p: &OsdParams, input: &SceneInput, playout: &Playout) {
+        if p.elements.is_empty() && playout.pages.is_empty() {
             return self.clear();
         }
-        let state = self.advance(p, input);
-        let mut drawn: [Vec<(Look, bool)>; 4] = Default::default();
-        for e in p.elements.iter().filter(|e| e.enabled) {
-            if let Some(drawing) = self.drawing(p, e, &state) {
-                drawn[slot(e.stage)].push((Look { element: e.clone(), drawing }, state.shown(e)));
+        let state = self.advance(p, input, playout);
+        let mut drawn: [Vec<(Look, Entrance, bool)>; 4] = Default::default();
+        let always = Entrance { amount: 1.0, kind: OsdTransitionKind::Cut, age: playout.time };
+        let pages = playout.pages.iter().filter_map(|v| {
+            let page = p.pages.get(v.page)?;
+            let kind = if v.leaving { page.leave.kind } else { page.enter.kind };
+            Some((&page.elements, Entrance { amount: v.amount, kind, age: v.age }))
+        });
+        for (elements, entrance) in std::iter::once((&p.elements, always)).chain(pages) {
+            for e in elements.iter().filter(|e| e.enabled) {
+                if let Some(drawing) = self.drawing(p, e, &state) {
+                    drawn[slot(e.stage)].push((Look { element: e.clone(), drawing }, entrance, state.shown(e)));
+                }
             }
         }
         for (i, looks) in drawn.into_iter().enumerate() {
@@ -142,27 +220,33 @@ impl OsdScene {
                 continue;
             }
             let mut layer =
-                self.layers[i].take().unwrap_or_else(|| Layer { overlay: Overlay::new(self.std), items: Vec::new() });
+                self.layers[i].take().unwrap_or_else(|| Layer { overlay: Overlay::new(self.screen.width, self.screen.height), items: Vec::new() });
             let mut changed = layer.items.len() != looks.len();
             let mut old = std::mem::take(&mut layer.items).into_iter();
-            for (look, shown) in looks {
-                let item = match old.next() {
-                    Some(o) if o.look == look => {
-                        changed |= o.shown != shown;
-                        Item { shown, ..o }
-                    }
+            for (look, entrance, shown) in looks {
+                let mut item = match old.next() {
+                    Some(o) if o.look == look => o,
                     _ => {
                         changed = true;
+                        let rect = self.place(&look.element, &look.drawing).1;
                         let (x, y, sprite) = self.render(&look);
-                        Item { look, shown, x, y, sprite }
+                        Item { look, pose: Pose { opacity: 0.0, dx: 0, dy: 0, part: 1.0 }, x, y, rect, sprite }
                     }
                 };
+                let mut pose = self.pose(&item.look.element, item.rect, entrance);
+                if !shown {
+                    pose.opacity = 0.0;
+                }
+                changed |= item.pose != pose;
+                item.pose = pose;
                 layer.items.push(item);
             }
             if changed {
                 layer.overlay.clear();
-                for it in layer.items.iter().filter(|i| i.shown) {
-                    layer.overlay.draw(&it.sprite, it.x, it.y, within(it.look.element.opacity, 0.0, 1.0, 1.0));
+                for it in &layer.items {
+                    let x = it.x + it.pose.dx;
+                    let right = if it.pose.part < 1.0 { x + (it.sprite.w as f32 * it.pose.part).round() as i32 } else { i32::MAX };
+                    layer.overlay.draw_until(&it.sprite, x, it.y + it.pose.dy, it.pose.opacity, right);
                 }
             }
             self.layers[i] = Some(layer);
@@ -170,8 +254,8 @@ impl OsdScene {
     }
 
     /// 要素ごとの枠 (`p.elements` と同じ順。描くものがなければ None)
-    pub fn rects(&mut self, p: &OsdParams, input: &SceneInput) -> Vec<Option<Rect>> {
-        let state = self.advance(p, input);
+    pub fn rects(&mut self, p: &OsdParams, input: &SceneInput, playout: &Playout) -> Vec<Option<Rect>> {
+        let state = self.advance(p, input, playout);
         p.elements
             .iter()
             .map(|e| {
@@ -181,14 +265,44 @@ impl OsdScene {
             .collect()
     }
 
-    fn advance(&mut self, p: &OsdParams, input: &SceneInput) -> State {
-        let dt = 1.0 / self.std.field_rate;
+    fn pose(&self, e: &OsdElement, rect: Rect, entrance: Entrance) -> Pose {
+        let (w, h) = (self.screen.width as f32, self.screen.height as f32);
+        let [l, t, r, b] = rect.map(|v| v as f32);
+        // 流す: 画面の端のすぐ外から、反対の端のすぐ外まで
+        let distance = |size: f32, extent: f32| {
+            let gone = entrance.age as f32 * within(e.scroll_speed, 0.0, 1000.0, 0.0) / 100.0 * size;
+            let whole = (size + extent).max(1.0);
+            if e.scroll_repeat { gone % whole } else { gone.min(whole) }
+        };
+        let (mut dx, mut dy) = match e.scroll {
+            OsdScroll::None => (0.0, 0.0),
+            OsdScroll::Left => (w - l - distance(w, r - l), 0.0),
+            OsdScroll::Up => (0.0, h - t - distance(h, b - t)),
+        };
+        let a = entrance.amount.clamp(0.0, 1.0);
+        // 端から入る動きは、止まる手前で遅くする
+        let away = (1.0 - a) * (1.0 - a);
+        let (mut opacity, mut part) = (within(e.opacity, 0.0, 1.0, 1.0), 1.0);
+        match entrance.kind {
+            OsdTransitionKind::Cut => {}
+            OsdTransitionKind::Fade => opacity *= a,
+            OsdTransitionKind::Wipe => part = a,
+            OsdTransitionKind::Left => dx -= away * w,
+            OsdTransitionKind::Right => dx += away * w,
+            OsdTransitionKind::Top => dy -= away * h,
+            OsdTransitionKind::Bottom => dy += away * h,
+        }
+        Pose { opacity, dx: dx.round() as i32, dy: dy.round() as i32, part }
+    }
+
+    fn advance(&mut self, p: &OsdParams, input: &SceneInput, playout: &Playout) -> State {
+        let dt = 1.0 / self.screen.rate;
         self.simulated.step(simulated_level(input.field_index as f32 * dt), dt);
         match input.audio {
             Some(a) => self.audio.step(a.map(db), dt),
             None => self.audio = self.simulated,
         }
-        State::new(p, input, self.std, self.audio, self.simulated)
+        State::new(p, input, playout, &self.screen, self.audio, self.simulated)
     }
 
     fn face(&mut self, e: &OsdElement) -> Arc<Face> {
@@ -197,13 +311,7 @@ impl OsdScene {
         if let Some(f) = self.faces.get(&key) {
             return f.clone();
         }
-        let aspect = self.std.sample_aspect();
-        let vcr = || face::vcr(aspect);
-        let f = Arc::new(match path {
-            "" => vcr(),
-            "5x7" => Face::Builtin,
-            _ => face::load(path, key.1, key.2, aspect).unwrap_or_else(|_| vcr()),
-        });
+        let f = Arc::new(face::open(path, key.1, key.2, &self.screen).unwrap_or_else(|_| face::vcr(self.screen.sample_aspect)));
         self.faces.insert(key, f.clone());
         f
     }
@@ -213,12 +321,13 @@ impl OsdScene {
             OsdContent::Text(t) => {
                 let style = Style {
                     color: color(&e.color).unwrap_or(NONE),
-                    // 要素の背景は文字ごとの帯ではなく 1 枚の四角にするので、ここでは付けない
-                    bg: None,
                     edge: color(&e.edge),
                     shadow: color(&e.shadow),
-                    blink: false,
-                    size: e.size.clamp(1, 8),
+                    // 要素の背景は文字ごとの帯ではなく 1 枚の四角にするので、ここでは付けない。
+                    // 縦横の倍率は、並べ終わった全体に掛ける
+                    gap: markup::gap(e.letter_spacing),
+                    leading: markup::gap(e.line_spacing),
+                    ..Style::plain(e.size.clamp(1, 8) * self.screen.scale)
                 };
                 let align = match e.align {
                     OsdAnchor::Start => Align::Left,
@@ -240,14 +349,29 @@ impl OsdScene {
                 graphic_grid(g, e, frame_of(u, g.frames.len(), state)).map(Drawing::Dots)
             }
             OsdContent::Meter(m) => Some(Drawing::Dots(meter_grid(m, e, state))),
+            OsdContent::Box(b) => {
+                let (sx, sy) = stretch(e);
+                let size = |v: f32, whole: usize| (within(v, 0.0, 200.0, 10.0) / 100.0 * whole as f32).max(1.0);
+                Some(Drawing::Box(size(b.w, self.screen.width) * sx, size(b.h, self.screen.height) * sy))
+            }
+            #[cfg(feature = "image")]
+            OsdContent::Image(i) => {
+                let picture = self.pictures.entry(i.path.clone()).or_insert_with(|| Picture::open(&i.path).map(Arc::new)).clone()?;
+                let (sx, sy) = stretch(e);
+                let h = (within(i.h, 0.0, 200.0, 10.0) / 100.0 * self.screen.height as f32).max(1.0);
+                let w = h * picture.w as f32 / picture.h as f32 * self.screen.sample_aspect;
+                Some(Drawing::Picture(picture, w * sx, h * sy))
+            }
+            #[cfg(not(feature = "image"))]
+            OsdContent::Image(_) => None,
         }
     }
 
     /// 1 ドットの大きさ [サンプル, ライン]
     fn dot(&self, e: &OsdElement) -> (f32, f32) {
         let (sx, sy) = stretch(e);
-        let u = DOT_LINES * e.size.clamp(1, 8) as f32;
-        (u * self.std.sample_aspect() * sx, u * sy)
+        let u = DOT_LINES * (e.size.clamp(1, 8) * self.screen.scale) as f32;
+        (u * self.screen.sample_aspect * sx, u * sy)
     }
 
     /// 中身の原点の位置と、背景の余白を含む枠
@@ -261,9 +385,12 @@ impl OsdScene {
                 (cells, stretch(e))
             }
             Drawing::Dots(g) => ((0.0, 0.0, g.w as f32, g.h as f32), self.dot(e)),
+            Drawing::Box(w, h) => ((0.0, 0.0, *w, *h), (1.0, 1.0)),
+            #[cfg(feature = "image")]
+            Drawing::Picture(_, w, h) => ((0.0, 0.0, *w, *h), (1.0, 1.0)),
         };
         let (l, t, r, b) = (l * ux, t * uy, r * ux, b * uy);
-        let (w, h) = self.std.image_size();
+        let (w, h) = (self.screen.width, self.screen.height);
         let at = |v: f32, size: usize| within(v, -100.0, 200.0, 0.0) / 100.0 * size as f32;
         let from = |a: OsdAnchor, lo: f32, hi: f32| match a {
             OsdAnchor::Start => lo,
@@ -272,12 +399,14 @@ impl OsdScene {
         };
         let ox = (at(e.x, w) - from(e.align, l, r)).round() as i32;
         let oy = (at(e.y, h) - from(e.valign, t, b)).round() as i32;
-        let pad = if color(&e.bg).is_some() { e.bg_pad.min(200) as i32 } else { 0 };
+        let pad = if color(&e.bg).is_some() { e.bg_pad.min(200) } else { 0 };
+        let (px, py) = self.screen.pixels(pad);
+        let (px, py) = (px as i32, py as i32);
         let rect = [
-            ox + l.floor() as i32 - pad,
-            oy + t.floor() as i32 - pad,
-            ox + r.ceil() as i32 + pad,
-            oy + b.ceil() as i32 + pad,
+            ox + l.floor() as i32 - px,
+            oy + t.floor() as i32 - py,
+            ox + r.ceil() as i32 + px,
+            oy + b.ceil() as i32 + py,
         ];
         ((ox, oy), rect)
     }
@@ -287,23 +416,28 @@ impl OsdScene {
         let e = &look.element;
         let ((ox, oy), rect) = self.place(e, &look.drawing);
         // 縁取り・影・枠からはみ出す字形のぶんを足し、画面に入る範囲だけ描く
-        let edge = e.edge_width.min(MAX_EDGE);
-        let shadow = e.shadow_offset.min(64) as i32;
+        let edge = self.screen.pixels(e.edge_width.min(MAX_EDGE));
+        let (shadow_x, shadow_y) = self.screen.pixels(e.shadow_offset.min(64));
+        let (shadow_x, shadow_y) = (shadow_x as i32, shadow_y as i32);
         // 文字の帯 (`<bg>`) の余白は、枠には数えない
         let band = match &look.drawing {
             Drawing::Text(glyphs) => {
                 let (sx, sy) = stretch(e);
-                let pads = glyphs.iter().filter(|g| g.style.bg.is_some()).map(|g| band_pad(g.style.size, self.std.sample_aspect()));
+                let pads = glyphs.iter().filter(|g| g.style.bg.is_some()).map(|g| band_pad(g.style.size, self.screen.sample_aspect));
                 pads.map(|(x, y)| (x as f32 * sx).max(y as f32 * sy).ceil() as i32).max().unwrap_or(0)
             }
-            Drawing::Dots(_) => 0,
+            _ => 0,
         };
-        let margin = (edge as i32 + shadow).max(band) + 32;
-        let (w, h) = self.std.image_size();
-        let (x0, y0) = ((rect[0] - margin).max(0), (rect[1] - margin).max(0));
-        let (x1, y1) = ((rect[2] + margin).min(w as i32), (rect[3] + margin).min(h as i32));
+        let margin = (edge.0.max(edge.1) as i32 + shadow_x.max(shadow_y)).max(band) + 32 * self.screen.scale as i32;
+        let (w, h) = (self.screen.width, self.screen.height);
+        // 流す要素は、画面の外にある所も描いておく
+        let span = |lo: i32, hi: i32, size: usize, whole: bool| {
+            if whole { (lo - margin, (hi + margin).min(lo - margin + MAX_SCROLL)) } else { ((lo - margin).max(0), (hi + margin).min(size as i32)) }
+        };
+        let (x0, x1) = span(rect[0], rect[2], w, e.scroll == OsdScroll::Left);
+        let (y0, y1) = span(rect[1], rect[3], h, e.scroll == OsdScroll::Up);
         let size = |a: i32, b: i32| (b - a).max(0) as usize;
-        let mut out = Overlay::with_size(self.std, size(x0, x1), size(y0, y1));
+        let mut out = Overlay::new(size(x0, x1), size(y0, y1));
         if out.data.is_empty() {
             return (x0, y0, out);
         }
@@ -312,24 +446,34 @@ impl OsdScene {
             out.fill(rect[0] - x0, rect[1] - y0, rect[2] - x0, rect[3] - y0, bg);
         }
         let smoothing = Smoothing::new(e.smoothing, e.smoothing_scale);
+        // 影 → 縁取り → 絵 の順に重ねる。`whole` は絵の透明でない部分の形
+        let stamp = |out: &mut Overlay, whole: &Mask, picture: &Overlay| {
+            if let Some(c) = color(&e.shadow) {
+                out.blit(whole, ox + shadow_x, oy + shadow_y, c);
+            }
+            if let Some(c) = color(&e.edge).filter(|_| edge.1 > 0) {
+                out.blit(&whole.dilate(edge.0 as usize, edge.1 as usize), ox, oy, c);
+            }
+            out.draw(picture, ox + whole.x, oy + whole.y, 1.0);
+        };
         match &look.drawing {
             Drawing::Text(glyphs) => {
                 let (sx, sy) = stretch(e);
                 let face = self.face(e);
                 let px = |v: i32, s: f32| (v as f32 * s).round() as i32;
-                for ([l, t, r, b], bg) in bands(glyphs, self.std.sample_aspect()) {
+                for ([l, t, r, b], bg) in bands(glyphs, self.screen.sample_aspect) {
                     out.fill(ox + px(l, sx), oy + px(t, sy), ox + px(r, sx), oy + px(b, sy), bg);
                 }
                 let masks: Vec<_> =
-                    glyphs.iter().map(|g| self.glyph(&face, g.ch, g.style.size, (sx, sy), smoothing, edge)).collect();
+                    glyphs.iter().map(|g| self.glyph(&face, g.ch, g.style.size, combined(&g.style, (sx, sy)), smoothing, edge)).collect();
                 let each = || glyphs.iter().zip(&masks).map(|(g, m)| (g, m, ox + px(g.x, sx), oy + px(g.y, sy)));
                 for (g, m, x, y) in each() {
                     if let Some(c) = g.style.shadow {
-                        out.blit(&m.0, x + shadow, y + shadow, c);
+                        out.blit(&m.0, x + shadow_x, y + shadow_y, c);
                     }
                 }
                 for (g, m, x, y) in each() {
-                    if let Some(c) = g.style.edge.filter(|_| edge > 0) {
+                    if let Some(c) = g.style.edge.filter(|_| edge.1 > 0) {
                         out.blit(&m.1, x, y, c);
                     }
                 }
@@ -348,12 +492,12 @@ impl OsdScene {
                     .iter()
                     .map(|c| face::resample(c, n * g.w, n * g.h, ux / n as f32, uy / n as f32, 0.0, 0.0))
                     .collect();
+                let colors: Vec<Rgba> = labels.iter().map(|&l| g.color(l)).collect();
                 let Some(first) = masks.first() else { return (x0, y0, out) };
                 // 透明でない部分全体の形 (色の境目では被覆率を足し合わせる)
                 let mut whole = Mask { data: vec![0.0; first.data.len()], ..first.clone() };
-                let mut picture = Overlay::with_size(self.std, whole.w, whole.h);
-                for (m, &l) in masks.iter().zip(&labels) {
-                    let c = g.color(l);
+                let mut picture = Overlay::new(whole.w, whole.h);
+                for (m, c) in masks.iter().zip(&colors) {
                     for ((o, w), &a) in picture.data.iter_mut().zip(&mut whole.data).zip(&m.data) {
                         let a = a * c.a;
                         *w = (*w + a).min(1.0);
@@ -363,13 +507,25 @@ impl OsdScene {
                     }
                 }
                 picture.mark_all();
-                if let Some(c) = color(&e.shadow) {
-                    out.blit(&whole, ox + shadow, oy + shadow, c);
+                stamp(&mut out, &whole, &picture);
+            }
+            Drawing::Box(bw, bh) => {
+                let mask = face::resample(&[1.0], 1, 1, *bw, *bh, 0.0, 0.0);
+                let c = color(&e.color).unwrap_or(NONE);
+                let mut picture = Overlay::new(mask.w, mask.h);
+                picture.blit(&mask, 0, 0, c);
+                let whole = Mask { data: mask.data.iter().map(|a| a * c.a).collect(), ..mask };
+                stamp(&mut out, &whole, &picture);
+            }
+            #[cfg(feature = "image")]
+            Drawing::Picture(p, bw, bh) => {
+                let [r, g, b, a] = p.planes.each_ref().map(|s| face::resample(s, p.w, p.h, bw / p.w as f32, bh / p.h as f32, 0.0, 0.0));
+                let mut picture = Overlay::new(a.w, a.h);
+                for (i, o) in picture.data.iter_mut().enumerate() {
+                    *o = [r.data[i], g.data[i], b.data[i], a.data[i]];
                 }
-                if let Some(c) = color(&e.edge).filter(|_| edge > 0) {
-                    out.blit(&whole.dilate(edge as usize, edge as usize), ox, oy, c);
-                }
-                out.draw(&picture, ox + whole.x, oy + whole.y, 1.0);
+                picture.mark_all();
+                stamp(&mut out, &a, &picture);
             }
         }
         (x0, y0, out)
@@ -382,7 +538,7 @@ impl OsdScene {
         size: u32,
         scale: (f32, f32),
         smoothing: Smoothing,
-        edge: u32,
+        edge: (u32, u32),
     ) -> Arc<(Mask, Mask)> {
         if self.masks.len() > MASK_CACHE {
             self.masks.clear();
@@ -393,7 +549,7 @@ impl OsdScene {
             .entry(key)
             .or_insert_with(|| {
                 let m = face.mask_with(ch, size, scale, smoothing);
-                let e = if edge > 0 { m.dilate(edge as usize, edge as usize) } else { Mask::default() };
+                let e = if edge.1 > 0 { m.dilate(edge.0 as usize, edge.1 as usize) } else { Mask::default() };
                 Arc::new((m, e))
             })
             .clone()
@@ -407,7 +563,12 @@ impl Grid {
 }
 
 fn stretch(e: &OsdElement) -> (f32, f32) {
-    (within(e.width, 0.1, 8.0, 1.0), within(e.height, 0.1, 8.0, 1.0))
+    markup::stretch(e.width, e.height)
+}
+
+/// 要素の倍率に、タグで付けた倍率を掛ける
+fn combined(s: &Style, (sx, sy): (f32, f32)) -> (f32, f32) {
+    markup::stretch(s.stretch.0 * sx, s.stretch.1 * sy)
 }
 
 /// 角の補間に使う 2 色の差 (0..1)。違う色なら 0 にはしない
@@ -531,15 +692,10 @@ struct State {
 }
 
 impl State {
-    fn new(p: &OsdParams, input: &SceneInput, std: &'static Standard, audio: Ballistics, simulated: Ballistics) -> Self {
-        let ctx = Context::new(&p.start_datetime, input.field_index, std.field_rate);
+    fn new(p: &OsdParams, input: &SceneInput, playout: &Playout, screen: &Screen, audio: Ballistics, simulated: Ballistics) -> Self {
+        let ctx = Context::on(screen, &p.start_datetime, input.field_index);
         let s = &p.sim;
-        let minutes = (ctx.elapsed() / 60.0) as f32 * within(s.rate, 0.0, 10_000.0, 1.0);
-        let total = within(s.tape_minutes, 0.1, 10_000.0, 120.0);
-        let left = (total - within(s.tape_used, 0.0, total, 0.0) - minutes).max(0.0);
-        let battery = (within(s.battery_start, 0.0, 100.0, 100.0) / 100.0
-            - minutes / within(s.battery_minutes, 0.1, 100_000.0, 90.0))
-        .max(0.0);
+        let (left, battery) = s.left(ctx.elapsed());
         // 残り時間は分の端数を切り上げる (120 分テープは 2:00 から始まる)
         let min = left.ceil() as u32;
         let ctx = ctx.with_vars(vec![
@@ -547,10 +703,12 @@ impl State {
             ("remain_min", min.to_string()),
             ("battery", format!("{:.0}", (battery * 100.0).ceil())),
         ]);
-        let ctx = ctx.with_timecode(input.timecode, std, (input.field_index & 1) as u8);
+        let ctx = ctx.with_user(playout.vars.clone());
+        let ctx = if let Some(now) = playout.now { ctx.with_now(now) } else { ctx };
+        let ctx = ctx.with_timecode(input.timecode, screen.timecode, screen.field(input.field_index));
         Self {
             ctx,
-            tape: left / total,
+            tape: left / s.tape_total(),
             battery,
             tape_low: left <= s.tape_low,
             battery_low: battery * 100.0 <= s.battery_low,

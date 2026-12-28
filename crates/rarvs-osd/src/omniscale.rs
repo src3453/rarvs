@@ -44,7 +44,7 @@ pub(super) fn omniscale(
             for (ox, px, kx) in halves(x) {
                 for (oy, py, ky) in halves(y).into_iter().filter(|h| h.2 * kx > 0.0) {
                     let g = |dx: isize, dy: isize| {
-                        super::smooth::at(src, w, h, (x / n) as isize + ox * dx, (y / n) as isize + oy * dy)
+                        crate::smooth::at(src, w, h, (x / n) as isize + ox * dx, (y / n) as isize + oy * dy)
                     };
                     let weights = sample(&g, px, py, n, differs);
                     for (i, m) in weights.into_iter().enumerate().filter(|(_, m)| *m > 0.0) {

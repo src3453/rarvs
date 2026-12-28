@@ -107,7 +107,7 @@ Weapons → reCamcorder → reCamcorder (`weapon_recamcorder`)。手に持って
 | `recam_date_format` | 0 `OCT. 31 1998` (表示が日本語なら `1998年10月31日`)、1 `1998.10.31`、2 `31.10.1998`、3 `1998.10.31 21:34` (日付と時刻を 1 行に並べる)、4 同じものを日付、時刻の順に 2 行で出す。3 と 4 はいつも 24 時間表示 |
 | `recam_24h` / `seconds` | 1 で 24 時間表示 / 秒も出す |
 
-画面表示は RARVS の OSD (`rarvs_composite::osd`) が描く。日時はテープに記録されて劣化を受け、
+画面表示は RARVS の OSD (`rarvs_osd`) が描く。日時はテープに記録されて劣化を受け、
 REC・カウンタ・電池・テープ残量・ズームはテープの後のコンポジット信号に重ねる。バッテリーとテープの残量はシミュレーション。
 
 `recam_osd 3` の内容は `data/recamcorder/osd.txt` (テープの後に重ねる) と `osd_tape.txt` (テープに録画される) に入る。`recam_osd_edit` のウィンドウで書くと、すぐ画面に出る。

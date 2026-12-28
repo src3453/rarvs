@@ -237,12 +237,9 @@ export const chrome: Record<string, string> = {
   "defaults.dblclick": "(double-click for the default)",
 
   // フォント
-  "font.placeholder": "Built-in dot font",
   "text.presets": "Pick a format",
   "text.custom": "Custom",
   "font.pick": "Pick a font file",
-  "font.internal": "Built-in",
-  "font.internal.title": "Restore the built-in font",
   "font.ok": "Loaded OK: {name}",
   "font.fallback": "{error} (showing with the built-in font)",
 
@@ -252,6 +249,7 @@ export const chrome: Record<string, string> = {
   "error.exportFailed": "Export failed: {error}",
   "error.exportDone": "Export finished",
   "dialog.videoImage": "Video / image",
+  "dialog.image": "Image",
   "dialog.all": "All files",
   "dialog.video": "Video",
   "dialog.json": "JSON",

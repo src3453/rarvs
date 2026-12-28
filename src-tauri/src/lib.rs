@@ -11,6 +11,7 @@ mod maccap;
 #[cfg(not(windows))]
 mod monitor;
 mod muse;
+mod osd;
 mod outputs;
 mod procaudio;
 mod scope;
@@ -32,8 +33,9 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use tauri::{Manager, State};
 use tauri::ipc::Response;
-use rarvs_composite::osd::{OsdScene, SceneInput};
-use rarvs_composite::vbi::Timecode;
+use rarvs_core::aspect::{FOUR_THREE, SIXTEEN_NINE};
+use rarvs_core::timecode::Timecode;
+use rarvs_osd::{OsdScene, SceneInput, Screen};
 use rarvs_ntsc::Params;
 use rarvs_ntsc::params::{OsdParams, TvStandard};
 
@@ -525,29 +527,57 @@ async fn load_osd(path: PathBuf) -> Result<OsdParams, String> {
 struct OsdLayout {
     width: usize,
     height: usize,
+    /// マークアップの `<pos=X,Y>` の座標の範囲
+    markup: (usize, usize),
     /// 要素と同じ順の (左, 上, 右, 下) [画素]。描くものがなければ null
     rects: Vec<Option<[i32; 4]>>,
 }
 
 #[tauri::command]
-async fn osd_layout(osd: OsdParams, standard: TvStandard) -> OsdLayout {
+async fn osd_layout(engine: State<'_, Engine>, params: OsdParams, standard: TvStandard, hd: bool, wide: bool) -> Result<OsdLayout, String> {
+    // スクリプトの値と時刻は、いま映っているものに合わせる
+    let playout = engine.shared.director.lock().unwrap().playout();
     // 書体を読み直さないよう使い回す
-    static SCENE: Mutex<Option<(TvStandard, OsdScene)>> = Mutex::new(None);
-    let std = standard.spec();
+    static SCENE: Mutex<Option<(Screen, OsdScene)>> = Mutex::new(None);
+    let screen = if hd {
+        osd::hd_screen(muse::FORMAT.size)
+    } else {
+        osd::sd_screen(standard.spec(), if wide { SIXTEEN_NINE } else { FOUR_THREE })
+    };
     let mut slot = SCENE.lock().unwrap();
-    if slot.as_ref().is_none_or(|s| s.0 != standard) {
-        *slot = Some((standard, OsdScene::new(std)));
+    if slot.as_ref().is_none_or(|s| s.0 != screen) {
+        *slot = Some((screen, OsdScene::new(screen)));
     }
     let scene = &mut slot.as_mut().unwrap().1;
-    let input = SceneInput { field_index: 0, timecode: Timecode::from_frame(std, 0), audio: None };
-    let (width, height) = std.image_size();
-    OsdLayout { width, height, rects: scene.rects(&osd, &input) }
+    let input = SceneInput { field_index: 0, timecode: Timecode::from_frame(screen.timecode, 0), audio: None };
+    let rects = scene.rects(&params, &input, &playout);
+    Ok(OsdLayout { width: screen.width, height: screen.height, markup: screen.markup_size, rects })
+}
+
+/// 出ている OSD のページと、スクリプトの状態
+#[tauri::command]
+fn osd_status(engine: State<'_, Engine>) -> rarvs_osd::director::Status {
+    let params = engine.shared.params.lock().unwrap();
+    engine.shared.director.lock().unwrap().status(&params.osd)
+}
+
+/// OSD のページを手動で出す・消す。消すと、条件に任せた状態に戻る
+#[tauri::command]
+fn osd_cue(engine: State<'_, Engine>, page: String, show: bool) {
+    let cue = if show { rarvs_osd::Cue::Restart } else { rarvs_osd::Cue::Auto };
+    engine.shared.director.lock().unwrap().cue(&page, cue);
+}
+
+/// 編集のため、条件によらず `page` だけを出す。`on` が false なら実際の動作に戻す
+#[tauri::command]
+fn osd_preview(engine: State<'_, Engine>, on: bool, page: Option<String>) {
+    engine.shared.director.lock().unwrap().set_preview(on.then_some(page));
 }
 
 /// フォントファイルを読めるか確かめ、フォント名を返す
 #[tauri::command]
 async fn check_font(path: String, index: u32) -> Result<String, String> {
-    rarvs_composite::osd::face::describe(&path, index)
+    rarvs_osd::face::describe(&path, index)
 }
 
 /// 起動時の表示モード (`--simple` / `--detail` / `--mode simple|detail`)。
@@ -668,6 +698,9 @@ pub fn run() {
             save_osd,
             load_osd,
             osd_layout,
+            osd_status,
+            osd_cue,
+            osd_preview,
             check_font,
             get_crt_info,
             reload_crt,

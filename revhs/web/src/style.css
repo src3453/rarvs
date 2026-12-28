@@ -7,7 +7,7 @@
 /* RARVS の画面の文字。デッキの画面は、同じ原本 (rarvs_osd.txt) から本体が描く */
 @font-face {
   font-family: "RARVS OSD";
-  src: url("../../../crates/rarvs-composite/fonts/rarvs_osd.ttf") format("truetype");
+  src: url("../../../crates/rarvs-osd/fonts/rarvs_osd.ttf") format("truetype");
 }
 
 :root {

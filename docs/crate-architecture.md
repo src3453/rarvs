@@ -13,7 +13,8 @@
 | Crate | Responsibility | Status |
 | --- | --- | --- |
 | `rarvs-core` | Shared filters, SIMD, deterministic RNG, setup, raster/timing primitives, and shared image frame types | Implemented in `crates/rarvs-core`; timing and raster stay here as low-level shared primitives |
-| `rarvs-composite` | Base composite signal crate: `Field`/`YiqFrame`, timing re-exports, encoder/receiver, component output, OSD, VBI, raw output, and the composite GPU host/shaders | Implemented in `crates/rarvs-composite`; parent of `rarvs-ntsc` and `rarvs-pal` |
+| `rarvs-composite` | Base composite signal crate: `Field`/`YiqFrame`, timing re-exports, encoder/receiver, component output, OSD insertion into the signal, VBI, raw output, and the composite GPU host/shaders | Implemented in `crates/rarvs-composite`; parent of `rarvs-ntsc` and `rarvs-pal` |
+| `rarvs-osd` | On-screen display: fonts, markup, scene elements, pages with their director (optional Lua, feature `script`), and settings. Draws on a `Screen` (size, pixel aspect, rate), so it knows no video system | Implemented in `crates/rarvs-osd`; depends on `rarvs-core` and `rarvs-jtes`. `rarvs-composite` inserts the drawn overlay into the composite signal |
 | `rarvs-ntsc` | NTSC/VHS product pipeline: tape model, parameter aggregation, input adjustment, and orchestration | Implemented in `crates/rarvs-ntsc`; depends on `rarvs-composite` |
 | `rarvs-pal` | PAL GPU shader module (`shaders/pal.slang`) and PAL-facing re-exports | Implemented in `crates/rarvs-pal`; depends on `rarvs-composite`. PAL CPU color math lives in the parent because the shared encoder/receiver calls it |
 | `rarvs-tubecam` | Tube-camera CPU model and matching GPU implementation | Implemented in `crates/rarvs-tubecam` |
@@ -54,8 +55,9 @@ rarvs-core
   ├── rarvs-dvdvideo ── rarvs-composite, rarvs-mpeg2, rarvs-mpeg1
   ├── rarvs-vcd ── rarvs-mpeg1 (and rarvs-mpeg2 for shared types)
   ├── rarvs-tubecam
+  ├── rarvs-osd ── rarvs-jtes
   ├── rarvs-composite ── rarvs-cc
-  │        └──────────── rarvs-jtes
+  │        └──────────── rarvs-jtes, rarvs-osd
   │     ├── rarvs-ntsc ── rarvs-tape ── rarvs-magnetic-core
   │     ├── rarvs-pal
   │     ├── rarvs-typec ── rarvs-tape
@@ -67,7 +69,7 @@ rarvs-wvhs ── rarvs-tape ── rarvs-magnetic-core
      └────── rarvs-core
 
 rarvs-gui ── rarvs-composite, rarvs-ntsc, rarvs-fx, rarvs-dvdvideo, rarvs-vcd,
-             rarvs-muse, rarvs-wvhs, rarvs-pal, rarvs-livein
+             rarvs-muse, rarvs-wvhs, rarvs-pal, rarvs-livein, rarvs-osd
 
 revhs ── rarvs-livein (also: rarvs-ntsc, rarvs-tape, rarvs-fx, rarvs-decksound)
 ```
@@ -87,8 +89,8 @@ GPU implementations live with the product whose behavior they accelerate: compos
 3. Move W-VHS to `rarvs-wvhs` and remove its dependency on `rarvs-ntsc`. **Done.**
 4. Merge the composite GPU host and shaders into the composite crate; merge MUSE CPU/GPU into `rarvs-muse`. **Done.**
 5. Extract shared image frame types and move the tube-camera CPU/GPU code and shader generation into `rarvs-tubecam`. **Done.**
-6. Split PAL from the current NTSC/PAL implementation using `rarvs-composite` as the parent crate. **Done:** the composite codec, `Field`, OSD/VBI/raw output, and the GPU host live in `rarvs-composite`; `rarvs-ntsc` and `rarvs-pal` both depend on it, and `rarvs-ntsc` no longer depends on `rarvs-pal`.
-7. Move DV, captions, and remaining effects to their named crates; keep GUI dependencies aligned with the new boundaries. **Done:** `rarvs-dv`, `rarvs-cc`, and `rarvs-fx` are extracted; OSD is part of `rarvs-composite`.
+6. Split PAL from the current NTSC/PAL implementation using `rarvs-composite` as the parent crate. **Done:** the composite codec, `Field`, VBI/raw output, and the GPU host live in `rarvs-composite`; `rarvs-ntsc` and `rarvs-pal` both depend on it, and `rarvs-ntsc` no longer depends on `rarvs-pal`.
+7. Move DV, captions, and remaining effects to their named crates; keep GUI dependencies aligned with the new boundaries. **Done:** `rarvs-dv`, `rarvs-cc`, and `rarvs-fx` are extracted; OSD is `rarvs-osd`.
 
 Keep changes behavior-preserving at each stage. Public JSON parameter shapes, C ABI entry points, Unity/Blender integration contracts, and generated shader names are migration constraints and should be handled explicitly rather than changed as a side effect of package renames.
 

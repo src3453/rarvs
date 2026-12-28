@@ -5,11 +5,11 @@
 //!
 //! - SAA5050: テレテキストの文字発生器の方式。斜めだけでつながる 2 ドットの角を半ドットで埋める (2 倍固定)
 //! - EPX: Scale2x / Scale3x。色を混ぜずに段差だけを細かくする
-//! - MMPX: EPX の改良。直角や 1 ドットの出っ張りを保ち、2:1 の斜めもつなぐ。色は混ぜない ([`super::mmpx`])
-//! - OmniScale: HQnx の改良。周囲の並びから曲線・斜めを描く ([`super::omniscale`])
+//! - MMPX: EPX の改良。直角や 1 ドットの出っ張りを保ち、2:1 の斜めもつなぐ。色は混ぜない ([`crate::mmpx`])
+//! - OmniScale: HQnx の改良。周囲の並びから曲線・斜めを描く ([`crate::omniscale`])
 
-use super::mmpx::mmpx;
-use super::omniscale::omniscale;
+use crate::mmpx::mmpx;
+use crate::omniscale::omniscale;
 pub use crate::params::OsdSmoothing;
 
 /// 補間の方式と倍率
