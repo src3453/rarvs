@@ -206,20 +206,20 @@ impl Menu {
         self.left = LIMIT;
         let items = self.page.items();
         let item = items[self.row];
-        match key {
-            Key::Up => self.row = (self.row + items.len() - 1) % items.len(),
-            Key::Down => self.row = (self.row + 1) % items.len(),
-            Key::Back if self.page == Page::Main => return Action::Close,
-            Key::Back => {
+        match (key, item) {
+            (Key::Up, _) => self.row = (self.row + items.len() - 1) % items.len(),
+            (Key::Down, _) => self.row = (self.row + 1) % items.len(),
+            (Key::Back, _) if self.page == Page::Main => return Action::Close,
+            (Key::Back, _) => {
                 // 開いた項目に戻る
                 self.row = Page::Main.items().iter().position(|i| *i == Item::Open(self.page)).unwrap_or(0);
                 self.page = Page::Main;
             }
-            Key::Enter | Key::Right if let Item::Open(page) = item => (self.page, self.row) = (page, 0),
-            Key::Left | Key::Right if item == Item::Standard => {}
-            Key::Left => return Action::Change(item, -1),
-            Key::Right => return Action::Change(item, 1),
-            Key::Enter => return Action::Change(item, 0),
+            (Key::Enter | Key::Right, Item::Open(page)) => (self.page, self.row) = (page, 0),
+            (Key::Left | Key::Right, Item::Standard) => {}
+            (Key::Left, _) => return Action::Change(item, -1),
+            (Key::Right, _) => return Action::Change(item, 1),
+            (Key::Enter, _) => return Action::Change(item, 0),
         }
         Action::Stay
     }
