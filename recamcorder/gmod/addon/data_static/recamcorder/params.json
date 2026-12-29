@@ -6332,8 +6332,8 @@
      "JTES: header text"
     ],
     "h": [
-     "各ページの上端 (ヘッダ文表示領域、小形文字) に出す文。後ろに番組・ページ番号が付く。{red} などの色指定が使える。",
-     "Text shown at the top of each page (header area, small characters), followed by program and page numbers. Color codes such as {red} work."
+     "各ページの上端 (ヘッダ文表示領域、小形文字) に出す文。後ろに番組・ページ番号が付く。漢字は小形にないので空白になる。{red} などの色指定が使える。",
+     "Text shown at the top of each page (header area, small characters), followed by program and page numbers. Kanji have no small size and appear blank. Color codes such as {red} work."
     ],
     "k": "text"
    },

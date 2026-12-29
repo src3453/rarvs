@@ -66,7 +66,7 @@ pub struct VbiParams {
     pub teletext_lines: u32,
     /// JTES で送る番組の番号 (マガジン 1、0〜999)。最初のライン対で送出第1モードで送る
     pub jtes_program: u16,
-    /// JTES のヘッダ文 (各ページの上端の 1 行。番組・ページ番号を後ろに付ける)
+    /// JTES のヘッダ文 (各ページの上端の 1 行。番組・ページ番号を後ろに付ける)。小形の文字なので漢字は空白になる
     pub jtes_header: String,
     /// JTES のページの本文 (簡易マークアップ)。`---` だけの行でページを分ける (1 ページ目から順に番号を振る)
     pub jtes_pages: String,
@@ -91,7 +91,7 @@ impl Default for VbiParams {
             teletext_system: TeletextSystem::Nabts,
             teletext_lines: 8,
             jtes_program: 100,
-            jtes_header: "{cyan}RARVS 文字放送".into(),
+            jtes_header: "{cyan}RARVS モジホウソウ".into(),
             jtes_pages: DEFAULT_JTES_PAGES.into(),
             jtes_superimpose: false,
             wss: false,

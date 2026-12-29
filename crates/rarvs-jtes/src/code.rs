@@ -283,6 +283,10 @@ impl Cell {
     }
 }
 
+/// 漢字の区の最初 (16 区) と最後 (84 区)。1〜8 区の記号・英数字・かなや 92 区の追加記号とは、使える文字の大きさが違う
+const KANJI_FIRST: u8 = 0x30;
+const KANJI_LAST: u8 = 0x74;
+
 /// アンダーラインの高さと囲みの線幅 [1/256]。**標準の**表示区画の高さ 24 の 1/24 (別表第二十号 別記第11 STL・HLC)
 pub const UNDERLINE_H: i32 = 1;
 
@@ -861,9 +865,11 @@ impl<'a> Decoder<'a> {
         self.apd();
     }
 
-    /// 表示区画が表示領域の端を越えるなら、表示の前に改行する (別表第十三号 注7)
+    /// 表示区画が表示領域の端を越えるなら、表示の前に改行する (別表第十三号 注7)。
+    /// 右端だけでなく、最初の行の縦倍・2 倍の字が上端を越えるときも同じ (TU-TX100 の実機でも改行する)
     fn wrap(&mut self) {
-        if self.x + self.dims().0 > SCREEN_W {
+        let (w, h) = self.dims();
+        if self.x + w > SCREEN_W || self.y - h < self.area.span().0 {
             self.apr();
         }
     }
@@ -896,11 +902,11 @@ impl<'a> Decoder<'a> {
     fn draw(&mut self, glyph: Glyph, over: &[Glyph]) {
         self.wrap();
         let (w, h) = self.dims();
-        // 最初の行で縦倍・2 倍の文字を出すと表示区画が領域の上にはみ出すので、領域の中まで下げる
-        let top = self.area.span().0;
-        if self.y - h < top {
-            self.y = top + h;
-        }
+        // 漢字は小形・中形では使えない (別表第十五号)。TU-TX100 は字の場所だけを空ける
+        let glyph = match glyph {
+            Glyph::Jis(KANJI_FIRST..=KANJI_LAST, _) if matches!(self.size, Size::Small | Size::Medium) => Glyph::Space,
+            g => g,
+        };
         // 指定していない着色小区画は、その前に指定された表示の機能と同じ (別記第11 MCS (4))
         let mut tint = self.tinting.as_ref().map_or(Vec::new(), |t| t.done.clone());
         if !tint.is_empty() {
@@ -1236,8 +1242,8 @@ mod tests {
         let s = decode("{red}{bg:blue}あ{double}い{dim-cyan}う");
         assert_eq!((s.cells[0].attr.fg, s.cells[0].attr.bg), (1, 4));
         assert_eq!((s.cells[1].w, s.cells[1].h), (32, 48));
-        // 最初の行の 2 倍の文字は本文表示領域の上にはみ出さない
-        assert_eq!(s.cells[1].y, HEADER_H);
+        // 最初の行の 2 倍の文字は上端を越えるので、改行してから表示する
+        assert_eq!((s.cells[1].x, s.cells[1].y), (0, HEADER_H + 24));
         assert_eq!(s.cells[2].attr.fg, 14);
         assert_eq!(cmla_rgb(12), Some([0, 0, 128]));
         assert_eq!(cmla_rgb(8), None);
@@ -1286,6 +1292,33 @@ mod tests {
         // 残りに収まる中形は、同じ行に続く
         let s = body(&[&A.repeat(15), &[MSZ], &I]);
         assert_eq!(pos(&s)[15], (240, 0));
+    }
+
+    #[test]
+    fn tall_characters_on_the_first_line_start_on_a_new_line() {
+        // Q2。別表第十三号 注7: 上端を越える字は改行してから表示する。TU-TX100 の実機と同じ位置
+        // 縦倍・2 倍の 1 行分 (48) 下がり、上に標準の 1 行が空く。次の行は続きから
+        let s = body(&[&[SZX, 0x45], &A, &I, &[NSZ, APR], &A]);
+        assert_eq!(pos(&s), [(0, 24), (32, 24), (0, 72)]);
+        let s = body(&[&[SZX, 0x41], &A]);
+        assert_eq!(pos(&s), [(0, 24)]);
+        // 2 行目から始めれば上端を越えないので、そのまま入る
+        let s = body(&[&[APR, SZX, 0x45], &A]);
+        assert_eq!(pos(&s), [(0, 0)]);
+    }
+
+    #[test]
+    fn kanji_is_blank_in_small_and_medium_sizes() {
+        // 別表第十五号: 漢字 (16〜84 区) は小形・中形で使えない。場所だけを空ける (TU-TX100 の実機と同じ)
+        for size in [SSZ, MSZ] {
+            let s = body(&[&[size], &A, &[0x24, 0x22], &[NSZ], &A]);
+            assert_eq!(s.text().replace('\n', ""), "あ亜");
+            assert_eq!(s.cells.iter().map(|c| c.x).collect::<Vec<_>>(), [0, 8, 16]);
+        }
+        // ヘッダ文は初めから小形。英数字・かな・記号は表示する
+        let mut s = Screen::new(false);
+        Decoder::new(&mut s, Area::Header).run(&encode("RARVS 文字もじカナ★"));
+        assert_eq!(s.text(), "ＲＡＲＶＳもじカナ★");
     }
 
     #[test]

@@ -964,7 +964,7 @@ mod tests {
         assert_eq!(rx.stats.crc_errors, 0, "{:?}", rx.stats);
         assert_eq!(rx.page_numbers(), vec![1, 2]);
         let text = dec.teletext().screen().unwrap().text();
-        assert!(text.contains("ＲＡＲＶＳ文字放送") || text.contains("RARVS 文字放送"), "{text}");
+        assert!(text.contains("ＲＡＲＶＳモジホウソウ"), "{text}");
         assert!(text.ends_with("二ページ目の本文"), "{text}");
         // コンシールで隠した字は、解除のスイッチを入れると次のフィールドから出る
         p.decoder.teletext_reveal = true;
