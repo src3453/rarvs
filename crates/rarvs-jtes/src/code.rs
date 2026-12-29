@@ -9,7 +9,7 @@
 //! 対応しているもの: 漢字系・英数・平仮名・片仮名集合、モザイク ([`crate::mosaic`])、ノンスペーシングの合成、
 //! DRCS・DJCS (外字、[`crate::drcs`])、マクロ、C0 の動作位置制御・CS・CAN・PAPF・APS、
 //! C1 の前景色・COL・SSZ/MSZ/NSZ/SZX・FLC・POL・RPC・STL/SPL・MCS/MCT・HLC・CDC・WMM・MACRO・TIME 02/0 (処理待ち)。
-//! CSI (書式選択・合成制御)、パレット指定、音に関わる TIME はパラメタを読み飛ばす。
+//! CSI (書式選択・合成制御)、パレット指定、TIME 02/1 (音ステータス待ち) はパラメタを読み飛ばす。TIME 02/2・02/3 は [`Context::cues`] に残す。
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -664,6 +664,17 @@ pub struct Context {
     clock: u32,
     until: u32,
     waiting: bool,
+    /// 付加音の開始・停止の指示と、その時刻 [0.1 秒]
+    cues: Vec<(u32, Cue)>,
+}
+
+/// 付加音への指示 (別表第二十号 別記第11 TIME)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cue {
+    /// 02/2: 音番号 (1〜63) の付加音を始める
+    Start(u8),
+    /// 02/3: 付加音を止める
+    Stop,
 }
 
 impl Default for Context {
@@ -675,7 +686,12 @@ impl Default for Context {
 impl Context {
     /// ページの処理を始めてから `until` [0.1 秒] 後までの表示を作る
     pub fn at(until: u32) -> Self {
-        Context { gaiji: drcs::Table::default(), reveal: 0, macros: BTreeMap::new(), clock: 0, until, waiting: false }
+        Context { gaiji: drcs::Table::default(), reveal: 0, macros: BTreeMap::new(), clock: 0, until, waiting: false, cues: Vec::new() }
+    }
+
+    /// ここまでに読んだ付加音への指示。時刻はページの処理を始めてから [0.1 秒]
+    pub fn cues(&self) -> &[(u32, Cue)] {
+        &self.cues
     }
 
     /// 処理待ちの途中なら、処理を再開する時刻 [0.1 秒]
@@ -1139,7 +1155,16 @@ impl<'a> Decoder<'a> {
                         ctx.clock = ctx.clock.saturating_add(input.count(0x40) as u32);
                         ctx.waiting = ctx.clock > ctx.until;
                     }
-                    // 02/1〜02/3 は付加音に関わる
+                    // 付加音の開始・停止は、鳴らす側が [`Context::cues`] で受け取る
+                    Some(0x22) => match input.count(0x40) as u8 {
+                        0 => {}
+                        n => ctx.cues.push((ctx.clock, Cue::Start(n))),
+                    },
+                    Some(0x23) => {
+                        input.next();
+                        ctx.cues.push((ctx.clock, Cue::Stop));
+                    }
+                    // 02/1 (音ステータス待ち) は未対応
                     Some(0x21..=0x2F) => {
                         input.next();
                     }

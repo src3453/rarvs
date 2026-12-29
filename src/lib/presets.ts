@@ -471,7 +471,7 @@ export const presetCategories: PresetCategory[] = [
         osd: { ja: "ﾓｼﾞ ﾎｳｿｳ", en: "TELETEXT" },
         diff: {
           tape: { enabled: false },
-          vbi: { enabled: true, teletext: true, teletext_system: "jtes" },
+          vbi: { enabled: true, teletext: true, teletext_system: "jtes", vitc: false },
           decoder: { teletext_display: true, teletext_program: 100, teletext_page: 1 },
           audio: { enabled: false },
         },

@@ -45,6 +45,21 @@ const DEFAULT_LEVEL_DB: i8 = -12;
 /// 時間を進めずに実行する制御符号の上限。音符を含まない繰返しで止まらないためのもの (告示にはない)
 const MAX_IDLE_STEPS: u32 = 1 << 16;
 
+/// 追加機能 (告示で ＊ の付くもの) のうち、受信機によって効かないもの
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Features {
+    /// タイ (TIE)。false なら読み飛ばし、つなぐはずの音を 1 つずつ鳴らす
+    pub tie: bool,
+    /// リズム部パートの音色の再指定 (CTM)。false ならそれを含むパートを鳴らさない
+    pub rhythm_retimbre: bool,
+}
+
+impl Features {
+    pub const FULL: Features = Features { tie: true, rhythm_retimbre: true };
+    /// TU-TX100 の実機で観察した動き (docs/tu-tx100-jtes-test.md)。音番号と TIME による開始は追加機能だが、効く
+    pub const TU_TX100: Features = Features { tie: false, rhythm_retimbre: false };
+}
+
 /// 音高 (別記第2)
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pitch {
@@ -227,9 +242,14 @@ impl Player<'_> {
 
 /// 付加音データユニット 1 個のデータを読む
 pub fn parse(data: &[u8]) -> Vec<Sound> {
+    parse_with(data, Features::FULL)
+}
+
+/// 受信機の機能に合わせて読む
+pub fn parse_with(data: &[u8], features: Features) -> Vec<Sound> {
     // C0 制御符号は NUL だけで (1)、何もしない
     let code: Vec<u8> = data.iter().copied().filter(|&b| b != 0).collect();
-    let mut r = Reader { code: &code, pos: 0 };
+    let mut r = Reader { code: &code, pos: 0, features };
     let mut sounds = Vec::new();
     let mut number = None;
     while let Some(b) = r.next() {
@@ -260,6 +280,7 @@ enum Raw {
 struct Reader<'a> {
     code: &'a [u8],
     pos: usize,
+    features: Features,
 }
 
 impl Reader<'_> {
@@ -341,7 +362,10 @@ impl Reader<'_> {
             let ops = self.ops();
             // 制御部パートは 0 又は 1 個 (2)
             let second = voice == Some(Voice::Control) && parts.iter().any(|p| p.voice == Voice::Control);
-            if let (Some(voice), false) = (voice, second) {
+            let silent = matches!(voice, Some(Voice::Rhythm(_)))
+                && !self.features.rhythm_retimbre
+                && ops.iter().any(|o| matches!(o, Op::Voice(_)));
+            if let (Some(voice), false) = (voice, second || silent) {
                 parts.push(Part { voice, tu_ms, ops });
             }
         }
@@ -402,7 +426,11 @@ impl Reader<'_> {
             }
             _ => 0,
         };
-        let note = if self.eat(TIE) { self.tied() } else { self.extended() };
+        let note = match self.eat(TIE) {
+            true if self.features.tie => self.tied(),
+            true => self.number_tep().and_then(|_| self.extended()),
+            false => self.extended(),
+        };
         if note.is_none() {
             self.pos = start;
         }

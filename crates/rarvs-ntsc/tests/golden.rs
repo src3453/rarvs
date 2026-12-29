@@ -13,6 +13,8 @@ fn golden_dir() -> PathBuf {
 
 fn run(name: &str, mut p: Params) {
     p.seed = 1234;
+    // 基準は VITC を載せずに作ってある
+    p.vbi.vitc = false;
     let input = pattern::color_bars(p.standard.spec());
     let mut pl = Pipeline::new(p);
     let mut out = Vec::new();

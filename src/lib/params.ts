@@ -1004,7 +1004,7 @@ export const groups: Group[] = [
       "色は #rgb / #rrggbb / #rrggbbaa / white, black, red, green, blue, yellow, cyan, magenta, gray, orange, none。" +
       "置換: {counter} {date} {time} {Y} {M} {D} {h} {m} {s} {MON} {h12} {ampm} {f}。" +
       "記号: ▶ ◀ ■ ● ▲ ▼ ⏸ ❚ █ °。\\< \\{ で記号そのもの。" +
-      "タイムコードの書式: 上のタグと置換に加えて {tc} (時:分:秒:フレーム) {hh} {mm} {ss} {ff} {sep} (フレームの前の ; か :) {frame} (通しのフレーム数) {field} (フィールド 1 / 2)、\\n で改行。" +
+      "タイムコードの書式: 上のタグと置換に加えて {tcr} (TCR。VITC を読めないときは T*R) {tc} (時:分:秒:フレーム) {hh} {mm} {ss} {ff} {sep} (フレームの前の ; か :) {frame} (通しのフレーム数) {field} (フィールド 1 / 2)、\\n で改行。" +
       "数は {hh:1} でゼロ埋めなし、{frame:6} で 6 桁のゼロ埋め、{hh:_2} で空白埋め。" +
       "フォント・文字サイズ・不透明度・開始日時は OSD とタイムコードで共通。",
     controls: [
@@ -1022,9 +1022,9 @@ export const groups: Group[] = [
       b("timecode.enabled", "タイムコードを表示"),
       b("timecode.burn", "タイムコードをテープに焼き込む"),
       {
-        kind: "text", path: "timecode.format", label: "タイムコードの書式", placeholder: "TCR {tc}",
+        kind: "text", path: "timecode.format", label: "タイムコードの書式", placeholder: "{tcr} {tc}",
         presets: [
-          { value: "TCR {tc}", label: "TCR 01:02:03;04" },
+          { value: "{tcr} {tc}", label: "TCR 01:02:03;04" },
           { value: "{tc}", label: "01:02:03;04" },
           { value: "{hh}:{mm}:{ss}", label: "01:02:03" },
           { value: "{hh:1}:{mm}:{ss}", label: "1:02:03" },
@@ -2093,9 +2093,9 @@ export const help: Record<string, string> = {
   "camera.camera_gamma": "カメラのガンマ補正。ターゲット γ × ガンマ補正 ≒ 0.45 で元の階調になる。",
 
   // OSD
-  "timecode.enabled": "タイムコードを画面に出す。普通はデッキの出力に重ね、再生信号に VITC があればその値を読む (VBI の VITC を入れると記録される)。VITC がない、または雑音で読めないときは動画の再生位置から作る。OSD の表示がオフでも使える。",
+  "timecode.enabled": "タイムコードを画面に出す。普通はデッキの出力に重ね、再生信号に VITC があればその値を読む (VBI の VITC が記録する。初期値はオン)。VITC がない、または雑音で読めないときは動画の再生位置から作り、ソニーのベータカムのデッキのように、書式の {tcr} を T*R と表示する。OSD の表示がオフでも使える。",
   "timecode.burn": "録画する映像に文字を焼き込む。文字もテープの劣化を受け、早送り・巻き戻しではノイズバーを境に別のフレームの文字に変わる。値は VITC を読まず、動画の再生位置から直接作る。オフなら再生後のデッキの出力に重ねる。",
-  "timecode.format": "表示する文。{tc} は 00:00:00;00 の形、{hh} {mm} {ss} {ff} は時・分・秒・フレーム、{frame} は通しのフレーム数、{field} はフィールド (1 / 2)。{hh:1} でゼロ埋めなし、{frame:6} で 6 桁にそろえる。例: TCR {tc}、{hh:1}時{mm}分{ss}秒。",
+  "timecode.format": "表示する文。{tcr} は TCR (VITC を読めないときは T*R)、{tc} は 00:00:00;00 の形、{hh} {mm} {ss} {ff} は時・分・秒・フレーム、{frame} は通しのフレーム数、{field} はフィールド (1 / 2)。{hh:1} でゼロ埋めなし、{frame:6} で 6 桁にそろえる。例: {tcr} {tc}、{hh:1}時{mm}分{ss}秒。",
   "timecode.drop_frame": "NTSC の 29.97 fps を実時間に合わせるため、毎分 (10 分ごとを除く) の先頭の番号 00 と 01 を飛ばす。オフなら番号を飛ばさず、1 時間で約 3.6 秒遅れる。PAL では効かない。VITC と OSD の要素の値にも効く。",
   "timecode.start": "先頭のフレームの値。時:分:秒:フレームの順に書く。例: 01:00:00:00。VITC と OSD の要素の値にも効く。",
   "timecode.margin_x": "画面の左右の端から文字の枠までの距離。中央に置くときは使わない。",

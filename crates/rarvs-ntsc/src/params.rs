@@ -630,14 +630,15 @@ impl TimecodePosition {
 
 /// タイムコードの表示 (`TCR 00:00:00;00`)。
 ///
-/// 普通はデッキの出力に重ね、再生信号に VITC があればそれを読む (なければ入力の位置から作る)。
+/// 普通はデッキの出力に重ね、再生信号に VITC があればそれを読む。読めなければ入力の位置から作り、
+/// 文の中の `{tcr}` を `T*R` にする (ソニーのベータカムのデッキと同じ)。
 /// フォント・文字サイズ・不透明度・日時は `OsdParams` の設定を使う (OSD の表示がオフでも)。
 /// `burn` なら録画する映像に焼き込み、値は VITC を通さず入力の位置から直接作る
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct TimecodeParams {
     pub enabled: bool,
-    /// 表示する文。`{tc}` = 時:分:秒:フレーム、`{hh}` `{mm}` `{ss}` `{ff}` = 各桁、
+    /// 表示する文。`{tcr}` = 見出しの `TCR` (VITC を読めないときは `T*R`)、`{tc}` = 時:分:秒:フレーム、`{hh}` `{mm}` `{ss}` `{ff}` = 各桁、
     /// `{sep}` = フレームの前の記号 (ドロップフレームなら `;`)、`{frame}` = 通しのフレーム数、`{field}` = フィールド (1 / 2)、
     /// `\n` = 改行。`{hh:1}` のように桁数を付けられる ([`Timecode::expand`](rarvs_composite::vbi::Timecode::expand))。
     /// OSD のタグと置換も使える
@@ -660,7 +661,7 @@ impl Default for TimecodeParams {
     fn default() -> Self {
         Self {
             enabled: false,
-            format: "TCR {tc}".into(),
+            format: "{tcr} {tc}".into(),
             drop_frame: true,
             start: "00:00:00:00".into(),
             position: TimecodePosition::Bottom,

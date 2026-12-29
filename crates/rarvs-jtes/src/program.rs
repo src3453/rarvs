@@ -362,6 +362,15 @@ impl Receiver {
 
     /// 選んだページの処理を始めてから `elapsed` [0.1 秒] 後の画面と、処理待ち (TIME 02/0) の途中なら次に画面が変わる時刻
     pub fn screen_at(&self, elapsed: u32) -> Option<(Screen, Option<u32>)> {
+        self.decode(elapsed).map(|(s, ctx)| (s, ctx.resumes_at()))
+    }
+
+    /// 選んだページの画面から出る、付加音の開始・停止の指示。時刻は処理を始めてから [0.1 秒]
+    pub fn cues(&self) -> Vec<(u32, code::Cue)> {
+        self.decode(u32::MAX).map_or(Vec::new(), |(_, ctx)| ctx.cues().to_vec())
+    }
+
+    fn decode(&self, elapsed: u32) -> Option<(Screen, Context)> {
         let page = self.pages.get(&self.page)?;
         let mut s = Screen::new(page.superimpose);
         let raster = |c: u8| if c == code::TRANSPARENT { code::DEFAULT_RASTER } else { c };
@@ -381,12 +390,18 @@ impl Receiver {
                 _ => ctx.gaiji.load(*param, data),
             }
         }
-        Some((s, ctx.resumes_at()))
+        Some((s, ctx))
     }
 
     /// 選んだページの付加音。内容が変われば [`Receiver::version`] も増える
     pub fn sounds(&self) -> Vec<Sound> {
-        self.pages.get(&self.page).map_or(Vec::new(), |p| p.sounds.iter().flat_map(|d| sound::parse(d)).collect())
+        self.sounds_with(sound::Features::FULL)
+    }
+
+    /// 選んだページの付加音を、受信機の機能に合わせて読む
+    pub fn sounds_with(&self, f: sound::Features) -> Vec<Sound> {
+        let read = |p: &Page| p.sounds.iter().flat_map(|d| sound::parse_with(d, f)).collect();
+        self.pages.get(&self.page).map_or(Vec::new(), read)
     }
 
     /// ページを待っている間の表示 (ヘッダ文表示領域に番組・ページ番号を出す。ラスタは透明)

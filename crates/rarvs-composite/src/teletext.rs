@@ -107,7 +107,8 @@ fn fill(frame: &mut RgbaFrame, (x0, y0, x1, y1): (usize, usize, usize, usize), r
     }
 }
 
-fn render_screen(s: &Screen, frame: &mut RgbaFrame, field_index: u64) {
+/// ユニットスクリーンを `frame` に重ねる
+pub fn render_screen(s: &Screen, frame: &mut RgbaFrame, field_index: u64) {
     let m = Map::new(frame);
     // ラスタ (スーパーでなければ画面全体を塗る)
     if !s.superimpose {

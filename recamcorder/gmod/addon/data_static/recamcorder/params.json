@@ -2479,8 +2479,8 @@
      "Show timecode"
     ],
     "h": [
-     "タイムコードを画面に出す。普通はデッキの出力に重ね、再生信号に VITC があればその値を読む (VBI の VITC を入れると記録される)。VITC がない、または雑音で読めないときは動画の再生位置から作る。OSD の表示がオフでも使える。",
-     "Shows the timecode on screen. Normally superimposed on the deck output, with the value read from VITC in the playback signal when present (turn on VITC under VBI to record it). Without VITC, or when noise makes it unreadable, it is derived from the playback position. Works even when the OSD is off."
+     "タイムコードを画面に出す。普通はデッキの出力に重ね、再生信号に VITC があればその値を読む (VBI の VITC が記録する。初期値はオン)。VITC がない、または雑音で読めないときは動画の再生位置から作り、ソニーのベータカムのデッキのように、書式の {tcr} を T*R と表示する。OSD の表示がオフでも使える。",
+     "Shows the timecode on screen. Normally superimposed on the deck output, with the value read from VITC in the playback signal when present (recorded by VITC under VBI, on by default). Without VITC, or when noise makes it unreadable, it is derived from the playback position and {tcr} in the format shows T*R, as on Sony Betacam decks. Works even when the OSD is off."
     ],
     "k": "bool"
    },
@@ -2503,8 +2503,8 @@
      "Timecode format"
     ],
     "h": [
-     "表示する文。{tc} は 00:00:00;00 の形、{hh} {mm} {ss} {ff} は時・分・秒・フレーム、{frame} は通しのフレーム数、{field} はフィールド (1 / 2)。{hh:1} でゼロ埋めなし、{frame:6} で 6 桁にそろえる。例: TCR {tc}、{hh:1}時{mm}分{ss}秒。",
-     "Text to show. {tc} is 00:00:00;00; {hh} {mm} {ss} {ff} are hours, minutes, seconds and frames; {frame} is the total frame count and {field} the field (1 / 2). {hh:1} drops the leading zero and {frame:6} pads to 6 digits. Example: TCR {tc}."
+     "表示する文。{tcr} は TCR (VITC を読めないときは T*R)、{tc} は 00:00:00;00 の形、{hh} {mm} {ss} {ff} は時・分・秒・フレーム、{frame} は通しのフレーム数、{field} はフィールド (1 / 2)。{hh:1} でゼロ埋めなし、{frame:6} で 6 桁にそろえる。例: {tcr} {tc}、{hh:1}時{mm}分{ss}秒。",
+     "Text to show. {tcr} is TCR, or T*R when VITC cannot be read; {tc} is 00:00:00;00; {hh} {mm} {ss} {ff} are hours, minutes, seconds and frames; {frame} is the total frame count and {field} the field (1 / 2). {hh:1} drops the leading zero and {frame:6} pads to 6 digits. Example: {tcr} {tc}."
     ],
     "k": "text"
    },
@@ -2863,8 +2863,8 @@
    }
   ],
   "n": [
-   "タグ: <color=色> <bg=色> <edge=色> <shadow=色> <size=1〜8> <width=倍率> <height=倍率> <spacing=字間> <leading=行間> <blink> は </名前> で閉じる。<pos=X,Y> (NTSC 754×480 / PAL 922×576 座標) と <align=left|center|right> は単独。色は #rgb / #rrggbb / #rrggbbaa / white, black, red, green, blue, yellow, cyan, magenta, gray, orange, none。置換: {counter} {date} {time} {Y} {M} {D} {h} {m} {s} {MON} {h12} {ampm} {f}。記号: ▶ ◀ ■ ● ▲ ▼ ⏸ ❚ █ °。\\< \\{ で記号そのもの。タイムコードの書式: 上のタグと置換に加えて {tc} (時:分:秒:フレーム) {hh} {mm} {ss} {ff} {sep} (フレームの前の ; か :) {frame} (通しのフレーム数) {field} (フィールド 1 / 2)、\\n で改行。数は {hh:1} でゼロ埋めなし、{frame:6} で 6 桁のゼロ埋め、{hh:_2} で空白埋め。フォント・文字サイズ・不透明度・開始日時は OSD とタイムコードで共通。",
-   "Tags: <color=color> <bg=color> <edge=color> <shadow=color> <size=1–8> <blink> are closed with </name>. <pos=X,Y> (NTSC 754×480 / PAL 922×576 coordinates) and <align=left|center|right> stand alone. Colors: #rgb / #rrggbb / #rrggbbaa / white, black, red, green, blue, yellow, cyan, magenta, gray, orange, none. Substitutions: {counter} {date} {time} {Y} {M} {D} {h} {m} {s} {MON} {h12} {ampm} {f}. Symbols: ▶ ◀ ■ ● ▲ ▼ ⏸ ❚ █ °. Use \\< \\{ for the literal characters. Timecode format: besides the tags and substitutions above, {tc} (HH:MM:SS:FF), {hh}, {mm}, {ss}, {ff}, {sep} (; or : before the frames), {frame} (total frames), {field} (field 1 / 2), and \\n for a new line. Numbers take a digit count: {hh:1} without zero padding, {frame:6} zero-padded to 6 digits, {hh:_2} padded with spaces. Font, text size, opacity and start date are shared by the OSD and the timecode."
+   "タグ: <color=色> <bg=色> <edge=色> <shadow=色> <size=1〜8> <width=倍率> <height=倍率> <spacing=字間> <leading=行間> <blink> は </名前> で閉じる。<pos=X,Y> (NTSC 754×480 / PAL 922×576 座標) と <align=left|center|right> は単独。色は #rgb / #rrggbb / #rrggbbaa / white, black, red, green, blue, yellow, cyan, magenta, gray, orange, none。置換: {counter} {date} {time} {Y} {M} {D} {h} {m} {s} {MON} {h12} {ampm} {f}。記号: ▶ ◀ ■ ● ▲ ▼ ⏸ ❚ █ °。\\< \\{ で記号そのもの。タイムコードの書式: 上のタグと置換に加えて {tcr} (TCR。VITC を読めないときは T*R) {tc} (時:分:秒:フレーム) {hh} {mm} {ss} {ff} {sep} (フレームの前の ; か :) {frame} (通しのフレーム数) {field} (フィールド 1 / 2)、\\n で改行。数は {hh:1} でゼロ埋めなし、{frame:6} で 6 桁のゼロ埋め、{hh:_2} で空白埋め。フォント・文字サイズ・不透明度・開始日時は OSD とタイムコードで共通。",
+   "Tags: <color=color> <bg=color> <edge=color> <shadow=color> <size=1–8> <blink> are closed with </name>. <pos=X,Y> (NTSC 754×480 / PAL 922×576 coordinates) and <align=left|center|right> stand alone. Colors: #rgb / #rrggbb / #rrggbbaa / white, black, red, green, blue, yellow, cyan, magenta, gray, orange, none. Substitutions: {counter} {date} {time} {Y} {M} {D} {h} {m} {s} {MON} {h12} {ampm} {f}. Symbols: ▶ ◀ ■ ● ▲ ▼ ⏸ ❚ █ °. Use \\< \\{ for the literal characters. Timecode format: besides the tags and substitutions above, {tcr} (TCR, or T*R when VITC cannot be read), {tc} (HH:MM:SS:FF), {hh}, {mm}, {ss}, {ff}, {sep} (; or : before the frames), {frame} (total frames), {field} (field 1 / 2), and \\n for a new line. Numbers take a digit count: {hh:1} without zero padding, {frame:6} zero-padded to 6 digits, {hh:_2} padded with spaces. Font, text size, opacity and start date are shared by the OSD and the timecode."
   ]
  },
  {

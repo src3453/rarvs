@@ -30,7 +30,7 @@
 //! `{Y}` `{M}` `{D}` `{h}` `{m}` `{s}` `{MON}` `{h12}` `{ampm}` `{f}` (フレーム。30 fps なら 00〜29)。
 //! 時刻は `start_datetime` から経過フィールド数だけ進む。
 //! 要素の表示 ([`crate::scene`]) では `{remain}` (テープ残量 H:MM), `{remain_min}` (分), `{battery}` (%),
-//! `{tc}` `{hh}` `{mm}` `{ss}` `{ff}` `{sep}` `{frame}` `{field}` (タイムコード。`{hh:1}` のように桁数を付けられる。
+//! `{tc}` `{tcr}` `{hh}` `{mm}` `{ss}` `{ff}` `{sep}` `{frame}` `{field}` (タイムコード。`{hh:1}` のように桁数を付けられる。
 //! [`rarvs_core::timecode::Timecode::expand`]) も使える。
 //!
 //! `{var:名前}` は、スクリプトが `set` で決めた値 ([`crate::script`])。まだ決めていなければ何も出ない。

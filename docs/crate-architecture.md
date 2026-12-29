@@ -33,6 +33,7 @@
 | `rarvs-wvhs` | W-VHS HD TCI format, two-track encoder/decoder, CAL/TBC and W-VHS-specific tape configuration | Current `crates/rarvs-wvhs`; depends on core, tape, and magnetic-core directly |
 | `rarvs-cc` | EIA/CEA-608 caption encoding, receive state, and rendering data | Implemented in `crates/rarvs-cc`; VBI slicing lives in `rarvs-composite` |
 | `rarvs-jtes` | JTES data, coding, waveform, program, and receiver | Current `crates/rarvs-jtes`; VBI integration lives in `rarvs-composite` |
+| `rarvs-teletuner` | JTES tuner simulator: page selection, screen, and MUSCOT sound on an emulated YM2413 (ymfm) | Implemented in `crates/rarvs-teletuner`; depends on `rarvs-jtes` and `rarvs-composite`. The window and audio output are behind the `app` feature. See [jtes-tuner-simulator.md](jtes-tuner-simulator.md) |
 | `rarvs-muse` | MUSE CPU reference and GPU implementation in one crate | Current `crates/rarvs-muse` |
 | `rarvs-ffi` | C ABI for render hosts | Current `crates/rarvs-ffi` |
 | `rarvs-livein` | Live input and sharing: window capture (WGC), app audio loopback, NDI, Spout2, and the window list | Implemented in `crates/rarvs-livein`; has no dependency on the signal crates; used by `rarvs-gui` and `revhs` |
@@ -60,6 +61,7 @@ rarvs-core
   │        └──────────── rarvs-jtes, rarvs-osd
   │     ├── rarvs-ntsc ── rarvs-tape ── rarvs-magnetic-core
   │     ├── rarvs-pal
+  │     ├── rarvs-teletuner ── rarvs-jtes
   │     ├── rarvs-typec ── rarvs-tape
   │     └── rarvs-fx ── rarvs-tape ── rarvs-magnetic-core
   ├── rarvs-muse

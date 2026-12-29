@@ -1,0 +1,18 @@
+[package]
+name = "rarvs-teletuner"
+description = "Japanese teletext (JTES) tuner simulator: page selection, screen and MUSCOT sound on an emulated YM2413"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+# ウィンドウと音声出力。ライブラリだけ・WAV の書き出しだけなら要らない
+app = ["dep:cpal", "dep:minifb", "dep:rtrb"]
+
+[dependencies]
+rarvs-composite = { path = "../rarvs-composite", default-features = false }
+rarvs-jtes = { path = "../rarvs-jtes" }
+ymfm-sys = "0.6"
+cpal = { version = "0.18", optional = true }
+minifb = { version = "0.28", optional = true }
+rtrb = { version = "0.4", optional = true }

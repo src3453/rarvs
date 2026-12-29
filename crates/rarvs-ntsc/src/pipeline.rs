@@ -516,13 +516,14 @@ impl Pipeline {
                     }
                 }
             }
-            // タイムコードリーダー: 再生信号の VITC を読む。なければ (読めなければ) 再生位置から作る
+            // タイムコードリーダー: 再生信号の VITC を読む。なければ (読めなければ) 再生位置から作り、表示で区別する
             let read_tcr = show_tcr && !burn_tcr;
             let mut read = None;
             if held {
                 read = self.still.read(&mut self.field, still_mode, p.deck.still_bits);
             } else {
-                if read_tcr {
+                // メモリには、表示を後から入れても使えるように、いつも値を残す
+                if read_tcr || still_mode != DigitalStill::Off {
                     read = rarvs_composite::vbi::read_vitc(&self.field);
                 }
                 if still_mode != DigitalStill::Off {
@@ -535,7 +536,13 @@ impl Pipeline {
                 self.field.set_separate(false);
             }
             if read_tcr {
-                if update_tcr(&mut self.tcr, p, read, self.timecode, &self.field) {
+                // DV のタイムコードは VITC ではなくサブコードにあるので、読めなかったことにはしない
+                let value = match read {
+                    Some(tc) => Tcr::Read(tc),
+                    None if digital => Tcr::Position,
+                    None => Tcr::Unread,
+                };
+                if update_tcr(&mut self.tcr, p, value, self.timecode, &self.field) {
                     osd::insert(&self.tcr, &mut self.field, opacity);
                 }
             }
@@ -602,7 +609,7 @@ impl Pipeline {
         }
         // コンポジット経路がない場合だけ、OSD をデジタル映像へ直接重ねる。
         if !encoded {
-            if show_tcr && !burn_tcr && update_tcr(&mut self.tcr, p, None, self.timecode, &self.field) {
+            if show_tcr && !burn_tcr && update_tcr(&mut self.tcr, p, Tcr::Position, self.timecode, &self.field) {
                 self.tcr.burn_into_rgba(&mut self.output, opacity);
             }
             for o in layers(OsdMode::Composite) {
@@ -648,11 +655,27 @@ impl Pipeline {
     }
 }
 
-/// タイムコードの表示を描く。フォント・文字サイズ・日時などは OSD の設定を使う。`read` は VITC から読んだ値、`frame` は入力のフレーム番号
-fn update_tcr(osd: &mut Osd, p: &Params, read: Option<Timecode>, frame: Option<u64>, field: &Field) -> bool {
+/// 表示するタイムコードの出どころ
+#[derive(Clone, Copy)]
+enum Tcr {
+    /// VITC から読んだ値
+    Read(Timecode),
+    /// VITC を読めなかった。値は再生位置から作り、見出しの `{tcr}` を `T*R` にする
+    Unread,
+    /// VITC を通さず、再生位置から作る
+    Position,
+}
+
+/// タイムコードの表示を描く。フォント・文字サイズ・日時などは OSD の設定を使う。`frame` は入力のフレーム番号
+fn update_tcr(osd: &mut Osd, p: &Params, value: Tcr, frame: Option<u64>, field: &Field) -> bool {
     let t = &p.timecode;
-    let tc = read.unwrap_or_else(|| t.clock().at(field.std, frame.unwrap_or(field.frame)));
-    let text = tc.substitute(field.std, field.parity, &t.format.replace("\\n", "\n"));
+    let tc = match value {
+        Tcr::Read(tc) => tc,
+        Tcr::Unread | Tcr::Position => t.clock().at(field.std, frame.unwrap_or(field.frame)),
+    };
+    // 読めないときの見出しは、ソニーのベータカムのデッキと同じ
+    let label = if matches!(value, Tcr::Unread) { "T*R" } else { "TCR" };
+    let text = tc.substitute_labeled(field.std, field.parity, label, &t.format.replace("\\n", "\n"));
     let anchor = t.position.anchor();
     let align = ["left", "center", "right"][anchor.0 as usize];
     let bg = if t.background { "black" } else { "none" };
@@ -670,7 +693,7 @@ fn update_tcr(osd: &mut Osd, p: &Params, read: Option<Timecode>, frame: Option<u
 fn burn_timecode(osd: &mut Osd, p: &Params, frame: Option<u64>, scan: Option<&TapeScan>, field: &Field, video: &mut VideoFrame) {
     let opacity = p.osd.opacity.clamp(0.0, 1.0);
     let Some(scan) = scan else {
-        if update_tcr(osd, p, None, frame, field) {
+        if update_tcr(osd, p, Tcr::Position, frame, field) {
             osd.burn_into(video, opacity);
         }
         return;
@@ -680,7 +703,7 @@ fn burn_timecode(osd: &mut Osd, p: &Params, frame: Option<u64>, scan: Option<&Ta
     frames.sort_unstable();
     frames.dedup();
     for n in frames {
-        if update_tcr(osd, p, None, Some(n), field) {
+        if update_tcr(osd, p, Tcr::Position, Some(n), field) {
             let own = scan.lines.iter().enumerate().filter_map(|(y, l)| l.filter(|l| number(l.track) == n).map(|l| (y, l.line)));
             osd.burn_lines_into(video, opacity, own);
         }
@@ -938,7 +961,7 @@ mod dub_tests {
 #[cfg(test)]
 mod timecode_tests {
     use super::*;
-    use crate::params::{LumaModel, TimecodePosition, TvStandard};
+    use crate::params::{LumaModel, TapeFormat, TimecodePosition, TvStandard};
 
     /// VHS を通した信号から VITC を読める (Simple / FM、NTSC / PAL)。テープに VITC がなければ読まない
     #[test]
@@ -968,6 +991,44 @@ mod timecode_tests {
                 pipe.process_field(&img);
                 assert_eq!(rarvs_composite::vbi::read_vitc(&pipe.field), None);
             }
+        }
+    }
+
+    /// VITC を読めなければ `{tcr}` が `T*R` になり、値は再生位置から出し続ける。VITC を読まない経路では `TCR` のまま
+    #[test]
+    fn unread_vitc_shows_an_asterisk() {
+        let shown = |format: &str, edit: fn(&mut Params)| {
+            let mut p = Params::default();
+            (p.encoder.enabled, p.tape.enabled) = (true, true);
+            (p.vbi.enabled, p.vbi.vitc) = (true, true);
+            (p.timecode.enabled, p.timecode.format) = (true, format.into());
+            edit(&mut p);
+            let mut pipe = Pipeline::new(p);
+            let (w, h) = pipe.input_size();
+            for _ in 0..4 {
+                pipe.set_timecode(Some(1234));
+                pipe.process_field(&RgbFrame::new(w, h));
+            }
+            // 表示した文字だけを、信号に重ねる前の画像で比べる
+            let mut v = VideoFrame::new(w, h);
+            pipe.tcr.burn_into(&mut v, 1.0);
+            v.data
+        };
+        let burn: fn(&mut Params) = |p| p.timecode.burn = true;
+        let (good, bad) = (shown("TCR {tc}", burn), shown("T*R {tc}", burn));
+        assert!(good != bad);
+        type Edit = fn(&mut Params);
+        let cases: [(&str, bool, Edit); 7] = [
+            ("VITC あり", true, |_| {}),
+            ("VITC なし", false, |p| p.vbi.vitc = false),
+            ("VBI なし", false, |p| p.vbi.enabled = false),
+            ("雑音", false, |p| p.tape.luma_noise_ire = 80.0),
+            ("焼き込み", true, |p| (p.timecode.burn, p.vbi.vitc) = (true, false)),
+            ("DV", true, |p| p.tape.format = TapeFormat::Dv),
+            ("コンポジットなし", true, |p| p.encoder.enabled = false),
+        ];
+        for (name, read, edit) in cases {
+            assert!(shown("{tcr} {tc}", edit) == *if read { &good } else { &bad }, "{name}");
         }
     }
 
@@ -1007,7 +1068,7 @@ mod timecode_tests {
                 let mut osd = Osd::new(p.tv());
                 let mut v = VideoFrame::new(w, h);
                 v.data.fill(1.0);
-                assert!(update_tcr(&mut osd, &p, None, Some(1800), &field));
+                assert!(update_tcr(&mut osd, &p, Tcr::Position, Some(1800), &field));
                 osd.burn_into(&mut v, 1.0);
                 let hit: Vec<_> = (0..w * h).filter(|i| v.data[3 * i] < 0.5).map(|i| (i % w, i / w)).collect();
                 let x = hit.iter().map(|p| p.0);

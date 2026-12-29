@@ -683,6 +683,7 @@ mod tests {
     #[test]
     fn jtes_line_slices_back_through_transmit_filter() {
         let p = VbiParams {
+            vitc: false,
             teletext: true,
             teletext_system: TeletextSystem::Jtes,
             closed_caption: false,

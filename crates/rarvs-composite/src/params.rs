@@ -84,7 +84,7 @@ impl Default for VbiParams {
             caption_text: r"RARVS CLOSED CAPTION TEST\nTHE QUICK BROWN FOX\nJUMPS OVER THE LAZY DOG".into(),
             caption_mode: rarvs_cc::CaptionMode::PopOn,
             caption_channel: 1,
-            vitc: false,
+            vitc: true,
             timecode: None,
             vits: true,
             teletext: false,
