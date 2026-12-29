@@ -62,7 +62,7 @@ public struct CompositeParams
     public float saturation;
     public float hueDeg;
     public uint acc;
-    public uint colorKiller;
+    public uint colorKiller; // 0: なし、1: バーストの振幅、2: バーストの位相 (killer.rs)
     public uint palDelayLine;
     public uint outputLinear; // 1: 出力をシーンリニア (2.2 乗) にする
     public float vcxoOffsetHz; // 受像機の色副搬送波発振器の周波数ずれ [Hz]
@@ -165,7 +165,21 @@ static const int ST_IDENT_VOTE = 20;
 static const int ST_IDENT_PREV_VALID = 21;
 static const int ST_IDENT_PREV_MU = 22;
 static const int ST_V_ALPHA = 23;      // ST_V_DELAY を求めたときの積分回路の係数
-public static const int STATE_FLOATS = 32;
+static const int ST_KILL_X = 24;       // カラーキラー (killer.rs): バーストの位相差の平均 (複素数)
+static const int ST_KILL_Y = 25;
+static const int ST_KILL_LINES = 26;   // リセットしてからのライン数 (KILL_COUNT_MAX で止める)
+static const int ST_KILLED = 27;
+static const int ST_KILL_HIST = 28;    // 直前の KILL_LAG ラインの (位相, 重み)。古いものが前
+static const int KILL_LAG = 8;
+static const int ST_KILL_LEVEL = 44;   // バースト振幅の平均 [IRE]
+public static const int STATE_FLOATS = 48;
+
+/// 位相判定のカラーキラーの定数 (killer.rs)
+static const float KILL_AVERAGE_LINES = 256.0;
+static const float KILL_COUNT_MAX = 1024.0;
+static const float KILL_FLOOR_IRE = 0.5;
+static const float KILL_COHERENCE_ON = 0.53;
+static const float KILL_COHERENCE_OFF = 0.47;
 
 /// 積分回路のトリガ・再アームのしきい値
 static const float V_TRIGGER = 0.5;
@@ -469,6 +483,7 @@ float findSyncEdge(int l, Standard s)
 groupshared float gA[SERIAL_THREADS];
 groupshared float gB[SERIAL_THREADS];
 groupshared float gC[SERIAL_THREADS];
+groupshared float gD[SERIAL_THREADS];
 
 /// 位相差を ±半ラインに折り返す
 float wrapHalfLine(float d, float ls) { return d - ls * round(d / ls); }
@@ -930,6 +945,9 @@ void vhsBurstLock(uint3 gtid : SV_GroupThreadID)
         gC[t] = slip;
         gA[t] = wrapAngle(atan2(zi, zr) - FRAC_PI_2 - turn); // バースト相関の位相 μ
         gB[t] = amp;
+        // 位相判定のカラーキラーの重み: ゲート全体で測った振幅で正規化する
+        float level = 2.0 / float(s.burstEnd - s.burstStart) * sqrt(zr * zr + zi * zi);
+        gD[t] = level / (level + KILL_FLOOR_IRE);
     }
     GroupMemoryBarrierWithGroupSync();
     if (t != 0)
@@ -941,7 +959,41 @@ void vhsBurstLock(uint3 gtid : SV_GroupThreadID)
         state[ST_PLL_VALID] = 0.0;
         state[ST_IDENT_VOTE] = 0.0;
         state[ST_IDENT_PREV_VALID] = 0.0;
+        state[ST_KILL_X] = 0.0;
+        state[ST_KILL_Y] = 0.0;
+        state[ST_KILL_LINES] = 0.0;
+        state[ST_KILL_LEVEL] = 0.0;
+        state[ST_KILLED] = 1.0;
     }
+
+    // カラーキラーの位相判定 (killer.rs): 8 ライン前のバーストとの位相差が平均して残る量で、フィールド全体の色を決める
+    float2 killAvg = float2(state[ST_KILL_X], state[ST_KILL_Y]);
+    float killLines = state[ST_KILL_LINES];
+    float killLevel = state[ST_KILL_LEVEL];
+    for (int i = 0; i < count; i++)
+    {
+        float2 prev = i < KILL_LAG ? float2(state[ST_KILL_HIST + 2 * i], state[ST_KILL_HIST + 2 * i + 1])
+                                   : float2(gA[i - KILL_LAG], gD[i - KILL_LAG]);
+        killLines = min(killLines + 1.0, KILL_COUNT_MAX);
+        if (killLines <= float(KILL_LAG))
+            continue;
+        float w = max(1.0 / (killLines - float(KILL_LAG)), 1.0 / KILL_AVERAGE_LINES);
+        float d = gA[i] - prev.x;
+        killAvg += w * (gD[i] * prev.y * float2(cos(d), sin(d)) - killAvg);
+        killLevel += w * (KILL_FLOOR_IRE * gD[i] / (1.0 - gD[i]) - killLevel);
+    }
+    for (int h = 0; h < KILL_LAG; h++)
+    {
+        state[ST_KILL_HIST + 2 * h] = gA[count - KILL_LAG + h];
+        state[ST_KILL_HIST + 2 * h + 1] = gD[count - KILL_LAG + h];
+    }
+    bool phaseKilled = sqrt(length(killAvg)) < (state[ST_KILLED] != 0.0 ? KILL_COHERENCE_ON : KILL_COHERENCE_OFF);
+    state[ST_KILL_X] = killAvg.x;
+    state[ST_KILL_Y] = killAvg.y;
+    state[ST_KILL_LINES] = killLines;
+    state[ST_KILL_LEVEL] = killLevel;
+    state[ST_KILLED] = phaseKilled ? 1.0 : 0.0;
+
     float step = float(s.linePhaseStep()) * FRAC_PI_2;
     float k = clamp(P.burstPll, 0.0, 1.0);
     // VCXO が 1 ラインのあいだに余分に進む位相 (1 次ループなので定常位相誤差として残る)
@@ -993,8 +1045,13 @@ void vhsBurstLock(uint3 gtid : SV_GroupThreadID)
 
         float gain = gain0;
         if (P.acc != 0)
-            gain *= min(s.ire.burst / max(amp, 1e-3), 8.0);
-        if (P.colorKiller != 0 && amp < P.killerThresholdIre)
+        {
+            // 位相判定では、バーストが途切れたラインのゲインを平均の振幅で決める (killer.rs の level)
+            float level = P.colorKiller == 2 && !valid ? max(amp, killLevel) : amp;
+            gain *= min(s.ire.burst / max(level, 1e-3), 8.0);
+        }
+        if ((P.colorKiller == 1 && amp < P.killerThresholdIre)
+            || (P.colorKiller == 2 && (phaseKilled || amp < KILL_FLOOR_IRE)))
             gain = 0.0;
         lineRefs[ringSlot(s, i)] = float4(phase - FRAC_PI_2 * gC[i], sv, gain, gC[i]);
     }

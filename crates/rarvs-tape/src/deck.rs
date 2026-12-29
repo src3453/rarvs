@@ -201,6 +201,8 @@ pub struct TapeScan {
     pub lines: Vec<Option<LineSource>>,
     /// 通常再生の速さと位相に入っている
     pub locked: bool,
+    /// スチルでテープが止まっている
+    pub still: bool,
 }
 
 impl TapeScan {
@@ -433,7 +435,7 @@ impl Deck {
 
         let u0 = self.pos;
         let mut out = DeckScan {
-            tape: TapeScan { rf: vec![1.0; s.raster_lines], skew: vec![0.0; s.raster_lines], head_switch, lines: Vec::new(), locked: self.locked() },
+            tape: TapeScan { rf: vec![1.0; s.raster_lines], skew: vec![0.0; s.raster_lines], head_switch, lines: Vec::new(), locked: self.locked(), still: self.mode == TapeMode::Still && vel == 0.0 },
             rows: vec![None; s.field_lines],
         };
         for l in 0..s.raster_lines {
@@ -583,6 +585,20 @@ mod tests {
     }
 
     /// 通常再生は 1 走査 1 トラックで、行もずれない
+    #[test]
+    fn still_only_while_stopped() {
+        let p = DeckParams::default();
+        let mut d = Deck::new(100.0, true);
+        let mut run = |mode, n: u64| -> Vec<bool> {
+            d.set_mode(mode);
+            (0..n).map(|i| d.step(&p, &NTSC, (i & 1) as u8, 7, 1).tape.still).collect()
+        };
+        assert!(run(TapeMode::Play, 60).iter().all(|s| !s));
+        assert!(run(TapeMode::Still, 60)[40..].iter().all(|s| *s));
+        assert!(run(TapeMode::Play, 60).iter().all(|s| !s));
+        assert!(run(TapeMode::Cue, 60).iter().all(|s| !s));
+    }
+
     #[test]
     fn play_reads_one_track() {
         let (d, v) = settle(&DeckParams::default(), TapeMode::Play, 4);

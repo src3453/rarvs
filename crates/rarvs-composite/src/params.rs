@@ -248,6 +248,24 @@ pub enum ChromaDemod {
     Xz,
 }
 
+/// カラーキラーがバーストの有無を見分ける方法
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ColorKillerMode {
+    /// バーストの位相が多くのラインでそろっているかで、画面全体の色を切り替える。雑音だけでは色が出ない
+    #[default]
+    Phase,
+    /// ラインごとのバースト振幅のピークを `color_killer_threshold_ire` と比べる。
+    /// 雑音もピークを押し上げるので、雑音が多いとバーストがなくても色が出る
+    Amplitude,
+}
+
+impl ColorKillerMode {
+    fn before_setting_existed() -> Self {
+        Self::Amplitude
+    }
+}
+
 /// 発振器 1 つぶんの周波数の誤差と揺れ。すべて公称周波数に対する比 [ppm] で指定する
 /// (1 ppm = 色副搬送波 NTSC で約 3.58 Hz、水平 15.734 kHz で約 0.016 Hz)。
 ///
@@ -380,7 +398,10 @@ pub struct DecoderParams {
     pub acc: bool,
     /// バーストが弱いときに色を消す
     pub color_killer: bool,
-    /// カラーキラーの検出閾値 [IRE]。バースト振幅 (片側) がこれより小さいラインの色を消す。
+    /// カラーキラーの判定方式。この設定ができる前に保存したプリセットは、当時と同じ振幅判定で読み込む
+    #[serde(default = "ColorKillerMode::before_setting_existed")]
+    pub color_killer_mode: ColorKillerMode,
+    /// 振幅判定 ([`ColorKillerMode::Amplitude`]) の閾値 [IRE]。バースト振幅 (片側) がこれより小さいラインの色を消す。
     /// PLL・PAL アイデントがバーストを有効とみなす振幅 ([`BURST_LOCK_IRE`]) には影響しない
     pub color_killer_threshold_ire: f32,
     /// 水平 AFC の追従係数 (0 = 追従しない, 1 = 即時追従)
@@ -461,6 +482,7 @@ impl Default for DecoderParams {
             xz_cathode_k: 0.18,
             acc: true,
             color_killer: true,
+            color_killer_mode: ColorKillerMode::Phase,
             color_killer_threshold_ire: BURST_LOCK_IRE,
             h_pll: 0.25,
             burst_pll: 0.7,

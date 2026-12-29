@@ -113,6 +113,7 @@ impl Timecode {
     ///
     /// `tc` = 時:分:秒:フレーム、`hh` `mm` `ss` `ff` = 各桁 (2 桁)、`sep` = フレームの前の記号、
     /// `frame` = 通しのフレーム数、`field` = フレームの中のフィールド (1 / 2)、`tcr` = 見出しの `TCR`。
+    /// `field:*` = スチルの第 2 フィールドの印の場所。ここでは空白で、印は [`Self::substitute_marked`] で付ける。
     /// 数には桁数を付けられる: `hh:1` = 1 桁以上 (ゼロ埋めなし)、`frame:6` = 6 桁にゼロ埋め、`hh:_2` = 2 桁に空白埋め
     pub fn expand(&self, rate: impl Into<TimecodeRate>, parity: u8, key: &str) -> Option<String> {
         let (name, digits) = match key.split_once(':') {
@@ -123,6 +124,7 @@ impl Timecode {
             "tc" if digits.is_none() => return Some(self.to_string()),
             "tcr" if digits.is_none() => return Some("TCR".into()),
             "sep" if digits.is_none() => return Some(self.separator().to_string()),
+            "field" if digits == Some("*") => return Some(" ".into()),
             "hh" => (self.hours as u64, 2),
             "mm" => (self.minutes as u64, 2),
             "ss" => (self.seconds as u64, 2),
@@ -142,18 +144,24 @@ impl Timecode {
 
     /// 文の中の `{名前}` を [`Self::expand`] で置き換える。知らない名前と `\{` はそのまま残す
     pub fn substitute(&self, rate: impl Into<TimecodeRate>, parity: u8, text: &str) -> String {
-        self.substitute_labeled(rate, parity, "TCR", text)
+        self.substitute_marked(rate, parity, "TCR", false, text)
     }
 
-    /// 見出し `{tcr}` を `label` にする [`Self::substitute`]。読めなかったタイムコードを区別するのに使う
-    pub fn substitute_labeled(&self, rate: impl Into<TimecodeRate>, parity: u8, label: &str, text: &str) -> String {
+    /// 見出し `{tcr}` を `label` にし、`mark` なら `{field:*}` を第 2 フィールドで `*` にする [`Self::substitute`]。
+    /// どちらもソニーのベータカムのデッキの表記
+    pub fn substitute_marked(&self, rate: impl Into<TimecodeRate>, parity: u8, label: &str, mark: bool, text: &str) -> String {
         let rate = rate.into();
         let mut out = String::with_capacity(text.len());
         let mut rest = text;
         while let Some(at) = rest.find(['{', '\\']) {
             out.push_str(&rest[..at]);
             rest = &rest[at..];
-            let value = rest.strip_prefix('{').and_then(|r| r.split_once('}')).and_then(|(key, after)| Some((if key == "tcr" { label.into() } else { self.expand(rate, parity, key)? }, after)));
+            let value = |key: &str| match key {
+                "tcr" => Some(label.into()),
+                "field:*" if mark && parity % 2 == 1 => Some("*".into()),
+                _ => self.expand(rate, parity, key),
+            };
+            let value = rest.strip_prefix('{').and_then(|r| r.split_once('}')).and_then(|(key, after)| Some((value(key)?, after)));
             if let Some((v, after)) = value {
                 out.push_str(&v);
                 rest = after;
@@ -216,7 +224,10 @@ mod tests {
         let sub = |t| tc.substitute(&NTSC, 1, t);
         assert_eq!(sub("TCR {tc}"), "TCR 01:02:03:04");
         assert_eq!(sub("{tcr} {tc}"), "TCR 01:02:03:04");
-        assert_eq!(tc.substitute_labeled(&NTSC, 1, "T*R", r"{tcr} {ss} TCR \{tcr}"), r"T*R 03 TCR \{tcr}");
+        let deck = |parity, still| tc.substitute_marked(&NTSC, parity, "TCR", still, "{tcr}.{tc}{field:*}");
+        assert_eq!([deck(0, true), deck(1, true)], ["TCR.01:02:03:04 ", "TCR.01:02:03:04*"]);
+        assert_eq!([deck(0, false), deck(1, false)], ["TCR.01:02:03:04 "; 2]);
+        assert_eq!(tc.substitute_marked(&NTSC, 1, "T*R", false, r"{tcr} {ss} TCR \{tcr}"), r"T*R 03 TCR \{tcr}");
         assert_eq!(sub("{hh:1}:{mm}:{ss}.{ff:3}"), "1:02:03.004");
         assert_eq!(sub("{hh:_2}時{sep}{field}"), " 1時:2");
         assert_eq!(sub("F{frame:7} {frame}"), "F0111694 111694");

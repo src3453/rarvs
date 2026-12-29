@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 pub use crate::timing::TvStandard;
 pub use rarvs_composite::params::{
-    ChromaDemod, ChromaSampling, ClockParams, DEFAULT_JTES_PAGES, DecoderParams, EncoderParams,
+    ChromaDemod, ChromaSampling, ClockParams, ColorKillerMode, DEFAULT_JTES_PAGES, DecoderParams, EncoderParams,
     OsdAnchor, OsdBlinkWhen, OsdContent, OsdDrive, OsdElement, OsdGraphic, OsdGraphicUse, OsdMeter,
     OsdMeterSource, OsdMode, OsdParams, OsdSim, OsdSmoothing, OsdText, ReceiverClocks, SignalElementParams, SignalParams, TeletextSystem,
     MotionFallback, VbiParams, WhitePoint, YcSeparation,
@@ -628,7 +628,7 @@ impl TimecodePosition {
     }
 }
 
-/// タイムコードの表示 (`TCR 00:00:00;00`)。
+/// タイムコードの表示 (`TCR.00:00:00;00`)。
 ///
 /// 普通はデッキの出力に重ね、再生信号に VITC があればそれを読む。読めなければ入力の位置から作り、
 /// 文の中の `{tcr}` を `T*R` にする (ソニーのベータカムのデッキと同じ)。
@@ -640,6 +640,7 @@ pub struct TimecodeParams {
     pub enabled: bool,
     /// 表示する文。`{tcr}` = 見出しの `TCR` (VITC を読めないときは `T*R`)、`{tc}` = 時:分:秒:フレーム、`{hh}` `{mm}` `{ss}` `{ff}` = 各桁、
     /// `{sep}` = フレームの前の記号 (ドロップフレームなら `;`)、`{frame}` = 通しのフレーム数、`{field}` = フィールド (1 / 2)、
+    /// `{field:*}` = スチルの第 2 フィールドだけ `*`、
     /// `\n` = 改行。`{hh:1}` のように桁数を付けられる ([`Timecode::expand`](rarvs_composite::vbi::Timecode::expand))。
     /// OSD のタグと置換も使える
     pub format: String,
@@ -661,7 +662,7 @@ impl Default for TimecodeParams {
     fn default() -> Self {
         Self {
             enabled: false,
-            format: "{tcr} {tc}".into(),
+            format: "{tcr}.{tc}{field:*}".into(),
             drop_frame: true,
             start: "00:00:00:00".into(),
             position: TimecodePosition::Bottom,

@@ -2756,6 +2756,8 @@ fn wrapAngle_0( a_8 : f32) -> f32
     return a_8 - 6.2831854820251465f * round(a_8 / 6.2831854820251465f);
 }
 
+var<workgroup> gD_0 : array<f32, i32(320)>;
+
 fn Standard_linePhaseStep_0( this_21 : Standard_0) -> i32
 {
     return ((this_21.lineSamples_0) & (i32(3)));
@@ -2778,25 +2780,28 @@ fn palBurstPhase_0( mu_0 : f32,  sv_1 : f32) -> f32
 fn vhsBurstLock(@builtin(local_invocation_id) gtid_3 : vec3<u32>)
 {
     var _S198 : i32;
+    var _S199 : i32;
     var s_27 : Standard_0 = currentStandard_0();
     var t_4 : i32 = i32(gtid_3.x);
     var count_5 : i32 = newLines_0(s_27);
+    var killLines_0 : f32;
+    var killLevel_0 : f32;
     var prevMu_0 : f32;
     var vote_0 : f32;
     var phase_0 : f32;
-    var sv_2 : f32;
-    var measured_0 : f32;
     var i_10 : i32;
+    var h_0 : i32;
     if((t_4 < count_5))
     {
-        var _S199 : i32 = ringSlot_0(s_27, t_4);
-        var _S200 : i32 = _S199 * s_27.lineSamples_0;
-        prevMu_0 = 0.0f;
+        var _S200 : i32 = ringSlot_0(s_27, t_4);
+        var _S201 : i32 = _S200 * s_27.lineSamples_0;
+        killLines_0 = 0.0f;
         i_10 = s_27.burstStart_0;
-        vote_0 = 0.0f;
-        phase_0 = 0.0f;
+        killLevel_0 = 0.0f;
+        prevMu_0 = 0.0f;
         loop
         {
+            _S198 = s_27.burstEnd_0;
             if((i_10 < (s_27.burstEnd_0 + i32(16))))
             {
             }
@@ -2804,42 +2809,44 @@ fn vhsBurstLock(@builtin(local_invocation_id) gtid_3 : vec3<u32>)
             {
                 break;
             }
-            var n_15 : i32 = i_10;
-            sv_2 = 0.0f;
-            measured_0 = 0.0f;
+            h_0 = i_10;
+            vote_0 = 0.0f;
+            phase_0 = 0.0f;
             loop
             {
-                var _S201 : i32 = i_10 + i32(4);
-                _S198 = _S201;
-                if((n_15 < _S201))
+                var _S202 : i32 = i_10 + i32(4);
+                _S199 = _S202;
+                if((h_0 < _S202))
                 {
                 }
                 else
                 {
                     break;
                 }
-                var _S202 : i32 = (n_15 & (i32(3)));
-                var cr_0 : f32 = sv_2 + ycRing_0[chromaBase_0(s_27) + _S200 + n_15] * cos4_0(_S202);
-                var ci_0 : f32 = measured_0 - ycRing_0[chromaBase_0(s_27) + _S200 + n_15] * sin4_0(_S202);
-                n_15 = n_15 + i32(1);
-                sv_2 = cr_0;
-                measured_0 = ci_0;
+                var _S203 : i32 = (h_0 & (i32(3)));
+                var cr_0 : f32 = vote_0 + ycRing_0[chromaBase_0(s_27) + _S201 + h_0] * cos4_0(_S203);
+                var ci_0 : f32 = phase_0 - ycRing_0[chromaBase_0(s_27) + _S201 + h_0] * sin4_0(_S203);
+                h_0 = h_0 + i32(1);
+                vote_0 = cr_0;
+                phase_0 = ci_0;
             }
-            var zr_0 : f32 = vote_0 + sv_2;
-            var zi_0 : f32 = phase_0 + measured_0;
-            var _S203 : f32 = max(prevMu_0, 0.5f * sqrt(sv_2 * sv_2 + measured_0 * measured_0));
-            prevMu_0 = _S203;
-            i_10 = _S198;
-            vote_0 = zr_0;
-            phase_0 = zi_0;
+            var zr_0 : f32 = killLevel_0 + vote_0;
+            var zi_0 : f32 = prevMu_0 + phase_0;
+            var _S204 : f32 = max(killLines_0, 0.5f * sqrt(vote_0 * vote_0 + phase_0 * phase_0));
+            killLines_0 = _S204;
+            i_10 = _S199;
+            killLevel_0 = zr_0;
+            prevMu_0 = zi_0;
         }
-        lines_0[t_4].amp_0 = prevMu_0;
+        lines_0[t_4].amp_0 = killLines_0;
         var slip_2 : f32 = chromaSlip_0(s_27, t_4);
         var turn_0 : f32 = -1.5707963705062866f * slip_2;
         lines_0[t_4].chromaSkew_0 = 0.0f;
         gC_0[t_4] = slip_2;
-        gA_0[t_4] = wrapAngle_0(atan2(phase_0, vote_0) - 1.5707963705062866f - turn_0);
-        gB_0[t_4] = prevMu_0;
+        gA_0[t_4] = wrapAngle_0(atan2(prevMu_0, killLevel_0) - 1.5707963705062866f - turn_0);
+        gB_0[t_4] = killLines_0;
+        var level_0 : f32 = 2.0f / f32(_S198 - s_27.burstStart_0) * sqrt(killLevel_0 * killLevel_0 + prevMu_0 * prevMu_0);
+        gD_0[t_4] = level_0 / (level_0 + 0.5f);
     }
     workgroupBarrier();
     if(t_4 != i32(0))
@@ -2852,16 +2859,102 @@ fn vhsBurstLock(@builtin(local_invocation_id) gtid_3 : vec3<u32>)
         state_0[i32(18)] = 0.0f;
         state_0[i32(20)] = 0.0f;
         state_0[i32(21)] = 0.0f;
+        state_0[i32(24)] = 0.0f;
+        state_0[i32(25)] = 0.0f;
+        state_0[i32(26)] = 0.0f;
+        state_0[i32(44)] = 0.0f;
+        state_0[i32(27)] = 1.0f;
     }
-    var _S204 : f32 = f32(Standard_linePhaseStep_0(s_27)) * 1.5707963705062866f;
-    var _S205 : f32 = clamp(P_2.burstPll_0, 0.0f, 1.0f);
-    var _S206 : f32 = 6.2831854820251465f * P_2.vcxoOffsetHz_0 * (f32(s_27.lineSamples_0) / s_27.fs_7);
+    var _S205 : vec2<f32> = vec2<f32>(state_0[i32(24)], state_0[i32(25)]);
+    killLines_0 = state_0[i32(26)];
+    i_10 = i32(0);
+    var killAvg_0 : vec2<f32> = _S205;
+    killLevel_0 = state_0[i32(44)];
+    loop
+    {
+        if((i_10 < count_5))
+        {
+        }
+        else
+        {
+            break;
+        }
+        var prev_1 : vec2<f32>;
+        if((i_10 < i32(8)))
+        {
+            var _S206 : i32 = i32(28) + i32(2) * i_10;
+            prev_1 = vec2<f32>(state_0[_S206], state_0[_S206 + i32(1)]);
+        }
+        else
+        {
+            var _S207 : i32 = i_10 - i32(8);
+            prev_1 = vec2<f32>(gA_0[_S207], gD_0[_S207]);
+        }
+        var _S208 : f32 = min(killLines_0 + 1.0f, 1024.0f);
+        if((_S208 <= 8.0f))
+        {
+            var _S209 : i32 = i_10 + i32(1);
+            killLines_0 = _S208;
+            i_10 = _S209;
+            continue;
+        }
+        var _S210 : f32 = max(1.0f / (_S208 - 8.0f), 0.00390625f);
+        var d_4 : f32 = gA_0[i_10] - prev_1.x;
+        var killLevel_1 : f32 = killLevel_0 + _S210 * (0.5f * gD_0[i_10] / (1.0f - gD_0[i_10]) - killLevel_0);
+        killAvg_0 = killAvg_0 + vec2<f32>(_S210) * (vec2<f32>((gD_0[i_10] * prev_1.y)) * vec2<f32>(cos(d_4), sin(d_4)) - killAvg_0);
+        killLevel_0 = killLevel_1;
+        var _S209 : i32 = i_10 + i32(1);
+        killLines_0 = _S208;
+        i_10 = _S209;
+    }
+    h_0 = i32(0);
+    loop
+    {
+        if((h_0 < i32(8)))
+        {
+        }
+        else
+        {
+            break;
+        }
+        var _S211 : i32 = i32(28) + i32(2) * h_0;
+        var _S212 : i32 = count_5 - i32(8) + h_0;
+        state_0[_S211] = gA_0[_S212];
+        state_0[_S211 + i32(1)] = gD_0[_S212];
+        h_0 = h_0 + i32(1);
+    }
+    var _S213 : f32 = sqrt(length(killAvg_0));
+    if(state_0[i32(27)] != 0.0f)
+    {
+        prevMu_0 = 0.52999997138977051f;
+    }
+    else
+    {
+        prevMu_0 = 0.4699999988079071f;
+    }
+    var phaseKilled_0 : bool = (_S213 < prevMu_0);
+    state_0[i32(24)] = killAvg_0.x;
+    state_0[i32(25)] = killAvg_0.y;
+    state_0[i32(26)] = killLines_0;
+    state_0[i32(44)] = killLevel_0;
+    if(phaseKilled_0)
+    {
+        killLines_0 = 1.0f;
+    }
+    else
+    {
+        killLines_0 = 0.0f;
+    }
+    state_0[i32(27)] = killLines_0;
+    var _S214 : f32 = f32(Standard_linePhaseStep_0(s_27)) * 1.5707963705062866f;
+    var _S215 : f32 = clamp(P_2.burstPll_0, 0.0f, 1.0f);
+    var _S216 : f32 = 6.2831854820251465f * P_2.vcxoOffsetHz_0 * (f32(s_27.lineSamples_0) / s_27.fs_7);
     var gain_0 : f32 = P_2.saturation_0 / Levels_span_0(decoderLevels_0(s_27));
-    var _S207 : bool = state_0[i32(18)] != 0.0f;
+    var _S217 : bool = state_0[i32(18)] != 0.0f;
     var prevValid_0 : bool = state_0[i32(21)] != 0.0f;
     prevMu_0 = state_0[i32(22)];
     vote_0 = state_0[i32(20)];
-    var pllValid_0 : bool = _S207;
+    var pllValid_0 : bool = _S217;
     phase_0 = state_0[i32(19)];
     i_10 = i32(0);
     loop
@@ -2877,43 +2970,44 @@ fn vhsBurstLock(@builtin(local_invocation_id) gtid_3 : vec3<u32>)
         var amp_1 : f32 = gB_0[i_10];
         var valid_0 : bool = ((gB_0[i_10]) >= 3.0f);
         var sl_2 : u32 = Standard_streamLineLow_0(s_27, i_10, P_2.frameNo_0, P_2.parity_0);
-        var _S208 : bool;
+        var sv_2 : f32;
+        var _S218 : bool;
+        var _S219 : bool;
         if(s_27.pal_0)
         {
             var alt_0 : f32 = Standard_vSwitchAt_0(s_27, sl_2);
             if(valid_0)
             {
-                _S208 = prevValid_0;
+                _S218 = prevValid_0;
             }
             else
             {
-                _S208 = false;
+                _S218 = false;
             }
-            if(_S208)
+            if(_S218)
             {
-                var d_4 : f32 = wrapAngle_0(mu_1 - prevMu_0 - _S204);
-                var _S209 : f32 = abs(d_4);
-                var _S210 : bool;
-                if((_S209 > 0.78539818525314331f))
+                var d_5 : f32 = wrapAngle_0(mu_1 - prevMu_0 - _S214);
+                var _S220 : f32 = abs(d_5);
+                if((_S220 > 0.78539818525314331f))
                 {
-                    _S210 = (_S209 < 2.3561944961547852f);
+                    _S219 = (_S220 < 2.3561944961547852f);
                 }
                 else
                 {
-                    _S210 = false;
+                    _S219 = false;
                 }
-                if(_S210)
+                if(_S219)
                 {
-                    var _S211 : f32 = 0.94999998807907104f * vote_0;
-                    if((d_4 < 0.0f))
+                    var _S221 : f32 = 0.94999998807907104f * vote_0;
+                    if((d_5 < 0.0f))
                     {
-                        sv_2 = -1.0f;
+                        killLines_0 = -1.0f;
                     }
                     else
                     {
-                        sv_2 = 1.0f;
+                        killLines_0 = 1.0f;
                     }
-                    sv_2 = _S211 - sv_2 * alt_0;
+                    sv_2 = _S221 - killLines_0 * alt_0;
                 }
                 else
                 {
@@ -2926,22 +3020,23 @@ fn vhsBurstLock(@builtin(local_invocation_id) gtid_3 : vec3<u32>)
             }
             if((sv_2 < 0.0f))
             {
-                measured_0 = - alt_0;
+                killLines_0 = - alt_0;
             }
             else
             {
-                measured_0 = alt_0;
+                killLines_0 = alt_0;
             }
-            var _S212 : f32 = sv_2;
-            sv_2 = measured_0;
+            var _S222 : f32 = sv_2;
+            sv_2 = killLines_0;
             prevValid_0 = valid_0;
             prevMu_0 = mu_1;
-            vote_0 = _S212;
+            vote_0 = _S222;
         }
         else
         {
             sv_2 = 1.0f;
         }
+        var measured_0 : f32;
         if(s_27.pal_0)
         {
             measured_0 = palBurstPhase_0(mu_1, sv_2);
@@ -2957,42 +3052,80 @@ fn vhsBurstLock(@builtin(local_invocation_id) gtid_3 : vec3<u32>)
         }
         else
         {
-            var pred_0 : f32 = wrapAngle_0(phase_0 + _S204 + _S206);
+            var pred_0 : f32 = wrapAngle_0(phase_0 + _S214 + _S216);
             if(!valid_0)
             {
                 phase_1 = pred_0;
             }
             else
             {
-                if((_S205 >= 1.0f))
+                if((_S215 >= 1.0f))
                 {
                     phase_1 = measured_0;
                 }
                 else
                 {
-                    phase_1 = pred_0 + _S205 * wrapAngle_0(measured_0 - pred_0);
+                    phase_1 = pred_0 + _S215 * wrapAngle_0(measured_0 - pred_0);
                 }
             }
         }
         var gain_1 : f32;
         if((P_2.acc_0) != u32(0))
         {
-            gain_1 = gain_0 * min(s_27.ire_0.burst_0 / max(amp_1, 0.0010000000474974513f), 8.0f);
+            if((P_2.colorKiller_0) == u32(2))
+            {
+                _S218 = !valid_0;
+            }
+            else
+            {
+                _S218 = false;
+            }
+            if(_S218)
+            {
+                gain_1 = max(amp_1, killLevel_0);
+            }
+            else
+            {
+                gain_1 = amp_1;
+            }
+            gain_1 = gain_0 * min(s_27.ire_0.burst_0 / max(gain_1, 0.0010000000474974513f), 8.0f);
         }
         else
         {
             gain_1 = gain_0;
         }
-        if((P_2.colorKiller_0) != u32(0))
+        if((P_2.colorKiller_0) == u32(1))
         {
-            _S208 = (amp_1 < (P_2.killerThresholdIre_0));
+            _S218 = (amp_1 < (P_2.killerThresholdIre_0));
         }
         else
         {
-            _S208 = false;
+            _S218 = false;
+        }
+        if(_S218)
+        {
+            _S219 = true;
+        }
+        else
+        {
+            if((P_2.colorKiller_0) == u32(2))
+            {
+                if(phaseKilled_0)
+                {
+                    _S219 = true;
+                }
+                else
+                {
+                    _S219 = (amp_1 < 0.5f);
+                }
+            }
+            else
+            {
+                _S219 = false;
+            }
         }
         var gain_2 : f32;
-        if(_S208)
+        if(_S219)
         {
             gain_2 = 0.0f;
         }
@@ -3000,33 +3133,33 @@ fn vhsBurstLock(@builtin(local_invocation_id) gtid_3 : vec3<u32>)
         {
             gain_2 = gain_1;
         }
-        var _S213 : i32 = ringSlot_0(s_27, i_10);
-        lineRefs_0[_S213] = vec4<f32>(phase_1 - 1.5707963705062866f * gC_0[i_10], sv_2, gain_2, gC_0[i_10]);
-        var _S214 : i32 = i_10 + i32(1);
+        var _S223 : i32 = ringSlot_0(s_27, i_10);
+        lineRefs_0[_S223] = vec4<f32>(phase_1 - 1.5707963705062866f * gC_0[i_10], sv_2, gain_2, gC_0[i_10]);
+        var _S224 : i32 = i_10 + i32(1);
         pllValid_0 = true;
         phase_0 = phase_1;
-        i_10 = _S214;
+        i_10 = _S224;
     }
     if(pllValid_0)
     {
-        sv_2 = 1.0f;
+        killLines_0 = 1.0f;
     }
     else
     {
-        sv_2 = 0.0f;
+        killLines_0 = 0.0f;
     }
-    state_0[i32(18)] = sv_2;
+    state_0[i32(18)] = killLines_0;
     state_0[i32(19)] = phase_0;
     state_0[i32(20)] = vote_0;
     if(prevValid_0)
     {
-        vote_0 = 1.0f;
+        killLines_0 = 1.0f;
     }
     else
     {
-        vote_0 = 0.0f;
+        killLines_0 = 0.0f;
     }
-    state_0[i32(21)] = vote_0;
+    state_0[i32(21)] = killLines_0;
     state_0[i32(22)] = prevMu_0;
     return;
 }
@@ -3038,16 +3171,16 @@ fn windowLine_0( k_9 : i32) -> i32
 
 fn lineOk_0( s_28 : Standard_0,  j_3 : i32) -> bool
 {
-    var _S215 : bool;
+    var _S225 : bool;
     if((j_3 >= i32(state_0[i32(17)])))
     {
-        _S215 = (j_3 < (newLines_0(s_28)));
+        _S225 = (j_3 < (newLines_0(s_28)));
     }
     else
     {
-        _S215 = false;
+        _S225 = false;
     }
-    return _S215;
+    return _S225;
 }
 
 fn chromaLowpass_0( s_29 : Standard_0,  bwMhz_0 : f32) -> Cascade_1
@@ -3069,16 +3202,16 @@ fn vhsDemod(@builtin(global_invocation_id) tid_3 : vec3<u32>)
 {
     var s_30 : Standard_0 = currentStandard_0();
     var chunks_2 : i32 = ceilDiv_0(s_30.activeWidth_0, i32(64));
-    var _S216 : i32 = i32(tid_3.x);
-    var k_10 : i32 = _S216 / chunks_2;
-    var chunk_2 : i32 = _S216 % chunks_2;
+    var _S226 : i32 = i32(tid_3.x);
+    var k_10 : i32 = _S226 / chunks_2;
+    var chunk_2 : i32 = _S226 % chunks_2;
     if((k_10 >= (s_30.fieldLines_0)))
     {
         return;
     }
     var x0_1 : i32 = chunk_2 * i32(64);
-    var _S217 : i32 = min(x0_1 + i32(64), s_30.activeWidth_0);
-    var _S218 : i32 = i32(2) * k_10 * s_30.activeWidth_0;
+    var _S227 : i32 = min(x0_1 + i32(64), s_30.activeWidth_0);
+    var _S228 : i32 = i32(2) * k_10 * s_30.activeWidth_0;
     var j_4 : i32 = windowLine_0(k_10);
     var x_7 : i32;
     if(!lineOk_0(s_30, j_4))
@@ -3086,16 +3219,16 @@ fn vhsDemod(@builtin(global_invocation_id) tid_3 : vec3<u32>)
         x_7 = x0_1;
         loop
         {
-            if((x_7 < _S217))
+            if((x_7 < _S227))
             {
             }
             else
             {
                 break;
             }
-            var _S219 : i32 = _S218 + i32(2) * x_7;
-            detected_0[_S219] = 0.0f;
-            detected_0[_S219 + i32(1)] = 0.0f;
+            var _S229 : i32 = _S228 + i32(2) * x_7;
+            detected_0[_S229] = 0.0f;
+            detected_0[_S229 + i32(1)] = 0.0f;
             x_7 = x_7 + i32(1);
         }
         return;
@@ -3115,8 +3248,8 @@ fn vhsDemod(@builtin(global_invocation_id) tid_3 : vec3<u32>)
     var bpDelay_0 : f32 = Biquad_groupDelay_0(chromaBandpass_0(s_30), s_30.fsc_0, s_30.fs_7);
     var leadA_0 : i32 = i32(max(round(bpDelay_0 + Cascade_groupDelay_1(lpA_0, 1000.0f, s_30.fs_7) - lumaDelay_0), 0.0f));
     var leadB_0 : i32 = i32(max(round(bpDelay_0 + Cascade_groupDelay_1(lpB_0, 1000.0f, s_30.fs_7) - lumaDelay_0), 0.0f));
-    var _S220 : i32 = s_30.activeStart_0 + _S217 + max(leadA_0, leadB_0);
-    var _S221 : i32 = max(i32(0), s_30.activeStart_0 + x0_1 + min(leadA_0, leadB_0) - max(Cascade_decaySamples_1(lpA_0, 9.99999997475242708e-07f), Cascade_decaySamples_1(lpB_0, 9.99999997475242708e-07f)));
+    var _S230 : i32 = s_30.activeStart_0 + _S227 + max(leadA_0, leadB_0);
+    var _S231 : i32 = max(i32(0), s_30.activeStart_0 + x0_1 + min(leadA_0, leadB_0) - max(Cascade_decaySamples_1(lpA_0, 9.99999997475242708e-07f), Cascade_decaySamples_1(lpB_0, 9.99999997475242708e-07f)));
     var hue_0 : f32;
     if(s_30.pal_0)
     {
@@ -3127,27 +3260,27 @@ fn vhsDemod(@builtin(global_invocation_id) tid_3 : vec3<u32>)
         hue_0 = P_3.hueDeg_0 * 3.1415927410125732f / 180.0f + 0.57595866918563843f;
     }
     var o_0 : i32 = ringSlot_0(s_30, j_4);
-    var _S222 : f32 = lineRefs_0[o_0].x + hue_0;
+    var _S232 : f32 = lineRefs_0[o_0].x + hue_0;
     var o_1 : i32 = o_0 * s_30.lineSamples_0;
     var cosT_0 : vec4<f32>;
     var sinT_0 : vec4<f32>;
-    cosT_0[i32(0)] = cos(_S222);
-    sinT_0[i32(0)] = sin(_S222);
-    var ang_0 : f32 = 1.5707963705062866f + _S222;
+    cosT_0[i32(0)] = cos(_S232);
+    sinT_0[i32(0)] = sin(_S232);
+    var ang_0 : f32 = 1.5707963705062866f + _S232;
     cosT_0[i32(1)] = cos(ang_0);
     sinT_0[i32(1)] = sin(ang_0);
-    var ang_1 : f32 = 3.1415927410125732f + _S222;
+    var ang_1 : f32 = 3.1415927410125732f + _S232;
     cosT_0[i32(2)] = cos(ang_1);
     sinT_0[i32(2)] = sin(ang_1);
-    var ang_2 : f32 = 4.7123889923095703f + _S222;
+    var ang_2 : f32 = 4.7123889923095703f + _S232;
     cosT_0[i32(3)] = cos(ang_2);
     sinT_0[i32(3)] = sin(ang_2);
-    x_7 = _S221;
+    x_7 = _S231;
     var a_9 : f32 = 0.0f;
     var b_3 : f32 = 0.0f;
     loop
     {
-        if((x_7 < _S220))
+        if((x_7 < _S230))
         {
         }
         else
@@ -3157,40 +3290,40 @@ fn vhsDemod(@builtin(global_invocation_id) tid_3 : vec3<u32>)
         if((x_7 < (s_30.lineSamples_0)))
         {
             var c_13 : f32 = 2.0f * ycRing_0[chromaBase_0(s_30) + o_1 + x_7];
-            var _S223 : i32 = (x_7 & (i32(3)));
-            var _S224 : f32 = Cascade_process_1(&(lpA_0), c_13 * cosT_0[_S223]);
-            var _S225 : f32 = Cascade_process_1(&(lpB_0), c_13 * sinT_0[_S223]);
-            a_9 = _S224;
-            b_3 = _S225;
+            var _S233 : i32 = (x_7 & (i32(3)));
+            var _S234 : f32 = Cascade_process_1(&(lpA_0), c_13 * cosT_0[_S233]);
+            var _S235 : f32 = Cascade_process_1(&(lpB_0), c_13 * sinT_0[_S233]);
+            a_9 = _S234;
+            b_3 = _S235;
         }
-        var _S226 : i32 = x_7 - s_30.activeStart_0;
-        var xa_0 : i32 = _S226 - leadA_0;
-        var _S227 : bool;
+        var _S236 : i32 = x_7 - s_30.activeStart_0;
+        var xa_0 : i32 = _S236 - leadA_0;
+        var _S237 : bool;
         if((xa_0 >= x0_1))
         {
-            _S227 = (xa_0 < _S217);
+            _S237 = (xa_0 < _S227);
         }
         else
         {
-            _S227 = false;
+            _S237 = false;
         }
-        if(_S227)
+        if(_S237)
         {
-            detected_0[_S218 + i32(2) * xa_0] = a_9;
+            detected_0[_S228 + i32(2) * xa_0] = a_9;
         }
-        var xb_0 : i32 = _S226 - leadB_0;
-        var _S228 : bool;
+        var xb_0 : i32 = _S236 - leadB_0;
+        var _S238 : bool;
         if((xb_0 >= x0_1))
         {
-            _S228 = (xb_0 < _S217);
+            _S238 = (xb_0 < _S227);
         }
         else
         {
-            _S228 = false;
+            _S238 = false;
         }
-        if(_S228)
+        if(_S238)
         {
-            detected_0[_S218 + i32(2) * xb_0 + i32(1)] = b_3;
+            detected_0[_S228 + i32(2) * xb_0 + i32(1)] = b_3;
         }
         x_7 = x_7 + i32(1);
     }
@@ -3214,23 +3347,23 @@ fn vhsResolve(@builtin(global_invocation_id) tid_4 : vec3<u32>)
     var s_31 : Standard_0 = currentStandard_0();
     var x_8 : i32 = i32(tid_4.x);
     var k_11 : i32 = i32(tid_4.y);
-    var _S229 : bool;
+    var _S239 : bool;
     if((x_8 >= (s_31.activeWidth_0)))
     {
-        _S229 = true;
+        _S239 = true;
     }
     else
     {
-        _S229 = (k_11 >= (s_31.fieldLines_0));
+        _S239 = (k_11 >= (s_31.fieldLines_0));
     }
-    if(_S229)
+    if(_S239)
     {
         return;
     }
     var P_4 : CompositeParams_0 = params_0();
     var lv_3 : Levels_0 = decoderLevels_0(s_31);
     var j_5 : i32 = windowLine_0(k_11);
-    var _S230 : f32 = - lv_3.black_0;
+    var _S240 : f32 = - lv_3.black_0;
     var y_11 : f32;
     var u_1 : f32;
     var v_7 : f32;
@@ -3238,40 +3371,40 @@ fn vhsResolve(@builtin(global_invocation_id) tid_4 : vec3<u32>)
     {
         var slot_0 : i32 = ringSlot_0(s_31, j_5);
         var ref_0 : vec4<f32> = lineRefs_0[slot_0];
-        var _S231 : f32 = ycRing_0[slot_0 * s_31.lineSamples_0 + x_8 + s_31.activeStart_0] - lv_3.black_0;
-        var _S232 : i32 = i32(2) * (k_11 * s_31.activeWidth_0 + x_8);
-        var da_0 : f32 = detected_0[_S232];
-        var db_0 : f32 = detected_0[_S232 + i32(1)];
+        var _S241 : f32 = ycRing_0[slot_0 * s_31.lineSamples_0 + x_8 + s_31.activeStart_0] - lv_3.black_0;
+        var _S242 : i32 = i32(2) * (k_11 * s_31.activeWidth_0 + x_8);
+        var da_0 : f32 = detected_0[_S242];
+        var db_0 : f32 = detected_0[_S242 + i32(1)];
         if(s_31.pal_0)
         {
-            var _S233 : f32 = ref_0.z;
-            var v_8 : f32 = da_0 * ref_0.y * _S233;
-            var u_2 : f32 = db_0 * _S233;
+            var _S243 : f32 = ref_0.z;
+            var v_8 : f32 = da_0 * ref_0.y * _S243;
+            var u_2 : f32 = db_0 * _S243;
             if((P_4.palDelayLine_0) != u32(0))
             {
-                _S229 = (k_11 > i32(0));
+                _S239 = (k_11 > i32(0));
             }
             else
             {
-                _S229 = false;
+                _S239 = false;
             }
-            if(_S229)
+            if(_S239)
             {
-                _S229 = lineOk_0(s_31, j_5 - i32(1));
+                _S239 = lineOk_0(s_31, j_5 - i32(1));
             }
             else
             {
-                _S229 = false;
+                _S239 = false;
             }
-            if(_S229)
+            if(_S239)
             {
-                var _S234 : i32 = ringSlot_0(s_31, j_5 - i32(1));
-                var _S235 : i32 = i32(2) * ((k_11 - i32(1)) * s_31.activeWidth_0 + x_8);
-                var _S236 : f32 = lineRefs_0[_S234].z;
-                var vu_1 : vec2<f32> = palDelayLine_1(vec2<f32>(v_8, u_2), vec2<f32>(detected_0[_S235] * lineRefs_0[_S234].y * _S236, detected_0[_S235 + i32(1)] * _S236));
-                var _S237 : f32 = vu_1.x;
+                var _S244 : i32 = ringSlot_0(s_31, j_5 - i32(1));
+                var _S245 : i32 = i32(2) * ((k_11 - i32(1)) * s_31.activeWidth_0 + x_8);
+                var _S246 : f32 = lineRefs_0[_S244].z;
+                var vu_1 : vec2<f32> = palDelayLine_1(vec2<f32>(v_8, u_2), vec2<f32>(detected_0[_S245] * lineRefs_0[_S244].y * _S246, detected_0[_S245 + i32(1)] * _S246));
+                var _S247 : f32 = vu_1.x;
                 y_11 = vu_1.y;
-                u_1 = _S237;
+                u_1 = _S247;
             }
             else
             {
@@ -3281,20 +3414,20 @@ fn vhsResolve(@builtin(global_invocation_id) tid_4 : vec3<u32>)
         }
         else
         {
-            var _S238 : f32 = ref_0.z;
-            var _S239 : f32 = db_0 * _S238;
-            y_11 = da_0 * _S238;
-            u_1 = _S239;
+            var _S248 : f32 = ref_0.z;
+            var _S249 : f32 = db_0 * _S248;
+            y_11 = da_0 * _S248;
+            u_1 = _S249;
         }
-        var _S240 : f32 = y_11;
-        var _S241 : f32 = u_1;
-        y_11 = _S231;
-        u_1 = _S240;
-        v_7 = _S241;
+        var _S250 : f32 = y_11;
+        var _S251 : f32 = u_1;
+        y_11 = _S241;
+        u_1 = _S250;
+        v_7 = _S251;
     }
     else
     {
-        y_11 = _S230;
+        y_11 = _S240;
         u_1 = 0.0f;
         v_7 = 0.0f;
     }

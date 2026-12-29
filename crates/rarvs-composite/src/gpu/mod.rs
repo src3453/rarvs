@@ -11,7 +11,7 @@
 
 use std::sync::mpsc::channel;
 
-use crate::params::{ChromaDemod, DecoderParams, EncoderParams, YcSeparation};
+use crate::params::{ChromaDemod, ColorKillerMode, DecoderParams, EncoderParams, YcSeparation};
 use crate::{Standard, TvStandard};
 
 pub const WGSL: &str = include_str!("../../generated/composite.wgsl");
@@ -29,7 +29,7 @@ pub const SERIAL_THREADS: u32 = 320;
 pub const PREPARE_TILE_W: u32 = 32;
 pub const PREPARE_TILE_R: u32 = 4;
 pub const RING_FIELDS: usize = 3;
-pub const STATE_FLOATS: usize = 32;
+pub const STATE_FLOATS: usize = 48;
 /// シェーダーが使うストレージバッファの数 (WebGPU の既定の上限 8 を超える)
 pub const STORAGE_BUFFERS: u32 = 10;
 
@@ -87,6 +87,7 @@ pub struct CompositeParams {
     pub saturation: f32,
     pub hue_deg: f32,
     pub acc: u32,
+    /// 0: なし、1: バーストの振幅、2: バーストの位相
     pub color_killer: u32,
     pub pal_delay_line: u32,
     pub output_linear: u32,
@@ -152,7 +153,11 @@ impl CompositeParams {
             saturation: dec.saturation,
             hue_deg: dec.hue_deg,
             acc: u32::from(dec.acc),
-            color_killer: u32::from(dec.color_killer),
+            color_killer: match (dec.color_killer, dec.color_killer_mode) {
+                (false, _) => 0,
+                (true, ColorKillerMode::Amplitude) => 1,
+                (true, ColorKillerMode::Phase) => 2,
+            },
             pal_delay_line: u32::from(dec.pal_delay_line),
             output_linear: 0,
             // GPU 版は発振器の固定のずれだけを扱う (ドリフト・ワウ・フラッタ・ジッタ・水平/垂直発振器は未対応)

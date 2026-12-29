@@ -385,6 +385,14 @@ impl Pipeline {
         // YIQ のテスト信号は画像を通らないので、焼き込みの指定でもデッキの出力に重ねる
         // 停止中は読むテープがないので、タイムコードは出さない
         let show_tcr = p.timecode.enabled && standby.is_none();
+        // 表示するフィールド。止まったテープでは同じトラックを読み続けるので、出力のフィールドとは一致しない
+        let tcr_field = if held {
+            TcrField { parity: self.still.parity(still_mode, self.field.parity), still: true }
+        } else {
+            let track = self.scan.as_ref().and_then(|s| s.lines.iter().flatten().next()).map(|l| l.track);
+            let still = self.scan.as_ref().is_some_and(|s| s.still);
+            TcrField { parity: track.map_or(self.field.parity, |t| (t & 1) as u8), still }
+        };
         let burn_tcr = show_tcr && p.timecode.burn && yiq.is_none();
         let burn = burn_osd || burn_tcr;
         if let Some(c) = standby {
@@ -542,7 +550,7 @@ impl Pipeline {
                     None if digital => Tcr::Position,
                     None => Tcr::Unread,
                 };
-                if update_tcr(&mut self.tcr, p, value, self.timecode, &self.field) {
+                if update_tcr(&mut self.tcr, p, value, self.timecode, tcr_field, &self.field) {
                     osd::insert(&self.tcr, &mut self.field, opacity);
                 }
             }
@@ -609,7 +617,7 @@ impl Pipeline {
         }
         // コンポジット経路がない場合だけ、OSD をデジタル映像へ直接重ねる。
         if !encoded {
-            if show_tcr && !burn_tcr && update_tcr(&mut self.tcr, p, Tcr::Position, self.timecode, &self.field) {
+            if show_tcr && !burn_tcr && update_tcr(&mut self.tcr, p, Tcr::Position, self.timecode, tcr_field, &self.field) {
                 self.tcr.burn_into_rgba(&mut self.output, opacity);
             }
             for o in layers(OsdMode::Composite) {
@@ -666,8 +674,16 @@ enum Tcr {
     Position,
 }
 
-/// タイムコードの表示を描く。フォント・文字サイズ・日時などは OSD の設定を使う。`frame` は入力のフレーム番号
-fn update_tcr(osd: &mut Osd, p: &Params, value: Tcr, frame: Option<u64>, field: &Field) -> bool {
+/// 表示するフィールド
+#[derive(Clone, Copy)]
+struct TcrField {
+    parity: u8,
+    /// スチルで止まっている。このときだけ `{field:*}` で第 2 フィールドに印を付ける
+    still: bool,
+}
+
+/// タイムコードの表示を描く。フォント・文字サイズ・日時などは OSD の設定を使う。`frame` は入力のフレーム番号、`shown` はその中のフィールド
+fn update_tcr(osd: &mut Osd, p: &Params, value: Tcr, frame: Option<u64>, shown: TcrField, field: &Field) -> bool {
     let t = &p.timecode;
     let tc = match value {
         Tcr::Read(tc) => tc,
@@ -675,7 +691,7 @@ fn update_tcr(osd: &mut Osd, p: &Params, value: Tcr, frame: Option<u64>, field: 
     };
     // 読めないときの見出しは、ソニーのベータカムのデッキと同じ
     let label = if matches!(value, Tcr::Unread) { "T*R" } else { "TCR" };
-    let text = tc.substitute_labeled(field.std, field.parity, label, &t.format.replace("\\n", "\n"));
+    let text = tc.substitute_marked(field.std, shown.parity, label, shown.still, &t.format.replace("\\n", "\n"));
     let anchor = t.position.anchor();
     let align = ["left", "center", "right"][anchor.0 as usize];
     let bg = if t.background { "black" } else { "none" };
@@ -688,23 +704,22 @@ fn update_tcr(osd: &mut Osd, p: &Params, value: Tcr, frame: Option<u64>, field: 
     osd.update_anchored(&osd_params, field.index, anchor, (t.margin_x as i32, t.margin_y as i32))
 }
 
-/// 録画する映像にタイムコードを焼き込む。特殊再生では画像の行ごとに録画したフレームが違うので、
-/// それぞれのフレームに焼き込まれていた文字の行を拾う (文字もノイズバーのところで切り替わる)
+/// 録画する映像にタイムコードを焼き込む。特殊再生では画像の行ごとに録画したフィールドが違うので、
+/// それぞれのフィールドに焼き込まれていた文字の行を拾う (文字もノイズバーのところで切り替わる)
 fn burn_timecode(osd: &mut Osd, p: &Params, frame: Option<u64>, scan: Option<&TapeScan>, field: &Field, video: &mut VideoFrame) {
     let opacity = p.osd.opacity.clamp(0.0, 1.0);
     let Some(scan) = scan else {
-        if update_tcr(osd, p, Tcr::Position, frame, field) {
+        if update_tcr(osd, p, Tcr::Position, frame, TcrField { parity: field.parity, still: false }, field) {
             osd.burn_into(video, opacity);
         }
         return;
     };
-    let number = |track: i64| track.max(0) as u64 / 2;
-    let mut frames: Vec<u64> = scan.lines.iter().flatten().map(|l| number(l.track)).collect();
-    frames.sort_unstable();
-    frames.dedup();
-    for n in frames {
-        if update_tcr(osd, p, Tcr::Position, Some(n), field) {
-            let own = scan.lines.iter().enumerate().filter_map(|(y, l)| l.filter(|l| number(l.track) == n).map(|l| (y, l.line)));
+    let mut tracks: Vec<i64> = scan.lines.iter().flatten().map(|l| l.track).collect();
+    tracks.sort_unstable();
+    tracks.dedup();
+    for t in tracks {
+        if update_tcr(osd, p, Tcr::Position, Some(t.max(0) as u64 / 2), TcrField { parity: (t & 1) as u8, still: false }, field) {
+            let own = scan.lines.iter().enumerate().filter_map(|(y, l)| l.filter(|l| l.track == t).map(|l| (y, l.line)));
             osd.burn_lines_into(video, opacity, own);
         }
     }
@@ -1032,6 +1047,50 @@ mod timecode_tests {
         }
     }
 
+    /// `{field:*}` は通常再生では出ず、スチルで第 2 フィールドのトラックに止まったときだけ付く。ほかの文字は動かさない
+    #[test]
+    fn second_field_gets_an_asterisk() {
+        use crate::tape::deck::LineSource;
+        let fields = |tail: &str, track: Option<(i64, bool)>| -> Vec<Vec<f32>> {
+            let mut p = Params::default();
+            (p.encoder.enabled, p.tape.enabled) = (true, true);
+            // 雑音で読み取りが切り替わらないよう、VITC を読まない書式で比べる
+            (p.timecode.enabled, p.timecode.format) = (true, format!("{{tc}}{tail}"));
+            let mut pipe = Pipeline::new(p);
+            let (w, h) = pipe.input_size();
+            (0..4)
+                .map(|_| {
+                    pipe.set_timecode(Some(617));
+                    pipe.set_tape_scan(track.map(|(track, still)| TapeScan {
+                        rf: vec![1.0; pipe.standard().raster_lines],
+                        skew: vec![0.0; pipe.standard().raster_lines],
+                        head_switch: pipe.standard().raster_lines,
+                        lines: (0..h).map(|line| Some(LineSource { track, line })).collect(),
+                        locked: false,
+                        still,
+                    }));
+                    pipe.process_field(&RgbFrame::new(w, h));
+                    let mut v = VideoFrame::new(w, h);
+                    pipe.tcr.burn_into(&mut v, 1.0);
+                    v.data
+                })
+                .collect()
+        };
+        let (plain, star) = (&fields(" ", None)[0], &fields("*", None)[0]);
+        assert!(plain != star);
+        let check = |track, want: [bool; 4]| {
+            let got: Vec<bool> = fields("{field:*}", track).iter().map(|v| {
+                assert!(v == plain || v == star, "{track:?}");
+                v == star
+            }).collect();
+            assert_eq!(got, want, "{track:?}");
+        };
+        check(None, [false; 4]);
+        check(Some((1235, false)), [false; 4]);
+        check(Some((1234, true)), [false; 4]);
+        check(Some((1235, true)), [true; 4]);
+    }
+
     /// 開始値と数え方は VITC にも載り、VITC を読んだ表示と再生位置から作った表示が同じになる
     #[test]
     fn vitc_carries_the_clock() {
@@ -1068,7 +1127,7 @@ mod timecode_tests {
                 let mut osd = Osd::new(p.tv());
                 let mut v = VideoFrame::new(w, h);
                 v.data.fill(1.0);
-                assert!(update_tcr(&mut osd, &p, Tcr::Position, Some(1800), &field));
+                assert!(update_tcr(&mut osd, &p, Tcr::Position, Some(1800), TcrField { parity: 0, still: false }, &field));
                 osd.burn_into(&mut v, 1.0);
                 let hit: Vec<_> = (0..w * h).filter(|i| v.data[3 * i] < 0.5).map(|i| (i % w, i / w)).collect();
                 let x = hit.iter().map(|p| p.0);

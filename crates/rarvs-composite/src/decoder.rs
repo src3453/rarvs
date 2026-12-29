@@ -24,7 +24,8 @@
 use rarvs_core::filter::{Biquad, Cascade, fractional_shift};
 use crate::frame::{Field, RgbaFrame};
 use crate::nr::{NoiseReduction, NrSettings};
-use crate::params::{BURST_LOCK_IRE, ChromaDemod, DecoderParams, MotionFallback, YcSeparation};
+use crate::killer::{self, PhaseKiller};
+use crate::params::{BURST_LOCK_IRE, ChromaDemod, ColorKillerMode, DecoderParams, MotionFallback, YcSeparation};
 use crate::raster;
 use crate::timing::*;
 use rarvs_cc::CaptionDecoder;
@@ -96,6 +97,7 @@ pub struct Decoder {
     pll_prev: Option<f32>,
     /// PAL アイデント (正なら sV = (-1)^通算ライン)
     pal_ident: Ident,
+    phase_killer: PhaseKiller,
     /// 垂直同期分離の積分回路の状態 (0..1)
     v_int: f32,
     /// 積分値が下がるまで次のトリガを受け付けない
@@ -215,6 +217,7 @@ impl Decoder {
             slip: vec![0.0; SLIP_LINES],
             pll_prev: None,
             pal_ident: Ident::new(f32::INFINITY),
+            phase_killer: PhaseKiller::new(),
             v_int: 0.0,
             v_armed: true,
             v_last: f64::NEG_INFINITY,
@@ -364,6 +367,7 @@ impl Decoder {
             self.frame_mem_from = None;
             self.pll_prev = None;
             self.pal_ident.reset();
+            self.phase_killer.reset();
             self.retraces.clear();
             let period = self.free_period(p);
             self.v_last = start as f64 - period * (1.0 - p.v_sync_window.clamp(0.02, 0.9) as f64);
@@ -613,6 +617,7 @@ impl Decoder {
             }
             self.pll_prev = None;
             self.pal_ident.reset();
+            self.phase_killer.reset();
         } else {
             self.lock_subcarrier(start, n_new, p);
         }
@@ -949,6 +954,7 @@ impl Decoder {
     ///   バーストとの差に `burst_pll` を掛けて追従する (1 次ループなので周波数ずれは定常位相誤差として残る)。
     ///   バーストが弱い・ない (帰線区間) ラインは予測のまま惰性で回る。
     ///   VCXO のジッタはループの状態ではなく、そのラインの検波に使う基準位相に乗る
+    /// - カラーキラー: 位相判定はこのチャンクのバーストをすべて見てから、チャンク全体の色を出すか決める
     /// - 副搬送波の位相は、時間軸の補正では動かない。ここへ来る色は水平 AFC の補正 (`corrections`) と
     ///   テープの時間軸のずれ ([`Field::chroma_skew`]) のぶん映像と一緒にずれている (`slip`) ので、
     ///   PLL はその回転を除いた位相で回し、検波の基準には足し戻す
@@ -961,6 +967,15 @@ impl Decoder {
         let k = p.burst_pll.clamp(0.0, 1.0);
         let line_time = s.line_time() as f64;
         let cap = self.line_refs.len() as u64;
+        // このラインの色が映像と一緒にずれた量による回転 (4fsc なので 1 サンプル = 90°)
+        let turn_of = |slip: &[f32], sl: u64| -FRAC_PI_2 * slip[sl as usize % SLIP_LINES];
+        let burst_len = (s.burst_end - s.burst_start) as f32;
+        for i in 0..n_new {
+            let b = self.chunk_bursts[i];
+            let phase = b.zi.atan2(b.zr) - turn_of(&self.slip, start + i as u64);
+            self.phase_killer.feed(phase, 2.0 / burst_len * (b.zr * b.zr + b.zi * b.zi).sqrt());
+        }
+        let phase_killed = self.phase_killer.decide();
         for i in 0..n_new {
             let sl = start + i as u64;
             let clk = self.clk_chroma.step(&p.clocks.chroma, sl, line_time, CLOCK_CHROMA);
@@ -969,8 +984,7 @@ impl Decoder {
             let jitter = (std::f64::consts::TAU * s.fsc as f64 * clk.jitter_s) as f32;
             let b = self.chunk_bursts[i];
             let valid = b.amp >= BURST_LOCK_IRE;
-            // このラインの色が映像と一緒にずれた量による回転 (4fsc なので 1 サンプル = 90°)
-            let turn = -FRAC_PI_2 * self.slip[sl as usize % SLIP_LINES];
+            let turn = turn_of(&self.slip, sl);
             let mu = wrap(b.zi.atan2(b.zr) - FRAC_PI_2 - turn);
             let sv = if pal { self.pal_ident.update(sl, mu, valid, step) } else { 1.0 };
             // バーストから測った副搬送波位相
@@ -993,9 +1007,17 @@ impl Decoder {
 
             let mut gain = p.saturation / s.ire.with_setup(p.setup).span();
             if p.acc {
-                gain *= (s.ire.burst / b.amp.max(1e-3)).min(8.0);
+                let amp = match p.color_killer_mode {
+                    ColorKillerMode::Phase if !valid => b.amp.max(self.phase_killer.level()),
+                    _ => b.amp,
+                };
+                gain *= (s.ire.burst / amp.max(1e-3)).min(8.0);
             }
-            if p.color_killer && b.amp < p.color_killer_threshold_ire {
+            let killed = match p.color_killer_mode {
+                ColorKillerMode::Phase => phase_killed || b.amp < killer::FLOOR_IRE,
+                ColorKillerMode::Amplitude => b.amp < p.color_killer_threshold_ire,
+            };
+            if p.color_killer && killed {
                 gain = 0.0;
             }
             self.line_refs[(sl % cap) as usize] = LineRef { phase: phase + turn + jitter, sv, gain };

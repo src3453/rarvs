@@ -5,7 +5,7 @@
 //! GPU が無い環境ではスキップする。
 
 use rarvs_composite::frame::{LinearFrame, VideoFrame};
-use rarvs_ntsc::params::{DecoderParams, EncoderParams, YcSeparation};
+use rarvs_ntsc::params::{ColorKillerMode, DecoderParams, EncoderParams, YcSeparation};
 use rarvs_ntsc::TvStandard;
 use rarvs_composite::gpu::reference::{cpu_decode, test_pattern};
 use rarvs_composite::{CompositeParams, GpuComposite, GpuContext};
@@ -13,6 +13,8 @@ use rarvs_composite::{CompositeParams, GpuComposite, GpuContext};
 struct Case {
     standard: TvStandard,
     dec: DecoderParams,
+    /// カラーバーストの振幅 (規格値に対する %)
+    burst_pct: f32,
     /// Some なら、この大きさのシーンリニアな入力を有効映像の大きさへ縮小して通す
     /// (CPU は Pipeline::process_field_linear と同じく LinearFrame::resized → copy_from_linear)
     host_size: Option<(usize, usize)>,
@@ -33,7 +35,7 @@ fn compare(case: &Case, fields: usize) -> Option<Stats> {
     };
     let standard = case.standard;
     let (w, h) = standard.spec().image_size();
-    let enc = EncoderParams::default();
+    let enc = EncoderParams { burst_level_pct: case.burst_pct, ..EncoderParams::default() };
     let mut params = CompositeParams::new(standard, &enc, &case.dec);
 
     let (gpu_input, gpu_size, cpu_px) = match case.host_size {
@@ -92,7 +94,7 @@ fn check(case: Case) {
 }
 
 fn native(standard: TvStandard, yc: YcSeparation) -> Case {
-    Case { standard, dec: DecoderParams { yc_separation: yc, ..DecoderParams::default() }, host_size: None }
+    Case { standard, dec: DecoderParams { yc_separation: yc, ..DecoderParams::default() }, burst_pct: 100.0, host_size: None }
 }
 
 #[test]
@@ -120,7 +122,7 @@ fn pal_comb_matches_cpu() {
 fn slow_pll_matches_cpu() {
     for standard in [TvStandard::Ntsc, TvStandard::Pal] {
         let dec = DecoderParams { burst_pll: 0.3, h_pll: 0.6, chroma_bw_mhz: 0.5, ..DecoderParams::default() };
-        check(Case { standard, dec, host_size: None });
+        check(Case { standard, dec, burst_pct: 100.0, host_size: None });
     }
 }
 
@@ -128,7 +130,7 @@ fn slow_pll_matches_cpu() {
 #[test]
 fn downscaled_linear_input_matches_cpu() {
     for standard in [TvStandard::Ntsc, TvStandard::Pal] {
-        check(Case { standard, dec: DecoderParams::default(), host_size: Some((1920, 1080)) });
+        check(Case { standard, dec: DecoderParams::default(), burst_pct: 100.0, host_size: Some((1920, 1080)) });
     }
 }
 
@@ -136,7 +138,21 @@ fn downscaled_linear_input_matches_cpu() {
 #[test]
 fn color_killer_threshold_matches_cpu() {
     for standard in [TvStandard::Ntsc, TvStandard::Pal] {
-        let dec = DecoderParams { color_killer_threshold_ire: 30.0, ..DecoderParams::default() };
-        check(Case { standard, dec, host_size: None });
+        let dec = DecoderParams {
+            color_killer_mode: ColorKillerMode::Amplitude,
+            color_killer_threshold_ire: 30.0,
+            ..DecoderParams::default()
+        };
+        check(Case { standard, dec, burst_pct: 100.0, host_size: None });
+    }
+}
+
+/// 位相判定: 弱くても位相のそろったバースト (約 1 IRE) なら色を出し、ほぼないとき (約 0.4 IRE) は白黒になる
+#[test]
+fn phase_color_killer_matches_cpu() {
+    for standard in [TvStandard::Ntsc, TvStandard::Pal] {
+        for burst_pct in [5.0, 2.0] {
+            check(Case { standard, dec: DecoderParams::default(), burst_pct, host_size: None });
+        }
     }
 }

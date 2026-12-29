@@ -14,6 +14,7 @@ pub mod decoder;
 pub mod encoder;
 pub mod field;
 pub mod frame;
+mod killer;
 #[cfg(feature = "gpu")]
 pub mod gpu;
 pub mod nr;

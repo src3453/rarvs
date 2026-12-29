@@ -87,7 +87,7 @@ const notes: Record<string, string> = {
   "撮像管カメラ: ターゲット・ビーム":
     "Vidicon: γ≈0.65, large lag, prone to burn-in. Plumbicon: γ≈0.95, little lag. Saticon: γ≈1.0.",
   "OSD (画面表示)":
-    "Tags: <color=color> <bg=color> <edge=color> <shadow=color> <size=1–8> <blink> are closed with </name>. <pos=X,Y> (NTSC 754×480 / PAL 922×576 coordinates) and <align=left|center|right> stand alone. Colors: #rgb / #rrggbb / #rrggbbaa / white, black, red, green, blue, yellow, cyan, magenta, gray, orange, none. Substitutions: {counter} {date} {time} {Y} {M} {D} {h} {m} {s} {MON} {h12} {ampm} {f}. Symbols: ▶ ◀ ■ ● ▲ ▼ ⏸ ❚ █ °. Use \\< \\{ for the literal characters. Timecode format: besides the tags and substitutions above, {tcr} (TCR, or T*R when VITC cannot be read), {tc} (HH:MM:SS:FF), {hh}, {mm}, {ss}, {ff}, {sep} (; or : before the frames), {frame} (total frames), {field} (field 1 / 2), and \\n for a new line. Numbers take a digit count: {hh:1} without zero padding, {frame:6} zero-padded to 6 digits, {hh:_2} padded with spaces. Font, text size, opacity and start date are shared by the OSD and the timecode.",
+    "Tags: <color=color> <bg=color> <edge=color> <shadow=color> <size=1–8> <blink> are closed with </name>. <pos=X,Y> (NTSC 754×480 / PAL 922×576 coordinates) and <align=left|center|right> stand alone. Colors: #rgb / #rrggbb / #rrggbbaa / white, black, red, green, blue, yellow, cyan, magenta, gray, orange, none. Substitutions: {counter} {date} {time} {Y} {M} {D} {h} {m} {s} {MON} {h12} {ampm} {f}. Symbols: ▶ ◀ ■ ● ▲ ▼ ⏸ ❚ █ °. Use \\< \\{ for the literal characters. Timecode format: besides the tags and substitutions above, {tcr} (TCR, or T*R when VITC cannot be read), {tc} (HH:MM:SS:FF), {hh}, {mm}, {ss}, {ff}, {sep} (; or : before the frames), {frame} (total frames), {field} (field 1 / 2), {field:*} (* on the second field in still), and \\n for a new line. Numbers take a digit count: {hh:1} without zero padding, {frame:6} zero-padded to 6 digits, {hh:_2} padded with spaces. Font, text size, opacity and start date are shared by the OSD and the timecode.",
   "テープ: フォーマット":
     "Selecting a format sets the carrier frequencies, color-under frequency, bandwidth and so on together and switches to the FM model (changing the TV system also re-aligns the values for that system).",
   "DV (MiniDV / Digital8)":
@@ -502,6 +502,7 @@ const labels: Record<string, string> = {
   "decoder.xz_cathode_k": "Common cathode coupling k",
   "decoder.acc": "ACC",
   "decoder.color_killer": "Color killer",
+  "decoder.color_killer_mode": "Color killer detection",
   "decoder.color_killer_threshold_ire": "Color killer threshold",
   "decoder.h_pll": "Horizontal AFC response",
   "decoder.burst_pll": "Subcarrier PLL response",
@@ -852,6 +853,10 @@ const options: Record<string, Record<string, string>> = {
     iq_wide: "I/Q (wide I, narrow Q)",
     ry_by: "R-Y / B-Y two-axis (IC era)",
     xz: "X / Z two-axis (tube era)",
+  },
+  "decoder.color_killer_mode": {
+    phase: "Burst phase (noise-tolerant)",
+    amplitude: "Burst amplitude (per line)",
   },
   "output.deinterlace_params.single_field_parity": {
     even: "Even (top field)",

@@ -321,6 +321,8 @@ float wrapAngle_0(float a_0)
 
 static groupshared float  gB[320L];
 
+static groupshared float  gD[320L];
+
 int Standard_linePhaseStep_0(Standard_0 this_1)
 {
     return (this_1.lineSamples_0) & 3L;
@@ -389,25 +391,28 @@ float palBurstPhase_0(float mu_0, float sv_0)
 void vhsBurstLock(uint3 gtid_0 : SV_GroupThreadID)
 {
     int _S11;
+    int _S12;
     Standard_0 s_8 = currentStandard_0();
     int t_0 = int(gtid_0.x);
     int count_0 = newLines_0(s_8);
+    float killLines_0;
+    float killLevel_0;
     float prevMu_0;
     float vote_0;
     float phase_0;
-    float sv_1;
-    float measured_0;
     int i_0;
+    int h_0;
     if(t_0 < count_0)
     {
-        int _S12 = ringSlot_0(s_8, t_0);
-        int _S13 = _S12 * s_8.lineSamples_0;
-        prevMu_0 = 0.0f;
+        int _S13 = ringSlot_0(s_8, t_0);
+        int _S14 = _S13 * s_8.lineSamples_0;
+        killLines_0 = 0.0f;
         i_0 = s_8.burstStart_0;
-        vote_0 = 0.0f;
-        phase_0 = 0.0f;
+        killLevel_0 = 0.0f;
+        prevMu_0 = 0.0f;
         for(;;)
         {
+            _S11 = s_8.burstEnd_0;
             if(i_0 < (s_8.burstEnd_0 + 16L))
             {
             }
@@ -415,42 +420,44 @@ void vhsBurstLock(uint3 gtid_0 : SV_GroupThreadID)
             {
                 break;
             }
-            int n_0 = i_0;
-            sv_1 = 0.0f;
-            measured_0 = 0.0f;
+            h_0 = i_0;
+            vote_0 = 0.0f;
+            phase_0 = 0.0f;
             for(;;)
             {
-                int _S14 = i_0 + 4L;
-                _S11 = _S14;
-                if(n_0 < _S14)
+                int _S15 = i_0 + 4L;
+                _S12 = _S15;
+                if(h_0 < _S15)
                 {
                 }
                 else
                 {
                     break;
                 }
-                int _S15 = n_0 & 3L;
-                float cr_0 = sv_1 + ycRing[chromaBase_0(s_8) + _S13 + n_0] * cos4_0(_S15);
-                float ci_0 = measured_0 - ycRing[chromaBase_0(s_8) + _S13 + n_0] * sin4_0(_S15);
-                n_0 = n_0 + 1L;
-                sv_1 = cr_0;
-                measured_0 = ci_0;
+                int _S16 = h_0 & 3L;
+                float cr_0 = vote_0 + ycRing[chromaBase_0(s_8) + _S14 + h_0] * cos4_0(_S16);
+                float ci_0 = phase_0 - ycRing[chromaBase_0(s_8) + _S14 + h_0] * sin4_0(_S16);
+                h_0 = h_0 + 1L;
+                vote_0 = cr_0;
+                phase_0 = ci_0;
             }
-            float zr_0 = vote_0 + sv_1;
-            float zi_0 = phase_0 + measured_0;
-            float _S16 = max(prevMu_0, 0.5f * sqrt(sv_1 * sv_1 + measured_0 * measured_0));
-            prevMu_0 = _S16;
-            i_0 = _S11;
-            vote_0 = zr_0;
-            phase_0 = zi_0;
+            float zr_0 = killLevel_0 + vote_0;
+            float zi_0 = prevMu_0 + phase_0;
+            float _S17 = max(killLines_0, 0.5f * sqrt(vote_0 * vote_0 + phase_0 * phase_0));
+            killLines_0 = _S17;
+            i_0 = _S12;
+            killLevel_0 = zr_0;
+            prevMu_0 = zi_0;
         }
-        lines[t_0].amp_0 = prevMu_0;
+        lines[t_0].amp_0 = killLines_0;
         float slip_0 = chromaSlip_0(s_8, t_0);
         float turn_0 = -1.5707963705062866f * slip_0;
         lines[t_0].chromaSkew_0 = 0.0f;
         gC[t_0] = slip_0;
-        gA[t_0] = wrapAngle_0(atan2(phase_0, vote_0) - 1.5707963705062866f - turn_0);
-        gB[t_0] = prevMu_0;
+        gA[t_0] = wrapAngle_0(atan2(prevMu_0, killLevel_0) - 1.5707963705062866f - turn_0);
+        gB[t_0] = killLines_0;
+        float level_0 = 2.0f / float(_S11 - s_8.burstStart_0) * sqrt(killLevel_0 * killLevel_0 + prevMu_0 * prevMu_0);
+        gD[t_0] = level_0 / (level_0 + 0.5f);
     }
     GroupMemoryBarrierWithGroupSync();
     if(t_0 != int(0))
@@ -463,16 +470,102 @@ void vhsBurstLock(uint3 gtid_0 : SV_GroupThreadID)
         state[18L] = 0.0f;
         state[20L] = 0.0f;
         state[21L] = 0.0f;
+        state[24L] = 0.0f;
+        state[25L] = 0.0f;
+        state[26L] = 0.0f;
+        state[44L] = 0.0f;
+        state[27L] = 1.0f;
     }
-    float _S17 = float(Standard_linePhaseStep_0(s_8)) * 1.5707963705062866f;
-    float _S18 = clamp(P_0.burstPll_0, 0.0f, 1.0f);
-    float _S19 = 6.2831854820251465f * P_0.vcxoOffsetHz_0 * (float(s_8.lineSamples_0) / s_8.fs_0);
+    float2 _S18 = float2(state[24L], state[25L]);
+    killLines_0 = state[26L];
+    i_0 = int(0);
+    float2 killAvg_0 = _S18;
+    killLevel_0 = state[44L];
+    for(;;)
+    {
+        if(i_0 < count_0)
+        {
+        }
+        else
+        {
+            break;
+        }
+        float2 prev_0;
+        if(i_0 < 8L)
+        {
+            int _S19 = 28L + 2L * i_0;
+            prev_0 = float2(state[_S19], state[_S19 + 1L]);
+        }
+        else
+        {
+            int _S20 = i_0 - 8L;
+            prev_0 = float2(gA[_S20], gD[_S20]);
+        }
+        float _S21 = min(killLines_0 + 1.0f, 1024.0f);
+        if(_S21 <= 8.0f)
+        {
+            int _S22 = i_0 + 1L;
+            killLines_0 = _S21;
+            i_0 = _S22;
+            continue;
+        }
+        float _S23 = max(1.0f / (_S21 - 8.0f), 0.00390625f);
+        float d_0 = gA[i_0] - prev_0.x;
+        float killLevel_1 = killLevel_0 + _S23 * (0.5f * gD[i_0] / (1.0f - gD[i_0]) - killLevel_0);
+        killAvg_0 = killAvg_0 + _S23 * (gD[i_0] * prev_0.y * float2(cos(d_0), sin(d_0)) - killAvg_0);
+        killLevel_0 = killLevel_1;
+        int _S22 = i_0 + 1L;
+        killLines_0 = _S21;
+        i_0 = _S22;
+    }
+    h_0 = int(0);
+    for(;;)
+    {
+        if(h_0 < 8L)
+        {
+        }
+        else
+        {
+            break;
+        }
+        int _S24 = 28L + 2L * h_0;
+        int _S25 = count_0 - 8L + h_0;
+        state[_S24] = gA[_S25];
+        state[_S24 + 1L] = gD[_S25];
+        h_0 = h_0 + 1L;
+    }
+    float _S26 = sqrt(length(killAvg_0));
+    if(state[27L] != 0.0f)
+    {
+        prevMu_0 = 0.52999997138977051f;
+    }
+    else
+    {
+        prevMu_0 = 0.4699999988079071f;
+    }
+    bool phaseKilled_0 = _S26 < prevMu_0;
+    state[24L] = killAvg_0.x;
+    state[25L] = killAvg_0.y;
+    state[26L] = killLines_0;
+    state[44L] = killLevel_0;
+    if(phaseKilled_0)
+    {
+        killLines_0 = 1.0f;
+    }
+    else
+    {
+        killLines_0 = 0.0f;
+    }
+    state[27L] = killLines_0;
+    float _S27 = float(Standard_linePhaseStep_0(s_8)) * 1.5707963705062866f;
+    float _S28 = clamp(P_0.burstPll_0, 0.0f, 1.0f);
+    float _S29 = 6.2831854820251465f * P_0.vcxoOffsetHz_0 * (float(s_8.lineSamples_0) / s_8.fs_0);
     float gain_0 = P_0.saturation_0 / Levels_span_0(decoderLevels_0(s_8));
-    bool _S20 = state[18L] != 0.0f;
+    bool _S30 = state[18L] != 0.0f;
     bool prevValid_0 = state[21L] != 0.0f;
     prevMu_0 = state[22L];
     vote_0 = state[20L];
-    bool pllValid_0 = _S20;
+    bool pllValid_0 = _S30;
     phase_0 = state[19L];
     i_0 = int(0);
     for(;;)
@@ -488,43 +581,44 @@ void vhsBurstLock(uint3 gtid_0 : SV_GroupThreadID)
         float amp_1 = gB[i_0];
         bool valid_0 = (gB[i_0]) >= 3.0f;
         uint sl_0 = Standard_streamLineLow_0(s_8, i_0, P_0.frameNo_0, P_0.parity_0);
-        bool _S21;
+        float sv_1;
+        bool _S31;
+        bool _S32;
         if(s_8.pal_0)
         {
             float alt_0 = Standard_vSwitchAt_0(s_8, sl_0);
             if(valid_0)
             {
-                _S21 = prevValid_0;
+                _S31 = prevValid_0;
             }
             else
             {
-                _S21 = false;
+                _S31 = false;
             }
-            if(_S21)
+            if(_S31)
             {
-                float d_0 = wrapAngle_0(mu_1 - prevMu_0 - _S17);
-                float _S22 = abs(d_0);
-                bool _S23;
-                if(_S22 > 0.78539818525314331f)
+                float d_1 = wrapAngle_0(mu_1 - prevMu_0 - _S27);
+                float _S33 = abs(d_1);
+                if(_S33 > 0.78539818525314331f)
                 {
-                    _S23 = _S22 < 2.3561944961547852f;
+                    _S32 = _S33 < 2.3561944961547852f;
                 }
                 else
                 {
-                    _S23 = false;
+                    _S32 = false;
                 }
-                if(_S23)
+                if(_S32)
                 {
-                    float _S24 = 0.94999998807907104f * vote_0;
-                    if(d_0 < 0.0f)
+                    float _S34 = 0.94999998807907104f * vote_0;
+                    if(d_1 < 0.0f)
                     {
-                        sv_1 = -1.0f;
+                        killLines_0 = -1.0f;
                     }
                     else
                     {
-                        sv_1 = 1.0f;
+                        killLines_0 = 1.0f;
                     }
-                    sv_1 = _S24 - sv_1 * alt_0;
+                    sv_1 = _S34 - killLines_0 * alt_0;
                 }
                 else
                 {
@@ -537,22 +631,23 @@ void vhsBurstLock(uint3 gtid_0 : SV_GroupThreadID)
             }
             if(sv_1 < 0.0f)
             {
-                measured_0 = - alt_0;
+                killLines_0 = - alt_0;
             }
             else
             {
-                measured_0 = alt_0;
+                killLines_0 = alt_0;
             }
-            float _S25 = sv_1;
-            sv_1 = measured_0;
+            float _S35 = sv_1;
+            sv_1 = killLines_0;
             prevValid_0 = valid_0;
             prevMu_0 = mu_1;
-            vote_0 = _S25;
+            vote_0 = _S35;
         }
         else
         {
             sv_1 = 1.0f;
         }
+        float measured_0;
         if(s_8.pal_0)
         {
             measured_0 = palBurstPhase_0(mu_1, sv_1);
@@ -568,42 +663,80 @@ void vhsBurstLock(uint3 gtid_0 : SV_GroupThreadID)
         }
         else
         {
-            float pred_0 = wrapAngle_0(phase_0 + _S17 + _S19);
+            float pred_0 = wrapAngle_0(phase_0 + _S27 + _S29);
             if(!valid_0)
             {
                 phase_1 = pred_0;
             }
             else
             {
-                if(_S18 >= 1.0f)
+                if(_S28 >= 1.0f)
                 {
                     phase_1 = measured_0;
                 }
                 else
                 {
-                    phase_1 = pred_0 + _S18 * wrapAngle_0(measured_0 - pred_0);
+                    phase_1 = pred_0 + _S28 * wrapAngle_0(measured_0 - pred_0);
                 }
             }
         }
         float gain_1;
         if((P_0.acc_0) != 0U)
         {
-            gain_1 = gain_0 * min(s_8.ire_0.burst_0 / max(amp_1, 0.0010000000474974513f), 8.0f);
+            if((P_0.colorKiller_0) == 2U)
+            {
+                _S31 = !valid_0;
+            }
+            else
+            {
+                _S31 = false;
+            }
+            if(_S31)
+            {
+                gain_1 = max(amp_1, killLevel_0);
+            }
+            else
+            {
+                gain_1 = amp_1;
+            }
+            gain_1 = gain_0 * min(s_8.ire_0.burst_0 / max(gain_1, 0.0010000000474974513f), 8.0f);
         }
         else
         {
             gain_1 = gain_0;
         }
-        if((P_0.colorKiller_0) != 0U)
+        if((P_0.colorKiller_0) == 1U)
         {
-            _S21 = amp_1 < (P_0.killerThresholdIre_0);
+            _S31 = amp_1 < (P_0.killerThresholdIre_0);
         }
         else
         {
-            _S21 = false;
+            _S31 = false;
+        }
+        if(_S31)
+        {
+            _S32 = true;
+        }
+        else
+        {
+            if((P_0.colorKiller_0) == 2U)
+            {
+                if(phaseKilled_0)
+                {
+                    _S32 = true;
+                }
+                else
+                {
+                    _S32 = amp_1 < 0.5f;
+                }
+            }
+            else
+            {
+                _S32 = false;
+            }
         }
         float gain_2;
-        if(_S21)
+        if(_S32)
         {
             gain_2 = 0.0f;
         }
@@ -611,33 +744,33 @@ void vhsBurstLock(uint3 gtid_0 : SV_GroupThreadID)
         {
             gain_2 = gain_1;
         }
-        int _S26 = ringSlot_0(s_8, i_0);
-        lineRefs[_S26] = float4(phase_1 - 1.5707963705062866f * gC[i_0], sv_1, gain_2, gC[i_0]);
-        int _S27 = i_0 + 1L;
+        int _S36 = ringSlot_0(s_8, i_0);
+        lineRefs[_S36] = float4(phase_1 - 1.5707963705062866f * gC[i_0], sv_1, gain_2, gC[i_0]);
+        int _S37 = i_0 + 1L;
         pllValid_0 = true;
         phase_0 = phase_1;
-        i_0 = _S27;
+        i_0 = _S37;
     }
     if(pllValid_0)
     {
-        sv_1 = 1.0f;
+        killLines_0 = 1.0f;
     }
     else
     {
-        sv_1 = 0.0f;
+        killLines_0 = 0.0f;
     }
-    state[18L] = sv_1;
+    state[18L] = killLines_0;
     state[19L] = phase_0;
     state[20L] = vote_0;
     if(prevValid_0)
     {
-        vote_0 = 1.0f;
+        killLines_0 = 1.0f;
     }
     else
     {
-        vote_0 = 0.0f;
+        killLines_0 = 0.0f;
     }
-    state[21L] = vote_0;
+    state[21L] = killLines_0;
     state[22L] = prevMu_0;
     return;
 }

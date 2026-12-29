@@ -102,6 +102,14 @@ impl StillMemory {
         self.pick(mode).last()?.number
     }
 
+    /// 止めている絵のフィールド。フィールドスチルでは同じフィールドを出し続け、フレームスチルでは `parity` のまま
+    pub fn parity(&self, mode: DigitalStill, parity: u8) -> u8 {
+        match self.pick(mode) {
+            [one] => one.field.parity,
+            _ => parity,
+        }
+    }
+
     /// `field` を止めている絵で置き換え (Y/C 分離)、その絵の VITC を返す。[`Self::ready`] のときだけ呼ぶ
     pub fn read(&mut self, field: &mut Field, mode: DigitalStill, bits: u32) -> Option<Timecode> {
         let last = self.pick(mode).last()?;
@@ -371,6 +379,7 @@ mod tests {
             let want = if pair { [40.0, 50.0] } else { [60.0, 60.0] };
             assert!(got.iter().zip(want).all(|(g, w)| (g - w).abs() < 0.5), "{mode:?}: {got:?}");
             assert_eq!(m.number(mode), Some(if pair { 1 } else { 2 }));
+            assert_eq!([m.parity(mode, 0), m.parity(mode, 1)], if pair { [0, 1] } else { [0, 0] });
         }
     }
 
