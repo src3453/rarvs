@@ -386,13 +386,14 @@ impl Screen {
     }
 }
 
-/// 区点 → Unicode (EUC-JP を通す)。モザイクは ▚、外字は 〓
+/// 区点 → Unicode (EUC-JP を通す)。モザイクは ▚、外字は 〓。字幕用符号 (93 区 88〜91 点) は形の近い字
 pub fn glyph_char(g: Glyph) -> char {
     match g {
         Glyph::Space => ' ',
         Glyph::Full => '█',
         Glyph::Mosaic(..) => '▚',
         Glyph::Gaiji(_) => '〓',
+        Glyph::Jis(0x7D, c @ 0x78..=0x7B) => ['＞', '＜', '♬', '☎'][usize::from(c - 0x78)],
         Glyph::Jis(r, c) => {
             let bytes = [r | 0x80, c | 0x80];
             let (s, _, bad) = EUC_JP.decode(&bytes);

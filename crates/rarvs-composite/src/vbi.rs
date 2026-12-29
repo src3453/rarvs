@@ -204,10 +204,18 @@ fn caption_pair(p: &VbiParams, frame: u64, second_field: bool) -> [u8; 2] {
     [odd_parity(a), odd_parity(b)]
 }
 
+/// ランインの最初の谷 [サンプル] と、谷からスタートビット 3 個 (001) の先頭まで [ビット]。
+/// 縁の中点で測って、水平同期の 10.5 µs 後にランインが立ち上がり、最後の立ち下がりの 2 ビット (3.972 µs) 後に
+/// 3 個目のスタートビットが立ち上がる
+fn caption_run_in(s: &Standard, tb: f32) -> f32 {
+    us(s, 10.5) - 0.25 * tb
+}
+const CAPTION_BITS: f32 = 6.75;
+
 /// ライン 21 の波形: ランイン → スタートビット → 2 バイト
 fn render_caption(s: &Standard, pair: [u8; 2], y: &mut [f32]) {
     let tb = s.line_samples as f32 / 32.0;
-    let t_ri = us(s, 10.5);
+    let t_ri = caption_run_in(s, tb);
     let level = 50.0;
     for (n, v) in y.iter_mut().enumerate() {
         let t = n as f32 - t_ri;
@@ -217,14 +225,14 @@ fn render_caption(s: &Standard, pair: [u8; 2], y: &mut [f32]) {
     }
     let mut bits = vec![false, false, true];
     bits.extend(bytes_lsb(&pair));
-    nrz(y, &bits, t_ri + 7.0 * tb, tb, us(s, 0.24), level);
+    nrz(y, &bits, t_ri + CAPTION_BITS * tb, tb, us(s, 0.24), level);
 }
 
 /// AFC 後の輝度ライン (IRE) からライン 21 の 2 バイト (パリティ付き) を取り出す。ランインがなければ None
 pub fn slice_caption(s: &Standard, line: &[f32]) -> Option<[u8; 2]> {
     use std::f32::consts::TAU;
     let tb = s.line_samples as f32 / 32.0;
-    let t_ri = us(s, 10.5);
+    let t_ri = caption_run_in(s, tb);
     let lo = t_ri.max(0.0) as usize;
     let hi = ((t_ri + 7.0 * tb) as usize).min(line.len());
     if hi <= lo {
@@ -255,7 +263,7 @@ pub fn slice_caption(s: &Standard, line: &[f32]) -> Option<[u8; 2]> {
         let f = t - i;
         line[k as usize] * (1.0 - f) + line[k as usize + 1] * f
     };
-    let bit = |k: usize| sample(t0 + (7.0 + k as f32 + 0.5) * tb) > mean;
+    let bit = |k: usize| sample(t0 + (CAPTION_BITS + k as f32 + 0.5) * tb) > mean;
     if bit(0) || bit(1) || !bit(2) {
         return None;
     }
@@ -624,6 +632,24 @@ mod tests {
     use super::*;
     use crate::raster::line_info;
     use crate::timing::{NTSC, NTSC_228, PAL};
+
+    /// ランインとスタートビットの間隔 (3.972 µs、許容 −0/+0.30) と、水平同期からの位置
+    #[test]
+    fn caption_timing() {
+        let s = &NTSC;
+        let mut y = vec![0f32; s.line_samples];
+        render_caption(s, [0x80, 0x80], &mut y);
+        let cross = |up: bool| -> Vec<f32> {
+            y.windows(2)
+                .enumerate()
+                .filter(|(_, w)| if up { w[0] < 25.0 && w[1] >= 25.0 } else { w[0] >= 25.0 && w[1] < 25.0 })
+                .map(|(i, w)| (i as f32 + (25.0 - w[0]) / (w[1] - w[0])) / us(s, 1.0))
+                .collect()
+        };
+        let (rise, fall) = (cross(true), cross(false));
+        assert!((rise[0] - 10.5).abs() < 0.05, "{rise:?}");
+        assert!((rise[7] - fall[6] - 3.972).abs() < 0.05, "{rise:?} {fall:?}");
+    }
 
     #[test]
     fn caption_slices_back() {

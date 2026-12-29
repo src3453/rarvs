@@ -15,6 +15,11 @@ use crate::frame::RgbaFrame;
 const HEIGHT_FRACTION: f32 = 0.86;
 const WIDTH_FRACTION: f32 = HEIGHT_FRACTION * (code::SCREEN_W as f32 / code::SCREEN_H as f32) / (4.0 / 3.0);
 
+/// スーパーの画面で背景色が半輝度白 (CMLA 15) の部分は、塗らずに映像を暗くして見せる (シャドー表示。
+/// 告示 別表第二十九号 2(2)・3)。告示は暗さを決めていない。TU-TX100 の録画では画素値が 2〜4 割に下がった
+const SHADOW: u8 = 15;
+const SHADOW_LEVEL: f32 = 0.3;
+
 /// 処理待ちの単位 0.1 秒のフィールド数 (59.94 フィールド/秒)
 const FIELDS_PER_TICK: u32 = 6;
 
@@ -138,8 +143,13 @@ pub fn render_screen(s: &Screen, frame: &mut RgbaFrame, field_index: u64) {
     let palette: Vec<Option<[u8; 3]>> = (0..16).map(code::cmla_rgb).collect();
     for (y, row) in plane.colors.chunks_exact(plane.w).enumerate() {
         for (x, &c) in row.iter().enumerate() {
-            if let Some(rgb) = palette[c as usize & 15] {
-                let o = ((y0 + y) * frame.width + x0 + x) * 4;
+            let o = ((y0 + y) * frame.width + x0 + x) * 4;
+            // スーパーでは前景色の半輝度白を使わない (別記第11 注) ので、前景と背景は区別しない
+            if s.superimpose && c == SHADOW {
+                for v in &mut frame.data[o..o + 3] {
+                    *v = (*v as f32 * SHADOW_LEVEL).round() as u8;
+                }
+            } else if let Some(rgb) = palette[c as usize & 15] {
                 frame.data[o..o + 3].copy_from_slice(&rgb);
             }
         }
@@ -159,8 +169,8 @@ struct Plane {
 enum Dots {
     None,
     Full,
-    /// 16 × 16 の字形と、それを置く画素の範囲 (左上と大きさ)
-    Font { rows: [u16; 16], x: usize, y: usize, w: f32, h: f32 },
+    /// 横 16 ドットの字形 (`rows` の初めの `n` 行) と、それを置く画素の範囲 (左上と大きさ)
+    Font { rows: [u16; 24], n: usize, x: usize, y: usize, w: f32, h: f32 },
     Mosaic(mosaic::MosaicSet, u8),
     /// 外字と、表示区画の大きさ
     Gaiji(Arc<drcs::Pattern>, (i32, i32)),
@@ -174,12 +184,19 @@ impl Dots {
             Glyph::Mosaic(set, code) => Dots::Mosaic(set, code),
             Glyph::Gaiji(i) => Dots::Gaiji(s.gaiji[i].clone(), (c.w, c.h)),
             Glyph::Jis(r, k) => {
-                let Some(rows) = rarvs_jtes::font::glyph16(r, k) else { return Dots::None };
-                // 16 × 16 の字形を表示区画の横幅いっぱい、縦は区画の 2/3 (標準 24 のうち 16) に置き、上下に行間を残す
+                // 字幕用符号は区画いっぱいの 24 行。ほかは 16 × 16 の字形を表示区画の横幅いっぱい、
+                // 縦は区画の 2/3 (標準 24 のうち 16) に置き、上下に行間を残す
+                let (rows, n) = if let Some(rows) = rarvs_jtes::font::caption_symbol(r, k) {
+                    (rows, 24)
+                } else if let Some(g) = rarvs_jtes::font::glyph16(r, k) {
+                    (std::array::from_fn(|i| g.get(i).copied().unwrap_or(0)), g.len())
+                } else {
+                    return Dots::None;
+                };
                 let (cy, ch) = (c.y as f32, c.h as f32);
-                let gh = ch * 2.0 / 3.0;
+                let gh = ch * n as f32 / 24.0;
                 let (x0, y0, x1, y1) = m.rect(c.x as f32, cy + (ch - gh) / 2.0, c.w as f32, gh);
-                Dots::Font { rows, x: x0, y: y0, w: (x1 - x0).max(1) as f32, h: (y1 - y0).max(1) as f32 }
+                Dots::Font { rows, n, x: x0, y: y0, w: (x1 - x0).max(1) as f32, h: (y1 - y0).max(1) as f32 }
             }
         }
     }
@@ -191,13 +208,13 @@ impl Dots {
             Dots::Full => true,
             Dots::Mosaic(set, code) => mosaic::covers(set, code, u, v),
             Dots::Gaiji(ref p, cell) => p.covers(cell, u, v),
-            Dots::Font { ref rows, x, y, w, h } => {
+            Dots::Font { ref rows, n, x, y, w, h } => {
                 if px < x || py < y {
                     return false;
                 }
                 let col = (((px - x) as f32 + 0.5) * 16.0 / w) as usize;
-                let row = (((py - y) as f32 + 0.5) * 16.0 / h) as usize;
-                col < 16 && row < 16 && rows[row] >> (15 - col) & 1 == 1
+                let row = (((py - y) as f32 + 0.5) * n as f32 / h) as usize;
+                col < 16 && row < n && rows[row] >> (15 - col) & 1 == 1
             }
         }
     }
@@ -299,6 +316,32 @@ mod tests {
         // 前景色が透明 (COL 04/8) の DEL は、背景色が白でもラスタが見える
         let (f, m) = draw(&[code::COL, 0x48, code::COL, 0x57, code::DEL], false);
         assert_eq!(at(&f, &m, 8.0, 12.0), RASTER);
+    }
+
+    #[test]
+    fn shadow_dims_the_picture() {
+        // 告示 別表第二十九号 2(2): スーパーで背景色が半輝度白なら、映像のレベルを下げて見せる
+        let data = [code::COL, 0x5F, code::SP, code::COL, 0x58, code::SP];
+        let mut s = Screen::new(true);
+        code::Decoder::new(&mut s, code::Area::Body).run(&data);
+        let mut f = RgbaFrame::new(640, 480);
+        f.data.chunks_exact_mut(4).for_each(|p| p.copy_from_slice(&[200, 100, 0, 255]));
+        render_screen(&s, &mut f, 0);
+        let m = Map::new(&f);
+        assert_eq!(at(&f, &m, 8.0, 12.0), [60, 30, 0]);
+        assert_eq!(at(&f, &m, 24.0, 12.0), [200, 100, 0]);
+        // スーパーでなければ半輝度の白で塗る
+        let (f, m) = draw(&data, false);
+        assert_eq!(at(&f, &m, 8.0, 12.0), [128; 3]);
+    }
+
+    #[test]
+    fn caption_symbol_fills_the_cell_height() {
+        // 告示 別表第二十号 別記第1 注2: 93 区 88 点の 12・13 行目は、4〜15 ドット目の横線
+        let (f, m) = draw(&[0x7D, 0x78], false);
+        for (x, y, want) in [(3.5, 12.0, WHITE), (14.5, 12.0, WHITE), (2.5, 12.0, RASTER), (15.5, 12.0, RASTER), (8.0, 10.5, RASTER), (4.0, 5.5, WHITE)] {
+            assert_eq!(at(&f, &m, x, y), want, "{x} {y}");
+        }
     }
 
     #[test]

@@ -683,8 +683,11 @@ impl CaptionDecoder {
                     }
                 }
             }
-            // FON: 点滅
-            0x28 => self.style.flash = true,
+            // FON: 点滅。行中コードと同じく 1 桁の空白になる
+            0x28 => {
+                self.put(Some(' '));
+                self.style.flash = true;
+            }
             // RDC: ペイントオン
             0x29 => self.mode = Mode::PaintOn,
             // TR / RTD: テキストモード (表示しない)
@@ -967,6 +970,18 @@ mod tests {
             d.feed(1 - field, Some([0x80, 0x80]));
         }
         d
+    }
+
+    /// 点滅の指定 (FON) は 1 桁の空白を取り、その後の文字だけが点滅する
+    #[test]
+    fn flash_on_takes_a_space() {
+        let mut d = CaptionDecoder::default();
+        for p in [[0x14, 0x29], [0x14, 0x70], [b'A', b'B'], [0x14, 0x28], [0x14, 0x28], [b'C', b'D']] {
+            d.feed(0, Some(p.map(odd_parity)));
+        }
+        assert_eq!(d.rows(), ["AB CD"]);
+        let flash: Vec<bool> = d.screen()[ROWS - 1].iter().flatten().map(|c| c.style.flash).collect();
+        assert_eq!(flash, [false, false, false, true, true]);
     }
 
     /// 送出列の最初の行が出たところまでのフレーム数

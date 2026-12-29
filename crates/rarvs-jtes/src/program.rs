@@ -182,6 +182,8 @@ pub struct Receiver {
     page: u8,
     asm: Assembler,
     pages: BTreeMap<u8, Page>,
+    /// 表示しているページの内容。書換えなし (提示更新制御 b1 = 0) のページを受けると、`pages` より古いことがある
+    shown: Option<Page>,
     /// 番組管理データで送られた外字のデータユニット。すべてのページで使う
     common: Vec<(u8, Vec<u8>)>,
     /// 番組データヘッダから読んだページ総数
@@ -204,6 +206,7 @@ impl Default for Receiver {
             page: 1,
             asm: Assembler::default(),
             pages: BTreeMap::new(),
+            shown: None,
             common: Vec::new(),
             total_pages: None,
             reveal: 0,
@@ -232,6 +235,7 @@ impl Receiver {
     pub fn reset(&mut self) {
         self.asm.reset();
         self.pages.clear();
+        self.shown = None;
         self.common.clear();
         self.total_pages = None;
         self.stats = Stats::default();
@@ -250,12 +254,14 @@ impl Receiver {
             self.magazine = magazine;
             self.program = program;
             self.pages.clear();
+            self.shown = None;
             self.common.clear();
             self.total_pages = None;
             self.changed();
         }
         if page != self.page {
             self.page = page;
+            self.shown = self.pages.get(&page).cloned();
             self.changed();
         }
     }
@@ -344,12 +350,14 @@ impl Receiver {
                     ..Page::default()
                 };
                 collect(g.units, &mut page.units, &mut page.sounds);
-                if self.pages.get(&number) != Some(&page) {
-                    if number == self.page {
-                        self.changed();
-                    }
-                    self.pages.insert(number, page);
+                // 表示中のページは、書換えの指定があるときだけ入れ替える (別表第八号 注6 b1)。
+                // 蓄えるほうは常に新しくし、ページを選び直したときに使う
+                let rewrite = h[6] & 1 == 1;
+                if number == self.page && (rewrite || self.shown.is_none()) && self.shown.as_ref() != Some(&page) {
+                    self.shown = Some(page.clone());
+                    self.changed();
                 }
+                self.pages.insert(number, page);
             }
             _ => {}
         }
@@ -371,7 +379,7 @@ impl Receiver {
     }
 
     fn decode(&self, elapsed: u32) -> Option<(Screen, Context)> {
-        let page = self.pages.get(&self.page)?;
+        let page = self.shown.as_ref()?;
         let mut s = Screen::new(page.superimpose);
         let raster = |c: u8| if c == code::TRANSPARENT { code::DEFAULT_RASTER } else { c };
         s.header_raster = raster(page.header_raster);
@@ -401,7 +409,7 @@ impl Receiver {
     /// 選んだページの付加音を、受信機の機能に合わせて読む
     pub fn sounds_with(&self, f: sound::Features) -> Vec<Sound> {
         let read = |p: &Page| p.sounds.iter().flat_map(|d| sound::parse_with(d, f)).collect();
-        self.pages.get(&self.page).map_or(Vec::new(), read)
+        self.shown.as_ref().map_or(Vec::new(), read)
     }
 
     /// ページを待っている間の表示 (ヘッダ文表示領域に番組・ページ番号を出す。ラスタは透明)
@@ -522,6 +530,39 @@ mod tests {
     }
 
     #[test]
+    fn page_without_rewrite_waits_for_selection() {
+        // 別表第八号 注6 b1: 0 なら、新たに番組を選んだときを除いて表示中のページを書き換えない
+        let mut rx = Receiver::default();
+        rx.select(1, 123, 1);
+        let mut ci = 0;
+        let mut send = |rx: &mut Receiver, number: u8, rewrite: bool, text: &str| {
+            let mut header = page_header(&spec(), number);
+            header[3 + 6] = rewrite as u8;
+            let units = vec![group::data_unit(UNIT_BODY, &code::encode(text))];
+            for (data, start) in (DataGroup { id: group::GROUP_PROGRAM, header, units, end: group::EOT }).blocks() {
+                rx.feed(&Packet { data, crc_section_start: start, ..Packet::empty(Service::Mode1, ci % 16) }, 0);
+                ci += 1;
+            }
+        };
+        let text = |rx: &Receiver| rx.screen().unwrap().text();
+        // まだ何も表示していなければ、書換えなしでも出す
+        send(&mut rx, 1, false, "一");
+        assert_eq!(text(&rx), "一");
+        let version = rx.version();
+        send(&mut rx, 1, false, "二");
+        assert_eq!((text(&rx).as_str(), rx.version()), ("一", version));
+        // 蓄えた内容と同じでも、書換えありで来れば表示を替える
+        send(&mut rx, 1, true, "二");
+        assert_eq!((text(&rx).as_str(), rx.version()), ("二", version + 1));
+        // 選び直すと、最後に受けた内容が出る
+        send(&mut rx, 1, false, "三");
+        rx.select(1, 123, 2);
+        assert!(rx.screen().is_none());
+        rx.select(1, 123, 1);
+        assert_eq!(text(&rx), "三");
+    }
+
+    #[test]
     fn page_interval() {
         // 1 ページ目の送出単位 (番組管理データ + ページ) の後に 3 倍 + 1 秒の空き
         let cyc = cycle(&spec(), 60);
@@ -574,7 +615,7 @@ mod tests {
         let mut rx = Receiver::default();
         rx.select(1, 123, 1);
         let body = [&[code::CDC, 0x40][..], &code::encode("答"), &[code::CDC, 0x4F, code::TIME, 0x20, 0x4A], &code::encode("後")].concat();
-        rx.pages.insert(1, Page { units: vec![(UNIT_BODY, body)], ..Page::default() });
+        rx.shown = Some(Page { units: vec![(UNIT_BODY, body)], ..Page::default() });
         let text = |rx: &Receiver, t: u32| rx.screen_at(t).map(|(s, next)| (s.text(), next)).unwrap();
         assert_eq!(text(&rx, 9), (String::new(), Some(10)));
         assert_eq!(text(&rx, 10), ("後".into(), None));
