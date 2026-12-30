@@ -1,6 +1,7 @@
 // 部屋の音。テープの音はテレビのスピーカーから、機構の音はデッキから、操作音は触った場所から鳴らす。
 import type { Camera, Vector3 } from "three";
 import { Vector3 as V3 } from "three";
+import cordPull from "./assets/cord.wav?url";
 import crtOff from "./assets/crt-off.wav?url";
 import crtOn from "./assets/crt-on.wav?url";
 import keyDown from "./assets/key-down.wav?url";
@@ -109,6 +110,7 @@ export class RoomAudio {
   private whine: GainNode | null = null;
   private room: ConvolverNode | null = null;
   private noise: AudioBuffer | null = null;
+  private cordPull: AudioBuffer | null = null;
   private crtOn: AudioBuffer | null = null;
   private crtOff: AudioBuffer | null = null;
   private keyDown: AudioBuffer | null = null;
@@ -138,6 +140,7 @@ export class RoomAudio {
     const d = this.noise.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
 
+    void load(ctx, cordPull).then((b) => (this.cordPull = b));
     void load(ctx, crtOn).then((b) => (this.crtOn = b));
     void load(ctx, crtOff).then((b) => (this.crtOff = b));
     void load(ctx, keyDown).then((b) => (this.keyDown = b));
@@ -365,9 +368,9 @@ export class RoomAudio {
     this.tones(at, [{ from: up ? 320 : 180, gain: 0.08, decay: 0.02 }], [{ hz: up ? 1400 : 900, gain: up ? 0.14 : 0.3, decay: 0.015 }]);
   }
 
-  /** ひもスイッチ */
+  /** ひもスイッチ。0.05 秒に引く音、0.17 秒に戻る音が入っている */
   cord(at: Vector3): void {
-    this.tones(at, [{ from: 1500, to: 900, gain: 0.08, decay: 0.01, at: 0.05 }], [{ hz: 2900, gain: 0.45, decay: 0.007, at: 0.05 }, { hz: 2200, gain: 0.25, decay: 0.006, at: 0.17 }]);
+    this.play(this.cordPull, at, 0.52);
   }
 
   /** 壁の付箋をめくる */
