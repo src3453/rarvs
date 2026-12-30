@@ -1,4 +1,4 @@
-//! FIR の設計と、まとめて計算する畳み込み・三角関数。
+//! FIR の設計と、まとめて計算する畳み込み。FM の変調・弁別は [`rarvs_fm_core::cycles`]。
 
 use rarvs_core::simd::{x8, x8_kernel};
 use std::f64::consts::TAU;
@@ -80,48 +80,9 @@ fn convolve_impl(src: &[f32], at: usize, taps: &[f32], out: &mut [f32]) {
     }
 }
 
-/// `sin(2π x)` (0 <= x < 1)。誤差は 1e-6 程度。
-#[inline(always)]
-pub fn sin_cycles(x: f32) -> f32 {
-    let y = if x >= 0.5 { x - 1.0 } else { x };
-    let a = y.abs();
-    let b = if a > 0.25 { 0.5 - a } else { a };
-    let t = b * std::f32::consts::TAU;
-    let t2 = t * t;
-    let s = t * (1.0 + t2 * (-1.0 / 6.0 + t2 * (1.0 / 120.0 + t2 * (-1.0 / 5040.0 + t2 * (1.0 / 362_880.0)))));
-    if y < 0.0 { -s } else { s }
-}
-
-/// `atan2(y, x)`。誤差は 2e-4 rad 以下。
-#[inline(always)]
-pub fn atan2(y: f32, x: f32) -> f32 {
-    use std::f32::consts::{FRAC_PI_2, PI};
-    let (ax, ay) = (x.abs(), y.abs());
-    let (hi, lo) = if ax > ay { (ax, ay) } else { (ay, ax) };
-    let a = lo / (hi + 1e-30);
-    let s = a * a;
-    let r = a
-        * (0.999_977_26
-            + s * (-0.332_623_47 + s * (0.193_543_46 + s * (-0.116_432_87 + s * (0.052_653_32 - s * 0.011_912_12)))));
-    let r = if ay > ax { FRAC_PI_2 - r } else { r };
-    let r = if x < 0.0 { PI - r } else { r };
-    if y < 0.0 { -r } else { r }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn fast_functions_match_std() {
-        for i in 0..1000 {
-            let x = i as f32 / 1000.0;
-            let a = x * std::f32::consts::TAU;
-            assert!((sin_cycles(x) - a.sin()).abs() < 5e-6, "{x}");
-            let d = atan2(a.sin(), a.cos()) - a.sin().atan2(a.cos());
-            assert!(d.abs() < 2.5e-4 || (d.abs() - std::f32::consts::TAU).abs() < 2.5e-4, "{x} {d}");
-        }
-    }
 
     #[test]
     fn convolution_handles_every_edge() {

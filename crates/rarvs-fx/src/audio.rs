@@ -5,7 +5,7 @@
 //! リニア (ノーマル) トラック:
 //!   (左右を別々のトラックとして) 録音レベル (磁気飽和) → 温かみの飽和 → 帯域制限 (低域カット・高域カット・ヘッドバンプ)
 //!   → ワウフラッタ (変調遅延線によるピッチの揺れ) → ピンクのテープヒス (ゆっくり量が揺れる) → ドロップアウト (こもり・レベル低下)
-//!   → 再生ヘッドの損失 (テープ速度・スペーシング・ギャップ。SP 用の再生 EQ で補いきれないぶん、[`rarvs_tape::tape::head`])
+//!   → 再生ヘッドの損失 (テープ速度・スペーシング・ギャップ。SP 用の再生 EQ で補いきれないぶん、[`rarvs_fm_core::head`])
 //! Hi-Fi トラック (FM 音声):
 //!   プリエンファシス → 2:1 コンパンダ (圧縮) → FM 変調の偏移限界 (ソフトクリップ)
 //!   → 1.3/1.7 MHz (NTSC)・1.4/1.8 MHz (PAL) の搬送波を和として生成 → キャリア低下・RF 雑音
@@ -25,7 +25,7 @@ use rarvs_core::timing::TvStandard;
 use rarvs_magnetic_core::magnetic::MagneticTransfer;
 use rarvs_magnetic_core::{MagneticMedia, MagneticModel};
 use rarvs_tape::defects::{DefectConfig, DefectReader};
-use rarvs_tape::tape::head::{Fir, design_fir, playback_loss, spacing_loss};
+use rarvs_fm_core::head::{Fir, design_fir, playback_loss, spacing_loss};
 use std::f32::consts::TAU;
 
 /// Hi-Fi FM 音声の搬送波の周波数の目安 [Hz] (テープのスペーシング損失の見積もりに使う)

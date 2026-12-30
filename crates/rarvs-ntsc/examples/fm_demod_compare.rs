@@ -10,8 +10,8 @@ use rarvs_core::timing::NTSC;
 use rarvs_magnetic_core::MagneticModel;
 use rarvs_ntsc::params::{FmDemod, LumaModel};
 use rarvs_ntsc::{Params, Pipeline, RgbFrame};
-use rarvs_tape::magnetic::MagneticTransfer;
-use rarvs_tape::{FmChannel, FmConfig};
+use rarvs_fm_core::magnetic::MagneticTransfer;
+use rarvs_fm_core::{FmChannel, FmConfig};
 use std::time::Instant;
 
 const N: usize = 910;

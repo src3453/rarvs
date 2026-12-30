@@ -25,7 +25,8 @@
 | `rarvs-dvdvideo` | DVD-Video の MPEG-2/MPEG-1 符号化・復号、ディスク誤り、プレイヤー接続 (Composite / S-Video / Component / Direct) | 実装済み。`rarvs-composite` / `rarvs-mpeg2` / `rarvs-mpeg1` に依存 |
 | `rarvs-fx` | RF / TBC / デジタルキャプチャ / インターレース解除 / 音声 | 実装済み。`Field` を `rarvs-composite` から使う |
 | `rarvs-magnetic-core` | tanh / Jiles–Atherton、媒体モデル | 実装済み |
-| `rarvs-tape` | `FmChannel`、ヘッド損失、ドロップアウト | 実装済み |
+| `rarvs-fm-core` | FM の記録・伝送路・検波 (`FmChannel`、包絡線、CED の変調・弁別)、ヘッド損失 | 実装済み |
+| `rarvs-tape` | ドロップアウト、補償、トラッキング、デッキの走行 | 実装済み |
 | `rarvs-wvhs` | W-VHS HD TCI、2 トラック、CAL/TBC | 実装済み。ntsc 非依存 |
 | `rarvs-cc` | EIA/CEA-608 字幕 | 実装済み。VBI 接続は composite |
 | `rarvs-jtes` | JTES データ・符号・波形・受信 | 実装済み。VBI 接続は composite |
@@ -48,13 +49,13 @@ rarvs-core
   ├── rarvs-tubecam
   ├── rarvs-osd ── rarvs-jtes
   ├── rarvs-composite ── rarvs-cc, rarvs-jtes, rarvs-osd
-  │     ├── rarvs-ntsc ── rarvs-tape ── rarvs-magnetic-core
+  │     ├── rarvs-ntsc ── rarvs-tape ── rarvs-fm-core ── rarvs-magnetic-core
   │     │        └────── rarvs-fx, rarvs-dv, rarvs-tubecam
   │     └── rarvs-pal
   ├── rarvs-muse
   └── rarvs-ntsc (composite / fx / dv / tubecam も直接)
 
-rarvs-wvhs ── rarvs-tape ── rarvs-magnetic-core
+rarvs-wvhs ── rarvs-fm-core ── rarvs-magnetic-core
      └────── rarvs-core
 
 rarvs-gui ── rarvs-composite, rarvs-ntsc, rarvs-fx, rarvs-pal,

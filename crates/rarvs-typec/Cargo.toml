@@ -10,4 +10,5 @@ rayon.workspace = true
 serde.workspace = true
 rarvs-composite = { path = "../rarvs-composite", default-features = false }
 rarvs-core = { path = "../rarvs-core" }
+rarvs-fm-core = { path = "../rarvs-fm-core" }
 rarvs-tape = { path = "../rarvs-tape" }

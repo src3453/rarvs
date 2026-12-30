@@ -9,6 +9,7 @@ license.workspace = true
 rarvs-core = { path = "../rarvs-core" }
 rarvs-composite = { path = "../rarvs-composite" }
 rarvs-magnetic-core = { path = "../rarvs-magnetic-core" }
+rarvs-fm-core = { path = "../rarvs-fm-core" }
 rarvs-tape = { path = "../rarvs-tape" }
 rayon.workspace = true
 serde.workspace = true

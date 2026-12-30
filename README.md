@@ -13,8 +13,10 @@ NTSC-CRT などの既存プロジェクトは主に NTSC のエンコード/デ�
 ```
 crates/rarvs-core          共通 DSP、SIMD、決定論的 RNG、画像バッファ
 crates/rarvs-magnetic-core 磁性体モデル (tanh / Jiles–Atherton)
-crates/rarvs-tape          共通 FM チャネル、ヘッド損失、ドロップアウト、デッキの走行
+crates/rarvs-fm-core       FM の記録・伝送路・検波、ヘッド損失 (テープ / ディスク共通)
+crates/rarvs-tape          ドロップアウト、補償、トラッキング、デッキの走行
 crates/rarvs-composite     NTSC/PAL コンポジット符号化・受信・GPU (ntsc / pal の親クレート)
+crates/rarvs-signalfile    取り込んだ信号ファイル (コンポジット / RF / TBC) の判別と復号
 crates/rarvs-osd           OSD (文字・ドット絵・メーター)。映像方式に依存しない
 crates/rarvs-ntsc          NTSC/PAL のテープ経路とパイプライン (コンポジット本体は rarvs-composite)
 crates/rarvs-pal           PAL の GPU シェーダーヘルパー (CPU 色処理は rarvs-composite)
@@ -95,7 +97,7 @@ RGB 画像 ─ input ───▶ 画質調整 → 撮像管カメラ           
 - 角の補間: SAA5050、EPX (Scale2x / 3x)、MMPX、OmniScale。移植元のライセンスは [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
 - MUSE / W-VHS / DVD-Video / LaserDisc / CED / Video CD の経路でも出る。「テープの前」は符号化する前の映像に焼き込み、ほかは復号した後の映像に重ねる。タイムコードの表示 (`timecode`) は NTSC / PAL のテープの経路だけ
 
-### テープモデル (`crates/rarvs-tape/` と `crates/rarvs-ntsc/src/tape/`)
+### テープモデル (`crates/rarvs-fm-core/`・`crates/rarvs-tape/` と `crates/rarvs-ntsc/src/tape/`)
 
 | 経路 | 現在のモデル |
 | --- | --- |
@@ -350,6 +352,20 @@ npm run tauri dev -- -- --detail
 ### ファイルを開く
 
 「ファイルを開く…」のほか、動画・画像のファイルをウィンドウにドラッグアンドドロップしても開ける (複数なら先頭の 1 つ)。
+
+#### 取り込んだ信号を開く
+
+「信号を開く…」(またはドラッグアンドドロップ) で、実機から取り込んだ信号のファイルを復号して映せる。ウィザードで信号の種類と読み方を決め、試し読みの絵を見てから読み込む。種類・テレビ方式・標本化周波数は中身から自動で判別し、手でも直せる。
+
+| 種類 | ファイル |
+| --- | --- |
+| コンポジット映像 | `.s8` / `.u8` / `.s16` / `.u16` / `.raw` / `.cvbs`、`.flac`。RARVS が書き出した raw も読める |
+| ヘッド・ピックアップの RF | 上と同じ形式と `.lds` (10 bit 詰め)、`.ldf`。VHS / S-VHS / ベータ / Video8 / Hi8 / LaserDisc |
+| 復号済みの TBC | ld-decode・vhs-decode の `.tbc` (色が別ファイルのものは `_chroma.tbc` も読む) |
+
+- 一時停止・シーク・録画・書き出しができる。続けて、いま選んでいるアナログのテープに録画し直した画にもできる
+- 音声の復調とドロップアウト補償はない。S-VHS / Hi8 の非線形ディエンファシスは未対応
+- FLAC の展開には ffmpeg を使う
 
 ### イマーシブモード
 

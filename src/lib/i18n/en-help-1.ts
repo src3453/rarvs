@@ -124,7 +124,7 @@ export const help1: Record<string, string> = {
   "ld.channel.tbe_scale": "Scale for the standard time-base error (CAV 10→4 µs, CLV 10/12 µs p-p). 0 removes time-base error.",
   "ld.channel.tbc": "Player line TBC. Corrects time-base error and defect servo wobble against horizontal sync within its range.",
   "ld.channel.tbc_window_us": "Line-memory headroom (per side). Errors beyond it remain.",
-  "ld.channel.doc": "Dropout compensation. Replaces an interval whose RF falls below the threshold with the previous line. Off leaves FM threshold noise visible.",
+  "ld.channel.doc": "Dropout compensation. Replaces an interval whose RF falls below the threshold with the nearest earlier line whose color phase matches (2 lines back in NTSC, 4 in PAL). Off leaves FM threshold noise visible.",
   "ld.channel.doc_threshold_db": "RF drop that DOC detects. Smaller values hide weaker scratches; larger values leave more snow.",
   "ld.defects.pinholes": "Press pinholes (1–8 µm). They appear as short dropout sparkles.",
   "ld.defects.dust": "Dust on the disc surface. Diameters are log-normal; each causes a dropout of chord length / linear velocity.",

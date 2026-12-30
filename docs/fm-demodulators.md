@@ -1,6 +1,6 @@
 # FM の検波方式
 
-`tape.fm_demod` は、輝度の FM を計算するモデル (`tape.luma_model` = `fm`) で、再生 RF を輝度に戻す方式を選ぶ。既定の `zero_cross` の出力は、この設定を入れる前とビット単位で同じ。ベータカムと Type C は包絡線で計算する別のモデルなので効かない。LD と W-VHS は `zero_cross` に固定してある。
+`tape.fm_demod` は、輝度の FM を計算するモデル (`tape.luma_model` = `fm`) で、再生 RF を輝度に戻す方式を選ぶ。既定の `zero_cross` の出力は、この設定を入れる前とビット単位で同じ。ベータカム・Type C・LD は包絡線で計算する別のモデルなので効かない。W-VHS は `zero_cross` に固定してある。
 
 | 値 | 方式 |
 | --- | --- |
@@ -9,7 +9,7 @@
 | `hilbert` | 47 タップの FIR で 90° 移相した信号を作り、位相の 1 サンプルごとの進みを測る |
 | `pll` | 2 次の PLL (ζ = 1、閉ループの帯域は輝度帯域の 1.5 倍)。位相比較器は sin 特性。位相検出にはヒルベルト変換を使うので、掛け算型の実回路で出る搬送波の 2 倍のリップルはない |
 
-実装は `crates/rarvs-tape/src/tape/demod.rs` (ゼロ交差は `fm.rs`)。
+実装は `crates/rarvs-fm-core/src/demod.rs` (ゼロ交差は `fm.rs`)。
 
 ## 比較
 

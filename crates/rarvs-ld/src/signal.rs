@@ -1,7 +1,10 @@
 //! ビデオ FM の記録・再生、プリエンファシス、DOC、TBE、TBC。
 //!
 //! 記録側はプリエンファシス (規格の t1/t2) の後に PAL パイロットを足し、
-//! 既存の [`rarvs_tape::FmChannel`] で FM 記録・伝送路・復調を行う。
+//! [`rarvs_fm_core::envelope`] で FM 記録・伝送路・復調を行う。
+//! 色は副搬送波のまま輝度と一緒に FM に載るので、伝送路の位相が搬送波の周波数 (= 輝度) で変わると色相が回る。
+//! NTSC の上側波帯 (約 13 MHz) は 4fsc の 2 倍のナイキスト周波数に近く、RF の波形で計算すると帯域制限の
+//! 位相の曲がりが避けられないので、位相が直線の包絡線の計算を使う。
 //! 欠陥は RF の振幅低下として与え、復調後に DOC・TBE・TBC を通す。
 //!
 //! FM の搬送波周波数とプリエンファシスの値は IEC 60857 / 60856 と
@@ -17,12 +20,18 @@ use rarvs_core::filter::fractional_shift;
 use rarvs_core::rng::Rng;
 use rarvs_fx::params::TbcParams;
 use rarvs_fx::tbc::Tbc;
-use rarvs_tape::magnetic::{MagneticModel, MagneticTransfer};
-use rarvs_tape::{Dropout, FmChannel, FmConfig, FmDemod};
+use rarvs_fm_core::Dropout;
+use rarvs_fm_core::envelope::{Channel, TrackFm};
 use rayon::prelude::*;
 
 const STREAM_FM: u64 = 0x4C44_0006;
 const TAU: f32 = std::f32::consts::TAU;
+/// プリエンファシス後のクリップ (下, 上) [IRE]。副搬送波はプリエンファシスで NTSC 約 2.4 倍、PAL 約 3.6 倍になり、
+/// 飽和した色では 100 IRE を大きく超える。ここで切ると彩度と輝度が落ちて色相も変わるので、
+/// 100 % カラーバーが通る広さにして、異常な入力だけを止める
+const CLIP_IRE: (f32, f32) = (-300.0, 400.0);
+/// 補償するとき、欠陥の前後に足す長さ [サンプル]。復調後のローパスとディエンファシスの尾を隠す
+const DOC_MARGIN: (f32, f32) = (6.0, 24.0);
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SignalStats {
@@ -32,7 +41,7 @@ pub struct SignalStats {
 
 /// 1 台のプレイヤーの信号経路。TBC の状態をフィールド間で保持する。
 pub struct SignalPath {
-    fm: FmChannel,
+    fm: Channel,
     tbc: Tbc,
     pal: bool,
 }
@@ -67,9 +76,8 @@ impl SignalPath {
             if self.pal {
                 add_pilot(line, s, &info);
             }
-            let lo = s.ire.sync - 20.0;
             for v in line.iter_mut() {
-                *v = v.clamp(lo, 110.0);
+                *v = v.clamp(CLIP_IRE.0, CLIP_IRE.1);
             }
         }
 
@@ -88,7 +96,7 @@ impl SignalPath {
                 let line = &src[l * ls..(l + 1) * ls];
                 let mut rng = Rng::derive(seed, index, l as u64, STREAM_FM);
                 self.fm
-                    .process_line(line, &[], &[], 1.0, 0.0, &drops[l], &mut rng, out);
+                    .process(line, 1.0, 0.0, &drops[l], &mut rng, out);
                 de_emphasis_line(out, s.fs, sp.pre_t1_s, sp.pre_t2_s);
             });
         let mut stats = SignalStats {
@@ -96,14 +104,16 @@ impl SignalPath {
             tbe_peak_us: plan.tbe_peak_us,
         };
 
-        // DOC: RF がしきい値以上に落ちた区間を前のラインで置き換える。
+        // DOC: RF がしきい値以上に落ちた区間を、副搬送波の位相が揃う前のラインで置き換える
+        // (NTSC の 1 ライン前は位相が逆で、補色の筋になる)。
         if p.doc {
+            let back = s.chroma_repeat_lines();
             for e in &plan.events {
                 if e.gain <= 0.0 || -20.0 * e.gain.log10() < p.doc_threshold_db {
                     continue;
                 }
-                let a = e.start.max(0.0);
-                let b = (e.start + e.len).min(field.data.len() as f32);
+                let a = (e.start - DOC_MARGIN.0).max(0.0);
+                let b = (e.start + e.len + DOC_MARGIN.1).min(field.data.len() as f32);
                 if b <= a {
                     continue;
                 }
@@ -116,8 +126,8 @@ impl SignalPath {
                     }
                     let lo = a.max(base as f32) as usize;
                     let hi = b.min((base + ls) as f32) as usize;
-                    if hi > lo && line > 0 {
-                        let src = base - ls + (lo - base);
+                    if hi > lo && line >= back {
+                        let src = lo - back * ls;
                         let n = hi - lo;
                         field.data.copy_within(src..src + n, base + (lo - base));
                         hit = true;
@@ -165,29 +175,23 @@ impl SignalPath {
     }
 }
 
-fn fm_channel(s: &Standard, p: &LdChannelParams) -> FmChannel {
+fn fm_channel(s: &Standard, p: &LdChannelParams) -> Channel {
     let sp = spec(s.is_pal());
     let response = if p.response_mhz > 0.0 {
         p.response_mhz * 1e6
     } else {
         sp.response_hz
     };
-    FmChannel::new(&FmConfig {
+    Channel::new(TrackFm {
         fs: s.fs,
-        f_sync_hz: sp.f_sync_hz,
-        f_white_hz: sp.f_white_hz,
-        levels: s.ire,
+        level: (s.ire.sync, s.ire.white),
+        fm_hz: (sp.f_sync_hz, sp.f_white_hz),
         channel_bw_hz: sp.f_white_hz + response,
-        luma_bw_hz: response,
+        post_bw_hz: response,
         noise: 10f32.powf(-p.cnr_db / 20.0),
-        color_under_hz: 0.0,
-        color_under_level: 0.0,
-        mag: MagneticTransfer::new(MagneticModel::Linear, 1.0),
+        rf_gain: 1.0,
         writing_speed: 1.0,
         extra_spacing: 0.0,
-        head_loss: 0.0,
-        ja_oversample: 2,
-        demod: FmDemod::ZeroCross,
     })
 }
 
@@ -398,6 +402,44 @@ mod tests {
         let (on, events) = run(true);
         assert!(events > 0);
         assert!(on < off * 0.5, "on {on} off {off}");
+    }
+
+    /// 補償した区間の副搬送波の位相は、置き換える前と同じ (縦に一様な色の画では元の信号に戻る)
+    #[test]
+    fn doc_keeps_the_subcarrier_phase() {
+        use rarvs_composite::encoder::encode_field_full;
+        use rarvs_composite::params::{EncoderParams, SignalParams, VbiParams};
+        use rarvs_composite::timing::PAL;
+        use rarvs_core::video::VideoFrame;
+        for s in [&NTSC, &PAL] {
+            let (w, h) = s.image_size();
+            let mut input = VideoFrame::new(w, h);
+            input.data.chunks_exact_mut(3).for_each(|px| px.copy_from_slice(&[0.7, 0.2, 0.2]));
+            let vbi = VbiParams { enabled: false, ..Default::default() };
+            let line = s.active_raster_index(0) + 60;
+            let (a, b) = (s.active_start + 200, s.active_start + 400);
+            let run = |gain: f32| {
+                let mut f = Field::new(s);
+                encode_field_full(&input, &mut f, &EncoderParams::default(), &SignalParams::default(), &vbi, 1);
+                let p = LdChannelParams { tbc: false, cnr_db: 90.0, ..Default::default() };
+                let plan = Plan {
+                    events: vec![crate::disc::Event {
+                        start: (line * s.line_samples + a) as f32,
+                        len: (b - a) as f32,
+                        gain,
+                        servo: 0.0,
+                    }],
+                    tbe: vec![0.0; s.raster_lines],
+                    tbe_peak_us: 0.0,
+                    radius_mm: 55.0,
+                };
+                SignalPath::new(s, &p).process(&mut f, &plan, &p, 1);
+                f.line(line)[a - 20..b + 40].to_vec()
+            };
+            let (clean, repaired) = (run(1.0), run(0.01));
+            let worst = clean.iter().zip(&repaired).map(|(x, y)| (x - y).abs()).fold(0.0, f32::max);
+            assert!(worst < 3.0, "{:?}: {worst} IRE", s.kind);
+        }
     }
 
     #[test]

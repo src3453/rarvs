@@ -20,21 +20,23 @@
 | `rarvs-tubecam` | Tube-camera CPU model and matching GPU implementation | Implemented in `crates/rarvs-tubecam` |
 | `rarvs-dv` | DV/Digital8 frame codec model | Implemented in `crates/rarvs-dv`; the `rarvs-ntsc` pipeline calls it |
 | `rarvs-betacam` | Betacam/Betacam SP: separate luma and chroma tracks, CTDM (time-compressed R-Y/B-Y), envelope-domain FM, built-in TBC and DOC | Implemented in `crates/rarvs-betacam`; depends on core and tape. The `rarvs-ntsc` pipeline calls it. See [betacam.md](betacam.md) |
-| `rarvs-typec` | 1-inch Type C: direct composite FM, TBC with velocity compensation, phase-matched DOC, the unrecorded lines of the vertical interval | Implemented in `crates/rarvs-typec`; depends on core, composite and tape (shares `rarvs_tape::envelope` with Betacam). The `rarvs-ntsc` pipeline calls it. See [type-c.md](type-c.md) |
+| `rarvs-typec` | 1-inch Type C: direct composite FM, TBC with velocity compensation, phase-matched DOC, the unrecorded lines of the vertical interval | Implemented in `crates/rarvs-typec`; depends on core, composite and tape (shares `rarvs_fm_core::envelope` with Betacam). The `rarvs-ntsc` pipeline calls it. See [type-c.md](type-c.md) |
 | `rarvs-mpeg2` | MPEG-2 (ISO/IEC 13818-2) I/P/B video encoder and decoder with frame/field motion compensation | Implemented in `crates/rarvs-mpeg2`; shared by DVD-Video |
 | `rarvs-mpeg1` | MPEG-1 (ISO/IEC 11172-2) I/P/B video encoder and decoder with half-pel frame motion compensation | Implemented in `crates/rarvs-mpeg1`; shared by Video CD and DVD-Video MPEG-1 |
 | `rarvs-dvdvideo` | DVD-Video MPEG-2/MPEG-1 encoder/decoder, disc error model, and player output connection | Implemented in `crates/rarvs-dvdvideo`; depends on `rarvs-mpeg2`/`rarvs-mpeg1` and `rarvs-composite` for the composite/S-Video/component path. Optional GPU path (`gpu` feature) covers RGB→YUV, player output, and MPEG-2 motion search |
 | `rarvs-vcd` | Video CD 2.0: MPEG-1 system stream muxing, CD-ROM XA Form 2 sectors, disc errors, and player output | Implemented in `crates/rarvs-vcd`; depends on `rarvs-mpeg1` and `rarvs-core`. Audio is pass-through (no MPEG audio encoder) |
-| `rarvs-ld` | LaserDisc/LaserVision: CAV/CLV mechanics, video FM, 24/40-bit VBI, disc defects, DOC/TBE/TBC | Implemented in `crates/rarvs-ld`; depends on `rarvs-composite`, `rarvs-tape`, and `rarvs-fx` for the shared FM channel and TBC |
+| `rarvs-ld` | LaserDisc/LaserVision: CAV/CLV mechanics, video FM, 24/40-bit VBI, disc defects, DOC/TBE/TBC | Implemented in `crates/rarvs-ld`; depends on `rarvs-composite`, `rarvs-fm-core`, and `rarvs-fx` for the shared FM channel and TBC |
 | `rarvs-ced` | RCA SelectaVision CED: buried-subcarrier mastering, DAXI codes, groove defects, stylus contact dynamics, capacitive FM pickup, arm stretcher, defect substitution and comb/colour conversion | Implemented in `crates/rarvs-ced`; depends on `rarvs-core` and `rarvs-composite`. The app and `recam-core` call it directly. See [ced.md](ced.md) |
 | `rarvs-fx` | Optional RF, TBC, capture, deinterlace, and audio effects | Implemented in `crates/rarvs-fx`; depends on `rarvs-composite` for `Field` |
 | `rarvs-magnetic-core` | Magnetic material transfer models, including tanh and Jiles–Atherton models | Implemented in `crates/rarvs-magnetic-core` |
-| `rarvs-tape` | Format-neutral FM recording/channel, head-spacing loss, and dropout primitives | Implemented in `crates/rarvs-tape` |
-| `rarvs-wvhs` | W-VHS HD TCI format, two-track encoder/decoder, CAL/TBC and W-VHS-specific tape configuration | Current `crates/rarvs-wvhs`; depends on core, tape, and magnetic-core directly |
+| `rarvs-fm-core` | FM recording, playback channel, demodulators, and head loss: RF waveform (`FmChannel`), complex envelope (Betacam, Type C, LaserDisc), and the CED modulator/discriminator | Implemented in `crates/rarvs-fm-core`; depends on core and magnetic-core |
+| `rarvs-tape` | Format-neutral deck transport, tracking, media defects, and dropout compensation | Implemented in `crates/rarvs-tape`; depends on core and fm-core |
+| `rarvs-wvhs` | W-VHS HD TCI format, two-track encoder/decoder, CAL/TBC and W-VHS-specific tape configuration | Current `crates/rarvs-wvhs`; depends on core, fm-core, and magnetic-core directly |
 | `rarvs-cc` | EIA/CEA-608 caption encoding, receive state, and rendering data | Implemented in `crates/rarvs-cc`; VBI slicing lives in `rarvs-composite` |
 | `rarvs-jtes` | JTES data, coding, waveform, program, and receiver | Current `crates/rarvs-jtes`; VBI integration lives in `rarvs-composite` |
 | `rarvs-teletuner` | JTES tuner simulator: page selection, screen, and MUSCOT sound on an emulated YM2413 (ymfm) | Implemented in `crates/rarvs-teletuner`; depends on `rarvs-jtes` and `rarvs-composite`. The window and audio output are behind the `app` feature. See [jtes-tuner-simulator.md](jtes-tuner-simulator.md) |
 | `rarvs-muse` | MUSE CPU reference and GPU implementation in one crate | Current `crates/rarvs-muse` |
+| `rarvs-signalfile` | Reads captured signal files (composite, tape/LaserDisc RF, ld-decode/vhs-decode TBC): format detection, FM demodulation, sync recovery, and resampling to 4fsc `Field`s | Implemented in `crates/rarvs-signalfile`; depends on core, composite, and `rarvs-ld` (standard disc carriers), not on a tape pipeline. FLAC is unpacked by an external ffmpeg that the caller supplies |
 | `rarvs-ffi` | C ABI for render hosts | Current `crates/rarvs-ffi` |
 | `rarvs-livein` | Live input and sharing: window capture (WGC), app audio loopback, NDI, Spout2, and the window list | Implemented in `crates/rarvs-livein`; has no dependency on the signal crates; used by `rarvs-gui` and `revhs` |
 | `recam-core`, `recam-ffi`, `recam-gmod` | reCamcorder: camcorder simulation for games, its C ABI, and the Garry's Mod module | In `recamcorder/`, a derived project; depends on `rarvs-ntsc`, the disc crates, `rarvs-fx`, and `rarvs-ffi`. Nothing in `crates/` depends on it. See [its README](../recamcorder/README.md) |
@@ -59,26 +61,28 @@ rarvs-core
   ├── rarvs-osd ── rarvs-jtes
   ├── rarvs-composite ── rarvs-cc
   │        └──────────── rarvs-jtes, rarvs-osd
-  │     ├── rarvs-ntsc ── rarvs-tape ── rarvs-magnetic-core
+  │     ├── rarvs-ntsc ── rarvs-tape ── rarvs-fm-core ── rarvs-magnetic-core
   │     ├── rarvs-pal
   │     ├── rarvs-teletuner ── rarvs-jtes
+  │     ├── rarvs-signalfile
   │     ├── rarvs-typec ── rarvs-tape
-  │     └── rarvs-fx ── rarvs-tape ── rarvs-magnetic-core
+  │     └── rarvs-fx ── rarvs-tape ── rarvs-fm-core ── rarvs-magnetic-core
   ├── rarvs-muse
   └── rarvs-ntsc (also: rarvs-composite, rarvs-fx, rarvs-dv, rarvs-betacam, rarvs-typec, rarvs-tubecam)
 
-rarvs-wvhs ── rarvs-tape ── rarvs-magnetic-core
+rarvs-wvhs ── rarvs-fm-core ── rarvs-magnetic-core
      └────── rarvs-core
 
 rarvs-gui ── rarvs-composite, rarvs-ntsc, rarvs-fx, rarvs-dvdvideo, rarvs-vcd,
-             rarvs-muse, rarvs-wvhs, rarvs-pal, rarvs-livein, rarvs-osd
+             rarvs-muse, rarvs-wvhs, rarvs-pal, rarvs-livein, rarvs-osd,
+             rarvs-signalfile
 
 revhs ── rarvs-livein (also: rarvs-ntsc, rarvs-tape, rarvs-fx, rarvs-decksound)
 ```
 
 The composite boundary is deliberate: `rarvs-composite` has no dependency on a product pipeline. `rarvs-ntsc` and `rarvs-pal` depend on it, and `rarvs-ntsc` has no dependency on `rarvs-pal`. `rarvs-fx` uses `rarvs-composite::Field` and the shared filter/RNG primitives.
 
-The W-VHS boundary is deliberate: `rarvs-wvhs` owns TCI, the Sub/Main two-track layout, CAL, W-VHS timing, and its format-specific controls. It uses `rarvs-tape` for the shared FM channel and head-loss primitives, and `rarvs-magnetic-core` for the medium's transfer behavior. It has no dependency on `rarvs-ntsc`.
+The W-VHS boundary is deliberate: `rarvs-wvhs` owns TCI, the Sub/Main two-track layout, CAL, W-VHS timing, and its format-specific controls. It uses `rarvs-fm-core` for the shared FM channel and head-loss primitives, and `rarvs-magnetic-core` for the medium's transfer behavior. It has no dependency on `rarvs-ntsc`.
 
 ## GPU placement
 
@@ -87,7 +91,7 @@ GPU implementations live with the product whose behavior they accelerate: compos
 ## Migration order
 
 1. Extract shared DSP primitives into `rarvs-core`. **Done.**
-2. Extract `rarvs-magnetic-core` and FM/head primitives into `rarvs-tape`. **Done.**
+2. Extract `rarvs-magnetic-core` and FM/head primitives into `rarvs-tape`. **Done;** the FM and head primitives later moved on to `rarvs-fm-core`.
 3. Move W-VHS to `rarvs-wvhs` and remove its dependency on `rarvs-ntsc`. **Done.**
 4. Merge the composite GPU host and shaders into the composite crate; merge MUSE CPU/GPU into `rarvs-muse`. **Done.**
 5. Extract shared image frame types and move the tube-camera CPU/GPU code and shader generation into `rarvs-tubecam`. **Done.**
@@ -100,9 +104,9 @@ Keep changes behavior-preserving at each stage. Public JSON parameter shapes, C 
 
 - The PAL CPU color math and the PAL timing table live in the shared codec (`rarvs-composite` / `rarvs-core`) because the parent encoder and receiver call them. `rarvs-pal` owns the GPU shader module and re-exports the CPU helpers; a PAL-only product pipeline can move into it later.
 - `rarvs-ntsc` still orchestrates both standards through `Params` and `Pipeline`; the GUI does not yet choose between format-specific pipelines.
-- W-VHS uses shared FM, head-loss, magnetic-transfer, filter, RNG, and SIMD code through `rarvs-core`, `rarvs-tape`, and `rarvs-magnetic-core`.
+- W-VHS uses shared FM, head-loss, magnetic-transfer, filter, RNG, and SIMD code through `rarvs-core`, `rarvs-fm-core`, and `rarvs-magnetic-core`.
 - Tube-camera CPU/GPU code is in `rarvs-tubecam`; the camera GPU uses caller-owned wgpu device and queue handles so it does not depend on the composite host.
 - EIA-608 caption logic and JTES are separate concerns: `rarvs-cc` owns caption coding/state, and `rarvs-jtes` owns teletext coding/state; the VBI integration in `rarvs-composite` connects them to their line timings.
-- LaserDisc uses `rarvs-composite` for encoding/decoding, `rarvs-tape` for the FM channel, and `rarvs-fx` for TBC; it does not depend on `rarvs-ntsc`.
-- CED uses `rarvs-composite` only for the input picture and the receiver. Its FM pickup is not the `rarvs-tape` channel: the loss depends on the gap at each instant (stylus bounce), and the output is the logarithm of the gap.
+- LaserDisc uses `rarvs-composite` for encoding/decoding, `rarvs-fm-core` for the FM channel, and `rarvs-fx` for TBC; it does not depend on `rarvs-ntsc`.
+- CED uses `rarvs-composite` only for the input picture and the receiver. Its modulator and discriminator come from `rarvs-fm-core`, but the pickup is not `FmChannel`: the loss depends on the gap at each instant (stylus bounce), and the output is the logarithm of the gap.
 - MUSE CPU and GPU code form one package (`rarvs-muse`) with the GPU implementation feature-gated.

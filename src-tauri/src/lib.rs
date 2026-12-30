@@ -15,6 +15,7 @@ mod osd;
 mod outputs;
 mod procaudio;
 mod scope;
+mod signal;
 mod still;
 mod syncview;
 #[cfg(windows)]
@@ -85,6 +86,10 @@ enum OpenRequest {
     /// 拡張子で画像/動画を判別する
     File {
         path: PathBuf,
+    },
+    /// 取り込んだ信号のファイル (設定ウィザードで決めた読み方)
+    Signal {
+        spec: Box<rarvs_signalfile::SignalSpec>,
     },
 }
 
@@ -249,6 +254,7 @@ async fn open_source(engine: State<'_, Engine>, req: OpenRequest) -> Result<(), 
         OpenRequest::Spout { name, scaling } => {
             SourceSpec::Stream(StreamSpec::Spout { name, scaling, fit })
         }
+        OpenRequest::Signal { spec } => SourceSpec::Signal { spec, start: 0.0 },
         OpenRequest::File { path } => {
             let ext = path
                 .extension()
@@ -675,6 +681,10 @@ pub fn run() {
             start_output,
             stop_output,
             open_source,
+            signal::signal_media,
+            signal::signal_inspect,
+            signal::signal_guess,
+            signal::signal_preview,
             get_frame,
             get_scope_lines,
             set_audio_scope_active,

@@ -1,6 +1,6 @@
 //! 2 トラック並列の FM 記録・再生と、走行系・媒体の劣化。
 //!
-//! FM の記録・伝送路・復調は rarvs-ntsc の [`FmChannel`] をそのまま使う (TCI クロック 17.199 MHz を元のレートとし、
+//! FM の記録・伝送路・復調は rarvs-fm-core の [`FmChannel`] をそのまま使う (TCI クロック 17.199 MHz を元のレートとし、
 //! 内部で 2 倍にオーバーサンプリングする)。低域変換クロマはないので重畳しない。
 //! `FmChannel` は復調後のローパスを元のレートの 0.4 倍 (6.9 MHz) で頭打ちにするので、TCI の帯域 (約 8 MHz) より
 //! 少し狭い。
@@ -20,7 +20,7 @@ use rarvs_core::rng::Rng;
 use rarvs_core::simd::LANES;
 use rarvs_core::timing::Levels;
 use rarvs_magnetic_core::{MagneticModel, MagneticTransfer};
-use rarvs_tape::{Dropout, FmDemod, tape::fm::{FmChannel, FmConfig}};
+use rarvs_fm_core::{Dropout, FmChannel, FmConfig, FmDemod};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TapeConfig {

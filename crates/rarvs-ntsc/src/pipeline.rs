@@ -100,6 +100,8 @@ pub struct Pipeline {
     still_hold: bool,
     /// デッキが停止しているとき、再生信号の代わりに出す色
     standby: Option<[u8; 3]>,
+    /// 外から取り込んだ信号。エンコーダの出力の代わりに使う
+    signal: Option<Field>,
     /// 入力のフレーム番号 (動画の再生位置)。None なら処理の通し番号
     timecode: Option<u64>,
     /// タイムコードの文字
@@ -153,6 +155,7 @@ impl Pipeline {
             still: StillMemory::default(),
             still_hold: false,
             standby: None,
+            signal: None,
             timecode: None,
             tcr: Osd::new(std),
             decoded: false,
@@ -334,6 +337,17 @@ impl Pipeline {
         self.output()
     }
 
+    /// 取り込んだ信号 (コンポジットか Y/C) を 1 フィールドぶん処理する。カメラとエンコーダを通さず、テープを使うならテープへ、
+    /// 使わないなら受像機への接続へ渡す。パラメータは [`Params::for_signal`] で直したものにしておくこと。
+    /// フィールドの偶奇は通し番号に合わせておく ([`Pipeline::skip_field`])
+    pub fn process_signal(&mut self, signal: &Field) -> &RgbaFrame {
+        assert!(std::ptr::eq(signal.std, self.field.std), "信号のテレビ方式が設定と違う");
+        self.signal = Some(signal.clone());
+        self.run(CameraInput::Rgb(&RgbFrame::new(1, 1)), None);
+        self.signal = None;
+        self.output()
+    }
+
     fn run(&mut self, src: CameraInput, yiq: Option<&YiqFrame>) -> &RgbaFrame {
         self.field.set_index(self.field_index);
         let p = &self.params;
@@ -381,7 +395,8 @@ impl Pipeline {
         let tc = Instant::now();
         // 撮像管カメラ (OSD の日付などはカメラの後段で焼き込まれる)
         let standby = self.standby;
-        let burn_osd = standby.is_none() && layers(OsdMode::Tape).next().is_some();
+        let signal = self.signal.as_ref();
+        let burn_osd = standby.is_none() && signal.is_none() && layers(OsdMode::Tape).next().is_some();
         // YIQ のテスト信号は画像を通らないので、焼き込みの指定でもデッキの出力に重ねる
         // 停止中は読むテープがないので、タイムコードは出さない
         let show_tcr = p.timecode.enabled && standby.is_none();
@@ -393,10 +408,12 @@ impl Pipeline {
             let still = self.scan.as_ref().is_some_and(|s| s.still);
             TcrField { parity: track.map_or(self.field.parity, |t| (t & 1) as u8), still }
         };
-        let burn_tcr = show_tcr && p.timecode.burn && yiq.is_none();
+        let burn_tcr = show_tcr && p.timecode.burn && yiq.is_none() && signal.is_none();
         let burn = burn_osd || burn_tcr;
         if let Some(c) = standby {
             self.video.data.chunks_exact_mut(3).for_each(|px| px.copy_from_slice(&c.map(|v| v as f32 / 255.0)));
+        } else if signal.is_some() {
+            // 画像は使わない
         } else if p.camera.enabled && yiq.is_none() {
             let cam = self.camera.process(src, &p.camera, p.seed, self.field_index);
             if burn {
@@ -453,15 +470,31 @@ impl Pipeline {
         // 画面に描いた行の偶奇 (受像機が垂直同期から決める。画面が流れているとフィールドの偶奇と一致しない)
         let mut shown_parity = self.field.parity;
         // DV とベータカム、テープなしのダイレクト出力は映像をそのまま出す (アナログの信号を作らない)
-        let encoded = p.encoder.enabled && !((digital || betacam || digital_source) && connection == Connection::Direct);
+        let encoded = signal.is_some()
+            || p.encoder.enabled && !((digital || betacam || digital_source) && connection == Connection::Direct);
         // 色差を副搬送波に載せずに持っている機器のコンポーネント出力。色差の帯域を狭めない
-        let wide_component = (betacam || !p.tape.enabled) && connection == Connection::Component && standby.is_none();
+        let wide_component =
+            (betacam || !p.tape.enabled) && connection == Connection::Component && standby.is_none() && signal.is_none();
         self.decoded = encoded;
         if encoded {
             let svideo = connection.separates_yc();
             // デジタルスチルのメモリには Y/C を分けたまま入れる (Type C はコンポジットしかない)
             let split = svideo || (still_mode != DigitalStill::Off && !type_c);
-            if standby.is_some() {
+            if let Some(signal) = signal {
+                self.field.set_separate(signal.separate);
+                self.field.data.copy_from_slice(&signal.data);
+                if signal.separate {
+                    self.field.chroma.copy_from_slice(&signal.chroma);
+                    // Y/C のまま渡せるのは、テープを通さずに S 端子より上の接続を使うときだけ
+                    if p.tape.enabled || !svideo {
+                        merge_yc(&mut self.field);
+                    }
+                }
+                // 画像には焼き込めないので、信号に重ねてから記録する
+                for o in layers(OsdMode::Tape) {
+                    osd::insert(o, &mut self.field, opacity);
+                }
+            } else if standby.is_some() {
                 // 停止中の画面はデッキの中で作る
                 self.field.set_separate(svideo);
                 encode_field_yc(input, &mut self.field, &p.encoder);
@@ -499,7 +532,9 @@ impl Pipeline {
             }
             t1r = Instant::now();
             // アナログのテープは再生時に Y/C を分けて出す
-            self.field.set_separate(split);
+            if signal.is_none() || p.tape.enabled {
+                self.field.set_separate(split);
+            }
             if type_c && standby.is_none() {
                 // コンポジット信号のまま FM 記録する。TBC は再生機に内蔵
                 let gens = 1 + p.dubs.min(MAX_DUBS) as usize;
@@ -548,8 +583,7 @@ impl Pipeline {
             }
             if self.field.separate && !svideo {
                 // Y/C を分けて運んだぶんを、コンポジットの出力端子の手前で足す
-                self.field.data.par_iter_mut().zip(&self.field.chroma).for_each(|(y, c)| *y += c);
-                self.field.set_separate(false);
+                merge_yc(&mut self.field);
             }
             if read_tcr {
                 // DV のタイムコードは VITC ではなくサブコードにあるので、読めなかったことにはしない
@@ -575,7 +609,7 @@ impl Pipeline {
             }
             if wide_component {
                 self.component.process_wide(&mut self.field, crate::betacam::COMPONENT_CHROMA_MHZ);
-            } else if matches!(connection, Connection::Component | Connection::Direct) {
+            } else if matches!(connection, Connection::Component | Connection::Direct) && self.field.separate {
                 // デッキの色復調器で Y, Pb, Pr にする
                 self.component.process(&mut self.field);
             }
@@ -672,6 +706,12 @@ impl Pipeline {
     pub fn receiver_signals(&self) -> Option<ReceiverSignals> {
         self.decoded.then(|| self.decoder.signals()).flatten()
     }
+}
+
+/// Y と C を足してコンポジットにする
+fn merge_yc(field: &mut Field) {
+    field.data.par_iter_mut().zip(&field.chroma).for_each(|(y, c)| *y += c);
+    field.set_separate(false);
 }
 
 /// 表示するタイムコードの出どころ

@@ -44,10 +44,9 @@ impl Rng {
     #[inline(always)]
     pub fn normal(&mut self) -> f32 {
         let v = self.next_u64();
-        let a = (v & 0xFFFF) as f32
-            + ((v >> 16) & 0xFFFF) as f32
-            + ((v >> 32) & 0xFFFF) as f32
-            + (v >> 48) as f32;
+        // 16 bit ずつ 4 個の和 (18 bit に収まるので f32 で正確に表せる)
+        let pair = (v & 0x0000_FFFF_0000_FFFF) + ((v >> 16) & 0x0000_FFFF_0000_FFFF);
+        let a = (pair as u32 + (pair >> 32) as u32) as i32 as f32;
         // 和の平均 = 2*65535, 分散 = 4 * 65536^2/12
         (a - 2.0 * 65535.0) * (1.0 / (65536.0 * 0.577_350_3))
     }

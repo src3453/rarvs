@@ -19,7 +19,7 @@ pub use rarvs_fx::params::{
 };
 pub use rarvs_ced::CedParams;
 pub use rarvs_ld::LdParams;
-pub use rarvs_tape::FmDemod;
+pub use rarvs_fm_core::FmDemod;
 pub use rarvs_tape::deck::{DeckParams, DigitalStill, HeadSet, SearchServo, TapeMode, TapeSpeed};
 pub use rarvs_magnetic_core::{JaSolver, MagneticMedia, MagneticModel};
 pub use rarvs_vcd::{DiscParams as VcdDiscParams, VcdParams};
@@ -111,6 +111,18 @@ impl Params {
     pub fn av_cable(&self) -> bool {
         let tuner = self.rf.enabled && (!self.tape.enabled || self.rf.placement.after_tape());
         !tuner && self.connection() != Connection::Direct
+    }
+
+    /// 取り込んだ信号 (コンポジットか Y/C) を入力にするときの設定。映像から信号を作る段と、画像のまま扱う経路を切る。
+    /// `through_tape` なら、選んでいるアナログのテープに通す (DV とベータカムは信号のままでは記録できないので通さない)
+    pub fn for_signal(&self, standard: TvStandard, through_tape: bool) -> Self {
+        let mut p = self.clone();
+        (p.standard, p.ntsc_228) = (standard, false);
+        (p.camera.enabled, p.encoder.enabled) = (false, true);
+        (p.muse.enabled, p.wvhs.enabled) = (false, false);
+        (p.ld.enabled, p.ced.enabled, p.dvd.enabled, p.vcd.enabled) = (false, false, false, false);
+        p.tape.enabled = through_tape && !p.tape.format.is_digital() && !p.tape.format.is_betacam();
+        p
     }
 
     /// ハイビジョン (MUSE / W-VHS) の経路を通す

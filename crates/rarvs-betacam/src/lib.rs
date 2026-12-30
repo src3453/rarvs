@@ -12,7 +12,7 @@
 //!
 //! - [`params`] — ベータカムだけの設定
 //! - [`ctdm`] — C トラックの 1 ラインの配置と、圧縮・伸張
-//! - FM の記録・再生は [`rarvs_tape::envelope`]
+//! - FM の記録・再生は [`rarvs_fm_core::envelope`]
 //! - [`sim`] — 記録 → テープ → 再生 (TBC・ドロップアウト補償)
 //!
 //! 出典と、文献にない値の仮定は `docs/betacam.md` を参照。

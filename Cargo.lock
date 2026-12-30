@@ -4175,6 +4175,7 @@ name = "rarvs-betacam"
 version = "0.1.0"
 dependencies = [
  "rarvs-core",
+ "rarvs-fm-core",
  "rarvs-tape",
  "rayon",
  "serde",
@@ -4195,6 +4196,7 @@ version = "0.1.0"
 dependencies = [
  "rarvs-composite",
  "rarvs-core",
+ "rarvs-fm-core",
  "rayon",
  "serde",
  "serde_json",
@@ -4265,11 +4267,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "rarvs-fm-core"
+version = "0.1.0"
+dependencies = [
+ "rarvs-core",
+ "rarvs-magnetic-core",
+ "serde",
+]
+
+[[package]]
 name = "rarvs-fx"
 version = "0.1.0"
 dependencies = [
  "rarvs-composite",
  "rarvs-core",
+ "rarvs-fm-core",
  "rarvs-magnetic-core",
  "rarvs-tape",
  "rayon",
@@ -4307,6 +4319,7 @@ dependencies = [
  "rarvs-muse",
  "rarvs-ntsc",
  "rarvs-osd",
+ "rarvs-signalfile",
  "rarvs-vcd",
  "rarvs-wvhs",
  "rayon",
@@ -4343,8 +4356,8 @@ version = "0.1.0"
 dependencies = [
  "rarvs-composite",
  "rarvs-core",
+ "rarvs-fm-core",
  "rarvs-fx",
- "rarvs-tape",
  "rayon",
  "serde",
  "serde_json",
@@ -4421,6 +4434,7 @@ dependencies = [
  "rarvs-core",
  "rarvs-dv",
  "rarvs-dvdvideo",
+ "rarvs-fm-core",
  "rarvs-fx",
  "rarvs-ld",
  "rarvs-magnetic-core",
@@ -4465,12 +4479,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "rarvs-signalfile"
+version = "0.1.0"
+dependencies = [
+ "rarvs-composite",
+ "rarvs-core",
+ "rarvs-ld",
+ "rayon",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "rarvs-tape"
 version = "0.1.0"
 dependencies = [
  "rarvs-core",
- "rarvs-magnetic-core",
- "rayon",
+ "rarvs-fm-core",
  "serde",
 ]
 
@@ -4503,6 +4528,7 @@ version = "0.1.0"
 dependencies = [
  "rarvs-composite",
  "rarvs-core",
+ "rarvs-fm-core",
  "rarvs-tape",
  "rayon",
  "serde",
@@ -4526,8 +4552,8 @@ version = "0.1.0"
 dependencies = [
  "image",
  "rarvs-core",
+ "rarvs-fm-core",
  "rarvs-magnetic-core",
- "rarvs-tape",
  "rayon",
 ]
 

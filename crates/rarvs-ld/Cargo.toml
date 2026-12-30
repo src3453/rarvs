@@ -8,7 +8,7 @@ license.workspace = true
 [dependencies]
 rarvs-core = { path = "../rarvs-core" }
 rarvs-composite = { path = "../rarvs-composite" }
-rarvs-tape = { path = "../rarvs-tape" }
+rarvs-fm-core = { path = "../rarvs-fm-core" }
 rarvs-fx = { path = "../rarvs-fx" }
 rayon.workspace = true
 serde.workspace = true

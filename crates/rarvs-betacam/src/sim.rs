@@ -1,7 +1,7 @@
 //! 1 フィールドの記録 → テープ → 再生。
 //!
 //! 1. 記録: R'G'B' → Y, R-Y, B-Y (BT.601 の係数)。帯域制限し、Y には同期を付け、色差は CTDM にする ([`crate::ctdm`])
-//! 2. テープ: Y・C それぞれをエンファシス → FM 記録 → 再生 → ディエンファシス ([`rarvs_tape::envelope`])。
+//! 2. テープ: Y・C それぞれをエンファシス → FM 記録 → 再生 → ディエンファシス ([`rarvs_fm_core::envelope`])。
 //!    2 本のトラックは別のヘッドで読むので、時間軸の揺れ・ドロップアウト・目詰まりは別々に起きる。
 //!    しわとトラッキングずれは 2 本に共通
 //! 3. 再生: トラックごとに水平同期の後縁を測って時間軸を直し (TBC)、ドロップアウトを 1H 前のラインで補い、
@@ -20,8 +20,8 @@ use rarvs_core::timing::{MAX_LINE_SAMPLES, Standard};
 use rarvs_core::video::VideoFrame;
 use rarvs_tape::defects::{DefectConfig, DefectTimeline};
 use rarvs_tape::doc::{self, Doc, Fill};
-use rarvs_tape::envelope::{Channel, TrackFm, convolve, lowpass, settled};
-use rarvs_tape::{Dropout, spacing_loss};
+use rarvs_fm_core::envelope::{Channel, LowpassCache, TrackFm, convolve, settled};
+use rarvs_fm_core::{Dropout, spacing_loss};
 use rayon::prelude::*;
 
 const STREAM_Y: u64 = 0x4243_0001;
@@ -107,6 +107,11 @@ pub struct BetacamSim {
     /// 記録する信号 (Y, CTDM)
     y_rec: Vec<f32>,
     c_rec: Vec<f32>,
+    /// 前のフィールドで作ったフィルタの係数 (設定が同じ間は使い回す)
+    y_fir: LowpassCache,
+    c_fir: LowpassCache,
+    y_fm: Option<Channel>,
+    c_fm: Option<Channel>,
     out: VideoFrame,
 }
 
@@ -123,6 +128,10 @@ impl BetacamSim {
             c_play: Playback::new(),
             y_rec: Vec::new(),
             c_rec: Vec::new(),
+            y_fir: LowpassCache::default(),
+            c_fir: LowpassCache::default(),
+            y_fm: None,
+            c_fm: None,
             out: VideoFrame::new(w, h),
         }
     }
@@ -175,8 +184,8 @@ impl BetacamSim {
         let s = self.std;
         let (ls, fl, aw) = (s.line_samples, s.field_lines, s.active_width);
         let lv = s.ire;
-        let y_fir = lowpass(FIR_TAPS, c.y_bw_hz * RECORD_MARGIN, s.fs);
-        let c_fir = lowpass(FIR_TAPS, c.c_bw_hz * RECORD_MARGIN, s.fs);
+        let y_fir = self.y_fir.get(FIR_TAPS, c.y_bw_hz * RECORD_MARGIN, s.fs);
+        let c_fir = self.c_fir.get(FIR_TAPS, c.c_bw_hz * RECORD_MARGIN, s.fs);
         let layout = self.layout;
         let mismatch = 1.0 + p.gain_mismatch_pct / 100.0;
         self.y_rec.resize(ls * fl, 0.0);
@@ -194,11 +203,11 @@ impl BetacamSim {
                 ry[n] = (px[0] - yy) * (0.5 / 0.701);
                 by[n] = (px[2] - yy) * (0.5 / 0.886);
             }
-            convolve(&y_fir, &y[..ls], y_out);
+            convolve(y_fir, &y[..ls], y_out);
             let mut ry_f = vec![0f32; aw];
             let mut by_f = vec![0f32; aw];
-            convolve(&c_fir, &ry, &mut ry_f);
-            convolve(&c_fir, &by, &mut by_f);
+            convolve(c_fir, &ry, &mut ry_f);
+            convolve(c_fir, &by, &mut by_f);
             by_f.iter_mut().for_each(|v| *v *= mismatch);
             layout.multiplex(&ry_f, &by_f, c_out);
         });
@@ -228,7 +237,7 @@ impl BetacamSim {
         let lv = s.ire;
         let d = &self.y_defects;
         let track = Track {
-            fm: channel(c, s, (c.y_fm_hz[0], c.y_fm_hz[1]), (lv.sync, lv.white), c.y_bw_hz * POST_MARGIN, c.noise),
+            fm: Channel::cached(&mut self.y_fm, track_fm(c, s, (c.y_fm_hz[0], c.y_fm_hz[1]), (lv.sync, lv.white), c.y_bw_hz * POST_MARGIN, c.noise)),
             clip: (lv.sync - 20.0, c.white_clip_ire.max(lv.white)),
             sync: (lv.sync, lv.blank),
             stream: STREAM_Y,
@@ -244,7 +253,10 @@ impl BetacamSim {
         let clip = (c.white_clip_ire - s.ire.white).max(0.0) + level::PEAK;
         let track = Track {
             // 圧縮したので帯域は 2 倍
-            fm: channel(c, s, (low * 1e6, high * 1e6), (-level::PEAK, level::PEAK), 2.0 * c.c_bw_hz * POST_MARGIN, c.noise * C_TRACK_NOISE),
+            fm: Channel::cached(
+                &mut self.c_fm,
+                track_fm(c, s, (low * 1e6, high * 1e6), (-level::PEAK, level::PEAK), 2.0 * c.c_bw_hz * POST_MARGIN, c.noise * C_TRACK_NOISE),
+            ),
             clip: (-clip, clip),
             sync: (level::SYNC, level::ZERO),
             stream: STREAM_C,
@@ -370,8 +382,8 @@ impl BetacamSim {
 }
 
 /// 1 本のトラックの FM 記録・再生
-struct Track {
-    fm: Channel,
+struct Track<'c> {
+    fm: &'c Channel,
     /// エンファシス後のクリップ (下, 上)
     clip: (f32, f32),
     /// 同期の先端とブランキングのレベル
@@ -379,7 +391,7 @@ struct Track {
     stream: u64,
 }
 
-impl Track {
+impl Track<'_> {
     /// `state(l)` は記録ライン `l` の (RF レベル, スペーシング [m], ドロップアウト)
     #[allow(clippy::too_many_arguments)]
     fn play<'a>(
@@ -393,28 +405,28 @@ impl Track {
         out: &mut Playback,
     ) {
         let ls = s.line_samples;
-        let pre = Biquad::high_shelf_at(c.emphasis_hz, c.emphasis_db, s.fs);
-        let de = Biquad::high_shelf_at(c.emphasis_hz, -c.emphasis_db, s.fs);
+        let pre = settled(Biquad::high_shelf_at(c.emphasis_hz, c.emphasis_db, s.fs), self.sync.0);
+        let de = settled(Biquad::high_shelf_at(c.emphasis_hz, -c.emphasis_db, s.fs), self.sync.0);
         out.lines.resize(rec.len(), 0.0);
         out.edge.resize(rec.len() / ls, None);
         out.lines.par_chunks_mut(ls).zip(out.edge.par_iter_mut()).zip(rec.par_chunks(ls)).enumerate().for_each(|(l, ((line, edge), src))| {
             let mut buf = [0f32; MAX_LINE_SAMPLES];
-            let mut f = settled(pre, self.sync.0);
+            let mut f = pre;
             for (o, v) in buf.iter_mut().zip(src) {
                 *o = f.process(*v).clamp(self.clip.0, self.clip.1);
             }
             let (rf, spacing, drops) = state(l);
             let mut rng = Rng::derive(seed, index, l as u64, self.stream);
             self.fm.process(&buf[..ls], rf, spacing, drops, &mut rng, line);
-            let mut f = settled(de, self.sync.0);
+            let mut f = de;
             line.iter_mut().for_each(|v| *v = f.process(*v));
             *edge = sync_edge(line, s.sync_end, self.sync);
         });
     }
 }
 
-fn channel(c: &TapeConfig, s: &Standard, fm_hz: (f32, f32), level: (f32, f32), post_bw_hz: f32, noise: f32) -> Channel {
-    Channel::new(TrackFm {
+fn track_fm(c: &TapeConfig, s: &Standard, fm_hz: (f32, f32), level: (f32, f32), post_bw_hz: f32, noise: f32) -> TrackFm {
+    TrackFm {
         fs: s.fs,
         level,
         fm_hz,
@@ -424,7 +436,7 @@ fn channel(c: &TapeConfig, s: &Standard, fm_hz: (f32, f32), level: (f32, f32), p
         rf_gain: c.rf_gain,
         writing_speed: c.writing_speed,
         extra_spacing: c.extra_spacing,
-    })
+    }
 }
 
 /// 水平同期の後縁の、公称位置からのずれ [サンプル]。前後が同期の先端・ブランキングにはっきり分かれていなければ None

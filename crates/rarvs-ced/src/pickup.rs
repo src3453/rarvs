@@ -8,7 +8,7 @@
 //! 出典: \[C78\]、\[R81\]、
 //! J. J. Gibson ほか "Nonlinear aperture correction in the RCA VideoDisc player", RCA Engineer 26-9 (1981) (サウンドビート)。
 
-use crate::dsp::{atan2, convolve, design, shoulder, sin_cycles};
+use crate::dsp::{convolve, design, shoulder};
 use crate::format::*;
 use crate::mastering::{MARGIN_LINES, linear_pre_gain, unpack};
 use crate::params::CedParams;
@@ -16,6 +16,7 @@ use crate::stylus::{Motion, STEPS};
 use rarvs_core::rng::Rng;
 use rarvs_core::simd::{x8, x8_kernel};
 use rarvs_core::timing::Standard;
+use rarvs_fm_core::cycles::{self, sin_cycles};
 use rayon::prelude::*;
 use std::f64::consts::TAU;
 
@@ -232,15 +233,8 @@ impl Pickup {
         }
         self.tone.par_chunks_mut(rl).enumerate().for_each(|(l, out)| {
             let next = play.lines.get(l + 1).unwrap_or(&play.lines[l]);
-            let mut ph = phase[l] as f32;
-            upsample(play.lines[l], next, |m, x| {
-                out[m] = ph;
-                ph += hz0 + per_ire * x;
-                ph -= (ph >= 1.0) as u32 as f32;
-            });
-            for v in out.iter_mut() {
-                *v = sin_cycles(*v);
-            }
+            upsample(play.lines[l], next, |m, x| out[m] = x);
+            cycles::modulate(out, phase[l] as f32, hz0, per_ire);
         });
     }
 
@@ -332,7 +326,7 @@ impl Pickup {
                     let (a, b) = z.split_at_mut(rl + 1);
                     convolve(rf, l * rl, re, a);
                     convolve(rf, l * rl, im, b);
-                    if x8() { polar_x8(a, b, freq, env) } else { polar_impl(a, b, freq, env) }
+                    cycles::discriminate(a, b, freq, env);
                     let mut any = false;
                     for m in 0..rl {
                         let w = &freq[m.saturating_sub(3)..(m + 4).min(rl)];
@@ -459,25 +453,6 @@ fn line_gaps(motion: &Motion, l: usize, rl: usize, g0: f32, out: &mut Vec<f32>) 
         }
     }
     true
-}
-
-x8_kernel! {
-    fn polar_x8(a: &[f32], b: &[f32], freq: &mut [f32], env: &mut [f32]) {
-        polar_impl(a, b, freq, env)
-    }
-}
-
-/// 解析信号から振幅と、次のサンプルまでに進む位相 [周]。
-#[inline(always)]
-fn polar_impl(a: &[f32], b: &[f32], freq: &mut [f32], env: &mut [f32]) {
-    let n = freq.len();
-    let (a0, a1, b0, b1, env) = (&a[..n], &a[1..n + 1], &b[..n], &b[1..n + 1], &mut env[..n]);
-    for m in 0..n {
-        let re = a1[m] * a0[m] + b1[m] * b0[m];
-        let im = b1[m] * a0[m] - a1[m] * b0[m];
-        freq[m] = atan2(im, re) * (1.0 / std::f32::consts::TAU);
-        env[m] = (a0[m] * a0[m] + b0[m] * b0[m]).sqrt();
-    }
 }
 
 x8_kernel! {

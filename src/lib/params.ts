@@ -1965,7 +1965,7 @@ export const help: Record<string, string> = {
   "ld.channel.tbe_scale": "規格の時間軸誤差 (CAV 10→4 µs、CLV 10/12 µs p-p) に対する倍率。0 で時間軸誤差なし。",
   "ld.channel.tbc": "プレイヤーのライン TBC。時間軸誤差と欠陥のサーボ揺れを、補正範囲内で水平同期に合わせて戻す。",
   "ld.channel.tbc_window_us": "TBC のラインメモリの余裕 (片側)。これを超えたずれは残る。",
-  "ld.channel.doc": "ドロップアウト補償。RF がしきい値以上に落ちた区間を 1H 前のラインで置き換える。切ると FM 閾値雑音がそのまま出る。",
+  "ld.channel.doc": "ドロップアウト補償。RF がしきい値以上に落ちた区間を、色の位相が揃う前のライン (NTSC は 2 本前、PAL は 4 本前) で置き換える。切ると FM 閾値雑音がそのまま出る。",
   "ld.channel.doc_threshold_db": "DOC が検出する RF の低下。小さいほど弱い傷も補償し、大きいほど砂嵐が残る。",
   "ld.defects.pinholes": "プレス起因の微小なピンホール (1–8 µm)。短いドロップアウトとしてスパークルになる。",
   "ld.defects.dust": "ディスク表面のゴミ。直径は対数正規分布で、弦長 / 線速度の長さのドロップアウトになる。",

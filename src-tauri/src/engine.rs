@@ -13,6 +13,7 @@ use rarvs_osd::{SharedDirector, Signals};
 use crate::outputs::Outputs;
 use crate::muse::{HdChain, MuseChain, MuseIn, MuseOwnedIn, MuseWorker};
 use crate::scope::{self, ScopeField, ScopeRing};
+use crate::signal::{self, HeldSignal, SignalStream};
 use crate::still::{Raster, Still, StillFrame};
 use rarvs_composite::rawout::{RawChannel, RawOptions, RawWriter, SampleFormat, describe};
 use rarvs_core::aspect;
@@ -27,6 +28,7 @@ use rarvs_ntsc::params::{InputParams, SourceParams};
 use rarvs_ntsc::tape::deck::TapeMode;
 use rarvs_ntsc::tape::tracking::{self, Tracking};
 use rarvs_ntsc::{Params, Pipeline, RgbFrame, RgbaFrame, Standard};
+use rarvs_signalfile::{Quality, SignalSpec};
 use rarvs_vcd::{VcdFormat, VcdSim};
 use serde::Serialize;
 use std::collections::VecDeque;
@@ -336,6 +338,8 @@ pub struct Stats {
     /// キャプチャ圧縮の量子化スケールと直前フレームの符号量 [kbit]
     pub codec_q: Option<f32>,
     pub codec_kbit: Option<f32>,
+    /// 取り込んだ信号のファイルの、同期と色のそろい具合 (信号のファイル以外なら None)
+    pub signal: Option<Quality>,
     pub recording: Option<String>,
     pub error: Option<String>,
 }
@@ -518,6 +522,8 @@ pub struct Shared {
     pub(crate) director: SharedDirector,
     /// NDI / Spout への送信
     pub outputs: Outputs,
+    /// 開いている信号のファイルの読み方 (書き出しに使う)
+    signal: Mutex<Option<SignalSpec>>,
 }
 
 impl Shared {
@@ -567,6 +573,28 @@ pub enum SourceSpec {
     EbuBars,
     Image(PathBuf),
     Stream(StreamSpec),
+    /// 取り込んだ信号のファイル。`start` 秒から読む
+    Signal { spec: Box<SignalSpec>, start: f64 },
+}
+
+impl SourceSpec {
+    /// 再生位置のあるファイル (動画か信号) のパス
+    fn file(&self) -> Option<&Path> {
+        match self {
+            Self::Stream(StreamSpec::File { path, .. }) => Some(path),
+            Self::Signal { spec, .. } => Some(&spec.path),
+            _ => None,
+        }
+    }
+
+    fn signal(&self) -> Option<&SignalSpec> {
+        if let Self::Signal { spec, .. } = self { Some(spec) } else { None }
+    }
+
+    /// 設定のうち、この入力で実際に使うもの
+    fn effective(&self, p: Params) -> Params {
+        self.signal().map_or(p.clone(), |s| p.for_signal(s.standard, s.through_tape))
+    }
 }
 
 enum Cmd {
@@ -591,6 +619,10 @@ enum Source {
     Stream(FrameStream),
     /// 一時停止中のシークで読んだ 1 フレーム (一時停止しているあいだ、描き直しのたびに出す)
     Frozen(RgbFrame),
+    /// 取り込んだ信号のファイル
+    Signal(Box<SignalStream>),
+    /// 一時停止している信号のファイル
+    HeldSignal(HeldSignal),
     /// 動画ファイルの特殊再生 (早送り・巻き戻し・スチル)
     Deck(Box<DeckRun>),
     /// 動画ファイルを停止している (デッキが作る一色の画面を出す)
@@ -601,6 +633,23 @@ enum EngineInput<'a> {
     Rgb(&'a RgbFrame),
     Linear(&'a rarvs_ntsc::LinearFrame),
     Yiq(&'a rarvs_composite::frame::YiqFrame),
+    Signal(&'a rarvs_composite::frame::Field),
+}
+
+impl EngineInput<'_> {
+    /// 画像のまま扱う経路に渡す映像。信号を入力にしているあいだ、これらの経路は使わない ([`Params::for_signal`])
+    fn rgb(&self) -> std::borrow::Cow<'_, RgbFrame> {
+        use std::borrow::Cow;
+        match self {
+            Self::Rgb(f) => Cow::Borrowed(f),
+            Self::Linear(f) => Cow::Owned(f.to_rgb()),
+            Self::Yiq(f) => Cow::Owned(yiq_to_rgb(f)),
+            Self::Signal(f) => {
+                let (w, h) = f.std.image_size();
+                Cow::Owned(RgbFrame::new(w, h))
+            }
+        }
+    }
 }
 
 fn source_name(spec: &SourceSpec) -> String {
@@ -612,6 +661,7 @@ fn source_name(spec: &SourceSpec) -> String {
             "画像: {}",
             p.file_name().unwrap_or_default().to_string_lossy()
         ),
+        SourceSpec::Signal { spec, .. } => format!("信号: {}", signal::name(&spec.path)),
         SourceSpec::Stream(StreamSpec::Camera { device, .. }) => format!("カメラ: {device}"),
         SourceSpec::Stream(StreamSpec::Window { title, .. }) => format!("ウィンドウ: {title}"),
         SourceSpec::Stream(StreamSpec::Ndi { name, .. }) => format!("NDI: {name}"),
@@ -686,6 +736,7 @@ fn open_source(spec: &SourceSpec, tv: &'static Standard, muse: bool) -> Result<S
         SourceSpec::Stream(s) => {
             Source::Stream(FrameStream::open(s, true, video_format(tv, muse))?)
         }
+        SourceSpec::Signal { spec, start } => Source::Signal(Box::new(SignalStream::open(spec, *start)?)),
     })
 }
 
@@ -705,6 +756,7 @@ fn with_start(spec: &SourceSpec, start: f64) -> Option<SourceSpec> {
             start,
             fit: *fit,
         })),
+        SourceSpec::Signal { spec, .. } => Some(SourceSpec::Signal { spec: spec.clone(), start }),
         _ => None,
     }
 }
@@ -738,6 +790,14 @@ fn with_fit(spec: &SourceSpec, new_fit: SourceParams) -> SourceSpec {
         *fit = new_fit;
     }
     spec
+}
+
+/// `start` 秒の絵を読んで、止めておく
+fn peek(spec: &SourceSpec, start: f64, tv: &'static Standard, muse: bool) -> Result<Source, String> {
+    match spec.signal() {
+        Some(s) => HeldSignal::peek(s, start).map(Source::HeldSignal),
+        None => peek_frame(spec, start, tv, muse).map(Source::Frozen),
+    }
 }
 
 /// `start` 秒の最初の 1 フレームを読む (一時停止中のシークで表示するため)
@@ -784,6 +844,7 @@ impl Engine {
             audio_levels: AudioLevels::default(),
             director: SharedDirector::default(),
             outputs: Outputs::default(),
+            signal: Mutex::default(),
         });
         let (tx, rx) = channel();
         let sh = shared.clone();
@@ -856,11 +917,18 @@ impl Engine {
         *guard = Some(cancel.clone());
         let params = self.shared.params.lock().unwrap().clone();
         let deck = *self.shared.deck_sound.lock().unwrap();
+        let signal = self.shared.signal.lock().unwrap().clone().filter(|s| s.path == input);
         let shared = self.shared.clone();
         std::thread::Builder::new()
             .name("vhs-export".into())
             .spawn(move || {
-                let r = export(&app, &input, &output, params, deck, &cancel);
+                let r = match signal {
+                    Some(s) => {
+                        let total = signal::duration(&s).map(|d| (d * s.standard.spec().field_rate as f64) as u64);
+                        export_signal(&s, &output, params, &cancel, |done| emit_progress(&app, done, total))
+                    }
+                    None => export(&app, &input, &output, params, deck, &cancel),
+                };
                 let _ = app.emit(
                     "export-progress",
                     ExportProgress {
@@ -1057,6 +1125,45 @@ fn export_sound(
     Ok(sound)
 }
 
+/// 4:3 の映像を、最終画面の縦横比とブラウン管を通して動画ファイルに書く
+struct ScreenSink {
+    rec: Recorder,
+    crt: Crt,
+    square: bool,
+    crt_params: rarvs_ntsc::params::CrtParams,
+    output_params: rarvs_ntsc::params::OutputParams,
+    aspect_rgba: RgbaFrame,
+}
+
+impl ScreenSink {
+    fn start(output: &Path, audio: Option<AudioTrack<'_>>, fmt: VideoFormat, params: &Params) -> Result<Self, String> {
+        let out_fmt = output_format(fmt, aspect::FOUR_THREE, params);
+        let mut crt = Crt::new(false);
+        let square = crt.prepare(&params.crt)?.then(|| Crt::output_size(params.crt.height, out_fmt.aspect));
+        Ok(Self {
+            rec: Recorder::start(output, audio, out_fmt, square)?,
+            crt,
+            square: square.is_some(),
+            crt_params: params.crt.clone(),
+            output_params: params.output.clone(),
+            aspect_rgba: RgbaFrame::new(0, 0),
+        })
+    }
+
+    fn push(&mut self, out: &RgbaFrame) -> Result<(), String> {
+        let conv = aspect::convert(out, aspect::FOUR_THREE, self.output_params.screen(), &mut self.aspect_rgba);
+        let out = conv.frame(out, &self.aspect_rgba);
+        let data = match self.crt.process(&self.crt_params, out, self.crt_params.height, conv.aspect) {
+            Some((_, _, px)) => px,
+            None if self.square => {
+                return Err(self.crt.info().error.clone().unwrap_or_else(|| "CRT シェーダーが使えません".into()));
+            }
+            None => &out.data,
+        };
+        if self.rec.push(data) { Ok(()) } else { Err("エンコーダへの書き込みに失敗しました".into()) }
+    }
+}
+
 /// VHS / コンポジットの経路で全フィールドを処理して動画に書き出す。
 /// `lead` フィールドのあいだ停止の画面を出してから、動画を始める
 #[allow(clippy::too_many_arguments)]
@@ -1071,21 +1178,11 @@ fn export_tape(
     cancel: &AtomicBool,
     progress: impl Fn(u64),
 ) -> Result<(), String> {
-    let out_fmt = output_format(fmt, aspect::FOUR_THREE, &params);
-    let mut crt = Crt::new(false);
-    let square = if crt.prepare(&params.crt)? {
-        Some(Crt::output_size(params.crt.height, out_fmt.aspect))
-    } else {
-        None
-    };
-    let rec = Recorder::start(output, audio, out_fmt, square)?;
-    let crt_params = params.crt.clone();
-    let output_params = params.output.clone();
+    let mut sink = ScreenSink::start(output, audio, fmt, &params)?;
     let mut blank = RgbFrame::new(fmt.size.0, fmt.size.1);
     let color = standby_color(&params);
     blank.data.chunks_exact_mut(3).for_each(|px| px.copy_from_slice(&color));
     let mut pipeline = Pipeline::new(params);
-    let mut aspect_rgba = RgbaFrame::new(0, 0);
     let mut done = 0u64;
     let mut frames = stream.rx.iter().map(crate::ffmpeg::StreamFrame::into_rgb);
     loop {
@@ -1096,7 +1193,7 @@ fn export_tape(
             None => break,
         };
         if cancel.load(Ordering::Relaxed) {
-            drop(rec);
+            drop(sink);
             let _ = std::fs::remove_file(output);
             return Err("キャンセルしました".into());
         }
@@ -1107,28 +1204,7 @@ fn export_tape(
         // 装填音のあいだは、テープがまだ動いていない
         pipeline.director().lock().unwrap().signals.transport = if done < lead { OsdTransport::Loading } else { OsdTransport::Play };
         pipeline.set_audio_levels(envelope.map(|e| if done < lead { [0.0; 2] } else { e.get(done - lead) }));
-        let out = pipeline.process_field(frame);
-        let conv = aspect::convert(
-            out,
-            aspect::FOUR_THREE,
-            output_params.screen(),
-            &mut aspect_rgba,
-        );
-        let out = conv.frame(out, &aspect_rgba);
-        let data = match crt.process(&crt_params, out, crt_params.height, conv.aspect) {
-            Some((_, _, px)) => px,
-            None if square.is_some() => {
-                return Err(crt
-                    .info()
-                    .error
-                    .clone()
-                    .unwrap_or_else(|| "CRT シェーダーが使えません".into()));
-            }
-            None => &out.data,
-        };
-        if !rec.push(data) {
-            return Err("エンコーダへの書き込みに失敗しました".into());
-        }
+        sink.push(pipeline.process_field(frame))?;
         done += 1;
         if done % 30 == 0 {
             progress(done);
@@ -1136,7 +1212,60 @@ fn export_tape(
     }
     drop(frames);
     drop(stream);
-    rec.finish()
+    sink.rec.finish()
+}
+
+/// 取り込んだ信号のファイルを最後まで処理して、動画か raw の信号に書き出す (音声はない)
+fn export_signal(
+    spec: &SignalSpec,
+    output: &Path,
+    params: Params,
+    cancel: &AtomicBool,
+    progress: impl Fn(u64),
+) -> Result<(), String> {
+    use std::io::Write;
+    if output == spec.path {
+        return Err("読み込んでいるファイルには書き出せません".into());
+    }
+    let params = params.for_signal(spec.standard, spec.through_tape);
+    let mut reader = signal::open(spec, 0.0)?;
+    let mut done = 0u64;
+    let mut run = |pipeline: &mut Pipeline, sink: &mut dyn FnMut(&Pipeline) -> Result<(), String>| {
+        while let Some(d) = reader.next_field()? {
+            if cancel.load(Ordering::Relaxed) {
+                return Err("キャンセルしました".to_string());
+            }
+            if (pipeline.field_index() & 1) as u8 != d.field.parity {
+                pipeline.skip_field();
+            }
+            pipeline.set_timecode(Some((d.time * spec.standard.spec().field_rate as f64 / 2.0) as u64));
+            pipeline.process_signal(&d.field);
+            sink(pipeline)?;
+            done += 1;
+            if done.is_multiple_of(30) {
+                progress(done);
+            }
+        }
+        Ok(())
+    };
+    let format = output.extension().and_then(|e| e.to_str()).and_then(SampleFormat::from_name);
+    let result = if let Some(format) = format {
+        let mut pipeline = Pipeline::new(params);
+        let mut writer = raw_writer(pipeline.standard(), output, format)?;
+        run(&mut pipeline, &mut |p| {
+            writer.write_field(p.composite()).map_err(|e| format!("書き込みに失敗しました: {e}"))
+        })
+        .and_then(|()| writer.flush().map_err(|e| e.to_string()))
+        .and_then(|()| writer.into_inner().flush().map_err(|e| e.to_string()))
+    } else {
+        let mut sink = ScreenSink::start(output, None, video_format(params.tv(), false), &params)?;
+        let mut pipeline = Pipeline::new(params);
+        run(&mut pipeline, &mut |p| sink.push(p.output())).and_then(|()| sink.rec.finish())
+    };
+    if result.is_err() {
+        let _ = std::fs::remove_file(output);
+    }
+    result
 }
 
 /// Video CD の経路で全フィールドを処理して動画に書き出す。
@@ -1462,6 +1591,30 @@ fn export_dvd(
     rec.finish()
 }
 
+type RawFile = RawWriter<std::io::BufWriter<std::fs::File>>;
+
+/// raw の信号のファイルを作る。隣に、読み方を書いた .txt も置く
+fn raw_writer(tv: &'static Standard, output: &Path, format: SampleFormat) -> Result<RawFile, String> {
+    let upsample = if format == SampleFormat::S16Le { 1 } else { 2 };
+    let opts = RawOptions::new(tv, format, upsample);
+    let file = std::fs::File::create(output).map_err(|e| format!("{}: {e}", output.display()))?;
+    let writer = RawWriter::new(
+        std::io::BufWriter::with_capacity(1 << 22, file),
+        tv,
+        opts,
+        RawChannel::Composite,
+    );
+    let rate = writer.sample_rate();
+    let info = format!(
+        "{}play: fl2k_file -s {} \"{}\"\n",
+        describe(tv, &opts, rate),
+        rate.round() as u64,
+        output.display()
+    );
+    std::fs::write(output.with_extension("txt"), &info).map_err(|e| e.to_string())?;
+    Ok(writer)
+}
+
 fn export_raw(
     app: &AppHandle,
     input: &Path,
@@ -1481,24 +1634,7 @@ fn export_raw(
         return Err("エンコーダが無効なのでコンポジット信号がありません".into());
     }
     let tv = params.tv();
-    let upsample = if format == SampleFormat::S16Le { 1 } else { 2 };
-    let opts = RawOptions::new(tv, format, upsample);
-    let file = std::fs::File::create(output).map_err(|e| format!("{}: {e}", output.display()))?;
-    let mut writer = RawWriter::new(
-        std::io::BufWriter::with_capacity(1 << 22, file),
-        tv,
-        opts,
-        RawChannel::Composite,
-    );
-    let rate = writer.sample_rate();
-    let info = format!(
-        "{}play: fl2k_file -s {} \"{}\"\n",
-        describe(tv, &opts, rate),
-        rate.round() as u64,
-        output.display()
-    );
-    std::fs::write(output.with_extension("txt"), &info).map_err(|e| e.to_string())?;
-
+    let mut writer = raw_writer(tv, output, format)?;
     let stream = FrameStream::open(
         &StreamSpec::File {
             path: input.to_path_buf(),
@@ -1767,6 +1903,17 @@ fn start_playback(
     Ok(source)
 }
 
+/// 再生中の信号のファイルを、今の絵で止める。まだ 1 フィールドも出していなければ、`at` 秒の絵を読む
+fn hold_signal(source: &mut Source, spec: &SourceSpec, at: f64) -> bool {
+    let Source::Signal(s) = source else { return false };
+    let held = if s.shown() { Some(s.hold()) } else { spec.signal().and_then(|s| HeldSignal::peek(s, at).ok()) };
+    match held {
+        Some(h) => *source = Source::HeldSignal(h),
+        None => return false,
+    }
+    true
+}
+
 /// 処理した映像を NDI / Spout へ渡す。送信が止まっていたら理由を画面に出す
 fn send_outputs(
     shared: &Shared,
@@ -1791,6 +1938,8 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
     let mut crt = Crt::new(true);
     let mut crt_seen = 0;
     let mut seen_version = 0;
+    // 設定が同じでも、パラメータを反映し直す
+    let mut reflect = false;
     // 帯の見た目の変更を入力に反映する時刻 (まだなら None)
     let mut fit_due: Option<Instant> = None;
     let mut seen_menu = 0;
@@ -1943,12 +2092,13 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                     stop_audio(&mut audio, &mut recorder, &shared);
                     let duration = match &new_spec {
                         SourceSpec::Stream(StreamSpec::File { path, .. }) => probe_duration(path),
+                        SourceSpec::Signal { spec, .. } => signal::duration(spec),
                         _ => None,
                     };
-                    let is_file = matches!(new_spec, SourceSpec::Stream(StreamSpec::File { .. }));
+                    let is_file = new_spec.file().is_some();
                     let r = open_source(&new_spec, tv, muse_on).map(|s| {
                         tape = tape.wrapping_add(1);
-                        if waits && is_file && duration.is_some() {
+                        if waits && is_file && duration.is_some() && new_spec.signal().is_none() {
                             // 開けることは確かめた。挿入音と装填音が終わるまで、停止の画面で待つ
                             drop(s);
                             source = Source::Stopped;
@@ -1966,18 +2116,20 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                         }
                         let mut st = shared.stats.lock().unwrap();
                         st.source = source_name(&new_spec);
-                        st.video_path = match &new_spec {
-                            SourceSpec::Stream(StreamSpec::File { path, .. }) => Some(path.to_string_lossy().into_owned()),
-                            _ => None,
-                        };
+                        st.video_path = new_spec.file().map(|p| p.to_string_lossy().into_owned());
+                        st.signal = None;
                         st.error = None;
                         spec = new_spec;
                     });
                     if r.is_err() {
                         shared.playback.lock().unwrap().open(None, false);
+                        shared.stats.lock().unwrap().signal = None;
                     } else {
                         tracking.disturb(&pipeline.params().deck, pipeline.params().seed);
                     }
+                    *shared.signal.lock().unwrap() = spec.signal().cloned();
+                    // 信号のファイルでは使う設定が変わるので、入れ替えのたびに反映し直す
+                    reflect = true;
                     let _ = reply.send(r);
                 }
                 Cmd::StartRecording(path, reply) => {
@@ -2044,7 +2196,8 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                             // 音声は一時停止する (出力デバイスは開いたまま。画面は最後に読んだフレームを出したまま止める)
                             pause_audio(&mut audio, &mut recorder, &shared);
                             // 最後に読んだフレームを止めて出す (すでに止めていればそのまま)
-                            if let Some(f) = last_input.take() {
+                            if hold_signal(&mut source, &spec, at) || matches!(source, Source::HeldSignal(_)) {
+                            } else if let Some(f) = last_input.take() {
                                 source = Source::Frozen(f);
                             } else if !matches!(source, Source::Frozen(_)) {
                                 source = Source::Still(rarvs_composite::pattern::color_bars(tv));
@@ -2115,7 +2268,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                             // 一時停止中: シーク先の 1 フレームだけ出して止めておく
                             shared.playback.lock().unwrap().base = t;
                             if t < duration - 0.05 {
-                                source = Source::Frozen(peek_frame(&spec, t, tv, muse_on)?);
+                                source = peek(&spec, t, tv, muse_on)?;
                                 // 止めているフレームを描き直す (両方のフィールドを通す)
                                 paused_dirty = true;
                             }
@@ -2204,10 +2357,13 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                                     // テープを通していないときは、普通の一時停止
                                     holding_tail = false;
                                     if matches!(source, Source::Stopped) {
-                                        last_input = Some(peek_frame(&spec, at.min((duration - 0.2).max(0.0)), tv, muse_on)?);
+                                        source = peek(&spec, at.min((duration - 0.2).max(0.0)), tv, muse_on)?;
+                                        last_input = None;
+                                        paused_dirty = true;
                                     }
+                                    hold_signal(&mut source, &spec, at);
                                     shared.playback.lock().unwrap().pause();
-                                    (frozen_fields, muse_render, paused_dirty) = (0, 0, false);
+                                    (frozen_fields, muse_render) = (0, 0);
                                     pause_audio(&mut audio, &mut recorder, &shared);
                                     if let Some(f) = last_input.take() {
                                         source = Source::Frozen(f);
@@ -2261,11 +2417,11 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
         // ---- パラメータ反映 ----
         let v = shared.params_version.load(Ordering::Acquire);
         let fit_settled = fit_due.is_some_and(|t| Instant::now() >= t);
-        if v != seen_version || fit_settled {
+        if v != seen_version || fit_settled || std::mem::take(&mut reflect) {
             seen_version = v;
             // 一時停止中でもパラメータの変更を反映する
             paused_dirty = true;
-            let p = shared.params.lock().unwrap().clone();
+            let p = spec.effective(shared.params.lock().unwrap().clone());
             crt_params = p.crt.clone();
             let new_muse = p.hd();
             let new_dvd = p.dvd.enabled;
@@ -2335,7 +2491,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                 }
                 drop(st);
                 // 画像は方式に合わせて毎フィールド配置し直すので開き直さなくてよい
-                if !matches!(source, Source::Image(_) | Source::Deck(_) | Source::Stopped) {
+                if !matches!(source, Source::Image(_) | Source::Deck(_) | Source::Stopped | Source::Signal(_) | Source::HeldSignal(_)) {
                     // 音声はそのまま流し続ける (方式が変わっても音声の処理だけを作り直す)
                     let (duration, playing, position) = {
                         let p = shared.playback.lock().unwrap();
@@ -2374,7 +2530,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                         }
                     }
                 }
-            } else if fit_changed && !matches!(source, Source::Image(_) | Source::Deck(_) | Source::Stopped) {
+            } else if fit_changed && !matches!(source, Source::Image(_) | Source::Deck(_) | Source::Stopped | Source::Signal(_) | Source::HeldSignal(_)) {
                 // 入力だけを開き直す。音声はそのまま流し続ける (位置は実時間で合わせている)
                 let (duration, playing, position) = {
                     let p = shared.playback.lock().unwrap();
@@ -2709,6 +2865,55 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                     continue;
                 }
             },
+            Source::Signal(s) => match s.rx.recv_timeout(Duration::from_millis(100)) {
+                Ok(Ok(d)) => {
+                    let pts = d.time;
+                    let pos = {
+                        let mut p = shared.playback.lock().unwrap();
+                        // 復号が実時間に間に合わないときは、コマを捨てずに遅らせて出す
+                        if !s.shown() || p.position() - pts > 0.1 {
+                            p.reanchor(pts);
+                        }
+                        p.position()
+                    };
+                    if pos < pts {
+                        std::thread::sleep(Duration::from_secs_f64((pts - pos).min(0.1)));
+                    }
+                    pipeline.set_timecode(Some((pts * tv.field_rate as f64 / 2.0) as u64));
+                    seconds = Some(pts);
+                    if (pipeline.field_index() & 1) as u8 != d.field.parity {
+                        pipeline.skip_field();
+                    }
+                    shared.stats.lock().unwrap().signal = Some(d.quality);
+                    EngineInput::Signal(&s.show(d).field)
+                }
+                Err(RecvTimeoutError::Timeout) => continue,
+                end => {
+                    // 終わりまで読んだか、読めなくなった: 最後の絵のまま止める
+                    let shown = s.shown();
+                    let mut p = shared.playback.lock().unwrap();
+                    if let Ok(Err(e)) = end {
+                        shared.stats.lock().unwrap().error = Some(e);
+                    } else {
+                        p.base = p.duration.unwrap_or(0.0);
+                        if !shown {
+                            shared.stats.lock().unwrap().error = Some("この位置には、復号できる長さの信号がありません".into());
+                        }
+                    }
+                    p.since = None;
+                    drop(p);
+                    source = Source::HeldSignal(s.hold());
+                    paused_dirty = true;
+                    continue;
+                }
+            },
+            Source::HeldSignal(h) => match h.field((pipeline.field_index() & 1) as u8) {
+                Some(d) => EngineInput::Signal(&d.field),
+                None => {
+                    source = Source::Still(RgbFrame::new(tv.image_size().0, tv.image_size().1));
+                    continue;
+                }
+            },
             Source::Deck(d) => {
                 pace();
                 let parity = (pipeline.field_index() & 1) as u8;
@@ -2753,7 +2958,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             let screen = match &input {
                 EngineInput::Rgb(f) => hd_screen((f.width, f.height)),
                 EngineInput::Linear(f) => hd_screen((f.width, f.height)),
-                EngineInput::Yiq(_) => output,
+                EngineInput::Yiq(_) | EngineInput::Signal(_) => output,
             };
             route_osd.begin(pipeline.params(), screen, output, seconds, audio_levels);
             let worker = muse_worker.get_or_insert_with(MuseWorker::start);
@@ -2771,7 +2976,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                         MuseIn::Linear(f),
                         &pipeline.params().input,
                     )),
-                    EngineInput::Yiq(_) => None,
+                    EngineInput::Yiq(_) | EngineInput::Signal(_) => None,
                 };
                 if let Some(mut owned) = owned {
                     route_osd.burn_hd_input(&mut owned);
@@ -2888,18 +3093,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
         }
         let out: &RgbaFrame = if ld {
             let p = pipeline.params();
-            let owned: RgbFrame;
-            let rgb: &RgbFrame = match input {
-                EngineInput::Rgb(f) => f,
-                EngineInput::Linear(f) => {
-                    owned = f.to_rgb();
-                    &owned
-                }
-                EngineInput::Yiq(f) => {
-                    owned = yiq_to_rgb(f);
-                    &owned
-                }
-            };
+            let rgb = input.rgb();
             let (w, h) = tv.image_size();
             let sim = ld_sim.get_or_insert_with(|| {
                 LdSim::new(LdFormat {
@@ -2915,7 +3109,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             let parity = (ld_field & 1) as u8;
             let frame_no = ld_field / 2;
             ld_field += 1;
-            rgb_to_video(rgb, &mut ld_input);
+            rgb_to_video(&rgb, &mut ld_input);
             route_osd.burn_input(&mut ld_input);
             let t = Instant::now();
             let frame = sim.process(&ld_input, parity, frame_no, &p.ld, p.seed);
@@ -2926,22 +3120,11 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             &ld_rgba
         } else if ced {
             let p = pipeline.params();
-            let owned: RgbFrame;
-            let rgb: &RgbFrame = match input {
-                EngineInput::Rgb(f) => f,
-                EngineInput::Linear(f) => {
-                    owned = f.to_rgb();
-                    &owned
-                }
-                EngineInput::Yiq(f) => {
-                    owned = yiq_to_rgb(f);
-                    &owned
-                }
-            };
+            let rgb = input.rgb();
             let sim = ced_sim.get_or_insert_with(|| CedSim::new(ced_format(tv)));
             sim.set_decoder_params(&p.decoder);
             sim.set_cable_params(&p.cable);
-            rgb_to_video(rgb, &mut ced_input);
+            rgb_to_video(&rgb, &mut ced_input);
             route_osd.burn_input(&mut ced_input);
             let t = Instant::now();
             let frame = sim.process(&ced_input, (ced_field & 1) as u8, ced_field / 2, &p.ced, p.seed);
@@ -2953,18 +3136,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             &ced_rgba
         } else if dvd {
             let p = pipeline.params();
-            let owned: RgbFrame;
-            let rgb: &RgbFrame = match input {
-                EngineInput::Rgb(f) => f,
-                EngineInput::Linear(f) => {
-                    owned = f.to_rgb();
-                    &owned
-                }
-                EngineInput::Yiq(f) => {
-                    owned = yiq_to_rgb(f);
-                    &owned
-                }
-            };
+            let rgb = input.rgb();
             let (w, h) = tv.image_size();
             let sim = dvd_sim.get_or_insert_with(|| {
                 let fmt = DvdFormat {
@@ -2985,7 +3157,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             let parity = (dvd_field & 1) as u8;
             let frame_no = dvd_field / 2;
             dvd_field += 1;
-            rgb_to_video(rgb, &mut dvd_input);
+            rgb_to_video(&rgb, &mut dvd_input);
             route_osd.burn_input(&mut dvd_input);
             let t = Instant::now();
             let frame = sim.process(&dvd_input, parity, frame_no, &p.dvd, p.seed, p.dvd.output);
@@ -2996,18 +3168,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             &dvd_rgba
         } else if vcd {
             let p = pipeline.params();
-            let owned: RgbFrame;
-            let rgb: &RgbFrame = match input {
-                EngineInput::Rgb(f) => f,
-                EngineInput::Linear(f) => {
-                    owned = f.to_rgb();
-                    &owned
-                }
-                EngineInput::Yiq(f) => {
-                    owned = yiq_to_rgb(f);
-                    &owned
-                }
-            };
+            let rgb = input.rgb();
             let (w, h) = tv.image_size();
             let sim = vcd_sim.get_or_insert_with(|| {
                 VcdSim::new(VcdFormat {
@@ -3021,7 +3182,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             let parity = (vcd_field & 1) as u8;
             let frame_no = vcd_field / 2;
             vcd_field += 1;
-            rgb_to_video(rgb, &mut vcd_input);
+            rgb_to_video(&rgb, &mut vcd_input);
             route_osd.burn_input(&mut vcd_input);
             let t = Instant::now();
             let frame = sim.process(&vcd_input, parity, frame_no, &p.vcd, p.seed);
@@ -3038,6 +3199,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                 EngineInput::Rgb(f) => pipeline.process_field(f),
                 EngineInput::Linear(f) => pipeline.process_field_linear(f),
                 EngineInput::Yiq(f) => pipeline.process_field_yiq(f),
+                EngineInput::Signal(f) => pipeline.process_signal(f),
             }
         };
 
@@ -3927,6 +4089,111 @@ mod tests {
         wait_row(&engine, 0, &|m| m > 200);
         assert_eq!(engine.shared.stats.lock().unwrap().error, None);
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// 取り込んだ信号のファイルを、方式の違う設定・ディスクの経路のままでも復号して再生でき、止めた絵・シーク・書き出しも動く
+    #[test]
+    fn signal_file_playback() {
+        use rarvs_signalfile::{Levels, SignalKind};
+        let tv = rarvs_ntsc::timing::TvStandard::Pal.spec();
+        let dir = std::env::temp_dir().join(format!("rarvs_signal_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("capture.s16");
+        // 前半が赤、後半が青の 3 秒
+        {
+            let mut p = Params { standard: tv.kind, ..Params::default() };
+            (p.tape.enabled, p.camera.enabled) = (false, false);
+            let mut source = Pipeline::new(p);
+            let mut writer = raw_writer(tv, &path, SampleFormat::S16Le).unwrap();
+            let (w, h) = tv.image_size();
+            for i in 0..150 {
+                let mut f = RgbFrame::new(w, h);
+                let color = if i < 75 { [180, 20, 20] } else { [20, 20, 180] };
+                f.data.chunks_exact_mut(3).for_each(|px| px.copy_from_slice(&color));
+                source.process_field(&f);
+                writer.write_field(source.composite()).unwrap();
+            }
+            std::io::Write::flush(&mut writer.into_inner()).unwrap();
+        }
+        let mut spec = rarvs_signalfile::inspect(&path).unwrap().spec;
+        (spec.kind, spec.standard, spec.levels) = (SignalKind::Composite, tv.kind, Levels::Auto);
+        spec.sample_rate = RawWriter::<Vec<u8>>::rate_for(tv, 1);
+
+        let bytes = signal::preview(&spec, &Params::default(), 0.5).unwrap();
+        let head = 4 + u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize;
+        let json: serde_json::Value = serde_json::from_slice(&bytes[4..head]).unwrap();
+        assert_eq!(bytes.len() - head, tv.image_size().0 * tv.image_size().1 * 4, "{json}");
+        assert!(json["quality"]["lines"].as_f64().unwrap() > 0.99, "{json}");
+
+        let engine = Engine::start();
+        let mut p = Params::default();
+        (p.dvd.enabled, p.tape.enabled) = (true, true);
+        engine.set_params(p);
+        let color = || {
+            let slot = engine.shared.frame.lock().unwrap();
+            let w = u32::from_le_bytes(slot.bytes[8..12].try_into().unwrap()) as usize;
+            let h = u32::from_le_bytes(slot.bytes[12..16].try_into().unwrap()) as usize;
+            // 両方のフィールドの行を見る
+            [h / 2, h / 2 + 1].map(|y| slot.bytes[24 + (y * w + w / 2) * 4..][..3].to_vec())
+        };
+        let red = |c: &[Vec<u8>; 2]| c.iter().all(|c| c[0] > 130 && c[2] < 70);
+        let blue = |c: &[Vec<u8>; 2]| c.iter().all(|c| c[2] > 130 && c[0] < 70);
+        let info = || engine.shared.playback_info();
+
+        engine.open(SourceSpec::Signal { spec: Box::new(spec.clone()), start: 0.0 }).unwrap();
+        assert!((info().duration.unwrap() - 3.0).abs() < 0.01);
+        let size = (tv.image_size().0 as u32, tv.image_size().1 as u32);
+        assert_eq!(wait_size(&engine, size), size);
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(!info().paused && red(&color()), "{:?} {:?}", info(), color());
+        assert!(engine.shared.stats.lock().unwrap().signal.is_some_and(|q| q.lines > 0.99 && q.vsync));
+
+        // 早送りはできないと伝え、再生は続ける
+        assert!(engine.set_tape_mode(TapeMode::Cue).is_err());
+
+        engine.set_paused(true).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        let at = info().position;
+        assert!(info().paused && red(&color()), "{at} {:?}", color());
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(info().position, at);
+
+        // 止めたままシーク
+        engine.seek(2.0).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !blue(&color()) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(blue(&color()) && info().paused, "{:?}", color());
+
+        // 終わりまで再生すると、最後の絵で止まる
+        engine.set_paused(false).unwrap();
+        std::thread::sleep(Duration::from_millis(1600));
+        assert!(info().paused && (info().position - 3.0).abs() < 0.05 && blue(&color()), "{:?} {:?}", info(), color());
+        assert!(engine.shared.stats.lock().unwrap().error.is_none());
+
+        // 停止した画面からも、もう一度頭から再生できる
+        engine.set_tape_mode(TapeMode::Stop).unwrap();
+        engine.seek(0.2).unwrap();
+        engine.set_tape_mode(TapeMode::Play).unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(!info().paused && red(&color()), "{:?} {:?}", info(), color());
+
+        // 復号した信号の書き出し
+        let output = dir.join("out.s8");
+        export_signal(&spec, &output, Params::default(), &AtomicBool::new(false), |_| {}).unwrap();
+        let written = std::fs::metadata(&output).unwrap().len() as f64 / RawWriter::<Vec<u8>>::rate_for(tv, 2);
+        assert!((2.8..3.01).contains(&written), "{written}");
+        assert!(export_signal(&spec, &path, Params::default(), &AtomicBool::new(false), |_| {}).is_err());
+
+        // ほかの入力に替えると、元の設定に戻る
+        engine.set_params(Params::default());
+        engine.open(SourceSpec::Pattern).unwrap();
+        let (w, h) = Params::default().tv().image_size();
+        assert_eq!(wait_size(&engine, (w as u32, h as u32)), (w as u32, h as u32));
+        assert!(info().duration.is_none() && engine.shared.stats.lock().unwrap().signal.is_none());
+        drop(engine);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// 動画ファイルの再生位置・一時停止・シークが動く。ffmpeg / ffprobe が必要:

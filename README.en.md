@@ -13,8 +13,10 @@ This project focuses on physically modeling the **magnetic tape recording and pl
 ```
 crates/rarvs-core          Shared DSP, SIMD, deterministic RNG, image buffers
 crates/rarvs-magnetic-core Magnetic media models (tanh / Jiles–Atherton)
-crates/rarvs-tape          Shared FM channel, head loss, dropouts, deck transport
+crates/rarvs-fm-core       FM recording, channel, demodulation, head loss (tape and disc)
+crates/rarvs-tape          Dropouts, compensation, tracking, deck transport
 crates/rarvs-composite     NTSC/PAL composite encoding, reception, GPU (parent of ntsc / pal)
+crates/rarvs-signalfile    Detecting and decoding captured signal files (composite / RF / TBC)
 crates/rarvs-osd           OSD (text, dot art, meters), independent of the video system
 crates/rarvs-ntsc          NTSC/PAL tape path and pipeline (the composite itself lives in rarvs-composite)
 crates/rarvs-pal           PAL GPU shader helpers (CPU color processing lives in rarvs-composite)
@@ -93,7 +95,7 @@ Combines text, level meter and dot-art elements (`crates/rarvs-osd/src/scene.rs`
 - Corner smoothing: SAA5050, EPX (Scale2x / 3x), MMPX, OmniScale. Licenses of the ported code are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
 - It also appears on the MUSE / W-VHS / DVD-Video / LaserDisc / CED / Video CD routes. "Before tape" is burned into the picture before encoding, and the others are overlaid on the decoded picture. The timecode display (`timecode`) is only for the NTSC / PAL tape route
 
-### Tape model (`crates/rarvs-tape/` and `crates/rarvs-ntsc/src/tape/`)
+### Tape model (`crates/rarvs-fm-core/`, `crates/rarvs-tape/` and `crates/rarvs-ntsc/src/tape/`)
 
 | Path | Current model |
 | --- | --- |
@@ -352,6 +354,20 @@ Simple mode and the mobile app list only the presets that use the tape and broad
 ### Opening files
 
 Besides "Open file…", you can drag and drop a video or image file onto the window (with several files, the first one opens).
+
+#### Opening captured signals
+
+"Open signal…" (or drag and drop) decodes and shows a signal captured from real equipment. A wizard sets the signal type and how to read it, with a preview before you open it. The type, TV system and sample rate are detected from the contents and can be changed by hand.
+
+| Type | Files |
+| --- | --- |
+| Composite video | `.s8` / `.u8` / `.s16` / `.u16` / `.raw` / `.cvbs`, `.flac`. Raw files exported by RARVS work too |
+| Head or pickup RF | The formats above plus `.lds` (packed 10-bit) and `.ldf`. VHS / S-VHS / Betamax / Video8 / Hi8 / LaserDisc |
+| Decoded TBC | `.tbc` from ld-decode or vhs-decode (a separate `_chroma.tbc` is read as well) |
+
+- Pause, seek, record and export all work. The signal can also be re-recorded to the analog tape format currently selected
+- There is no audio demodulation or dropout compensation, and the nonlinear de-emphasis of S-VHS / Hi8 isn't supported
+- FLAC is unpacked with ffmpeg
 
 ### Immersive mode
 

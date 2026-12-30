@@ -147,6 +147,7 @@ export function sourceName(raw: string): string {
     ["カメラ: ", "source.camera"],
     ["ウィンドウ: ", "source.window"],
     ["動画: ", "source.file"],
+    ["信号: ", "source.signal"],
   ] as const;
   for (const [prefix, key] of named) {
     if (raw.startsWith(prefix)) return t(key, raw, { name: raw.slice(prefix.length) });

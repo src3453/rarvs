@@ -1,12 +1,11 @@
 [package]
 name = "rarvs-tape"
-description = "Reusable FM tape channel and magnetic head-loss models for RARVS"
+description = "Tape transport, tracking, defects and dropout compensation shared by the RARVS tape formats"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
 rarvs-core = { path = "../rarvs-core" }
-rarvs-magnetic-core = { path = "../rarvs-magnetic-core" }
-rayon.workspace = true
+rarvs-fm-core = { path = "../rarvs-fm-core" }
 serde.workspace = true

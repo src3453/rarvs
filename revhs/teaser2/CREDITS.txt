@@ -1,0 +1,11 @@
+音楽
+"Airways" by Joseph Sacco
+https://freemusicarchive.org/music/joseph-sacco/velvet-meridian/airwaysmp3/
+"Haircomb Disco" by Colorcast
+https://freemusicarchive.org/music/colorcast/
+どちらも Free Music Archive より、CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/) で使用。
+抜粋・音量調整・ミックスを行い、VHS 風の音質に加工しています。
+
+テレビのスピーカーの響き
+"AK-SPKRS" by AdventureKid, CC BY 4.0 (形式・長さ・音量を変更)
+https://github.com/idiap/acoustic-simulator/tree/master/impulse-responses-original/devices/adventure-kid/ak-spkrs

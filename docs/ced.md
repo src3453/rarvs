@@ -96,7 +96,7 @@ RCA Review 39-1 は [PDF](https://worldradiohistory.com/ARCHIVE-RCA/RCA-Review/R
    DAXI の番号が戻ったら 2 本先へ針を進める
 7. 受像機は `rarvs-composite` のデコーダを使う
 
-FM のチャネルに `rarvs-tape` を使わないのは、損失が針の浮きで瞬間ごとに変わり、出力が間隔の対数になるため。
+FM の変調と弁別は `rarvs-fm-core` の `cycles` を使う。チャネルに同じクレートの `FmChannel` を使わないのは、損失が針の浮きで瞬間ごとに変わり、出力が間隔の対数になるため。
 
 ## 仮定した値
 

@@ -21,7 +21,7 @@
 //!    ヘッド切替では、ライン途中で次のヘッドの信号に変わる。再生信号の時間軸がヘッド間の時間差だけ飛び
 //!    ([`HeadTiming`])、FM 搬送波の位相の飛びが復調出力に短いパルスを出す
 
-pub use rarvs_tape::tape::{fm, head};
+pub use rarvs_fm_core::{fm, head};
 pub use rarvs_magnetic_core::magnetic;
 
 mod emphasis;
@@ -31,7 +31,7 @@ use rarvs_composite::frame::Field;
 use crate::params::{LumaModel, LumaNoiseShape, TapeFormat, TapeParams, TransportParams};
 use emphasis::{Emphasis, EmphasisX8, NonlinearEmphasis};
 use fm::{FmChannel, FmConfig};
-use rarvs_tape::FmDemod;
+use rarvs_fm_core::FmDemod;
 use crate::rng::Rng;
 use crate::simd::LANES;
 use crate::timing::*;
@@ -59,10 +59,10 @@ const STREAM_TRANSPORT: u64 = 3;
 const STREAM_DROPOUT_NOISE: u64 = 6;
 
 /// ドロップアウトの縁 (スペーシングが立ち上がるまで) の長さ [サンプル]
-pub use rarvs_tape::tape::DROPOUT_EDGE;
+pub use rarvs_fm_core::DROPOUT_EDGE;
 
 /// ドロップアウト: [開始, 終了) [サンプル] と、その間のスペーシング [m]
-pub use rarvs_tape::Dropout;
+pub use rarvs_fm_core::Dropout;
 pub use rarvs_tape::deck::{self, TapeScan, TapeSpeed};
 pub use rarvs_tape::tracking;
 pub use rarvs_tape::doc::{self, Doc};

@@ -276,6 +276,53 @@ mod tests {
         assert!(on < 1.0, "tbc on sd {on}");
     }
 
+    /// カラーバーの色相・彩度・輝度が、輝度の違うどの色でも保たれる (75 % と 100 %)
+    #[test]
+    fn color_bars_keep_their_hue() {
+        for (format, level) in [LdFormat::ntsc(754), LdFormat::pal(922)]
+            .into_iter()
+            .flat_map(|f| [(f, 0.75f32), (f, 1.0)])
+        {
+            let (w, h) = format.image_size();
+            let mut f = VideoFrame::new(w, h);
+            for (i, px) in f.data.chunks_exact_mut(3).enumerate() {
+                let k = 7 - (i % w) * 8 / w;
+                px.copy_from_slice(&[(k >> 1) & 1, (k >> 2) & 1, k & 1].map(|v| level * v as f32));
+            }
+            let mut p = LdParams::default();
+            (p.defects.pinholes, p.defects.dust) = (0, 0);
+            let mut sim = LdSim::new(format);
+            for n in 0..5 {
+                sim.process(&f, (n & 1) as u8, n / 2, &p, 1);
+            }
+            let out = sim.process(&f, 1, 2, &p, 1);
+            // バーの中央の平均の (U, V, Y)
+            let uvy = |v: &VideoFrame, k: usize| {
+                let cx = (2 * k + 1) * w / 16;
+                let mut s = [0f32; 3];
+                for y in h / 4..h * 3 / 4 {
+                    for x in cx - 12..cx + 12 {
+                        (0..3).for_each(|c| s[c] += v.data[(y * w + x) * 3 + c]);
+                    }
+                }
+                let s = s.map(|v| v / (h / 2 * 24) as f32);
+                let y = 0.299 * s[0] + 0.587 * s[1] + 0.114 * s[2];
+                (0.492 * (s[2] - y), 0.877 * (s[0] - y), y)
+            };
+            for k in 1..7 {
+                let ((u0, v0, y0), (u, v, y)) = (uvy(&f, k), uvy(out, k));
+                let hue = (u0 * v - v0 * u).atan2(u0 * u + v0 * v).to_degrees();
+                let sat = u.hypot(v) / u0.hypot(v0);
+                let at = format!("pal={} {level} bar {k}: {hue:.1} deg, sat {sat:.2}, luma {y0:.2} -> {y:.2}", format.pal);
+                // 100 % のバーは受像機の出力が 0..1 で切れるので、色相だけゆるめに見る
+                assert!(hue.abs() < if level < 1.0 { 3.0 } else { 6.0 }, "{at}");
+                if level < 1.0 {
+                    assert!((0.9..1.1).contains(&sat) && (y - y0).abs() < 0.03, "{at}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn defects_visible() {
         let mut p = LdParams::default();

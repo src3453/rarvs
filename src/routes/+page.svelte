@@ -6,7 +6,7 @@
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { onMount, untrack } from "svelte";
   import { parseQuery, search, segments, type SearchResult } from "#lib/search.ts";
-  import { groups, help, getPath, setPath, isActive, applyDiff, retarget, setDvdCodec, setTapeSpeed, pathSwitches, type Params, type Standard, type TapeFormat, type TapeSpeed } from "#lib/params.ts";
+  import { groups, help, getPath, setPath, isActive, isBetacamFormat, isDigitalFormat, applyDiff, retarget, setDvdCodec, setTapeSpeed, pathSwitches, type Params, type Standard, type TapeFormat, type TapeSpeed } from "#lib/params.ts";
   import { engineMessage, i18n, pGroupNote, pGroupTitle, pHelp, pLabel, pOption, pUnit, sourceName, t } from "#lib/i18n.svelte.ts";
   import Scopes from "#lib/Scopes.svelte";
   import Icon from "#lib/Icon.svelte";
@@ -21,6 +21,8 @@
   import Immersive from "#lib/Immersive.svelte";
   import OsdCues from "#lib/OsdCues.svelte";
   import OsdEditor from "#lib/OsdEditor.svelte";
+  import SignalWizard from "#lib/SignalWizard.svelte";
+  import { isSignalPath, SIGNAL_EXTS, type Quality } from "#lib/signal.ts";
   import Menu from "#lib/Menu.svelte";
   import Tooltip from "#lib/Tooltip.svelte";
   import PresetMenu from "#lib/PresetMenu.svelte";
@@ -35,6 +37,8 @@
   type Stats = {
     source: string;
     video_path?: string | null;
+    /** 取り込んだ信号の復号の状態 */
+    signal?: Quality | null;
     fields_per_sec: number;
     camera_ms: number;
     encode_ms: number;
@@ -577,13 +581,40 @@
     const path = await open({
       filters: [
         { name: t("dialog.videoImage", "動画・画像"), extensions: [...VIDEO_EXTS, ...IMAGE_EXTS] },
+        { name: t("dialog.signal", "取り込んだ信号"), extensions: SIGNAL_EXTS },
         { name: t("dialog.all", "すべて"), extensions: ["*"] },
       ],
     });
     if (typeof path === "string") openPath(path);
   }
 
+  /** ウィザードで読み方を決めている信号のファイル */
+  let signalPath = $state<string | null>(null);
+  const signalTape = $derived.by(() => {
+    const format = params?.tape.format;
+    if (!format || isDigitalFormat(format) || isBetacamFormat(format)) return null;
+    for (const c of groups.flatMap((g) => g.controls)) {
+      const o = c.path === "tape.format" && c.kind === "select" && c.options.find((o) => o.value === format);
+      if (o) return pOption(c.path, o.value, o.label);
+    }
+    return format;
+  });
+  async function openSignal() {
+    const path = await open({
+      filters: [
+        { name: t("dialog.signal", "取り込んだ信号"), extensions: SIGNAL_EXTS },
+        { name: t("dialog.all", "すべて"), extensions: ["*"] },
+      ],
+    });
+    if (typeof path === "string") signalPath = path;
+  }
+
   function openPath(path: string) {
+    if (isSignalPath(path)) {
+      if (immersive) setImmersive(false);
+      signalPath = path;
+      return;
+    }
     run(() => invoke("open_source", { req: { kind: "file", path } }));
   }
 
@@ -607,9 +638,9 @@
   }
   /** 早送り・巻き戻し。もう一度押すと再生に戻る */
   const toggleSearch = (mode: TapeMode) => setTapeMode(playback?.mode === mode ? "play" : mode);
-  /** 早送り・巻き戻しが使えるか (VHS のアナログ記録の経路だけ) */
+  /** 早送り・巻き戻しが使えるか (VHS のアナログ記録の経路だけ。取り込んだ信号では使えない) */
   const canSearch = $derived(
-    !!params && isActive(params, "deck.search_speed") && !params.dvd.enabled && !params.ld.enabled && !params.ced.enabled && !params.vcd.enabled,
+    !!params && !stats?.signal && isActive(params, "deck.search_speed") && !params.dvd.enabled && !params.ld.enabled && !params.ced.enabled && !params.vcd.enabled,
   );
   async function seekTo(seconds: number) {
     // エンジンがシークを終えるまでスライダーをつまんだ位置のままにする (位置の跳ね返りを防ぐ)
@@ -636,15 +667,17 @@
       filters: [{ name: t("dialog.video", "動画"), extensions: VIDEO_EXTS }],
     });
     if (typeof input !== "string") return;
-    const muse = !!params?.muse.enabled;
-    const wvhs = !!params?.wvhs.enabled;
-    const dvd = !!params?.dvd.enabled;
-    const ld = !!params?.ld.enabled;
-    const ced = !!params?.ced.enabled;
-    const vcd = !!params?.vcd.enabled;
+    // 取り込んだ信号は、ほかの媒体の経路を通さない
+    const signal = !!stats?.signal;
+    const muse = !signal && !!params?.muse.enabled;
+    const wvhs = !signal && !!params?.wvhs.enabled;
+    const dvd = !signal && !!params?.dvd.enabled;
+    const ld = !signal && !!params?.ld.enabled;
+    const ced = !signal && !!params?.ced.enabled;
+    const vcd = !signal && !!params?.vcd.enabled;
     const output = await save({
       title: t("dialog.export.output", "書き出し 2/2: 保存先のファイル名を指定"),
-      defaultPath: input.replace(/\.[^.\\/]+$/, "") + (muse ? "_muse.mp4" : wvhs ? "_wvhs.mp4" : ld ? "_ld.mp4" : ced ? "_ced.mp4" : dvd ? (params?.dvd.video === "mpeg1" ? "_dvd-mpeg1.mp4" : "_dvd.mp4") : vcd ? "_vcd.mp4" : "_vhs.mp4"),
+      defaultPath: input.replace(/\.[^.\\/]+$/, "") + (signal ? "_decoded.mp4" : muse ? "_muse.mp4" : wvhs ? "_wvhs.mp4" : ld ? "_ld.mp4" : ced ? "_ced.mp4" : dvd ? (params?.dvd.video === "mpeg1" ? "_dvd-mpeg1.mp4" : "_dvd.mp4") : vcd ? "_vcd.mp4" : "_vhs.mp4"),
       filters: wvhs && !muse
         ? [{ name: t("dialog.mp4", "MP4"), extensions: ["mp4"] }]
         : muse
@@ -884,7 +917,7 @@
 
   function onGlobalKey(e: KeyboardEvent) {
     // イマーシブ中のキーは Immersive が、OSD エディタを開いているときはエディタが受ける
-    if (immersive || osdOpen || e.defaultPrevented) return;
+    if (immersive || osdOpen || signalPath || e.defaultPrevented) return;
     if (e.key === "F11") {
       e.preventDefault();
       setImmersive(true);
@@ -1063,7 +1096,7 @@
 <Tooltip />
 
 {#if dropping}
-  <div class="drop-overlay">{t("drop.hint", "ドロップして動画・画像を開く")}</div>
+  <div class="drop-overlay">{t("drop.hint", "ドロップして動画・画像・取り込んだ信号を開く")}</div>
 {/if}
 
 <!-- OSD の編集中は、編集する画面に重ならないように状態表示を出さない -->
@@ -1096,7 +1129,7 @@
   />
 {/if}
 
-<main class:immersive class:simple={simpleMode} inert={osdOpen}>
+<main class:immersive class:simple={simpleMode} inert={osdOpen || !!signalPath}>
   <section class="stage">
     <div class="toolbar">
       <div class="mode-switch" role="group" aria-label={t("mode.title", "表示モード")}>
@@ -1286,6 +1319,7 @@
         {/snippet}
       </Menu>
       <button onclick={openFile}>{t("toolbar.openFile", "ファイルを開く…")}</button>
+      <button onclick={openSignal} data-tip={t("toolbar.openSignal.title", "コンポジット映像やテープ・LaserDisc の RF を取り込んだファイル (.s8、.flac、.tbc など) を復号して映す")}>{t("toolbar.openSignal", "信号を開く…")}</button>
       <span class="spacer"></span>
       <label class="lang" data-tip={t("language.title", "表示言語。最初は OS の言語に合わせる")}>
         <select
@@ -1424,6 +1458,7 @@
 
     <div class="status">
       <span>{sourceName(stats?.source ?? "…")}</span>
+      {#if stats?.signal && stats.signal.lines < 0.8}<span class="over-budget-text">{t("status.signal.lost", "同期が外れています ({pct} %)", { pct: Math.round(stats.signal.lines * 100) })}</span>{/if}
       {#if stats}
         {#if stats.muse}
           <span data-tip={t("status.switch.title", "入力のフレーム数と、ハイビジョンの経路で処理できたフレーム数 (処理が追いつかないと入力より少ない)")}>
@@ -1836,6 +1871,12 @@
   />
 {/if}
 
+{#if signalPath}
+  {#key signalPath}
+    <SignalWizard path={signalPath} tape={signalTape} onpick={(p) => (signalPath = p)} onclose={() => (signalPath = null)} />
+  {/key}
+{/if}
+
 <style>
   .open-osd {
     margin: 4px 0;
@@ -1957,7 +1998,7 @@
     height: 100%;
     flex-shrink: 0;
   }
-  .perf-total.over-budget-text { color: var(--danger); }
+  .over-budget-text { color: var(--danger); }
   .spacer {
     flex: 1;
   }

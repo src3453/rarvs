@@ -229,6 +229,17 @@ impl Standard {
     pub fn is_pal(&self) -> bool {
         self.kind == TvStandard::Pal
     }
+
+    /// 副搬送波の位相 (PAL は V 軸の向きも) が揃う、いちばん近い前のラインまでのライン数。コンポジット信号の
+    /// ドロップアウト補償で使う。1 ラインの副搬送波が NTSC 227.5 周期、PAL 283.75 周期 (+ V 軸の反転) なので、
+    /// 2 ライン前・4 ライン前になる
+    pub fn chroma_repeat_lines(&self) -> usize {
+        match (self.line_samples & 3, self.is_pal()) {
+            (_, true) => 4,
+            (0, false) => 1,
+            _ => 2,
+        }
+    }
 }
 
 /// どの方式でも収まるライン・有効区間の最大サンプル数 (スタック上の作業領域用)

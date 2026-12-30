@@ -1,0 +1,14 @@
+[package]
+name = "rarvs-signalfile"
+description = "Reads captured video signals (composite samples, FM RF, 4fsc TBC files) and rebuilds them as RARVS fields"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rarvs-core = { path = "../rarvs-core" }
+rarvs-composite = { path = "../rarvs-composite" }
+rarvs-ld = { path = "../rarvs-ld" }
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true

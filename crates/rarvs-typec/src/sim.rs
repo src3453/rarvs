@@ -1,6 +1,6 @@
 //! 1 フィールドのコンポジット信号の記録 → テープ → 再生。
 //!
-//! 1. 記録: 帯域制限 → エンファシス → FM ([`rarvs_tape::envelope`])。副搬送波も同じ搬送波に乗る
+//! 1. 記録: 帯域制限 → エンファシス → FM ([`rarvs_fm_core::envelope`])。副搬送波も同じ搬送波に乗る
 //! 2. テープ: RF レベル・スペーシング・ドロップアウト・雑音
 //! 3. 再生: 復調 → ディエンファシス → 時間軸のずれと TBC → ドロップアウト補償 → 帰線区間の作り直し
 
@@ -13,8 +13,8 @@ use rarvs_core::sync::find_sync_edge;
 use rarvs_core::timing::{MAX_LINE_SAMPLES, Standard};
 use rarvs_tape::defects::{DefectConfig, DefectTimeline};
 use rarvs_tape::doc::{self, Doc, Fill};
-use rarvs_tape::envelope::{Channel, TrackFm, convolve, lowpass, settled};
-use rarvs_tape::spacing_loss;
+use rarvs_fm_core::envelope::{Channel, LowpassCache, TrackFm, convolve, settled};
+use rarvs_fm_core::spacing_loss;
 use rayon::prelude::*;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
@@ -77,6 +77,9 @@ pub struct TypeCSim {
     play: Vec<f32>,
     /// `[位相][タップ]` の補間係数
     kernel: Vec<[f32; 2 * SHIFT_HALF]>,
+    /// 前のフィールドで作ったフィルタの係数 (設定が同じ間は使い回す)
+    fir: LowpassCache,
+    fm: Option<Channel>,
 }
 
 impl TypeCSim {
@@ -88,6 +91,8 @@ impl TypeCSim {
             held: 0.0,
             play: vec![0.0; std.raster_lines * std.line_samples],
             kernel: shift_kernel(),
+            fir: LowpassCache::default(),
+            fm: None,
         }
     }
 
@@ -119,8 +124,8 @@ impl TypeCSim {
     fn tape(&mut self, field: &Field, c: &TapeConfig, seed: u64) {
         let s = self.std;
         let lv = s.ire;
-        let fir = lowpass(FIR_TAPS, c.bw_hz * FILTER_MARGIN, s.fs);
-        let channel = Channel::new(TrackFm {
+        let fir = self.fir.get(FIR_TAPS, c.bw_hz * FILTER_MARGIN, s.fs);
+        let fm = TrackFm {
             fs: s.fs,
             level: (lv.sync, lv.white),
             fm_hz: (c.fm_hz[0], c.fm_hz[1]),
@@ -130,7 +135,8 @@ impl TypeCSim {
             rf_gain: c.rf_gain,
             writing_speed: c.writing_speed,
             extra_spacing: c.extra_spacing,
-        });
+        };
+        let channel = Channel::cached(&mut self.fm, fm);
         let clip = c.white_clip_ire.max(lv.white);
         let clip = (lv.sync - (clip - lv.white), clip);
         let pre = settled(Biquad::high_shelf_at(c.emphasis_hz, c.emphasis_db, s.fs), lv.sync);
@@ -139,7 +145,7 @@ impl TypeCSim {
         self.play.par_chunks_mut(s.line_samples).enumerate().for_each(|(l, out)| {
             let mut rec = [0f32; MAX_LINE_SAMPLES];
             let rec = &mut rec[..s.line_samples];
-            convolve(&fir, field.line(l), rec);
+            convolve(fir, field.line(l), rec);
             let mut f = pre;
             rec.iter_mut().for_each(|v| *v = f.process(*v).clamp(clip.0, clip.1));
             let mut rng = Rng::derive(seed, field.index, l as u64, STREAM_FM);
@@ -228,7 +234,7 @@ impl TypeCSim {
         }
         let s = self.std;
         let ls = s.line_samples;
-        let back = doc_lines(s);
+        let back = s.chroma_repeat_lines();
         let center = 0.5 * (c.fm_hz[0] + c.fm_hz[1]);
         let first = s.active_raster_index(field.parity);
         let bars = c.noise_bars.map_or_else(Vec::new, |d| {
@@ -292,16 +298,6 @@ fn in_gap(s: &Standard, n: usize) -> bool {
         let first = v.ceil() as usize;
         (first..first + len).contains(&n)
     })
-}
-
-/// ドロップアウト補償で何ライン前を使うか。1 ラインの副搬送波が NTSC 227.5 周期、PAL 283.75 周期
-/// (+ V 軸の反転) なので、位相が揃うのは 2 ライン前・4 ライン前
-pub fn doc_lines(s: &Standard) -> usize {
-    match (s.line_samples & 3, s.is_pal()) {
-        (_, true) => 4,
-        (0, false) => 1,
-        _ => 2,
-    }
 }
 
 /// 再生したラインの同期・バーストの位置が、記録したラインからどれだけずれて見えるか [サンプル]。測れなければ None

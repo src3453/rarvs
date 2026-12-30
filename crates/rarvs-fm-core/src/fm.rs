@@ -145,7 +145,7 @@ fn carrier_freq_amp(
     luma: &[f32],
     amp: f32,
     line_spacing: f32,
-    drop: &[super::Dropout],
+    drop: &[crate::Dropout],
     os: usize,
     f: &mut [f32],
     a: &mut [f32],
@@ -185,8 +185,8 @@ fn carrier_freq_amp(
             if m >= pre {
                 for &(s, e, depth) in drop {
                     let d = if src < s { s - src } else if src >= e { src + 1 - e } else { 0 };
-                    if d < super::DROPOUT_EDGE {
-                        lift = lift.max(depth * (1.0 - d as f32 / super::DROPOUT_EDGE as f32));
+                    if d < crate::DROPOUT_EDGE {
+                        lift = lift.max(depth * (1.0 - d as f32 / crate::DROPOUT_EDGE as f32));
                     }
                 }
                 spacing += lift;
@@ -258,7 +258,7 @@ crate::simd::x8_kernel! {
         cu: Option<(&'a [f32], &'a [f32])>,
         amp: f32,
         line_spacing: f32,
-        drop: &[super::Dropout],
+        drop: &[crate::Dropout],
         phase0: f32,
         cu_phase0: f32,
         os: usize,
@@ -307,7 +307,7 @@ crate::simd::x8_kernel! {
         cu: Option<(&'a [f32], &'a [f32])>,
         amp: &[f32; LANES],
         line_spacing: &[f32; LANES],
-        drop: &[&[super::Dropout]; LANES],
+        drop: &[&[crate::Dropout]; LANES],
         phase0: &[f32; LANES],
         cu_phase0: &[f32; LANES],
         os: usize,
@@ -623,7 +623,7 @@ impl FmChannel {
         cu_q: &[f32],
         amp: f32,
         line_spacing: f32,
-        drop: &[super::Dropout],
+        drop: &[crate::Dropout],
         rng: &mut Rng,
         out: &mut [f32],
     ) {
@@ -657,7 +657,7 @@ impl FmChannel {
         cu_q: &[f32],
         amp: &[f32; LANES],
         line_spacing: &[f32; LANES],
-        drop: &[&[super::Dropout]; LANES],
+        drop: &[&[crate::Dropout]; LANES],
         rng: &mut [Rng; LANES],
         out: &mut [f32],
     ) {
@@ -714,7 +714,7 @@ impl FmChannel {
         cu_q: &[f32],
         amp: f32,
         line_spacing: f32,
-        drop: &[super::Dropout],
+        drop: &[crate::Dropout],
         rng: &mut Rng,
         rf: &mut [f32],
     ) {
@@ -776,8 +776,8 @@ impl FmChannel {
             if m >= PRE_ROLL * os {
                 for &(s, e, depth) in drop {
                     let d = if src < s { s - src } else if src >= e { src + 1 - e } else { 0 };
-                    if d < super::DROPOUT_EDGE {
-                        lift = lift.max(depth * (1.0 - d as f32 / super::DROPOUT_EDGE as f32));
+                    if d < crate::DROPOUT_EDGE {
+                        lift = lift.max(depth * (1.0 - d as f32 / crate::DROPOUT_EDGE as f32));
                     }
                 }
                 spacing += lift;
@@ -823,7 +823,7 @@ impl FmChannel {
         cu_q: &[f32],
         amp: f32,
         line_spacing: f32,
-        drop: &[super::Dropout],
+        drop: &[crate::Dropout],
         phase0: f32,
         cu_phase0: f32,
         y: &mut [f32],
@@ -1157,7 +1157,7 @@ mod tests {
     #[test]
     fn shallow_dropout_and_line_spacing_hit_white_first() {
         let ch = channel(0.05);
-        let sd_in = |level: f32, line_spacing: f32, drop: &[crate::tape::Dropout], range: std::ops::Range<usize>| {
+        let sd_in = |level: f32, line_spacing: f32, drop: &[crate::Dropout], range: std::ops::Range<usize>| {
             let input = vec![level; 910];
             let mut out = vec![0f32; 910];
             ch.process_line(&input, &[], &[], 1.0, line_spacing, drop, &mut Rng::new(3), &mut out);
@@ -1210,9 +1210,9 @@ mod tests {
             let cu_q: Vec<f32> = (0..LANES * n).map(|i| 20.0 * (i as f32 * 0.003).sin()).collect();
             let amp: [f32; LANES] = std::array::from_fn(|l| 1.0 - 0.05 * l as f32);
             let spacing: [f32; LANES] = std::array::from_fn(|l| if l % 3 == 0 { 0.1e-6 } else { 0.0 });
-            let drops: Vec<Vec<crate::tape::Dropout>> =
+            let drops: Vec<Vec<crate::Dropout>> =
                 (0..LANES).map(|l| if l % 2 == 1 { vec![(100 + 50 * l, 160 + 50 * l, 0.4e-6)] } else { vec![] }).collect();
-            let dr: [&[crate::tape::Dropout]; LANES] = std::array::from_fn(|l| drops[l].as_slice());
+            let dr: [&[crate::Dropout]; LANES] = std::array::from_fn(|l| drops[l].as_slice());
 
             let mut want = vec![0f32; LANES * n];
             for l in 0..LANES {

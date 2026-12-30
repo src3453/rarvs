@@ -132,4 +132,19 @@ export const engine: [ja: string, en: string][] = [
   ["Spout の送信元が多すぎます", "Too many Spout senders"],
   ["Spout の送信元の一覧を使えません", "Can't use the Spout sender list"],
   ["Spout の送信が止まりました: {e}", "Sending to Spout stopped: {e}"],
+
+  // 取り込んだ信号
+  ["この位置には、復号できる長さの信号がありません", "There isn't enough signal here to decode"],
+  ["ファイルが空です", "The file is empty"],
+  ["信号ファイルを開けません: {e}", "Can't open the signal file: {e}"],
+  ["信号ファイルを読めません: {e}", "Can't read the signal file: {e}"],
+  ["FLAC ファイルではありません", "Not a FLAC file"],
+  ["RF の搬送波の設定が正しくありません", "The RF carrier settings aren't valid"],
+  ["標本化周波数が低すぎて、{mhz} MHz の搬送波を復調できません", "The sample rate is too low to demodulate a {mhz} MHz carrier"],
+  ["標本化周波数は 8〜200 MHz で指定してください", "Set the sample rate between 8 and 200 MHz"],
+  ["信号レベルの範囲が正しくありません", "The signal level range isn't valid"],
+  ["TBC ファイルにフィールドが足りません", "The TBC file doesn't contain enough fields"],
+  ["TBC ファイルのフィールドの大きさが、選んだテレビ方式と合いません", "The TBC file's field size doesn't match the selected TV system"],
+  ["TBC ファイルの信号レベルが正しくありません", "The TBC file's signal levels aren't valid"],
+  ["読み込んでいるファイルには書き出せません", "Can't export over the file that is open"],
 ];

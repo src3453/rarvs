@@ -7,7 +7,7 @@
 //! - [`format`] — 論文の数値 (クロック、ライン構成、TCI の区間、レベル、FM 搬送波、エンファシス)
 //! - [`signal`] — 画像・TCI 信号の型、色変換、再標本化、水平・テンポラル・エンファシス
 //! - [`encoder`] — 画像 → 2 トラックの TCI 信号
-//! - [`tape`] — 2 トラックの FM 記録・再生 (`rarvs-tape` と `rarvs-magnetic-core` を利用)
+//! - [`tape`] — 2 トラックの FM 記録・再生 (`rarvs-fm-core` と `rarvs-magnetic-core` を利用)
 //! - [`decoder`] — TCI 信号 → 画像
 //!
 //! 計画と、論文にない値の仮定は `docs/wvhs-implementation-plan.md` を参照。
