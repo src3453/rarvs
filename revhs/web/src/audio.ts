@@ -1,7 +1,13 @@
 // 部屋の音。テープの音はテレビのスピーカーから、機構の音はデッキから、操作音は触った場所から鳴らす。
 import type { Camera, Vector3 } from "three";
 import { Vector3 as V3 } from "three";
+import crtOff from "./assets/crt-off.wav?url";
 import crtOn from "./assets/crt-on.wav?url";
+import keyDown from "./assets/key-down.wav?url";
+import keyUp from "./assets/key-up.wav?url";
+import lidClose from "./assets/lid-close.wav?url";
+import lidOpen from "./assets/lid-open.wav?url";
+import relay from "./assets/relay.wav?url";
 import roomIr from "./assets/room-ir.wav?url";
 import speakerIr from "./assets/tv-speaker-ir.wav?url";
 
@@ -80,6 +86,10 @@ interface Burst {
   to?: number;
 }
 
+/** ボタンの録音は、1 本のファイルに同じ間隔 [秒] でテイクが並ぶ。押す音と離す音は同じ順 */
+const KEY_TAKES = 5;
+const KEY_SLOT = 0.1;
+
 async function load(ctx: AudioContext, url: string): Promise<AudioBuffer | null> {
   try {
     const r = await fetch(url);
@@ -100,6 +110,14 @@ export class RoomAudio {
   private room: ConvolverNode | null = null;
   private noise: AudioBuffer | null = null;
   private crtOn: AudioBuffer | null = null;
+  private crtOff: AudioBuffer | null = null;
+  private keyDown: AudioBuffer | null = null;
+  private keyUp: AudioBuffer | null = null;
+  /** 前に鳴らしたボタンのテイク */
+  private keyTake = 0;
+  private lidOpen: AudioBuffer | null = null;
+  private lidClose: AudioBuffer | null = null;
+  private relayClick: AudioBuffer | null = null;
   private volume = 0;
   private deckVolume = DECK_GAIN;
   /** 音を出し始めるまでは null */
@@ -121,6 +139,12 @@ export class RoomAudio {
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
 
     void load(ctx, crtOn).then((b) => (this.crtOn = b));
+    void load(ctx, crtOff).then((b) => (this.crtOff = b));
+    void load(ctx, keyDown).then((b) => (this.keyDown = b));
+    void load(ctx, keyUp).then((b) => (this.keyUp = b));
+    void load(ctx, lidOpen).then((b) => (this.lidOpen = b));
+    void load(ctx, lidClose).then((b) => (this.lidClose = b));
+    void load(ctx, relay).then((b) => (this.relayClick = b));
     const speaker = load(ctx, speakerIr);
 
     const out = ctx.createDynamicsCompressor();
@@ -268,10 +292,10 @@ export class RoomAudio {
     setTimeout(() => out.disconnect(), (end + 0.6) * 1000);
   }
 
-  /** デッキの樹脂のボタン (奥のタクトスイッチが鳴る) */
+  /** デッキの樹脂のボタン。押すたびに前と違うテイクを選び、離すときは同じテイクの続きを鳴らす */
   key(at: Vector3, down: boolean): void {
-    if (down) this.tones(at, [{ from: 1900, to: 1200, gain: 0.05, decay: 0.006 }, { from: 240, gain: 0.10, decay: 0.012 }], [{ hz: 3400, q: 1.2, gain: 0.30, decay: 0.005 }]);
-    else this.tones(at, [{ from: 2500, to: 1900, gain: 0.03, decay: 0.004 }], [{ hz: 4600, q: 1.4, gain: 0.15, decay: 0.004 }]);
+    if (down) this.keyTake = (this.keyTake + 1 + Math.floor(Math.random() * (KEY_TAKES - 1))) % KEY_TAKES;
+    this.play(down ? this.keyDown : this.keyUp, at, down ? 0.46 : 0.2, this.keyTake * KEY_SLOT, KEY_SLOT);
   }
 
   /** リモコンのゴムのボタン */
@@ -279,13 +303,13 @@ export class RoomAudio {
     this.tones(at, [{ from: down ? 170 : 210, gain: down ? 0.09 : 0.04, decay: 0.012 }], [{ hz: down ? 900 : 1500, q: 0.8, gain: down ? 0.12 : 0.05, decay: 0.008 }]);
   }
 
-  /** テレビの主電源。入れるときはスイッチと消磁の録音、切るときは重いラッチ */
+  /** テレビの主電源。入れるときはスイッチと消磁の録音、切るときはボタンと、画面が消えるときのハムと高音の録音 */
   mains(at: Vector3, on: boolean): void {
     if (on) return this.play(this.crtOn, at, 0.8);
-    this.tones(at, [{ from: 90, to: 45, gain: 0.25, decay: 0.05 }], [{ hz: 1500, gain: 0.55, decay: 0.012 }, { hz: 480, gain: 0.5, decay: 0.022, at: 0.012 }, { hz: 7000, q: 0.4, gain: 0.08, decay: 0.12, at: 0.05 }]);
+    this.play(this.crtOff, at, 0.37);
   }
 
-  private play(sound: AudioBuffer | null, at: Vector3, gain: number): void {
+  private play(sound: AudioBuffer | null, at: Vector3, gain: number, from = 0, length?: number): void {
     const ctx = this.ctx;
     if (!ctx || !sound || ctx.state !== "running") return;
     const source = ctx.createBufferSource();
@@ -295,12 +319,12 @@ export class RoomAudio {
     const out = this.place(at);
     source.connect(g).connect(out);
     source.onended = () => setTimeout(() => out.disconnect(), 600);
-    source.start();
+    source.start(0, from, length);
   }
 
-  /** デッキの電源リレー */
+  /** デッキの電源リレー。ボタンより遅れて鳴るように、録音の頭に 0.06 秒の無音がある */
   relay(at: Vector3): void {
-    this.tones(at, [{ from: 620, gain: 0.08, decay: 0.01, at: 0.06 }], [{ hz: 2600, gain: 0.3, decay: 0.005, at: 0.06 }]);
+    this.play(this.relayClick, at, 0.42);
   }
 
   /** 棚からテープを抜く (となりのケースとこすれる) */
@@ -330,10 +354,10 @@ export class RoomAudio {
     else this.tones(at, [{ from: metal ? 420 : 280, to: 200, gain: 0.10, decay: 0.012 }], [{ hz: hz * 1.2, gain: 0.32, decay: 0.007 }, { hz: hz * 1.7, q: 1.2, gain: 0.06, attack: 0.01, decay: 0.03 }]);
   }
 
-  /** デッキの蓋 (薄い鉄板) を開ける・閉める */
+  /** デッキの蓋を開ける・閉める。閉める音は、蓋が下りきる 0.24 秒に当たりがくるように切ってある */
   lid(at: Vector3, open: boolean): void {
-    if (open) this.tones(at, [{ from: 410, to: 520, gain: 0.05, decay: 0.05 }], [{ hz: 1900, gain: 0.25, decay: 0.008 }, { hz: 700, to: 1300, q: 2, gain: 0.10, attack: 0.16, decay: 0.08, at: 0.03 }]);
-    else this.tones(at, [{ from: 150, to: 110, gain: 0.30, decay: 0.05, at: 0.24 }, { from: 640, gain: 0.06, decay: 0.07, at: 0.24 }], [{ hz: 1200, to: 600, q: 1.5, gain: 0.07, attack: 0.16, decay: 0.04 }, { hz: 1500, gain: 0.45, decay: 0.014, at: 0.24 }]);
+    if (open) this.play(this.lidOpen, at, 0.24);
+    else this.play(this.lidClose, at, 0.37);
   }
 
   /** リモコンを手に取る・置く */

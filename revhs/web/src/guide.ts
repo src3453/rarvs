@@ -185,6 +185,8 @@ export class Guide {
           el("h2", say("音楽", "Music")),
           el("p", MUSIC.map(([title, artist]) => `“${title}” ${artist}`).join(say("、", ", "))),
           el("p", say("出典: Free Music Archive。ライセンス: CC BY 4.0 (creativecommons.org/licenses/by/4.0)。音量と形式を変更。", "Source: Free Music Archive. License: CC BY 4.0 (creativecommons.org/licenses/by/4.0). Volume and format changed.")),
+          el("p", say("デッキの蓋の音: UltraRaid_", "Deck lid sounds: UltraRaid_")),
+          el("p", say("ボタンの音: Phil Strahl (PixelProphecy) “Mechanical Buttons (DaVinci Resolve Advanced Panel)” (freesound.org/s/497026、CC BY 4.0、切り出しと音量の変更)。", "Button sounds: “Mechanical Buttons (DaVinci Resolve Advanced Panel)” by Phil Strahl (PixelProphecy) (freesound.org/s/497026, CC BY 4.0; trimmed, level changed).")),
           el("p", say("テレビのスピーカーの響き: AdventureKid “AK-SPKRS” (CC BY 4.0、形式・長さ・音量を変更)。部屋の響き: Conner’s Impulse Response Library (MIT)。", "Television speaker response: “AK-SPKRS” by AdventureKid (CC BY 4.0; format, length and level changed). Room response: Conner’s Impulse Response Library (MIT).")),
         ),
         wipe,

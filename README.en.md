@@ -443,4 +443,4 @@ The code is under the [MIT License](LICENSE). The bundled ffmpeg, the music, som
 
 ## Credits
 
-The icon was made by [UltraRaid_](https://github.com/UltraRaid).
+The icon was made by [UltraRaid_](https://github.com/UltraRaid), who also provided the sound of the deck lid opening and closing in reVHS.

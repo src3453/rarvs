@@ -441,4 +441,4 @@ ffmpeg -i in.mp4 -vn -ac 2 -ar 48000 -f f32le - | cargo run -p rarvs-ntsc --rele
 
 ## 謝辞
 
-アイコンは [UltraRaid_](https://github.com/UltraRaid) によって作成されました。
+アイコンは [UltraRaid_](https://github.com/UltraRaid) によって作成されました。reVHS のデッキの蓋を開け閉めする音も、UltraRaid_ の提供です。

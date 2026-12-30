@@ -2,7 +2,7 @@
 
 reVHS に残っている合成の効果音を、録音に置き換えるための一覧。部屋とスピーカーの響きも、実測したインパルス応答に替える。ファイル名は案。
 
-- 操作音: 14 種類、21 本
+- 操作音: 10 種類、15 本
 - 番組の環境音: 8 種類、8 本
 - インパルス応答: 2 種類、2 本
 - あれば替えたい音: 早送りと巻き戻しの 2 本
@@ -30,12 +30,12 @@ reVHS に残っている合成の効果音を、録音に置き換えるため�
 
 | 済 | ファイル名 | 欲しい音 | 鳴る場面 | 当たり | テイク | 検索語の例 |
 |---|---|---|---|---|---|---|
-| [ ] | `key-down.wav` | 樹脂のボタンを押す (奥のタクトスイッチ) | デッキ、テレビ (電源以外)、壁の箱 | 頭 | 3〜5 | vcr button press, tact switch |
-| [ ] | `key-up.wav` | 同じボタンを離す。押す音より軽い | 同上 | 頭 | 3〜5 | button release click |
+| [x] | `key-down.wav` | 樹脂のボタンを押す (奥のタクトスイッチ) | デッキ、テレビ (電源以外)、壁の箱 | 頭 | 3〜5 | vcr button press, tact switch |
+| [x] | `key-up.wav` | 同じボタンを離す。押す音より軽い | 同上 | 頭 | 3〜5 | button release click |
 | [ ] | `rubber-down.wav` | リモコンのゴムのボタンを押す。鈍く小さい | リモコン | 頭 | 3〜5 | tv remote button press |
 | [ ] | `rubber-up.wav` | 同じボタンを離す | リモコン | 頭 | 3〜5 | remote control button |
-| [ ] | `crt-off.wav` | ブラウン管テレビの主電源を切る。重いラッチ | テレビの電源を切る | 頭 | 1 | crt tv power off switch |
-| [ ] | `relay.wav` | 小型リレーの「カチッ」 | デッキの電源ボタン | 0.06 秒 | 1〜2 | relay click |
+| [x] | `crt-off.wav` | ブラウン管テレビの主電源を切る。重いラッチと、画面が消えるときのハムと高音 | テレビの電源を切る | 頭 | 1 | crt tv power off switch |
+| [x] | `relay.wav` | 小型リレーの「カチッ」 | デッキの電源ボタン | 0.06 秒 | 1〜2 | relay click |
 | [ ] | `tape-pull.wav` | となりのケースとこすれて抜ける | 棚・デッキ・段ボール箱からテープを取る | 0.17 秒 | 2〜3 | vhs tape shelf, vhs case slide |
 | [ ] | `tape-put.wav` | 棚に差し込み、奥に当たる | テープを棚に戻す、棚のページをめくる | 0.08 秒 | 2〜3 | vhs tape put down, book shelf insert |
 | [ ] | `tape-rattle.wav` | 手の中でカセットがカタつく | 持っているテープを見る | 頭 | 2〜3 | vhs cassette handling, cassette rattle |
@@ -44,8 +44,8 @@ reVHS に残っている合成の効果音を、録音に置き換えるため�
 | [ ] | `rca-out.wav` | RCA 端子を抜く | 同上 | 頭 | 2 | rca cable unplug |
 | [ ] | `svideo-in.wav` | S 端子を挿す。RCA より軽い | 映像の線 (S 端子) | 0.05 秒 | 2 | s-video plug, ps/2 connector plug |
 | [ ] | `svideo-out.wav` | S 端子を抜く | 同上 | 頭 | 2 | s-video unplug, connector unplug |
-| [ ] | `lid-open.wav` | 薄い鉄板の蓋を外して持ち上げる | デッキの蓋を開ける | 頭 | 1 | metal case open, pc case panel |
-| [ ] | `lid-close.wav` | 同じ蓋を下ろして閉める | デッキの蓋を閉める | 0.24 秒 | 1 | metal lid close, pc case panel |
+| [x] | `lid-open.wav` | 薄い鉄板の蓋を外して持ち上げる | デッキの蓋を開ける | 頭 | 1 | metal case open, pc case panel |
+| [x] | `lid-close.wav` | 同じ蓋を下ろして閉める | デッキの蓋を閉める | 0.24 秒 | 1 | metal lid close, pc case panel |
 | [ ] | `remote-lift.wav` | 台からリモコンを取る | リモコンを手に取る | 頭 | 1〜2 | remote control pick up |
 | [ ] | `remote-put.wav` | 台にリモコンを置く | リモコンを置く | 頭 | 1〜2 | remote control put down table |
 | [ ] | `cord.wav` | ひもスイッチを引いて戻す (「カチッ、カチ」の 2 回) | 照明のひも | 0.05 秒と 0.17 秒 | 1〜2 | pull chain light switch |
@@ -110,6 +110,6 @@ reVHS に残っている合成の効果音を、録音に置き換えるため�
 
 ## 調達しないもの
 
-- 録音済み: テレビの電源を入れる音、デッキの機構の音 10 本、番組の音楽 6 曲
+- 録音済み: デッキとテレビのボタン、テレビの電源を入れる音と切る音、デッキの電源リレーと蓋の開け閉め、デッキの機構の音 10 本、番組の音楽 6 曲
 - 信号そのもの: カラーバーの 1 kHz、砂嵐の雑音、テープのヒスノイズ
 - 合成のまま残す: ブラウン管の 15.7 kHz の鳴き (ほぼ単一の高さの音なので、録音にする利点が小さい)
