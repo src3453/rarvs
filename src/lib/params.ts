@@ -242,6 +242,17 @@ export type Params = {
     bits: number;
     regenerate_sync: boolean;
   };
+  /** 受像機までの AV ケーブルで乗るノイズ */
+  cable: {
+    enabled: boolean;
+    noise_ire: number;
+    hum_ire: number;
+    mains_hz: number;
+    interference_ire: number;
+    interference_mhz: number;
+    impulse_ire: number;
+    impulse_rate: number;
+  };
   rf: {
     enabled: boolean;
     placement: "before_tape" | "after_tape" | "both";
@@ -1128,22 +1139,6 @@ export const groups: Group[] = [
       r("tape.head_loss_um", "再生 EQ が補う損失", 0, 1, 0.01, "µm"),
       r("tape.color_under_khz", "低域変換周波数", 400, 1200, 1, "kHz"),
       r("tape.color_under_level", "低域変換の記録レベル", 0, 0.6, 0.01),
-      {
-        kind: "select", path: "output.connection", label: "受像機への接続",
-        options: [
-          { value: "composite", label: "コンポジット (映像端子)" },
-          { value: "s_video", label: "S 映像 (Y/C 分離)" },
-          { value: "component", label: "コンポーネント (Y, Pb, Pr)" },
-          { value: "direct", label: "ダイレクト (デジタル / HDMI)" },
-        ],
-      },
-      {
-        kind: "select", path: "output.direct_sampling", label: "ダイレクト: 色差の標本化",
-        options: [
-          { value: "444", label: "4:4:4" },
-          { value: "422", label: "4:2:2" },
-        ],
-      },
     ],
   },
   {
@@ -1401,6 +1396,38 @@ export const groups: Group[] = [
       r("tbc.residual_samples", "残留ジッタ", 0, 1, 0.01, "smp"),
       r("tbc.bits", "A/D ビット数 (0 = なし)", 0, 12, 1, "bit"),
       b("tbc.regenerate_sync", "同期を作り直す"),
+    ],
+  },
+  {
+    title: "受像機への接続 (AV ケーブル)",
+    note:
+      "再生機から受像機までの接続。テープを通さないときは、カメラやゲーム機などの映像出力を直接つなぐ。" +
+      "ノイズはアナログのケーブルにだけ乗り、RF 接続とダイレクトには乗らない。DVD・LaserDisc・CED のプレイヤーの出力にも乗る。",
+    controls: [
+      {
+        kind: "select", path: "output.connection", label: "受像機への接続",
+        options: [
+          { value: "composite", label: "コンポジット (映像端子)" },
+          { value: "s_video", label: "S 映像 (Y/C 分離)" },
+          { value: "component", label: "コンポーネント (Y, Pb, Pr)" },
+          { value: "direct", label: "ダイレクト (デジタル / HDMI)" },
+        ],
+      },
+      {
+        kind: "select", path: "output.direct_sampling", label: "ダイレクト: 色差の標本化",
+        options: [
+          { value: "444", label: "4:4:4" },
+          { value: "422", label: "4:2:2" },
+        ],
+      },
+      b("cable.enabled", "ケーブルのノイズ"),
+      r("cable.noise_ire", "白色雑音", 0, 30, 0.1, "IRE"),
+      r("cable.hum_ire", "電源ハム", 0, 15, 0.1, "IRE"),
+      r("cable.mains_hz", "電源周波数", 45, 65, 0.01, "Hz"),
+      r("cable.interference_ire", "妨害波", 0, 20, 0.1, "IRE"),
+      r("cable.interference_mhz", "妨害波の周波数", 0.1, 6, 0.01, "MHz"),
+      r("cable.impulse_ire", "パルスノイズ", 0, 100, 1, "IRE"),
+      r("cable.impulse_rate", "パルスの頻度", 0, 2000, 1, "回/s"),
     ],
   },
   {
@@ -1835,7 +1862,7 @@ const pathSwitch = (path: string): PathSwitch => ({
 /** 詳細モードの先頭に並べる経路スイッチ (処理の流れの順) */
 export const pathSwitches: PathSwitch[] = [
   ...["muse.enabled", "wvhs.enabled", "dvd.enabled", "ld.enabled", "ced.enabled", "vcd.enabled"].map(pathSwitch).map((s) => ({ ...s, alt: true })),
-  ...["input.enabled", "camera.enabled", "encoder.enabled", "vbi.enabled", "tape.enabled", "tbc.enabled", "rf.enabled", "osd.enabled", "capture.enabled", "audio.enabled", "crt.enabled"].map(pathSwitch),
+  ...["input.enabled", "camera.enabled", "encoder.enabled", "vbi.enabled", "tape.enabled", "tbc.enabled", "rf.enabled", "cable.enabled", "osd.enabled", "capture.enabled", "audio.enabled", "crt.enabled"].map(pathSwitch),
 ];
 
 // ツールチップ用の説明 (path → 説明文)。
@@ -2269,6 +2296,17 @@ export const help: Record<string, string> = {
     "同期・ブランキングを作り直して出力する。TBC が誤ったずれは受像機の AFC でももう直らない。" +
     "オフだと元の同期をそのまま通す (受像機の AFC が TBC の誤りを一部打ち消す)。",
 
+  // AV ケーブル
+  "cable.enabled": "シールドの弱いケーブルや、つないだ機器のグラウンドから入るノイズを、受像機の入力の手前で加える。同期やバーストにも乗るので、強くすると画面の揺れや色の乱れも起きる。",
+  "cable.noise_ire": "広い帯域の細かいザラつきの量 (rms)。芯線ごとに別々の雑音が乗るので、S 映像では C、コンポーネントでは色差にも独立に入る。",
+  "cable.hum_ire":
+    "グラウンドループによる電源ハムの振幅。明暗の帯が画面をゆっくり流れる。コンポーネントでは色差にも同じ波形が乗って色も付く。S 映像の C には乗らない。",
+  "cable.mains_hz": "電源周波数 (東日本 50 Hz、西日本 60 Hz)。フィールド周波数との差で帯の流れる速さが決まる。NTSC で 60 Hz ならごくゆっくり、50 Hz なら速く流れる。",
+  "cable.interference_ire": "無線機やスイッチング電源から拾う正弦波の強さ。斜めの縞になる。",
+  "cable.interference_mhz": "妨害波の周波数。高いほど縞が細かい。コンポジットでは色副搬送波 (NTSC 3.58 MHz、PAL 4.43 MHz) に近いと色の縞に化ける。",
+  "cable.impulse_ire": "モーターやスイッチの火花が入れる短いパルスの最大の振幅。白や黒の短い横線になる。",
+  "cable.impulse_rate": "パルスの平均の頻度。1 フィールドは約 1/60 秒 (PAL は 1/50 秒)。",
+
   // RF
   "rf.enabled": "電波や RF 接続 (アンテナ端子) をチューナで受けた状態にする。どこで受けるかは「経路」で選ぶ。",
   "rf.placement":
@@ -2484,12 +2522,12 @@ export const help: Record<string, string> = {
   "tape.color_under_khz": "低域変換クロマの周波数。VHS 629 kHz、ベータ 688 kHz、8mm 743 kHz (NTSC)。",
   "tape.color_under_level": "低域変換クロマの記録レベル (FM 搬送波に対する比)。大きいと鮮やかな色の部分の輝度にモアレが乗る。",
   "output.connection":
-    "再生機と受像機の接続。S 映像は Y と C を分けたまま送るので、受像機の Y/C 分離によるドットクロール・クロスカラーが出ない。" +
+    "再生機と受像機の接続。テープを通さないときは、映像を出す機器を受像機へ直接つなぐ。S 映像は Y と C を分けたまま送るので、受像機の Y/C 分離によるドットクロール・クロスカラーが出ない。" +
     "コンポーネントはデッキの中で色を復調し、Y と色差 (Pb = B-Y, Pr = R-Y) で送る。受像機の色副搬送波の同期を通らないので、" +
     "色相の揺れ・ACC・カラーキラー・色相調整は効かない。" +
     "ダイレクト (デジタル / HDMI) はデッキの中で標本化してデジタルのまま送り、受像機の輪郭補正・ガンマ・発振器の揺れも通らない " +
-    "(字幕・文字放送は運ばない)。DV とベータカムは再生した映像をそのまま出す。" +
-    "テープを通さないとき・テープの後に RF でつなぐときはコンポジットになる。",
+    "(字幕・文字放送は運ばない)。DV とベータカム、テープを通さないときは、映像をデジタルのまま出す。" +
+    "RF で受像機につなぐとき (テープを通さずに RF を使うときを含む) と 1 インチ (Type C) はコンポジットになる。",
   "output.direct_sampling":
     "ダイレクト接続の色差の標本化。4:2:2 は色差を水平に 2 画素で 1 つに間引くので、色の細かい縦縞がにじむ。",
   "output.screen_aspect":
@@ -2702,11 +2740,20 @@ const docLong = (p: Params) => analogTape(p) && p.tape.dropout_compensation && (
 const dvTape = (p: Params) => p.tape.enabled && isDigitalFormat(p.tape.format);
 const fmModel = (p: Params) => p.tape.luma_model === "fm" || betacamTape(p) || typeC(p);
 const nonlinearMag = (p: Params) => p.tape.magnetic_model !== "linear";
-/** 実際に使われる接続 (コンポジット以外はテープの再生出力を受像機へ直接つなぐときだけ) */
-const connection = (p: Params): Connection =>
-  p.tape.enabled && !isDirectCompositeFormat(p.tape.format) && !(p.rf.enabled && (p.rf.placement === "after_tape" || p.rf.placement === "both"))
-    ? p.output.connection
-    : "composite";
+/** 受像機のチューナで受けるか (テープを通さないなら、RF の位置によらない) */
+export const tunerIn = (p: Params) => p.rf.enabled && (!p.tape.enabled || p.rf.placement !== "before_tape");
+/** 受像機への接続を選べるか (rarvs-ntsc の Params::connection と同じ条件) */
+const connectionFree = (p: Params) => !tunerIn(p) && !(p.tape.enabled && isDirectCompositeFormat(p.tape.format));
+/** 実際に使われる接続 */
+export const connection = (p: Params): Connection => (connectionFree(p) ? p.output.connection : "composite");
+/** AV ケーブルのノイズが乗るか。ディスクのプレイヤーは自分の出力端子から直接つなぐ */
+const avCable = (p: Params) => {
+  if (p.muse.enabled || p.wvhs.enabled || p.vcd.enabled) return false;
+  if (p.dvd.enabled) return p.dvd.output !== "direct";
+  if (p.ld.enabled || p.ced.enabled) return true;
+  return composite(p) && !tunerIn(p) && connection(p) !== "direct";
+};
+const cableNoise = (p: Params) => avCable(p) && p.cable.enabled;
 const ycSeparated = (p: Params) => composite(p) && connection(p) === "composite";
 /** 色差のまま受ける (コンポーネント・ダイレクト): 受像機の色復調は通らない */
 const componentIn = (p: Params) => composite(p) && (connection(p) === "component" || connection(p) === "direct");
@@ -2851,7 +2898,7 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
   "tape.ja_solver": (p) => colorUnder(p) && p.tape.magnetic_model === "jiles_atherton" && p.tape.luma_model === "fm",
   "tape.ja_oversample": (p) => colorUnder(p) && p.tape.magnetic_model === "jiles_atherton" && p.tape.luma_model === "fm",
   "audio.bias_level": (p) => p.audio.mode === "linear" && p.tape.magnetic_model === "jiles_atherton",
-  "output.connection": (p) => composite(p) && p.tape.enabled && !typeC(p) && !(p.rf.enabled && p.rf.placement !== "before_tape"),
+  "output.connection": (p) => composite(p) && connectionFree(p),
   "output.direct_sampling": directIn,
 
   // ベータカム
@@ -2891,6 +2938,16 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
   "tbc.residual_samples": (p) => p.tbc.enabled,
   "tbc.bits": (p) => p.tbc.enabled,
   "tbc.regenerate_sync": (p) => p.tbc.enabled,
+
+  // AV ケーブル
+  "cable.enabled": avCable,
+  "cable.noise_ire": cableNoise,
+  "cable.hum_ire": cableNoise,
+  "cable.mains_hz": (p) => cableNoise(p) && p.cable.hum_ire > 0,
+  "cable.interference_ire": cableNoise,
+  "cable.interference_mhz": (p) => cableNoise(p) && p.cable.interference_ire > 0,
+  "cable.impulse_ire": cableNoise,
+  "cable.impulse_rate": (p) => cableNoise(p) && p.cable.impulse_ire > 0,
 
   // RF
   "rf.": composite,

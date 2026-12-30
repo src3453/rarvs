@@ -9,7 +9,7 @@
 //   デッキ: tape.enabled
 //   放送:   rf.enabled + rf.placement (before_tape / after_tape / both)
 
-import { isDigitalFormat, retarget, type Params, type Standard, type TapeFormat } from "./params.ts";
+import { connection, isDigitalFormat, retarget, type Params, type Standard, type TapeFormat } from "./params.ts";
 
 /** 経路上の信号 (ケーブルの色) */
 export type Signal = "composite" | "s_video" | "component" | "direct" | "rf";
@@ -62,14 +62,14 @@ export function useSimplePath(p: Params): void {
 
 /**
  * 4 本の接続 (入力→放送, 放送→デッキ, デッキ→放送, 放送→テレビ) の信号。
- * 区間の信号はエンジンと同じ順で決まる: 放送前なら RF、テープを通せば出力の接続種別、
- * 放送後なら RF。
+ * 区間の信号はエンジンと同じ順で決まる: 放送を通れば RF、受像機へは選んだ接続種別
+ * (テープを通さなければ、入力からテレビまで 1 本のケーブル)。
  */
 export function chainSignals(p: Params): [Signal, Signal, Signal, Signal] {
   const stages = rfStages(p);
-  const base: Signal = "composite";
+  const base: Signal = p.tape.enabled ? "composite" : connection(p);
   const intoTape: Signal = stages.before ? "rf" : base;
-  const outOfTape: Signal = p.tape.enabled ? p.output.connection : intoTape;
+  const outOfTape: Signal = p.tape.enabled ? connection(p) : intoTape;
   return [base, intoTape, outOfTape, stages.after ? "rf" : outOfTape];
 }
 

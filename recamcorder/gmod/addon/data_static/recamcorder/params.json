@@ -3226,74 +3226,6 @@
     "min": 0,
     "max": 0.6,
     "step": 0.01
-   },
-   {
-    "p": "output.connection",
-    "l": [
-     "受像機への接続",
-     "Receiver connection"
-    ],
-    "h": [
-     "再生機と受像機の接続。S 映像は Y と C を分けたまま送るので、受像機の Y/C 分離によるドットクロール・クロスカラーが出ない。コンポーネントはデッキの中で色を復調し、Y と色差 (Pb = B-Y, Pr = R-Y) で送る。受像機の色副搬送波の同期を通らないので、色相の揺れ・ACC・カラーキラー・色相調整は効かない。ダイレクト (デジタル / HDMI) はデッキの中で標本化してデジタルのまま送り、受像機の輪郭補正・ガンマ・発振器の揺れも通らない (字幕・文字放送は運ばない)。DV とベータカムは再生した映像をそのまま出す。テープを通さないとき・テープの後に RF でつなぐときはコンポジットになる。",
-     "Player-to-receiver connection. S-Video sends Y and C separately, avoiding the receiver's Y/C separation dot crawl and cross-color. Component demodulates color in the deck and sends Y and color difference (Pb = B-Y, Pr = R-Y); the receiver's subcarrier sync is bypassed, so hue wobble, ACC, color killer and hue control do not apply. Direct (digital / HDMI) samples in the deck and sends digital, bypassing receiver sharpening, gamma and oscillator wobble (it does not carry captions/teletext). DV and Betacam output the played-back picture as-is. Without tape, or when connected over RF after tape, it becomes composite."
-    ],
-    "k": "select",
-    "o": [
-     {
-      "v": "composite",
-      "l": [
-       "コンポジット (映像端子)",
-       "Composite (video jack)"
-      ]
-     },
-     {
-      "v": "s_video",
-      "l": [
-       "S 映像 (Y/C 分離)",
-       "S-Video (Y/C separated)"
-      ]
-     },
-     {
-      "v": "component",
-      "l": [
-       "コンポーネント (Y, Pb, Pr)",
-       "Component (Y, Pb, Pr)"
-      ]
-     },
-     {
-      "v": "direct",
-      "l": [
-       "ダイレクト (デジタル / HDMI)",
-       "Direct (digital / HDMI)"
-      ]
-     }
-    ]
-   },
-   {
-    "p": "output.direct_sampling",
-    "l": [
-     "ダイレクト: 色差の標本化",
-     "Direct: chroma sampling"
-    ],
-    "h": [
-     "ダイレクト接続の色差の標本化。4:2:2 は色差を水平に 2 画素で 1 つに間引くので、色の細かい縦縞がにじむ。",
-     "Direct-connection chroma sampling. 4:2:2 halves horizontal chroma resolution, smearing fine vertical color stripes."
-    ],
-    "k": "select",
-    "o": [
-     {
-      "v": "444",
-      "l": [
-       "4:4:4"
-      ]
-     },
-     {
-      "v": "422",
-      "l": [
-       "4:2:2"
-      ]
-     }
-    ]
    }
   ],
   "n": [
@@ -5360,6 +5292,225 @@
   "n": [
    "再生信号をラインメモリに取り込み、同期を検出して時間軸の揺れを取り除く。同期を見失う・誤検出するとラインが横に飛ぶ (TBC エラー)。",
    "Captures the playback signal into a line memory, detects sync and removes time-base wobble. Losing sync or false detection shifts lines sideways (TBC error)."
+  ]
+ },
+ {
+  "t": [
+   "受像機への接続 (AV ケーブル)",
+   "Receiver Connection (AV Cable)"
+  ],
+  "c": [
+   {
+    "p": "output.connection",
+    "l": [
+     "受像機への接続",
+     "Receiver connection"
+    ],
+    "h": [
+     "再生機と受像機の接続。テープを通さないときは、映像を出す機器を受像機へ直接つなぐ。S 映像は Y と C を分けたまま送るので、受像機の Y/C 分離によるドットクロール・クロスカラーが出ない。コンポーネントはデッキの中で色を復調し、Y と色差 (Pb = B-Y, Pr = R-Y) で送る。受像機の色副搬送波の同期を通らないので、色相の揺れ・ACC・カラーキラー・色相調整は効かない。ダイレクト (デジタル / HDMI) はデッキの中で標本化してデジタルのまま送り、受像機の輪郭補正・ガンマ・発振器の揺れも通らない (字幕・文字放送は運ばない)。DV とベータカム、テープを通さないときは、映像をデジタルのまま出す。RF で受像機につなぐとき (テープを通さずに RF を使うときを含む) と 1 インチ (Type C) はコンポジットになる。",
+     "Player-to-receiver connection. Without tape, the source is connected directly to the receiver. S-Video sends Y and C separately, avoiding the receiver's Y/C separation dot crawl and cross-color. Component demodulates color in the deck and sends Y and color difference (Pb = B-Y, Pr = R-Y); the receiver's subcarrier sync is bypassed, so hue wobble, ACC, color killer and hue control do not apply. Direct (digital / HDMI) samples in the deck and sends digital, bypassing receiver sharpening, gamma and oscillator wobble (it does not carry captions/teletext). DV, Betacam and paths without tape send the picture as-is in digital form. It becomes composite when the receiver is fed over RF (including any RF use without tape) and with 1-inch Type C."
+    ],
+    "k": "select",
+    "o": [
+     {
+      "v": "composite",
+      "l": [
+       "コンポジット (映像端子)",
+       "Composite (video jack)"
+      ]
+     },
+     {
+      "v": "s_video",
+      "l": [
+       "S 映像 (Y/C 分離)",
+       "S-Video (Y/C separated)"
+      ]
+     },
+     {
+      "v": "component",
+      "l": [
+       "コンポーネント (Y, Pb, Pr)",
+       "Component (Y, Pb, Pr)"
+      ]
+     },
+     {
+      "v": "direct",
+      "l": [
+       "ダイレクト (デジタル / HDMI)",
+       "Direct (digital / HDMI)"
+      ]
+     }
+    ]
+   },
+   {
+    "p": "output.direct_sampling",
+    "l": [
+     "ダイレクト: 色差の標本化",
+     "Direct: chroma sampling"
+    ],
+    "h": [
+     "ダイレクト接続の色差の標本化。4:2:2 は色差を水平に 2 画素で 1 つに間引くので、色の細かい縦縞がにじむ。",
+     "Direct-connection chroma sampling. 4:2:2 halves horizontal chroma resolution, smearing fine vertical color stripes."
+    ],
+    "k": "select",
+    "o": [
+     {
+      "v": "444",
+      "l": [
+       "4:4:4"
+      ]
+     },
+     {
+      "v": "422",
+      "l": [
+       "4:2:2"
+      ]
+     }
+    ]
+   },
+   {
+    "p": "cable.enabled",
+    "l": [
+     "ケーブルのノイズ",
+     "Cable noise"
+    ],
+    "h": [
+     "シールドの弱いケーブルや、つないだ機器のグラウンドから入るノイズを、受像機の入力の手前で加える。同期やバーストにも乗るので、強くすると画面の揺れや色の乱れも起きる。",
+     "Adds noise picked up through a poorly shielded cable or the grounds of the connected equipment, just before the receiver's input. It also lands on sync and burst, so strong noise makes the picture wobble and upsets color."
+    ],
+    "k": "bool"
+   },
+   {
+    "p": "cable.noise_ire",
+    "l": [
+     "白色雑音",
+     "White noise"
+    ],
+    "h": [
+     "広い帯域の細かいザラつきの量 (rms)。芯線ごとに別々の雑音が乗るので、S 映像では C、コンポーネントでは色差にも独立に入る。",
+     "Amount of fine wideband grain (rms). Each wire gets its own noise, so it also enters C on S-Video and the color-difference wires on component."
+    ],
+    "k": "range",
+    "min": 0,
+    "max": 30,
+    "step": 0.1,
+    "u": [
+     "IRE"
+    ]
+   },
+   {
+    "p": "cable.hum_ire",
+    "l": [
+     "電源ハム",
+     "Mains hum"
+    ],
+    "h": [
+     "グラウンドループによる電源ハムの振幅。明暗の帯が画面をゆっくり流れる。コンポーネントでは色差にも同じ波形が乗って色も付く。S 映像の C には乗らない。",
+     "Amplitude of mains hum from a ground loop. Light and dark bands drift slowly through the picture. On component the same waveform also lands on the color-difference wires and tints the bands. It does not reach C on S-Video."
+    ],
+    "k": "range",
+    "min": 0,
+    "max": 15,
+    "step": 0.1,
+    "u": [
+     "IRE"
+    ]
+   },
+   {
+    "p": "cable.mains_hz",
+    "l": [
+     "電源周波数",
+     "Mains frequency"
+    ],
+    "h": [
+     "電源周波数 (東日本 50 Hz、西日本 60 Hz)。フィールド周波数との差で帯の流れる速さが決まる。NTSC で 60 Hz ならごくゆっくり、50 Hz なら速く流れる。",
+     "Mains frequency (50 or 60 Hz depending on the region). Its difference from the field rate sets how fast the bands drift: very slowly at 60 Hz on NTSC, quickly at 50 Hz."
+    ],
+    "k": "range",
+    "min": 45,
+    "max": 65,
+    "step": 0.01,
+    "u": [
+     "Hz"
+    ]
+   },
+   {
+    "p": "cable.interference_ire",
+    "l": [
+     "妨害波",
+     "Interference"
+    ],
+    "h": [
+     "無線機やスイッチング電源から拾う正弦波の強さ。斜めの縞になる。",
+     "Strength of a sine wave picked up from radio equipment or switching power supplies. Appears as diagonal stripes."
+    ],
+    "k": "range",
+    "min": 0,
+    "max": 20,
+    "step": 0.1,
+    "u": [
+     "IRE"
+    ]
+   },
+   {
+    "p": "cable.interference_mhz",
+    "l": [
+     "妨害波の周波数",
+     "Interference frequency"
+    ],
+    "h": [
+     "妨害波の周波数。高いほど縞が細かい。コンポジットでは色副搬送波 (NTSC 3.58 MHz、PAL 4.43 MHz) に近いと色の縞に化ける。",
+     "Interference frequency. Higher makes finer stripes. On composite, frequencies near the color subcarrier (NTSC 3.58 MHz, PAL 4.43 MHz) turn into colored stripes."
+    ],
+    "k": "range",
+    "min": 0.1,
+    "max": 6,
+    "step": 0.01,
+    "u": [
+     "MHz"
+    ]
+   },
+   {
+    "p": "cable.impulse_ire",
+    "l": [
+     "パルスノイズ",
+     "Impulse noise"
+    ],
+    "h": [
+     "モーターやスイッチの火花が入れる短いパルスの最大の振幅。白や黒の短い横線になる。",
+     "Largest amplitude of the short pulses caused by sparks in motors and switches. They appear as short white or black dashes."
+    ],
+    "k": "range",
+    "min": 0,
+    "max": 100,
+    "step": 1,
+    "u": [
+     "IRE"
+    ]
+   },
+   {
+    "p": "cable.impulse_rate",
+    "l": [
+     "パルスの頻度",
+     "Impulse rate"
+    ],
+    "h": [
+     "パルスの平均の頻度。1 フィールドは約 1/60 秒 (PAL は 1/50 秒)。",
+     "Average number of pulses per second. One field lasts about 1/60 s (1/50 s on PAL)."
+    ],
+    "k": "range",
+    "min": 0,
+    "max": 2000,
+    "step": 1,
+    "u": [
+     "回/s",
+     "/s"
+    ]
+   }
+  ],
+  "n": [
+   "再生機から受像機までの接続。テープを通さないときは、カメラやゲーム機などの映像出力を直接つなぐ。ノイズはアナログのケーブルにだけ乗り、RF 接続とダイレクトには乗らない。DVD・LaserDisc・CED のプレイヤーの出力にも乗る。",
+   "Connection from the player to the receiver. Without tape, the video output of the camera, game console or other source is connected directly. Noise enters analog cables only, not the RF connection or Direct. It also applies to the outputs of the DVD, LaserDisc and CED players."
   ]
  },
  {

@@ -7,7 +7,7 @@ use rarvs_composite::component::ComponentOut;
 use rarvs_composite::decoder::Decoder as CompositeDecoder;
 use rarvs_composite::encoder::encode_field_full;
 use rarvs_composite::field::Field;
-use rarvs_composite::params::{DecoderParams, EncoderParams, SignalParams, VbiParams};
+use rarvs_composite::params::{CableParams, DecoderParams, EncoderParams, SignalParams, VbiParams};
 use rarvs_composite::timing::{NTSC, PAL, Standard};
 use rarvs_core::video::VideoFrame;
 use rayon::prelude::*;
@@ -159,6 +159,7 @@ impl Connection {
         index: u64,
         mode: DvdOutput,
         dec: &DecoderParams,
+        cable: &CableParams,
         seed: u64,
     ) -> &RgbaFrame {
         assert_eq!((rgb.width, rgb.height), (self.rgba.width, self.rgba.height));
@@ -177,6 +178,7 @@ impl Connection {
         if mode == DvdOutput::Component {
             self.component.process(&mut self.field);
         }
+        rarvs_composite::cable::process(&mut self.field, cable, seed);
         let _shown = self
             .decoder
             .decode_field(&self.field, dec, false, &mut self.rgba);

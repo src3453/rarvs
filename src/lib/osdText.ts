@@ -99,6 +99,7 @@ export const groupLabels: Record<string, string> = {
   "走行系・ヘッド": "ｿｳｺｳｹｲ/ﾍｯﾄﾞ",
   "早送り・巻き戻し・スチル": "ｻｰﾁ/ｽﾁﾙ",
   "TBC (タイムベースコレクタ)": "TBC",
+  "受像機への接続 (AV ケーブル)": "AV ｹｰﾌﾞﾙ",
   "RF 接続 (アンテナ端子)": "RF ｾﾂｿﾞｸ",
   "エンコーダ (送出側)": "ｴﾝｺｰﾀﾞ",
   "信号劣化 (同期・色信号)": "ｼﾝｺﾞｳ ﾄﾞｳｷ/ｲﾛ",
@@ -336,6 +337,15 @@ export const controlLabels: Record<string, string> = {
   "tbc.residual_samples": "ｻﾞﾝﾘｭｳ ｼﾞｯﾀ",
   "tbc.bits": "A/D ﾋﾞｯﾄ",
   "tbc.regenerate_sync": "ﾄﾞｳｷ ｻｲｾｲｾｲ",
+
+  "cable.enabled": "ｹｰﾌﾞﾙ ﾉｲｽﾞ",
+  "cable.noise_ire": "ﾊｸｼｮｸ ｻﾞﾂｵﾝ",
+  "cable.hum_ire": "ﾃﾞﾝｹﾞﾝ ﾊﾑ",
+  "cable.mains_hz": "ﾃﾞﾝｹﾞﾝ ｼｭｳﾊｽｳ",
+  "cable.interference_ire": "ﾎﾞｳｶﾞｲﾊ",
+  "cable.interference_mhz": "ﾎﾞｳｶﾞｲ ｼｭｳﾊｽｳ",
+  "cable.impulse_ire": "ﾊﾟﾙｽ ﾉｲｽﾞ",
+  "cable.impulse_rate": "ﾊﾟﾙｽ ﾋﾝﾄﾞ",
 
   "rf.enabled": "RF ｾﾂｿﾞｸ",
   "rf.placement": "ｹｲﾛ",

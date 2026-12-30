@@ -128,14 +128,17 @@ impl Machine {
         let out = match disc {
             Disc::Laser(sim) => {
                 sim.set_decoder_params(&p.decoder);
+                sim.set_cable_params(&p.cable);
                 sim.process(&self.input, parity, frame, &p.ld, p.seed)
             }
             Disc::Ced(sim) => {
                 sim.set_decoder_params(&p.decoder);
+                sim.set_cable_params(&p.cable);
                 sim.process(&self.input, parity, frame, &p.ced, p.seed)
             }
             Disc::Dvd(sim) => {
                 sim.set_decoder_params(&p.decoder);
+                sim.set_cable_params(&p.cable);
                 sim.process(&self.input, parity, frame, &p.dvd, p.seed, p.dvd.output)
             }
             Disc::Vcd(sim) => sim.process(&self.input, parity, frame, &p.vcd, p.seed),

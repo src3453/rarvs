@@ -421,12 +421,17 @@ impl Pipeline {
             burn_timecode(&mut self.tcr, p, self.timecode, self.scan.as_ref(), &self.field, &mut self.video);
         }
         let betacam = p.tape.enabled && p.tape.format.is_betacam();
-        // ベータカムは画像を記録するので、YIQ のテスト信号は R'G'B' に直して渡す (0..1 では切らない)
-        if let Some(yiq) = yiq.filter(|_| betacam) {
+        // デッキ (テープなしなら映像を出す機器) → 受像機の接続
+        let connection = p.connection();
+        // テープを通さないダイレクト接続: 映像をデジタルのまま受像機へ送る
+        let digital_source = !p.tape.enabled && connection == Connection::Direct;
+        // 画像のまま扱う経路では、YIQ のテスト信号を R'G'B' に直して渡す (0..1 では切らない)
+        let as_picture = betacam || (digital_source && p.encoder.enabled);
+        if let Some(yiq) = yiq.filter(|_| as_picture) {
             crate::betacam::yiq_to_rgb(yiq, &mut self.video);
         }
         let input = match self.camera.output() {
-            Some(cam) if p.camera.enabled && !burn && standby.is_none() && !(betacam && yiq.is_some()) => cam,
+            Some(cam) if p.camera.enabled && !burn && standby.is_none() && !(as_picture && yiq.is_some()) => cam,
             _ => &self.video,
         };
         // DV: カメラの映像をデジタルのまま記録・再生する (アナログのテープ処理の代わり)
@@ -447,15 +452,10 @@ impl Pipeline {
         let (mut t1, mut t1r, mut t2, mut t3) = (t_dv, t_dv, t_dv, t_dv);
         // 画面に描いた行の偶奇 (受像機が垂直同期から決める。画面が流れているとフィールドの偶奇と一致しない)
         let mut shown_parity = self.field.parity;
-        // デッキ → 受像機の接続。コンポジット以外はテープの再生出力を受像機へ直接つなぐときだけ
-        // (テープなし・テープ後の RF 接続・コンポジットを記録する Type C はコンポジット)
-        let connection = if p.tape.enabled && !type_c && !(p.rf.enabled && p.rf.placement.after_tape()) {
-            p.output.connection
-        } else {
-            Connection::Composite
-        };
-        // DV とベータカムのダイレクト出力は再生した映像をそのまま出す (アナログの信号を作らない)
-        let encoded = p.encoder.enabled && !((digital || betacam) && connection == Connection::Direct);
+        // DV とベータカム、テープなしのダイレクト出力は映像をそのまま出す (アナログの信号を作らない)
+        let encoded = p.encoder.enabled && !((digital || betacam || digital_source) && connection == Connection::Direct);
+        // 色差を副搬送波に載せずに持っている機器のコンポーネント出力。色差の帯域を狭めない
+        let wide_component = (betacam || !p.tape.enabled) && connection == Connection::Component && standby.is_none();
         self.decoded = encoded;
         if encoded {
             let svideo = connection.separates_yc();
@@ -475,12 +475,20 @@ impl Pipeline {
                 let encoder = crate::betacam::output_encoder(&p.encoder, svideo, connection == Connection::Component);
                 encode_field_full(input, &mut self.field, &encoder, &p.signal, &vbi, p.seed);
             } else {
-                // 帰線区間の VBI データ・試験信号も送出側で載せる
-                self.field.set_separate(false);
-                if let Some(yiq) = yiq {
-                    encode_field_full_yiq(yiq, &mut self.field, &p.encoder, &p.signal, &vbi, p.seed);
+                // テープを通さないなら、ここが受像機につなぐ出力端子。テープにはコンポジットで入れる
+                self.field.set_separate(svideo && !p.tape.enabled);
+                let wide;
+                let encoder = if wide_component {
+                    wide = crate::betacam::output_encoder(&p.encoder, true, true);
+                    &wide
                 } else {
-                    encode_field_full(input, &mut self.field, &p.encoder, &p.signal, &vbi, p.seed);
+                    &p.encoder
+                };
+                // 帰線区間の VBI データ・試験信号も送出側で載せる
+                if let Some(yiq) = yiq {
+                    encode_field_full_yiq(yiq, &mut self.field, encoder, &p.signal, &vbi, p.seed);
+                } else {
+                    encode_field_full(input, &mut self.field, encoder, &p.signal, &vbi, p.seed);
                 }
             }
             t1 = Instant::now();
@@ -565,11 +573,14 @@ impl Pipeline {
             if p.rf.enabled && p.rf.placement.after_tape() {
                 self.rf.process(&mut self.field, &p.rf, p.seed);
             }
-            if betacam && connection == Connection::Component && standby.is_none() {
+            if wide_component {
                 self.component.process_wide(&mut self.field, crate::betacam::COMPONENT_CHROMA_MHZ);
             } else if matches!(connection, Connection::Component | Connection::Direct) {
                 // デッキの色復調器で Y, Pb, Pr にする
                 self.component.process(&mut self.field);
+            }
+            if p.av_cable() {
+                rarvs_composite::cable::process(&mut self.field, &p.cable, p.seed);
             }
             t3 = Instant::now();
             let direct_params;

@@ -1240,6 +1240,7 @@ fn export_ld(
     let tv = params.tv();
     let mut sim = LdSim::new(ld_format(tv));
     sim.set_decoder_params(&params.decoder);
+    sim.set_cable_params(&params.cable);
     export_disc(stream, output, audio, envelope, &params, cancel, progress, |input, parity, frame, out| {
         video_to_rgba(sim.process(input, parity, frame, &params.ld, params.seed), out)
     })
@@ -1257,6 +1258,7 @@ fn export_ced(
 ) -> Result<(), String> {
     let mut sim = CedSim::new(ced_format(params.tv()));
     sim.set_decoder_params(&params.decoder);
+    sim.set_cable_params(&params.cable);
     export_disc(stream, output, audio, envelope, &params, cancel, progress, |input, parity, frame, out| {
         video_to_rgba(sim.process(input, parity, frame, &params.ced, params.seed), out)
     })
@@ -1394,6 +1396,7 @@ fn export_dvd(
         sim = sim.with_gpu(gpu);
     }
     sim.set_decoder_params(&params.decoder);
+    sim.set_cable_params(&params.cable);
     let mut rgba = RgbaFrame::new(w, h);
     let mut aspect_rgba = RgbaFrame::new(0, 0);
     let mut input = rarvs_ntsc::VideoFrame::new(w, h);
@@ -2908,6 +2911,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
                 })
             });
             sim.set_decoder_params(&p.decoder);
+            sim.set_cable_params(&p.cable);
             let parity = (ld_field & 1) as u8;
             let frame_no = ld_field / 2;
             ld_field += 1;
@@ -2936,6 +2940,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             };
             let sim = ced_sim.get_or_insert_with(|| CedSim::new(ced_format(tv)));
             sim.set_decoder_params(&p.decoder);
+            sim.set_cable_params(&p.cable);
             rgb_to_video(rgb, &mut ced_input);
             route_osd.burn_input(&mut ced_input);
             let t = Instant::now();
@@ -2976,6 +2981,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             });
             // 受像機の NTSC/PAL デコーダ設定 (Y/C 分離など) をそのまま使う
             sim.set_decoder_params(&p.decoder);
+            sim.set_cable_params(&p.cable);
             let parity = (dvd_field & 1) as u8;
             let frame_no = dvd_field / 2;
             dvd_field += 1;

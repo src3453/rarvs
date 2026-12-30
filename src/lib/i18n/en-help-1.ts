@@ -356,6 +356,14 @@ export const help1: Record<string, string> = {
   "tbc.bits": "Line-memory A/D bits. Fewer bits coarsen tone. 0 means no quantization.",
   "tbc.regenerate_sync":
     "Regenerates and outputs sync and blanking. TBC-induced offsets can no longer be corrected by the receiver's AFC. Off passes the original sync (the receiver's AFC partially cancels TBC errors).",
+  "cable.enabled": "Adds noise picked up through a poorly shielded cable or the grounds of the connected equipment, just before the receiver's input. It also lands on sync and burst, so strong noise makes the picture wobble and upsets color.",
+  "cable.noise_ire": "Amount of fine wideband grain (rms). Each wire gets its own noise, so it also enters C on S-Video and the color-difference wires on component.",
+  "cable.hum_ire": "Amplitude of mains hum from a ground loop. Light and dark bands drift slowly through the picture. On component the same waveform also lands on the color-difference wires and tints the bands. It does not reach C on S-Video.",
+  "cable.mains_hz": "Mains frequency (50 or 60 Hz depending on the region). Its difference from the field rate sets how fast the bands drift: very slowly at 60 Hz on NTSC, quickly at 50 Hz.",
+  "cable.interference_ire": "Strength of a sine wave picked up from radio equipment or switching power supplies. Appears as diagonal stripes.",
+  "cable.interference_mhz": "Interference frequency. Higher makes finer stripes. On composite, frequencies near the color subcarrier (NTSC 3.58 MHz, PAL 4.43 MHz) turn into colored stripes.",
+  "cable.impulse_ire": "Largest amplitude of the short pulses caused by sparks in motors and switches. They appear as short white or black dashes.",
+  "cable.impulse_rate": "Average number of pulses per second. One field lasts about 1/60 s (1/50 s on PAL).",
   "rf.enabled": "Models reception through a tuner (over the air or via the antenna jack). Placement selects where it happens.",
   "rf.placement":
     "Deck → TV: the played deck's RF goes to the TV (after tape degradation).\nBroadcast → recording: a broadcast received over the air is recorded (snow and ghosts are recorded too, then suffer tape degradation).\nBoth: watch a recorded broadcast over RF; the two noise stages are independent.",

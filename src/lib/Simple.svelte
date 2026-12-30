@@ -16,7 +16,7 @@
     type RfStage,
     type Signal,
   } from "#lib/simple.ts";
-  import { isDigitalFormat, type Connection, type Params, type Standard, type TapeFormat } from "#lib/params.ts";
+  import { isDigitalFormat, type Connection, type Params, type Standard, type TapeFormat, tunerIn } from "#lib/params.ts";
   import PresetMenu from "#lib/PresetMenu.svelte";
   import { tapePathCategories, type Preset } from "#lib/presets.ts";
   import { pOption, sourceName, t } from "#lib/i18n.svelte.ts";
@@ -349,7 +349,9 @@
         <option value="pal">PAL-B/G (625 / 50 Hz)</option>
       </select>
     </label>
-    {#if params.tape.enabled && !stages.after}
+    {#if params.tape.enabled && params.tape.format === "type_c" && !tunerIn(params)}
+      <p class="note">{t("simple.tv.typeC", "1 インチ (Type C) のデッキの出力はコンポジット固定です。")}</p>
+    {:else if !tunerIn(params)}
       <label class="field">
         {t("simple.tv.cable", "ケーブル")}
         <select
@@ -361,10 +363,8 @@
           {/each}
         </select>
       </label>
-    {:else if stages.after}
-      <p class="note">{t("simple.tv.rfNote", "RF 接続ではコンポジット固定です。")}</p>
     {:else}
-      <p class="note">{t("simple.tv.noDeck", "デッキを通さない経路はコンポジット固定です。")}</p>
+      <p class="note">{t("simple.tv.rfNote", "RF 接続ではコンポジット固定です。")}</p>
     {/if}
   </section>
 </div>

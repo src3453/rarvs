@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 pub use crate::timing::TvStandard;
 pub use rarvs_composite::params::{
-    ChromaDemod, ChromaSampling, ClockParams, ColorKillerMode, DEFAULT_JTES_PAGES, DecoderParams, EncoderParams,
+    CableParams, ChromaDemod, ChromaSampling, ClockParams, ColorKillerMode, DEFAULT_JTES_PAGES, DecoderParams, EncoderParams,
     OsdAnchor, OsdBlinkWhen, OsdContent, OsdDrive, OsdElement, OsdGraphic, OsdGraphicUse, OsdMeter,
     OsdMeterSource, OsdMode, OsdParams, OsdSim, OsdSmoothing, OsdText, ReceiverClocks, SignalElementParams, SignalParams, TeletextSystem,
     MotionFallback, VbiParams, WhitePoint, YcSeparation,
@@ -68,6 +68,8 @@ pub struct Params {
     pub tbc: TbcParams,
     /// VCR → TV の RF (アンテナ) 接続
     pub rf: RfParams,
+    /// 再生機 → 受像機の AV ケーブルで乗るノイズ (RF・ダイレクト接続では使わない)
+    pub cable: CableParams,
     pub decoder: DecoderParams,
     /// デジタルキャプチャ (ADC・色差間引き・圧縮)
     pub capture: CaptureParams,
@@ -95,6 +97,20 @@ impl Params {
     /// 使うテレビ方式のタイミング (`standard` と `ntsc_228` から決まる)
     pub fn tv(&self) -> &'static crate::timing::Standard {
         self.standard.spec_with(self.ntsc_228)
+    }
+
+    /// 実際に使う受像機への接続。Type C はコンポジットを記録し、チューナの出力もコンポジットなので、
+    /// `output.connection` によらずコンポジットになる (テープを通さないなら、RF をどちらの位置に入れても受像機のチューナで受ける)
+    pub fn connection(&self) -> Connection {
+        let type_c = self.tape.enabled && self.tape.format.is_direct_composite();
+        let tuner = self.rf.enabled && (!self.tape.enabled || self.rf.placement.after_tape());
+        if type_c || tuner { Connection::Composite } else { self.output.connection }
+    }
+
+    /// 受像機まで AV ケーブルでつなぐか (デッキ・カメラの映像端子から。RF とダイレクトは別のケーブル)
+    pub fn av_cable(&self) -> bool {
+        let tuner = self.rf.enabled && (!self.tape.enabled || self.rf.placement.after_tape());
+        !tuner && self.connection() != Connection::Direct
     }
 
     /// ハイビジョン (MUSE / W-VHS) の経路を通す
@@ -742,21 +758,22 @@ impl Default for TransportParams {
     }
 }
 
-/// 再生機 → 受像機の接続
+/// 再生機 → 受像機の接続。テープを通さないときは、カメラやゲーム機などの映像出力を受像機へ直接つなぐ。
+/// RF で受像機につなぐとき・Type C のテープはコンポジットになる ([`Params::connection`])
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Connection {
     /// コンポジット (映像端子 1 本)。受像機で Y/C 分離するのでドットクロール・クロスカラーが出る
     #[default]
     Composite,
-    /// S 映像 (Y/C 分離のまま)。テープを通すときだけ有効 (放送受信・RF 接続はコンポジット)
+    /// S 映像 (Y/C 分離のまま)
     SVideo,
     /// コンポーネント (Y, Pb, Pr = B-Y, R-Y)。デッキの中で色を復調して色差のまま送る。
     /// 受像機は Y/C 分離も色副搬送波の同期もしないので、ドットクロール・クロスカラー・色相の揺れが出ない
     Component,
     /// ダイレクト (デジタル / HDMI)。デッキの中で Y・色差を標本化してデジタルのまま送る。
     /// 受像機のアナログ処理 (輪郭補正・ガンマ・画質調整) を通らず、色差は [`OutputParams::direct_sampling`] で間引かれる。
-    /// DV はデジタルの映像をそのまま出す
+    /// DV・ベータカムと、テープを通さないときは、映像をデジタルのまま出す
     Direct,
 }
 

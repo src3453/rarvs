@@ -20,7 +20,7 @@ pub use codec::{Decoder, DvdVideoCodec, Encoder};
 pub use params::{DvdAspect, DvdRateMode, DvdVideoParams};
 
 use mpeg2::{CodecFormat, Yuv420};
-use rarvs_composite::params::DecoderParams;
+use rarvs_composite::params::{CableParams, DecoderParams};
 use rarvs_core::rng::Rng;
 use rarvs_core::video::VideoFrame;
 use rayon::prelude::*;
@@ -119,6 +119,7 @@ pub struct DvdSim {
     connection: Option<(DvdOutput, player::Connection)>,
     /// 受像機 (NTSC/PAL デコーダ) の設定。GUI の NTSC デコーダ設定をそのまま使う
     receiver: DecoderParams,
+    cable: CableParams,
     #[cfg(feature = "gpu")]
     gpu: Option<gpu::GpuDvd>,
     pub stats: DvdStats,
@@ -147,6 +148,7 @@ impl DvdSim {
             last_frame: None,
             connection: None,
             receiver: DecoderParams::default(),
+            cable: CableParams::default(),
             #[cfg(feature = "gpu")]
             gpu: None,
             stats: DvdStats::default(),
@@ -169,6 +171,11 @@ impl DvdSim {
         if self.receiver != *dec {
             self.receiver = dec.clone();
         }
+    }
+
+    /// 受像機までの AV ケーブルのノイズを反映する (アナログ接続のとき)
+    pub fn set_cable_params(&mut self, cable: &CableParams) {
+        self.cable = *cable;
     }
 
     /// GPU の経路を使っているか。
@@ -340,7 +347,7 @@ impl DvdSim {
         let mut analog = VideoFrame::new(cw, ch);
         player::resample_h(&self.player_out, cw, &mut analog);
         let (_, conn) = self.connection.as_mut().unwrap();
-        let rgba = conn.process(&analog, parity, index, output, &self.receiver, seed);
+        let rgba = conn.process(&analog, parity, index, output, &self.receiver, &self.cable, seed);
         player::rgba_to_video(rgba, &mut analog);
         player::resample_h(&analog, self.format.active_width, &mut self.out);
         &self.out

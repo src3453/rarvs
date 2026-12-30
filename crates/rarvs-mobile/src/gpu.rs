@@ -112,11 +112,11 @@ impl GpuSession {
         if tape && (p.tape.format.is_digital() || p.tape.format.is_betacam() || p.tape.format.is_direct_composite() || p.dubs > 0 || !GpuTape::supports(&p.tape)) {
             return Some("tape model");
         }
-        if tape && p.output.connection != Connection::Composite {
+        if p.connection() != Connection::Composite {
             return Some("connection");
         }
-        if p.tbc.enabled || p.rf.enabled || p.capture.enabled || p.osd.enabled {
-            return Some("TBC / RF / capture / OSD");
+        if p.tbc.enabled || p.rf.enabled || p.cable.enabled || p.capture.enabled || p.osd.enabled {
+            return Some("TBC / RF / cable noise / capture / OSD");
         }
         if p.decoder.caption_display || p.decoder.teletext_display {
             return Some("caption display");

@@ -46,6 +46,7 @@ const groups: Record<string, string> = {
   "ダビング (多重コピー)": "Dubbing (Multi-Generation Copy)",
   "早送り・巻き戻し・スチル": "Search & Still",
   "TBC (タイムベースコレクタ)": "TBC (Time Base Corrector)",
+  "受像機への接続 (AV ケーブル)": "Receiver Connection (AV Cable)",
   "RF 接続 (アンテナ端子)": "RF Connection (Antenna)",
   "エンコーダ (送出側)": "Encoder (Transmit Side)",
   "信号劣化 (同期・色信号)": "Signal Impairments (Sync & Color)",
@@ -101,6 +102,8 @@ const notes: Record<string, string> = {
   "テープ: 傷み": "Creases are band-shaped noise streaming down the picture; scratches are short streaks that stay at the same height; head clogs briefly fill the whole screen with snow.",
   "TBC (タイムベースコレクタ)":
     "Captures the playback signal into a line memory, detects sync and removes time-base wobble. Losing sync or false detection shifts lines sideways (TBC error).",
+  "受像機への接続 (AV ケーブル)":
+    "Connection from the player to the receiver. Without tape, the video output of the camera, game console or other source is connected directly. Noise enters analog cables only, not the RF connection or Direct. It also applies to the outputs of the DVD, LaserDisc and CED players.",
   "RF 接続 (アンテナ端子)":
     "Impairments from receiving through the tuner. Choose broadcast reception (before recording), deck → TV (after playback), or both.",
   "エンコーダ (送出側)":
@@ -435,6 +438,14 @@ const labels: Record<string, string> = {
   "tbc.residual_samples": "Residual jitter",
   "tbc.bits": "A/D bits (0 = none)",
   "tbc.regenerate_sync": "Regenerate sync",
+  "cable.enabled": "Cable noise",
+  "cable.noise_ire": "White noise",
+  "cable.hum_ire": "Mains hum",
+  "cable.mains_hz": "Mains frequency",
+  "cable.interference_ire": "Interference",
+  "cable.interference_mhz": "Interference frequency",
+  "cable.impulse_ire": "Impulse noise",
+  "cable.impulse_rate": "Impulse rate",
   "rf.enabled": "Receive over RF",
   "rf.snow_ire": "Snow",
   "rf.ghost_gain": "Ghost",

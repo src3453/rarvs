@@ -512,7 +512,7 @@ export const chrome: Record<string, string> = {
   "simple.tv.system": "System",
   "simple.tv.cable": "Cable",
   "simple.tv.rfNote": "The RF connection is composite only.",
-  "simple.tv.noDeck": "Without the VCR the path is composite only.",
+  "simple.tv.typeC": "The 1-inch Type C deck outputs composite only.",
   "simple.macro.wear": "Wear",
   "simple.macro.wear.title": "Bandwidth, dropouts, creases and head clogs together",
   "simple.macro.shake": "Picture shake",

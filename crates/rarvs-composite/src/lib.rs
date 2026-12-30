@@ -8,6 +8,7 @@
 //! このクレートは信号形式そのものを扱い、テープ・RF・TBC・キャプチャなどの効果や
 //! 製品パイプラインは持たない。`rarvs-ntsc` と `rarvs-pal` はここに依存する。
 
+pub mod cable;
 pub mod clock;
 pub mod component;
 pub mod decoder;

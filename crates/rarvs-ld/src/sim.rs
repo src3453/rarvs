@@ -11,7 +11,7 @@ use crate::vbi;
 use rarvs_composite::decoder::{Decoder, ReceiverSignals};
 use rarvs_composite::encoder::encode_field_full;
 use rarvs_composite::field::Field;
-use rarvs_composite::params::{DecoderParams, EncoderParams, SignalParams, VbiParams};
+use rarvs_composite::params::{CableParams, DecoderParams, EncoderParams, SignalParams, VbiParams};
 use rarvs_composite::timing::Standard;
 use rarvs_core::video::{RgbaFrame, VideoFrame};
 use std::sync::LazyLock;
@@ -41,6 +41,7 @@ pub struct LdSim {
     field: Field,
     decoder: Decoder,
     receiver: DecoderParams,
+    cable: CableParams,
     rgba: RgbaFrame,
     out: VideoFrame,
     disc: Option<Disc>,
@@ -63,6 +64,7 @@ impl LdSim {
             field: Field::new(s),
             decoder: Decoder::new(s),
             receiver: DecoderParams::default(),
+            cable: CableParams::default(),
             rgba: RgbaFrame::new(aw, fl),
             out: VideoFrame::new(aw, fl),
             disc: None,
@@ -77,6 +79,11 @@ impl LdSim {
 
     pub fn set_decoder_params(&mut self, dec: &DecoderParams) {
         self.receiver = dec.clone();
+    }
+
+    /// 受像機までの AV ケーブルのノイズを反映する
+    pub fn set_cable_params(&mut self, cable: &CableParams) {
+        self.cable = *cable;
     }
 
     fn std(&self) -> &'static Standard {
@@ -119,6 +126,7 @@ impl LdSim {
             .signal
             .process(&mut self.field, &plan, &p.channel, seed);
         self.last_plan = plan;
+        rarvs_composite::cable::process(&mut self.field, &self.cable, seed);
         self.decoder
             .decode_field(&self.field, &self.receiver, false, &mut self.rgba);
         rgba_to_video(&self.rgba, &mut self.out);

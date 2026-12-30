@@ -36,6 +36,42 @@ pub struct SignalParams {
     pub chroma_subcarrier: SignalElementParams,
 }
 
+/// 再生機 → 受像機の AV ケーブルで乗るノイズ ([`crate::cable`])。受像機の入力端子に届く信号に加える
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct CableParams {
+    pub enabled: bool,
+    /// 広帯域の白色雑音の rms [IRE] (芯線ごとに独立)
+    pub noise_ire: f32,
+    /// グラウンドループのハムの振幅 (基本波の片側) [IRE]
+    pub hum_ire: f32,
+    /// 電源周波数 [Hz]
+    pub mains_hz: f32,
+    /// 妨害波の振幅 [IRE]
+    pub interference_ire: f32,
+    /// 妨害波の周波数 [MHz]
+    pub interference_mhz: f32,
+    /// パルスノイズの最大の振幅 [IRE]
+    pub impulse_ire: f32,
+    /// パルスノイズの頻度 [回/秒]
+    pub impulse_rate: f32,
+}
+
+impl Default for CableParams {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            noise_ire: 2.0,
+            hum_ire: 4.0,
+            mains_hz: 60.0,
+            interference_ire: 1.5,
+            interference_mhz: 1.2,
+            impulse_ire: 0.0,
+            impulse_rate: 30.0,
+        }
+    }
+}
+
 /// 垂直帰線区間 (VBI) に重畳する信号 (送出側)。画面の外にあるが、受像機の垂直同期が外れて画面が流れたとき、
 /// 画面の上下位置をずらしたとき、くし形フィルタやドロップアウト補償が隣のラインを使うときに見えてくる。
 /// テープにもそのまま記録される (ただし帯域の狭い VHS ではテレテキストは潰れる)
