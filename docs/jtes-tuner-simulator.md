@@ -28,6 +28,8 @@ cargo run --release -p rarvs-teletuner --features app -- 信号.s8
 cargo run --release -p rarvs-teletuner -- 信号.s8 --program 200 --page 7 --seconds 10 --wav 音.wav --ppm 画面.ppm
 ```
 
+文字の書体は `--font` で選びます。既定は `jiskan16` です。`rarvs_osd_modern_regular` などの[内蔵の書体](../crates/rarvs-osd/fonts/README.md)か、フォントファイルのパスを指定します。
+
 ## OPLL の使い方
 
 データシート: [YM2413 1986 年 4 月版](https://bitsavers.org/components/yamaha/YM2413_198604.pdf)

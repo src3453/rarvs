@@ -6,7 +6,7 @@
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { onMount, untrack } from "svelte";
   import { parseQuery, search, segments, type SearchResult } from "#lib/search.ts";
-  import { groups, help, getPath, setPath, isActive, applyDiff, retarget, setDvdCodec, pathSwitches, type Params, type Standard, type TapeFormat } from "#lib/params.ts";
+  import { groups, help, getPath, setPath, isActive, applyDiff, retarget, setDvdCodec, setTapeSpeed, pathSwitches, type Params, type Standard, type TapeFormat, type TapeSpeed } from "#lib/params.ts";
   import { engineMessage, i18n, pGroupNote, pGroupTitle, pHelp, pLabel, pOption, pUnit, sourceName, t } from "#lib/i18n.svelte.ts";
   import Scopes from "#lib/Scopes.svelte";
   import Icon from "#lib/Icon.svelte";
@@ -27,7 +27,7 @@
   import { presetCategories, type Preset } from "#lib/presets.ts";
   import Simple from "#lib/Simple.svelte";
   import type { PlaybackInfo, TapeMode } from "#lib/playback.ts";
-  import { macroBase, macroValues, setStandard, setTapeFormat } from "#lib/simple.ts";
+  import { macroBase, macroValues, setSpeed, setStandard, setTapeFormat } from "#lib/simple.ts";
   import { BUILTIN_FONTS, isFontFile, isKanjiRom } from "#lib/osd.ts";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -759,26 +759,30 @@
   function pickBuiltinFont(path: string, font: string) {
     if (!params) return;
     setPath(params, path, font);
-    if (isKanjiRom(font)) params.osd.smoothing = "none";
+    if (path === "osd.font" && isKanjiRom(font)) params.osd.smoothing = "none";
   }
 
   // 選んだフォントが読めるか確認して名前を表示する
-  let fontStatus = $state<{ text: string; error: boolean } | null>(null);
-  $effect(() => {
-    const font = params?.osd.font ?? "";
-    const index = params?.osd.font_index ?? 0;
-    if (!isFontFile(font)) {
-      fontStatus = null;
-      return;
-    }
-    let stale = false;
-    invoke<string>("check_font", { path: font, index })
-      .then((name) => !stale && (fontStatus = { text: t("font.ok", "読み込み OK: {name}", { name: engineMessage(name) }), error: false }))
-      .catch((e) => !stale && (fontStatus = { text: t("font.fallback", "{error} (内蔵フォントで表示中)", { error: engineMessage(String(e)) }), error: true }));
-    return () => {
-      stale = true;
-    };
-  });
+  const fontStatus = $state<Record<string, { text: string; error: boolean } | null>>({});
+  function watchFont(path: string, value: () => { font: string; index: number }) {
+    $effect(() => {
+      const { font, index } = value();
+      if (!isFontFile(font)) {
+        fontStatus[path] = null;
+        return;
+      }
+      let stale = false;
+      invoke<string>("check_font", { path: font, index })
+        .then((name) => !stale && (fontStatus[path] = { text: t("font.ok", "読み込み OK: {name}", { name: engineMessage(name) }), error: false }))
+        .catch((e) => !stale && (fontStatus[path] = { text: t("font.fallback", "{error} (内蔵フォントで表示中)", { error: engineMessage(String(e)) }), error: true }));
+      return () => {
+        stale = true;
+      };
+    });
+  }
+  watchFont("osd.font", () => ({ font: params?.osd.font ?? "", index: params?.osd.font_index ?? 0 }));
+  watchFont("decoder.caption_font", () => ({ font: params?.decoder.caption_font ?? "", index: 0 }));
+  watchFont("decoder.teletext_font", () => ({ font: params?.decoder.teletext_font ?? "", index: 0 }));
 
   // 文字放送の番組かページを変えたら、隠された部分を隠した状態に戻す
   let teletextPage = "";
@@ -789,7 +793,7 @@
     teletextPage = page;
   });
 
-  /** 値を変える。方式・フォーマットの切り替えは、それに合う値 (帯域・搬送波・電源周波数など) もまとめて合わせる */
+  /** 値を変える。方式・フォーマット・テープ速度の切り替えは、それに合う値 (帯域・搬送波・電源周波数など) もまとめて合わせる */
   function setControl(path: string, v: unknown) {
     if (!params) return;
     if (path === "dvd.video") {
@@ -800,6 +804,8 @@
       const snap = $state.snapshot(params) as Params;
       setPath(snap, path, v);
       params = retarget(snap, snap.standard, snap.tape.format, path === "tape.format");
+    } else if (path === "deck.tape_speed") {
+      params = setTapeSpeed($state.snapshot(params) as Params, v as TapeSpeed);
     } else setPath(params, path, v);
   }
 
@@ -808,6 +814,13 @@
     if (!params || !defaults) return;
     const values = macroValues(params, macroBase(defaults, params));
     params = setTapeFormat($state.snapshot(params) as Params, defaults, format, values);
+  }
+
+  /** かんたんモードのテープ速度切替 (つまみの位置は保つ) */
+  function setSimpleSpeed(speed: TapeSpeed) {
+    if (!params || !defaults) return;
+    const values = macroValues(params, macroBase(defaults, params));
+    params = setSpeed($state.snapshot(params) as Params, defaults, speed, values);
   }
 
   /** かんたんモードの方式切替 (方式で変わる値だけ) */
@@ -1486,6 +1499,7 @@
           onPickFile={openFile}
           onOpenCamera={openCamera}
           onSetFormat={setSimpleFormat}
+          onSetSpeed={setSimpleSpeed}
           onSetStandard={setSimpleStandard}
           onApplyPreset={applyPreset}
         />
@@ -1620,7 +1634,7 @@
               <div class="row" class:off data-tip={pHelp(c.path, help[c.path] ?? "")}>
                 <span class="name">{@render label(pLabel(c.path, c.label), hit)}</span>
                 <select disabled={off} value={getPath(params, c.path)} onchange={(e) => pickBuiltinFont(c.path, e.currentTarget.value)}>
-                  {#each BUILTIN_FONTS as f (f.value)}<option value={f.value}>{t(f.key, f.ja)}</option>{/each}
+                  {#each BUILTIN_FONTS.filter((f) => f.value !== c.without) as f (f.value)}<option value={f.value}>{t(f.key, f.ja)}</option>{/each}
                   {#if isFontFile(getPath(params, c.path))}
                     <option value={getPath(params, c.path)}>{String(getPath(params, c.path)).replace(/^.*[\\/]/, "")}</option>
                   {/if}
@@ -1629,8 +1643,8 @@
                   <button class="small" disabled={off} onclick={() => pickFont(c.path)} data-tip={t("font.pick", "フォントファイルを選ぶ")} aria-label={t("font.pick", "フォントファイルを選ぶ")}><Icon name="more_horiz" /></button>
                 </span>
               </div>
-              {#if fontStatus && !off}
-                <p class="note" class:err={fontStatus.error}>{fontStatus.text}</p>
+              {#if fontStatus[c.path] && !off}
+                <p class="note" class:err={fontStatus[c.path]?.error}>{fontStatus[c.path]?.text}</p>
               {/if}
             {:else if c.path === "osd.markup"}
               <button class="open-osd" onclick={openOsdEditor}>{t("toolbar.osd", "OSD を編集…")}</button>

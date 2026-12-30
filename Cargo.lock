@@ -4185,6 +4185,7 @@ name = "rarvs-cc"
 version = "0.1.0"
 dependencies = [
  "rarvs-core",
+ "rarvs-osd",
  "serde",
 ]
 

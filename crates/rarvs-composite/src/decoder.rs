@@ -830,6 +830,7 @@ impl Decoder {
         // --- 字幕デコーダ: 垂直同期から数えたライン 21 (第 1 フィールド) / 284 (第 2 フィールド) を読む ---
         if p.caption_display && !pal {
             self.caption.set_channel(p.caption_channel);
+            self.caption.set_font(&p.caption_font);
             let key = (2.0 * retrace).round() as i64;
             if self.caption_last != Some(key) {
                 self.caption_last = Some(key);
@@ -844,6 +845,7 @@ impl Decoder {
 
         // --- 文字放送受信機: 14〜16・21 H (第 2 フィールドは 277〜279・284 H) を読む ---
         if p.teletext_display && !pal {
+            self.teletext.set_font(&p.teletext_font);
             let page = p.teletext_page.clamp(1, 99);
             self.teletext.receiver.select(1, p.teletext_program.min(999), page);
             // 差替コンシールは最後の段まで一度に解除する

@@ -43,6 +43,29 @@ RARVS のメニューは、1 字 12 ドットの等幅として並べている�
 
 以前使っていた VCR-JP のデータは入っていない。ブロック記号や `E` `H` などの単純な字は、同じ大きさの格子に描くので形が一致する。
 
+# RARVS OSD Modern (modern/)
+
+欧文の Liberation Mono と和文の Noto Sans JP を合成した、なめらかな等幅の書体。OSD、字幕 (EIA-608)、文字放送 (JTES) で選べる。
+
+| 名前 | 半角:全角 | 欧文 |
+| --- | --- | --- |
+| `rarvs_osd_modern_regular`、`rarvs_osd_modern_bold` | 3:5 | Liberation Mono のままの形 |
+| `rarvs_osd_modern_half_regular`、`rarvs_osd_modern_half_bold` | 1:2 | 横 5/6、縦 0.9 に縮めた形 |
+
+- 収録する字は、CP932 の字 (JIS 第一・第二水準、NEC・IBM の拡張)、CP932 にない常用漢字、欧文、ギリシャ文字、キリル文字、記号、罫線。
+- `0` は、Liberation Mono の字から中央の点を外してある。
+- アイコンと、ここにない記号は RARVS OSD の字で描く。
+- OSD では、半角の送りが RARVS OSD の英数字と同じになる大きさで描く。
+- 作り直すには [`modern/build.py`](modern/build.py) を使う。引数は、Liberation Mono の Regular と Bold、Noto Sans JP の可変フォント。
+
+出典はどちらも SIL Open Font License 1.1 で、合成した書体も同じライセンス ([`modern/OFL.txt`](modern/OFL.txt))。
+
+| 元の字体 | 版 | SHA-256 |
+| --- | --- | --- |
+| [Liberation Mono](https://github.com/liberationfonts/liberation-fonts) Regular | 2.1.5 | `f2b83c763e8afd21709333370bed4774337fae82267937e2b5aea7e2fbd922c1` |
+| Liberation Mono Bold | 2.1.5 | `bd62a0672d0b9b6710b01df434c80ad54fa5f0835207eb7b17b7a761463067bb` |
+| [Noto Sans JP](https://fonts.google.com/noto/specimen/Noto+Sans+JP) (Windows 11 付属の `NotoSansJP-VF.ttf`) | 2.04 | `5113756f8a3b5d01b2211025e267c50121e3b36f465b7bbaf3cdaf4c3430bfd0` |
+
 # jiskan24.bin、8x16rk.bin、12x24rk.bin
 
 OSD の書体 `jiskan16` と `jiskan24` で使う、漢字 ROM の字形。`jiskan16` の全角は [rarvs-jtes の jiskan16.bin](../../rarvs-jtes/fonts/README.md) を使う。

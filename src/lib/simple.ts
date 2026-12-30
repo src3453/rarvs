@@ -9,7 +9,7 @@
 //   デッキ: tape.enabled
 //   放送:   rf.enabled + rf.placement (before_tape / after_tape / both)
 
-import { connection, isDigitalFormat, retarget, type Params, type Standard, type TapeFormat } from "./params.ts";
+import { connection, isDigitalFormat, retarget, setTapeSpeed, type Params, type Standard, type TapeFormat, type TapeSpeed } from "./params.ts";
 
 /** 経路上の信号 (ケーブルの色) */
 export type Signal = "composite" | "s_video" | "component" | "direct" | "rf";
@@ -91,9 +91,9 @@ export function isAntennaUsed(p: Params): boolean {
 export type MacroId = "wear" | "noise" | "shake" | "fade" | "camera_age" | "rf_weak" | "receiver" | "audio" | "capture";
 export type MacroValues = Record<MacroId, number>;
 
-/** つまみの基準値 (既定値に方式とフォーマットを反映したもの)。params には書き戻さない */
+/** つまみの基準値 (既定値に方式・フォーマット・テープ速度を反映したもの)。params には書き戻さない */
 export function macroBase(defaults: Params, p: Params): Params {
-  return retarget(defaults, p.standard, p.tape.format, true);
+  return setTapeSpeed(retarget(defaults, p.standard, p.tape.format, true), p.deck.tape_speed);
 }
 
 const c01 = (x: number) => Math.min(1, Math.max(0, x)) * 100;
@@ -221,6 +221,17 @@ export function setTapeFormat(snap: Params, defaults: Params, format: TapeFormat
   const next = retarget(snap, snap.standard, format, true);
   const b = macroBase(defaults, next);
   for (const id of TAPE_MACROS) applyMacro(next, b, id, values[id]);
+  return next;
+}
+
+/** テープ速度で基準値が変わるつまみ */
+const SPEED_MACROS = ["wear", "noise", "shake", "audio"] as const;
+
+/** 録画時のテープ速度を変える。動かしてあるつまみは、位置が変わらないよう新しい基準値で焼き直す */
+export function setSpeed(snap: Params, defaults: Params, speed: TapeSpeed, values: MacroValues): Params {
+  const next = setTapeSpeed(snap, speed);
+  const b = macroBase(defaults, next);
+  for (const id of SPEED_MACROS) if (values[id] > 0) applyMacro(next, b, id, values[id]);
   return next;
 }
 

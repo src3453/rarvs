@@ -238,7 +238,7 @@ export const help1: Record<string, string> = {
     "Frame still: uses two fields. Vertical resolution is kept, but moving objects flicker.\n" +
     "After a search or seek, the picture is stored once the tape has stopped. Tape settings changed while paused do not affect the held picture.",
   "deck.still_bits": "Tone resolution of the memory. 1980s documents describe 6 or 8 bits. Fewer bits show steps in smooth areas. 0 disables quantization.",
-  "deck.tape_speed": "Changes the horizontal-sync offset between adjacent tracks (SP 1.5H, LP 0.75H, EP 0.5H), and with it the steps at track boundaries and the drum speed correction. Slower speeds use narrower tracks, so luma and chroma noise rise (LP 6 dB, EP 9.5 dB).",
+  "deck.tape_speed": "Changes the horizontal-sync offset between adjacent tracks (SP 1.5H, LP 0.75H, EP 0.5H), and with it the steps at track boundaries and the drum speed correction. Slower speeds use narrower tracks, so luma and chroma noise rise (LP 6 dB, EP 9.5 dB).\nSelecting a speed also sets luma and chroma bandwidth, chroma phase noise, dropouts, jitter, head-switch position, and the audio tape speed, hiss, wow and flutter to match (with the Custom format, the picture bandwidths, chroma phase noise and dropouts are left alone).",
   "deck.search_speed": "Multiple of normal speed. At N times, forward search crosses N−1 tracks per field and reverse crosses N+1, giving half as many noise bars. At even multiples the bars alternate between fields.",
   "deck.servo": "The capstan phase-locks to the CTL pulses, so noise bars stand still. The reel motor only regulates speed, so they drift.",
   "deck.tracking": "Shifts the heads relative to the tracks. Moves the noise in search and still; in normal play, noise spreads from one edge of the picture the further it is off.",
@@ -259,7 +259,7 @@ export const help1: Record<string, string> = {
   "osd.line_spacing": "Height added between lines. 16 leaves one character; negative values tighten. The <leading=> tag changes it locally.",
   "osd.opacity": "Overall OSD opacity. 0 transparent, 1 opaque.",
   "osd.font":
-    "Font used for display: a built-in one or a font file (.ttf / .otf / .ttc).\nRARVS OSD: letters, symbols and some kanji. jiskan16 / jiskan24: kana and JIS level 1 and 2 kanji, like a deck with a kanji ROM.\nExample: C:\\Windows\\Fonts\\msgothic.ttc (can display Japanese). Glyphs missing from the font fall back to the built-in font.",
+    "Font used for display: a built-in one or a font file (.ttf / .otf / .ttc).\nRARVS OSD: letters, symbols and some kanji. jiskan16 / jiskan24: kana and JIS level 1 and 2 kanji, like a deck with a kanji ROM.\nRARVS OSD Modern: a smooth font composed of Liberation Mono and Noto Sans JP. Half-width to full-width is 3:5; a 1:2 version is also available.\nExample: C:\\Windows\\Fonts\\msgothic.ttc (can display Japanese). Glyphs missing from the font fall back to the built-in font.",
   "osd.font_index": "Which font inside a .ttc collection to use. For msgothic.ttc, 0 = MS Gothic, 2 = MS P Gothic.",
   "osd.font_dots": "Dots per character height when drawing an external font. 16 gives kanji-ROM-like dot text; 0 draws smoothly. The built-in dot font is 16 dots.",
   "osd.smoothing":

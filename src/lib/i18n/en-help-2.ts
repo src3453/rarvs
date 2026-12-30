@@ -32,10 +32,14 @@ export const help2: Record<string, string> = {
   "decoder.v_integrator_us": "RC integration time constant of the vertical separator. Short triggers falsely on horizontal sync or noise; long misses weak sync.",
   "decoder.vertical_position": "Picture vertical position. Negative moves the picture down, revealing the blanking interval (VITS, caption data) at the top.",
   "decoder.caption_display": "Receiver caption decoder (EIA-608). Reads line 21 / 284 counted from vertical sync and shows 32 columns × 15 rows. Characters with parity errors show as ■; missing bytes drop out.",
-  "decoder.teletext_display": "Receiver teletext decoder (JTES). Slices data lines on 14–16, 21 H / 277–279, 284 H, corrects errors with (272,190) coding, checks CRC, accumulates pages and draws the selected page with a 16-dot kanji ROM. Shows “searching” until the page arrives. VHS luma bandwidth smears the data, so it cannot be received through tape.",
+  "decoder.teletext_display": "Receiver teletext decoder (JTES). Slices data lines on 14–16, 21 H / 277–279, 284 H, corrects errors with (272,190) coding, checks CRC, accumulates pages and draws the selected page. Shows “searching” until the page arrives. VHS luma bandwidth smears the data, so it cannot be received through tape.",
   "decoder.teletext_program": "Program number to receive. If it differs from the transmitted number, nothing is received.",
   "decoder.teletext_page": "Page to display. Pages are sent cyclically every few seconds, so it takes a moment after switching.",
   "decoder.teletext_reveal": "Shows text the sender has concealed, such as quiz answers. Changing the program or page conceals it again.",
+  "decoder.teletext_font":
+    "Font for teletext characters. jiskan16 is the receiver's kanji ROM. Characters are fitted to their display cells.\nRuled lines, mosaics, DRCS and caption symbols do not change. Characters missing from the font are drawn with jiskan16.",
+  "decoder.caption_font":
+    "Font for caption characters. 5×7 dots is the receiver's character generator. Characters are fitted to the 32-column × 15-row grid.\nCharacters missing from the font are drawn with 5×7 dots.",
   "decoder.caption_channel": "Caption channel to show. CC1 is normal captions; CC3 is field-2 captions (e.g. a second language).",
   "signal.horizontal_sync.jitter": "Line-by-line horizontal sync trailing-edge wobble (rms). If horizontal AFC cannot follow, the picture sways sideways.",
   "signal.horizontal_sync.attenuation_pct": "Lowers horizontal sync pulse amplitude. Too weak and horizontal AFC loses sync.",

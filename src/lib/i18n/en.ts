@@ -528,6 +528,8 @@ const labels: Record<string, string> = {
   "decoder.vertical_position": "Picture vertical position",
   "decoder.caption_display": "Caption decoder (lines 21 / 284)",
   "decoder.caption_channel": "Caption decoder channel (CC1–CC4)",
+  "decoder.caption_font": "Caption decoder font",
+  "decoder.teletext_font": "Teletext: font",
   "decoder.teletext_display": "Teletext receiver (JTES)",
   "decoder.teletext_program": "Teletext: program number",
   "decoder.teletext_page": "Teletext: page",

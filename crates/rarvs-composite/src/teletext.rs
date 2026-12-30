@@ -1,12 +1,15 @@
 //! 受像機の文字放送 (JTES) 受信機: VBI のデータラインを読んで、選んだ番組・ページを画面に重ねる。
 //!
 //! パケットの組み立て・番組選択・8 単位符号の解釈は [`rarvs_jtes::program::Receiver`]。ここでは
-//! ユニットスクリーン (248 × 204、1/256 単位) を画面の中央に写し、16 ドットの漢字 ROM (jiskan16) で文字を描く。
+//! ユニットスクリーン (248 × 204、1/256 単位) を画面の中央に写し、16 ドットの漢字 ROM (jiskan16) か、
+//! 選んだ書体 ([`TeletextDecoder::set_font`]) で文字を描く。
 
 use std::sync::Arc;
 
 use rarvs_jtes::code::{self, Cell, Glyph, Rect, Screen};
 use rarvs_jtes::{drcs, mosaic};
+use rarvs_osd::cell::CellFont;
+use rarvs_osd::face::Mask;
 
 use crate::frame::RgbaFrame;
 
@@ -19,6 +22,9 @@ const WIDTH_FRACTION: f32 = HEIGHT_FRACTION * (code::SCREEN_W as f32 / code::SCR
 /// 告示 別表第二十九号 2(2)・3)。告示は暗さを決めていない。TU-TX100 の録画では画素値が 2〜4 割に下がった
 const SHADOW: u8 = 15;
 const SHADOW_LEVEL: f32 = 0.3;
+
+/// 文字発生器 (漢字 ROM) の書体の名前
+pub const ROM_FONT: &str = "jiskan16";
 
 /// 処理待ちの単位 0.1 秒のフィールド数 (59.94 フィールド/秒)
 const FIELDS_PER_TICK: u32 = 6;
@@ -35,6 +41,7 @@ pub struct TeletextDecoder {
     fields: u32,
     /// 処理待ち (TIME 02/0) の途中なら、次に画面が変わる時刻 [0.1 秒]
     resumes_at: Option<u32>,
+    font: CellFont,
 }
 
 impl TeletextDecoder {
@@ -66,6 +73,18 @@ impl TeletextDecoder {
         }
     }
 
+    /// 文字の書体 ([`rarvs_osd::face::open`] の名前)。[`ROM_FONT`] か、読めないフォントなら漢字 ROM で描く。
+    /// 書体にない字、罫線、字幕用符号、外字、モザイクは、書体によらない
+    pub fn set_font(&mut self, name: &str) {
+        if self.font.name() != Some(name) {
+            self.font = CellFont::open(name, ROM_FONT);
+        }
+    }
+
+    pub fn font(&self) -> &CellFont {
+        &self.font
+    }
+
     pub fn screen(&self) -> Option<&Screen> {
         self.screen.as_ref().map(|(_, s)| s)
     }
@@ -73,7 +92,7 @@ impl TeletextDecoder {
     /// 画面に描く。`field_index` はフラッシング (1 秒周期、明滅 1:1) の位相に使う
     pub fn render(&self, frame: &mut RgbaFrame, field_index: u64) {
         if let Some(s) = self.screen() {
-            render_screen(s, frame, field_index);
+            render_screen(s, frame, field_index, &self.font);
         }
     }
 }
@@ -113,7 +132,7 @@ fn fill(frame: &mut RgbaFrame, (x0, y0, x1, y1): (usize, usize, usize, usize), r
 }
 
 /// ユニットスクリーンを `frame` に重ねる
-pub fn render_screen(s: &Screen, frame: &mut RgbaFrame, field_index: u64) {
+pub fn render_screen(s: &Screen, frame: &mut RgbaFrame, field_index: u64, font: &CellFont) {
     let m = Map::new(frame);
     // ラスタ (スーパーでなければ画面全体を塗る)
     if !s.superimpose {
@@ -131,28 +150,58 @@ pub fn render_screen(s: &Screen, frame: &mut RgbaFrame, field_index: u64) {
     if x0 >= x1 || y0 >= y1 {
         return;
     }
-    let mut plane = Plane { x0, y0, w: x1 - x0, h: y1 - y0, colors: vec![code::TRANSPARENT; (x1 - x0) * (y1 - y0)] };
+    let mut plane = Plane { x0, y0, w: x1 - x0, h: y1 - y0, dots: vec![Dot::solid(code::TRANSPARENT); (x1 - x0) * (y1 - y0)] };
     // フラッシングは 1 秒周期で明 (前半) と滅 (後半)
     let dark = (field_index / 30) % 2 == 1;
     for (i, c) in s.cells.iter().enumerate() {
         // 後から書いた区画に隠れる部分は描かない
         for part in s.visible(i) {
-            draw_cell(&mut plane, &m, s, c, part, dark);
+            draw_cell(&mut plane, &m, s, c, part, dark, font);
         }
     }
     let palette: Vec<Option<[u8; 3]>> = (0..16).map(code::cmla_rgb).collect();
-    for (y, row) in plane.colors.chunks_exact(plane.w).enumerate() {
-        for (x, &c) in row.iter().enumerate() {
+    // スーパーでは前景色の半輝度白を使わない (別記第11 注) ので、前景と背景は区別しない
+    let shown = |c: u8, picture: [u8; 3]| {
+        if s.superimpose && c == SHADOW {
+            picture.map(|v| (v as f32 * SHADOW_LEVEL).round() as u8)
+        } else {
+            palette[c as usize & 15].unwrap_or(picture)
+        }
+    };
+    for (y, row) in plane.dots.chunks_exact(plane.w).enumerate() {
+        for (x, d) in row.iter().enumerate() {
             let o = ((y0 + y) * frame.width + x0 + x) * 4;
-            // スーパーでは前景色の半輝度白を使わない (別記第11 注) ので、前景と背景は区別しない
-            if s.superimpose && c == SHADOW {
-                for v in &mut frame.data[o..o + 3] {
-                    *v = (*v as f32 * SHADOW_LEVEL).round() as u8;
-                }
-            } else if let Some(rgb) = palette[c as usize & 15] {
-                frame.data[o..o + 3].copy_from_slice(&rgb);
+            let px = &mut frame.data[o..o + 3];
+            let picture = [px[0], px[1], px[2]];
+            let under = shown(d.under, picture);
+            if d.over == d.under {
+                px.copy_from_slice(&under);
+                continue;
+            }
+            let over = shown(d.over, picture);
+            for k in 0..3 {
+                px[k] = (under[k] as f32 + (over[k] as f32 - under[k] as f32) * d.cover).round() as u8;
             }
         }
+    }
+}
+
+/// 1 画素の色 (CMLA)。なめらかな書体の輪郭では、`under` の上に `over` を割合 `cover` で重ねる
+#[derive(Clone, Copy)]
+struct Dot {
+    under: u8,
+    over: u8,
+    cover: f32,
+}
+
+impl Dot {
+    fn solid(color: u8) -> Dot {
+        Dot { under: color, over: color, cover: 0.0 }
+    }
+
+    /// 混ざった色の、割合の多い方
+    fn main(self) -> u8 {
+        if self.cover >= 0.5 { self.over } else { self.under }
     }
 }
 
@@ -162,7 +211,7 @@ struct Plane {
     y0: usize,
     w: usize,
     h: usize,
-    colors: Vec<u8>,
+    dots: Vec<Dot>,
 }
 
 /// 画素に写した字形
@@ -171,13 +220,15 @@ enum Dots {
     Full,
     /// 横 16 ドットの字形 (`rows` の初めの `n` 行) と、それを置く画素の範囲 (左上と大きさ)
     Font { rows: [u16; 24], n: usize, x: usize, y: usize, w: f32, h: f32 },
+    /// 選んだ書体の字形と、升の左上の画素
+    Smooth { mask: Arc<Mask>, x: i32, y: i32 },
     Mosaic(mosaic::MosaicSet, u8),
     /// 外字と、表示区画の大きさ
     Gaiji(Arc<drcs::Pattern>, (i32, i32)),
 }
 
 impl Dots {
-    fn new(g: Glyph, m: &Map, s: &Screen, c: &Cell) -> Dots {
+    fn new(g: Glyph, m: &Map, s: &Screen, c: &Cell, font: &CellFont) -> Dots {
         match g {
             Glyph::Space => Dots::None,
             Glyph::Full => Dots::Full,
@@ -196,14 +247,37 @@ impl Dots {
                 let (cy, ch) = (c.y as f32, c.h as f32);
                 let gh = ch * n as f32 / 24.0;
                 let (x0, y0, x1, y1) = m.rect(c.x as f32, cy + (ch - gh) / 2.0, c.w as f32, gh);
-                Dots::Font { rows, n, x: x0, y: y0, w: (x1 - x0).max(1) as f32, h: (y1 - y0).max(1) as f32 }
+                let (w, h) = ((x1 - x0).max(1) as f32, (y1 - y0).max(1) as f32);
+                // 罫線 (8 区) は、升の端までつながる漢字 ROM の形で描く
+                if n == 16 && r != 0x28 {
+                    // 中形は標準を横に半分にした区画なので、英数字は半角の字形で描く
+                    let medium = (c.w, c.h) == code::Size::Medium.dims();
+                    let ch = match code::glyph_char(g) {
+                        wide @ '！'..='～' if medium => char::from_u32(wide as u32 - 0xFEE0).unwrap_or(wide),
+                        ch => ch,
+                    };
+                    if let Some(mask) = font.glyph(ch, w, h, if medium { 2.0 * w } else { w }) {
+                        return Dots::Smooth { mask, x: x0 as i32, y: y0 as i32 };
+                    }
+                }
+                Dots::Font { rows, n, x: x0, y: y0, w, h }
             }
         }
     }
 
-    /// 画素 (px, py) が前景か。(u, v) は表示区画の中の位置 (0〜1)
+    /// 画素 (px, py) のうち前景の割合。(u, v) は表示区画の中の位置 (0〜1)
+    fn cover(&self, px: usize, py: usize, u: f32, v: f32) -> f32 {
+        if let Dots::Smooth { mask, x, y } = self {
+            let (col, row) = (px as i32 - x - mask.x, py as i32 - y - mask.y);
+            let inside = (0..mask.w as i32).contains(&col) && (0..mask.h as i32).contains(&row);
+            return if inside { mask.data[row as usize * mask.w + col as usize] } else { 0.0 };
+        }
+        f32::from(self.covers(px, py, u, v))
+    }
+
     fn covers(&self, px: usize, py: usize, u: f32, v: f32) -> bool {
         match *self {
+            Dots::Smooth { .. } => self.cover(px, py, u, v) >= 0.5,
             Dots::None => false,
             Dots::Full => true,
             Dots::Mosaic(set, code) => mosaic::covers(set, code, u, v),
@@ -221,11 +295,11 @@ impl Dots {
 }
 
 /// 表示区画 `c` のうち `part` の範囲を描く
-fn draw_cell(plane: &mut Plane, m: &Map, s: &Screen, c: &Cell, part: Rect, dark: bool) {
+fn draw_cell(plane: &mut Plane, m: &Map, s: &Screen, c: &Cell, part: Rect, dark: bool, font: &CellFont) {
     let to_px = |r: Rect| m.rect(r.x as f32, r.y as f32, r.w as f32, r.h as f32);
     let (cx0, cy0, cx1, cy1) = to_px(c.rect());
     let (x0, y0, x1, y1) = to_px(part);
-    let dots: Vec<Dots> = c.glyphs().map(|g| Dots::new(g, m, s, c)).collect();
+    let dots: Vec<Dots> = c.glyphs().map(|g| Dots::new(g, m, s, c, font)).collect();
     // アンダーラインは区画の最下位置、囲みは区画の内側の端。縮小した画面でも消えないよう 1 画素は残す
     let t = code::UNDERLINE_H;
     let inner = to_px(Rect { x: c.x + t, y: c.y + t, w: c.w - 2 * t, h: c.h - 2 * t });
@@ -243,10 +317,26 @@ fn draw_cell(plane: &mut Plane, m: &Map, s: &Screen, c: &Cell, part: Rect, dark:
         let v = ((py - cy0) as f32 + 0.5) / dh;
         for px in x0..x1.min(plane.x0 + plane.w) {
             let u = ((px - cx0) as f32 + 0.5) / dw;
-            let on = line(px, py)
-                || ((!c.separated || mosaic::separated(u, v)) && dots.iter().any(|d| d.covers(px, py, u, v)));
-            if let Some(color) = c.paint(on, u, v, dark) {
-                plane.colors[(py - plane.y0) * plane.w + px - plane.x0] = color;
+            let cover = if line(px, py) {
+                1.0
+            } else if !c.separated || mosaic::separated(u, v) {
+                dots.iter().map(|d| d.cover(px, py, u, v)).fold(0.0, f32::max)
+            } else {
+                0.0
+            };
+            let dot = &mut plane.dots[(py - plane.y0) * plane.w + px - plane.x0];
+            // 塗り残しが見えないくらいの端数は、丸める
+            if !(0.01..0.99).contains(&cover) {
+                if let Some(color) = c.paint(cover >= 0.5, u, v, dark) {
+                    *dot = Dot::solid(color);
+                }
+                continue;
+            }
+            // 書き込まない側には、前の表示が残る
+            let old = dot.main();
+            let (under, over) = (c.paint(false, u, v, dark), c.paint(true, u, v, dark));
+            if under.is_some() || over.is_some() {
+                *dot = Dot { under: under.unwrap_or(old), over: over.unwrap_or(old), cover };
             }
         }
     }
@@ -288,7 +378,7 @@ mod tests {
         let mut s = Screen::new(superimpose);
         code::Decoder::new(&mut s, code::Area::Body).run(body);
         let mut f = RgbaFrame::new(640, 480);
-        render_screen(&s, &mut f, 0);
+        render_screen(&s, &mut f, 0, &CellFont::default());
         let m = Map::new(&f);
         (f, m)
     }
@@ -326,7 +416,7 @@ mod tests {
         code::Decoder::new(&mut s, code::Area::Body).run(&data);
         let mut f = RgbaFrame::new(640, 480);
         f.data.chunks_exact_mut(4).for_each(|p| p.copy_from_slice(&[200, 100, 0, 255]));
-        render_screen(&s, &mut f, 0);
+        render_screen(&s, &mut f, 0, &CellFont::default());
         let m = Map::new(&f);
         assert_eq!(at(&f, &m, 8.0, 12.0), [60, 30, 0]);
         assert_eq!(at(&f, &m, 24.0, 12.0), [200, 100, 0]);
@@ -470,6 +560,57 @@ mod tests {
     }
 
     #[test]
+    fn chosen_font_draws_the_text() {
+        let text = |size: u8| [&[size][..], &code::encode("{white}A亜")].concat();
+        let draw = |body: &[u8], font: &str| {
+            let mut s = Screen::new(false);
+            code::Decoder::new(&mut s, code::Area::Body).run(body);
+            let mut f = RgbaFrame::new(640, 480);
+            render_screen(&s, &mut f, 0, &CellFont::open(font, ROM_FONT));
+            f.data
+        };
+        for size in [code::NSZ, code::MSZ, code::SSZ] {
+            let rom = draw(&text(size), ROM_FONT);
+            // 読めないフォントは漢字 ROM で描く
+            assert_eq!(draw(&text(size), "no such font.ttf"), rom);
+            let fonts = ["rarvs_osd_modern_regular", "rarvs_osd_modern_bold", "jiskan24", "rarvs_osd_modern_half_bold"].map(|n| draw(&text(size), n));
+            for (i, f) in fonts.iter().enumerate() {
+                assert_ne!(*f, rom, "{i}");
+                // 標準と小形の英数字は全角の字形なので、3:5 版と 1:2 版は同じになる
+                assert!((i == 3 && size != code::MSZ) || fonts[..i].iter().all(|g| g != f), "{i}");
+            }
+        }
+        // 罫線、モザイク、DEL は書体によらない
+        let rules = code::encode("┌─┐");
+        assert_eq!(draw(&rules, "rarvs_osd_modern_bold"), draw(&rules, ROM_FONT));
+        let shapes = [code::DEL, code::ESC, 0x29, 0x32, code::LS1, 0x21];
+        assert_eq!(draw(&shapes, "rarvs_osd_modern_bold"), draw(&shapes, ROM_FONT));
+    }
+
+    /// 輪郭の画素は、文字と背景の間の色になる。書込みモードや極性反転でも、ほかの色は混ざらない
+    #[test]
+    fn smooth_edges_mix_only_two_colours() {
+        let body = [&[code::COL, 0x51, code::BKF + 7][..], &code::encode("亜")].concat();
+        let mut s = Screen::new(false);
+        code::Decoder::new(&mut s, code::Area::Body).run(&body);
+        let mut f = RgbaFrame::new(640, 480);
+        render_screen(&s, &mut f, 0, &CellFont::open("rarvs_osd_modern_regular", ROM_FONT));
+        let m = Map::new(&f);
+        let (x0, y0, x1, y1) = m.rect(0.0, code::HEADER_H as f32, 16.0, 24.0);
+        let mut mixed = 0;
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let o = (y * f.width + x) * 4;
+                // 背景は赤 (255, 0, 0)、文字は白
+                let [r, g, b] = [f.data[o], f.data[o + 1], f.data[o + 2]];
+                assert!(r == 255 && g == b, "{r} {g} {b}");
+                mixed += (g > 0 && g < 255) as u32;
+            }
+        }
+        assert!(mixed > 50, "{mixed}");
+    }
+
+    #[test]
     fn gaiji_dots_fill_the_cell() {
         // 告示 別表第二十五号 2(5): 16 × 24 の字形の 1 ライン目の左端と、24 ライン目の右端
         let mut bits = [0; 48];
@@ -479,7 +620,7 @@ mod tests {
         let mut s = Screen::new(false);
         code::Decoder::new(&mut s, code::Area::Body).run_in(&[code::ESC, 0x28, 0x20, 0x41, 0x21], &mut ctx);
         let mut f = RgbaFrame::new(640, 480);
-        render_screen(&s, &mut f, 0);
+        render_screen(&s, &mut f, 0, &CellFont::default());
         let m = Map::new(&f);
         assert_eq!(extent(&f, &m, 16, 24, WHITE), (0, 0, 15, 23, 2));
     }

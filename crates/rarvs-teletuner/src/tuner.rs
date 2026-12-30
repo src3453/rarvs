@@ -76,6 +76,11 @@ impl Tuner {
         self.decoder.receiver.select(0, program, page);
     }
 
+    /// 文字の書体 ([`TeletextDecoder::set_font`])
+    pub fn set_font(&mut self, name: &str) {
+        self.decoder.set_font(name);
+    }
+
     pub fn key(&mut self, key: Key) {
         let (_, program, page) = self.decoder.receiver.selected();
         match key {
@@ -200,7 +205,7 @@ impl Tuner {
         };
         let mut s = Screen::new(true);
         code::Decoder::new(&mut s, Area::Body).run(&code::encode(&format!("{{white}}{{bg:blue}}{text}")));
-        render_screen(&s, frame, 0);
+        render_screen(&s, frame, 0, self.decoder.font());
     }
 }
 

@@ -1,7 +1,7 @@
 <script lang="ts">
   import {
-    groups, help, getPath, setPath, isActive, applyDiff, retarget,
-    type Control, type Params,
+    groups, help, getPath, setPath, isActive, applyDiff, retarget, setTapeSpeed,
+    type Control, type Params, type TapeSpeed,
   } from "../../src/lib/params.ts";
   import { tapePathCategories } from "../../src/lib/presets.ts";
   import { t, pLabel, pHelp, pOption, pGroupTitle, pGroupNote, pPreset, pPresetCategory, pUnit } from "../../src/lib/i18n.svelte.ts";
@@ -41,6 +41,8 @@
   function set(path: string, value: unknown) {
     const snap = $state.snapshot(params) as Params;
     setPath(snap, path, value);
+    // The tape speed brings its bandwidths, noise and sound.
+    if (path === "deck.tape_speed") return commit(setTapeSpeed(snap, value as TapeSpeed));
     // The standard and the tape format bring their own carriers and bandwidths.
     const retargets = path === "standard" || path === "tape.format";
     commit(retargets ? retarget(snap, snap.standard, snap.tape.format, path === "tape.format") : snap);

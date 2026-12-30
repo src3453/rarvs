@@ -14,12 +14,19 @@
 //!   パリティ誤りの文字は■ (塗りつぶし) で出す。第 2 フィールドの XDS は読み飛ばす
 //!
 //! # 画面表示 ([`CaptionDecoder::render`])
-//! 32 桁 × 15 行の字幕セル (画面の中央 80% ほど) に、黒い背景の箱の上へ 5×7 ドットの文字を描く。
+//! 32 桁 × 15 行の字幕セル (画面の中央 80% ほど) に、黒い背景の箱の上へ 5×7 ドットの文字か、
+//! 選んだ書体 ([`CaptionDecoder::set_font`]) の文字を描く。
 //! 文字の並びの前後に 1 桁ずつ背景を延ばす (実機の字幕デコーダと同じ見え方)。
 
 use rarvs_core::font;
 use rarvs_core::video::RgbaFrame;
+use rarvs_osd::cell::CellFont;
+use rarvs_osd::face::Mask;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+
+/// 文字発生器 (5×7 ドット) の書体の名前
+pub const ROM_FONT: &str = "5x7";
 
 pub const COLS: usize = 32;
 pub const ROWS: usize = 15;
@@ -398,6 +405,7 @@ pub struct CaptionDecoder {
     in_xds: bool,
     /// 表示が変わるたびに増える (描き直しの判定用)
     pub version: u64,
+    font: Arc<CellFont>,
 }
 
 impl Default for CaptionDecoder {
@@ -415,6 +423,7 @@ impl Default for CaptionDecoder {
             data_channel: [0; 2],
             in_xds: false,
             version: 0,
+            font: Arc::default(),
         }
     }
 }
@@ -428,7 +437,17 @@ impl CaptionDecoder {
     pub fn reset(&mut self) {
         let channel = self.channel;
         let version = self.version + 1;
-        *self = Self { channel, version, ..Self::default() };
+        let font = self.font.clone();
+        *self = Self { channel, version, font, ..Self::default() };
+    }
+
+    /// 文字の書体 ([`rarvs_osd::face::open`] の名前)。[`ROM_FONT`] か、読めないフォントなら 5×7 ドットで描く。
+    /// 書体にない字も 5×7 ドットになる
+    pub fn set_font(&mut self, name: &str) {
+        if self.font.name() != Some(name) {
+            self.font = Arc::new(CellFont::open(name, ROM_FONT));
+            self.version += 1;
+        }
     }
 
     /// 表示するチャンネル (CC1〜CC4) を選ぶ。変わったら表示を消す
@@ -738,6 +757,7 @@ impl CaptionDecoder {
         let dw = cw as f32 * 0.8 / 5.0;
         let dh = rh as f32 * 0.92 / 11.0;
         let flash_off = (field_index / 30) % 2 == 1;
+        let half = self.font.half_width();
         for (r, row) in self.displayed.iter().enumerate() {
             for (c, cell) in row.iter().enumerate() {
                 let x0 = left + c * cw;
@@ -757,7 +777,6 @@ impl CaptionDecoder {
                 if cell.style.flash && flash_off {
                     continue;
                 }
-                let g = caption_glyph(cell.ch);
                 let fg = cell.style.fg.rgb();
                 let gx0 = x0 as f32 + (cw as f32 - 5.0 * dw) * 0.5;
                 // 縦: アクセント 2 行 + 本体 7 行 + 下の 1 行 (セディーユ) + 下線
@@ -768,6 +787,14 @@ impl CaptionDecoder {
                     let (xb, yb) = ((fx + fw).round() as usize, (fy + fh).round() as usize);
                     put_rect(frame, xa, ya, xb.saturating_sub(xa).max(1), yb.saturating_sub(ya).max(1), fg);
                 };
+                // 選んだ書体: 半角の幅を桁に合わせ、大文字のアクセントから g の下端までを行の中に収める
+                let em = 0.85 * rh as f32;
+                let mask = half.and_then(|half| self.font.glyph(cell.ch, cw as f32, em, cw as f32 / half));
+                if let Some(mask) = &mask {
+                    let slant = if cell.style.italic { 0.2 } else { 0.0 };
+                    blend_mask(frame, mask, x0, y0 + (0.04 * rh as f32).round() as usize, (0.88 * em, slant), fg);
+                }
+                let g = if mask.is_none() { caption_glyph(cell.ch) } else { CcGlyph { rows: [0; 10] } };
                 for (gy, bits) in g.rows.iter().enumerate() {
                     // 斜体: 上ほど右へずらす
                     let shear = if cell.style.italic { (9 - gy.min(9)) as f32 * dw / 3.0 } else { 0.0 };
@@ -810,6 +837,32 @@ fn put_rect(frame: &mut RgbaFrame, x: usize, y: usize, w: usize, h: usize, rgb: 
         for xx in x..(x + w).min(fw) {
             let o = (yy * fw + xx) * 4;
             frame.data[o..o + 3].copy_from_slice(&rgb);
+        }
+    }
+}
+
+/// 字形を (x, y) を原点に重ねる。`slant` は斜体の傾きで、`base` の高さの行を動かさずに、上ほど右へずらす
+fn blend_mask(frame: &mut RgbaFrame, m: &Mask, x: usize, y: usize, (base, slant): (f32, f32), rgb: [u8; 3]) {
+    let (fw, fh) = (frame.width, frame.height);
+    for (row, src) in m.data.chunks_exact(m.w.max(1)).enumerate() {
+        let line = m.y + row as i32;
+        let yy = y as i32 + line;
+        if !(0..fh as i32).contains(&yy) {
+            continue;
+        }
+        let shift = (base - line as f32 - 0.5) * slant;
+        let (whole, part) = (shift.floor() as i32, shift - shift.floor());
+        let at = |k: i32| usize::try_from(k).ok().and_then(|k| src.get(k)).copied().unwrap_or(0.0);
+        for col in 0..=m.w as i32 {
+            let a = at(col) * (1.0 - part) + at(col - 1) * part;
+            let xx = x as i32 + m.x + col + whole;
+            if a <= 0.0 || !(0..fw as i32).contains(&xx) {
+                continue;
+            }
+            let o = (yy as usize * fw + xx as usize) * 4;
+            for (v, c) in frame.data[o..o + 3].iter_mut().zip(rgb) {
+                *v = (*v as f32 + (c as f32 - *v as f32) * a.min(1.0)).round() as u8;
+            }
         }
     }
 }
@@ -970,6 +1023,41 @@ mod tests {
             d.feed(1 - field, Some([0x80, 0x80]));
         }
         d
+    }
+
+    #[test]
+    fn chosen_font_draws_the_caption() {
+        let mut d = run(&["Agé *it*"], CaptionMode::PopOn, 1, 60);
+        let draw = |d: &CaptionDecoder| {
+            let mut f = RgbaFrame::new(720, 480);
+            d.render(&mut f, 0);
+            f.data
+        };
+        let rom = draw(&d);
+        let mut seen = vec![rom.clone()];
+        for font in ["", "rarvs_osd_modern_regular", "rarvs_osd_modern_bold", "rarvs_osd_modern_half_regular", "rarvs_osd_modern_half_bold", "jiskan16"] {
+            d.set_font(font);
+            // チャンネルを変えて表示を消しても、書体は残る
+            let mut other = d.clone();
+            other.reset();
+            assert_eq!(other.font.name(), Some(font));
+            let data = draw(&d);
+            assert!(data.iter().any(|&v| v > 250) && !seen.contains(&data), "{font}");
+            seen.push(data);
+        }
+        for font in ["no such font.ttf", ROM_FONT] {
+            d.set_font(font);
+            assert_eq!(draw(&d), rom, "{font}");
+        }
+    }
+
+    /// 字幕に出る文字は、記号も含めて RARVS OSD Modern にそろっている
+    #[test]
+    fn modern_font_has_the_caption_characters() {
+        let font = CellFont::open("rarvs_osd_modern_regular", ROM_FONT);
+        for c in (0x20..=0x7F).map(standard_char) {
+            assert!(font.glyph(c, 18.0, 22.0, 30.0).is_some(), "{c}");
+        }
     }
 
     /// 点滅の指定 (FON) は 1 桁の空白を取り、その後の文字だけが点滅する

@@ -4,11 +4,14 @@
 //! rarvs-teletuner <信号.s8 | packet34.bin> [--vfs V] [--line N] [--standard]        ウィンドウで動かす (feature "app")
 //!   … --program 200 --page 7 --seconds 10 [--wav 音.wav] [--ppm 画面.ppm]           書き出し
 //! ```
+//!
+//! 文字の書体は `--font 名前` (rarvs_osd_modern_regular、jiskan24、フォントファイルのパスなど) で選ぶ。
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use rarvs_composite::frame::RgbaFrame;
+use rarvs_composite::teletext::ROM_FONT;
 use rarvs_teletuner::source::{self, Received, Signal};
 use rarvs_teletuner::{Profile, Tuner};
 
@@ -27,6 +30,7 @@ struct Options {
     seconds: f64,
     wav: Option<PathBuf>,
     ppm: Option<PathBuf>,
+    font: String,
 }
 
 fn options() -> Result<Options, String> {
@@ -40,6 +44,7 @@ fn options() -> Result<Options, String> {
         seconds: 10.0,
         wav: None,
         ppm: None,
+        font: ROM_FONT.into(),
     };
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -54,6 +59,7 @@ fn options() -> Result<Options, String> {
             "--page" => o.page = number(&a, args.next())?,
             "--seconds" => o.seconds = number(&a, args.next())?,
             "--wav" => o.wav = args.next().map(Into::into),
+            "--font" => o.font = number(&a, args.next())?,
             "--ppm" => o.ppm = args.next().map(Into::into),
             _ if a.starts_with("--") => return Err(format!("{a} は使えません")),
             _ => input = Some(PathBuf::from(a)),
@@ -66,6 +72,7 @@ fn options() -> Result<Options, String> {
 /// ページを受けてから `seconds` 秒ぶんの音と、最後の画面を書き出す
 fn export(o: &Options, fields: &[Received]) -> Result<(), String> {
     let mut t = Tuner::new(o.profile, WAV_RATE);
+    t.set_font(&o.font);
     t.select(o.program.unwrap_or(0), o.page);
     let mut audio = Vec::new();
     let length = (o.seconds * f64::from(WAV_RATE)) as usize;
@@ -126,7 +133,7 @@ fn run() -> Result<(), String> {
         return export(&o, &fields);
     }
     #[cfg(feature = "app")]
-    return app::run(&fields, o.profile, o.program.map(|p| (p, o.page)));
+    return app::run(&fields, o.profile, o.program.map(|p| (p, o.page)), &o.font);
     #[cfg(not(feature = "app"))]
     Err("ウィンドウで動かすには --features app を付けてビルドしてください".into())
 }

@@ -315,10 +315,12 @@ export type Params = {
     vertical_position: number;
     caption_display: boolean;
     caption_channel: number;
+    caption_font: string;
     teletext_display: boolean;
     teletext_program: number;
     teletext_page: number;
     teletext_reveal: boolean;
+    teletext_font: string;
   };
   capture: {
     enabled: boolean;
@@ -619,7 +621,8 @@ export type Control =
   /** 色 (#rrggbb) */
   | { kind: "color"; path: string; label: string }
   | { kind: "markup"; path: string; label: string }
-  | { kind: "font"; path: string; label: string }
+  /** `without`: 選べない内蔵の書体 */
+  | { kind: "font"; path: string; label: string; without?: string }
   | { kind: "eq"; path: string; label: string };
 
 export type Group = { title: string; note?: string; controls: Control[] };
@@ -1115,6 +1118,14 @@ export const groups: Group[] = [
         ],
       },
       {
+        kind: "select", path: "deck.tape_speed", label: "録画時のテープ速度",
+        options: [
+          { value: "sp", label: "標準 (SP)" },
+          { value: "lp", label: "LP" },
+          { value: "ep", label: "3 倍 (EP)" },
+        ],
+      },
+      {
         kind: "select", path: "tape.luma_model", label: "輝度の FM モデル",
         options: [
           { value: "fm", label: "FM を計算 (変調・伝送路・復調)" },
@@ -1358,14 +1369,6 @@ export const groups: Group[] = [
         ],
       },
       r("deck.still_bits", "スチルメモリのビット数 (0 = なし)", 0, 10, 1, "bit"),
-      {
-        kind: "select", path: "deck.tape_speed", label: "録画時のテープ速度",
-        options: [
-          { value: "sp", label: "標準 (SP)" },
-          { value: "lp", label: "LP" },
-          { value: "ep", label: "3 倍 (EP)" },
-        ],
-      },
       r("deck.search_speed", "サーチ速度", 2, 21, 1, "倍"),
       {
         kind: "select", path: "deck.servo", label: "サーチ中のテープ駆動",
@@ -1642,10 +1645,12 @@ export const groups: Group[] = [
       r("decoder.vertical_position", "画面の上下位置", -30, 30, 0.5, "line"),
       b("decoder.caption_display", "字幕デコーダ (ライン 21 / 284)"),
       r("decoder.caption_channel", "字幕デコーダのチャンネル (CC1〜CC4)", 1, 4, 1),
+      { kind: "font", path: "decoder.caption_font", label: "字幕デコーダのフォント" },
       b("decoder.teletext_display", "文字放送受信機 (JTES)"),
       r("decoder.teletext_program", "文字放送: 番組番号", 0, 999, 1),
       r("decoder.teletext_page", "文字放送: ページ", 1, 99, 1),
       b("decoder.teletext_reveal", "文字放送: 隠された部分を表示"),
+      { kind: "font", path: "decoder.teletext_font", label: "文字放送: フォント", without: "5x7" },
     ],
   },
   {
@@ -2146,7 +2151,8 @@ export const help: Record<string, string> = {
     "フレームスチル: 2 フィールドを使う。縦の解像度は落ちないが、動いているものは細かく揺れる。\n" +
     "早送り・巻き戻しやシークの後は、テープが止まってから溜め直す。止めているあいだにテープの設定を変えても、止めた絵には掛からない。",
   "deck.still_bits": "メモリに入れるときの階調。80 年代の資料では 6 か 8 ビット。少ないほど、なだらかな部分に段が見える。0 なら量子化しない。",
-  "deck.tape_speed": "隣り合うトラックの水平同期のずれ (SP 1.5H、LP 0.75H、EP 0.5H) が変わり、サーチ中の画面の継ぎ目の段差とドラムの補正量が変わる。遅いほどトラックが細く、輝度と色のノイズが増える (LP 6 dB、EP 9.5 dB)。",
+  "deck.tape_speed": "隣り合うトラックの水平同期のずれ (SP 1.5H、LP 0.75H、EP 0.5H) が変わり、サーチ中の画面の継ぎ目の段差とドラムの補正量が変わる。遅いほどトラックが細く、輝度と色のノイズが増える (LP 6 dB、EP 9.5 dB)。\n" +
+    "選ぶと、輝度・クロマの帯域、色の位相ノイズ、ドロップアウト、ジッタ、ヘッド切替の位置、音声のテープ速度・ヒス・ワウ・フラッタも、その速度の値に合わせ直す (カスタムのフォーマットでは、映像の帯域・色の位相ノイズ・ドロップアウトは変えない)。",
   "deck.search_speed": "通常再生の何倍で送るか。N 倍の早送りでは 1 フィールドに N−1 本、巻き戻しでは N+1 本のトラックを横切り、その半分の本数のノイズバーが出る。偶数倍ではフィールドごとにノイズバーが入れ替わる。",
   "deck.servo": "キャプスタンは CTL パルスに位相を合わせるのでノイズバーが止まる。リールは速さだけを合わせるのでノイズバーが流れる。",
   "deck.tracking": "再生ヘッドとトラックの位置関係をずらす。サーチとスチルのノイズの位置が動き、通常再生では外すほど画面の端からノイズが広がる。",
@@ -2173,6 +2179,7 @@ export const help: Record<string, string> = {
   "osd.font":
     "表示に使うフォント。内蔵の書体か、フォントファイル (.ttf / .otf / .ttc) を選ぶ。\n" +
     "RARVS OSD: 英数字と記号、一部の漢字。jiskan16 / jiskan24: JIS 第一・第二水準の漢字とかな。漢字 ROM を積んだデッキ風になる。\n" +
+    "RARVS OSD Modern: Liberation Mono と Noto Sans JP を合成した、なめらかな書体。半角と全角の幅は 3:5 で、1:2 の版もある。\n" +
     "例: C:\\Windows\\Fonts\\msgothic.ttc (日本語も表示できる)。フォントにない文字は内蔵フォントで代用する。",
   "osd.font_index": ".ttc (フォントコレクション) の中のどのフォントを使うか。msgothic.ttc なら 0 = MS ゴシック、2 = MS P ゴシック。",
   "osd.font_dots":
@@ -2371,10 +2378,16 @@ export const help: Record<string, string> = {
   "decoder.v_integrator_us": "垂直同期分離の RC 積分の時定数。短いと水平同期・雑音でも誤トリガし、長いと弱い同期を取り損ねる。",
   "decoder.vertical_position": "画面の上下位置。負にすると画面が下がり、上に帰線区間 (VITS・字幕のデータ) が見えてくる。",
   "decoder.caption_display": "受像機の字幕デコーダ (EIA-608)。垂直同期から数えたライン 21 / 284 を読み、32 桁 × 15 行の字幕を画面に出す。パリティ誤りの文字は■、取れなかったバイトは抜ける。",
-  "decoder.teletext_display": "受像機の文字放送受信機 (JTES)。14〜16・21 H / 277〜279・284 H のデータラインをスライスし、(272,190) 符号で誤り訂正、CRC で検査したデータグループからページを蓄えて、選んだページを 16 ドット漢字 ROM の字形で画面に出す。ページが届くまでは「さがしています」と出る。VHS の輝度帯域ではデータが潰れるので、テープを通すと受からない。",
+  "decoder.teletext_display": "受像機の文字放送受信機 (JTES)。14〜16・21 H / 277〜279・284 H のデータラインをスライスし、(272,190) 符号で誤り訂正、CRC で検査したデータグループからページを蓄えて、選んだページを画面に出す。ページが届くまでは「さがしています」と出る。VHS の輝度帯域ではデータが潰れるので、テープを通すと受からない。",
   "decoder.teletext_program": "受信する番組番号。送出側の番組番号と合わないと何も受からない。",
   "decoder.teletext_page": "表示するページ。ページは数秒ごとに巡回して送られるので、切り替えてから表示まで少し待つ。",
   "decoder.teletext_reveal": "クイズの答えなど、送出側がコンシールで隠した部分を表示する。番組かページを変えると、隠した状態に戻る。",
+  "decoder.teletext_font":
+    "文字放送の文字を描くフォント。jiskan16 が受信機の漢字 ROM の字形。文字は、表示区画の大きさに合わせて描く。\n" +
+    "罫線、モザイク、外字、字幕用の記号は変わらない。フォントにない文字は jiskan16 で描く。",
+  "decoder.caption_font":
+    "字幕の文字を描くフォント。5×7 ドットが、受像機の文字発生器の字形。文字は、32 桁 × 15 行の升に合わせて描く。\n" +
+    "フォントにない文字は 5×7 ドットで描く。",
   "decoder.caption_channel": "表示する字幕のチャンネル。CC1 が普通の字幕、CC3 は第 2 フィールドの字幕 (第 2 言語など)。",
   "signal.horizontal_sync.jitter": "ラインごとの水平同期後縁の揺れ (rms)。水平 AFC が追従しきれないと画像が左右に揺れる。",
   "signal.horizontal_sync.attenuation_pct": "水平同期パルスの振幅を下げる。弱すぎると水平 AFC が同期を見失う。",
@@ -2840,6 +2853,7 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
   "timecode.margin_x": (p) => p.timecode.position !== "top" && p.timecode.position !== "bottom",
   "deck.enabled": (p) => composite(p) && analogTape(p),
   "deck.": (p) => composite(p) && analogTape(p) && p.deck.enabled,
+  "deck.tape_speed": (p) => analogTape(p) && hasTapeSpeeds(p.tape.format),
   "deck.digital_still": (p) => !(p.output.connection === "direct" && p.tape.format.startsWith("betacam")),
   "deck.still_bits": (p) => p.deck.digital_still !== "off",
   "deck.auto_tracking": (p) => p.deck.tracking_shift > 0,
@@ -3011,10 +3025,12 @@ const activeWhen: Record<string, (p: Params) => boolean> = {
   "decoder.vertical_position": analogRx,
   "decoder.caption_display": analogRx,
   "decoder.caption_channel": analogRx,
+  "decoder.caption_font": analogRx,
   "decoder.teletext_display": analogRx,
   "decoder.teletext_program": analogRx,
   "decoder.teletext_page": analogRx,
   "decoder.teletext_reveal": analogRx,
+  "decoder.teletext_font": analogRx,
   "decoder.motion_adaptive": comb3d,
   "decoder.motion_fallback": (p) => comb3d(p) && p.decoder.motion_adaptive,
   "decoder.motion_threshold_ire": (p) => comb3d(p) && p.decoder.motion_adaptive,
@@ -3111,6 +3127,7 @@ const ignoreGroup = new Set([
   "timecode.start",
   "deck.enabled",
   "deck.blue_back",
+  "deck.tape_speed",
   "tape.enabled",
   "tape.format",
   "transport.tracking_error",
@@ -3271,7 +3288,58 @@ const formatSpecs: Record<Exclude<TapeFormat, "custom" | DigitalFormat>, FormatS
   },
 };
 
-/// フォーマットに合わせる値 (カスタムは何も変えない)。
+export type TapeSpeed = Params["deck"]["tape_speed"];
+
+/** SP・LP・EP を選べるフォーマットか (業務用のアナログは 1 つの速度だけ。DV 方式の速度は計算しない) */
+export function hasTapeSpeeds(format: TapeFormat): boolean {
+  return !isDigitalFormat(format) && !isBetacamFormat(format) && !isDirectCompositeFormat(format) && !format.startsWith("umatic");
+}
+
+/** 録画時のテープ速度で変わる値。`tape` はフォーマットの SP の値に対する倍率 */
+type SpeedSpec = {
+  tape: { luma_bw_mhz: number; chroma_bw_khz: number; chroma_phase_noise_deg: number; dropout_rate: number; dropout_length: number };
+  transport: { jitter_samples: number; head_switch_offset: number };
+  audio: { tape_speed: number; hiss_db: number; wow_pct: number; flutter_pct: number };
+};
+// SP は rarvs-ntsc / rarvs-fx の既定値。LP は実測がないので SP と EP の間に置いた値
+const speedSpecs: Record<TapeSpeed, SpeedSpec> = {
+  sp: {
+    tape: { luma_bw_mhz: 1, chroma_bw_khz: 1, chroma_phase_noise_deg: 1, dropout_rate: 1, dropout_length: 1 },
+    transport: { jitter_samples: 0.4, head_switch_offset: 10 },
+    audio: { tape_speed: 1, hiss_db: -52, wow_pct: 0.12, flutter_pct: 0.08 },
+  },
+  lp: {
+    tape: { luma_bw_mhz: 0.87, chroma_bw_khz: 0.85, chroma_phase_noise_deg: 1.5, dropout_rate: 2.2, dropout_length: 0.6 },
+    transport: { jitter_samples: 0.6, head_switch_offset: 13 },
+    audio: { tape_speed: 0.5, hiss_db: -49, wow_pct: 0.16, flutter_pct: 0.1 },
+  },
+  ep: {
+    tape: { luma_bw_mhz: 2.2 / 3, chroma_bw_khz: 0.7, chroma_phase_noise_deg: 2, dropout_rate: 125 / 28, dropout_length: 0.4 },
+    transport: { jitter_samples: 0.8, head_switch_offset: 16 },
+    audio: { tape_speed: 0.333, hiss_db: -46, wow_pct: 0.2, flutter_pct: 0.12 },
+  },
+};
+
+/** フォーマットの SP の値 `tape` を、その速度の値にしたもの (速度で変わる値だけ) */
+function speedTape(tape: DeepPartial<Params["tape"]>, speed: TapeSpeed): DeepPartial<Params["tape"]> {
+  const scaled = Object.entries(speedSpecs[speed].tape).map(([k, m]) => [k, Number(((tape as any)[k] * m).toPrecision(4))]);
+  return Object.fromEntries(scaled);
+}
+
+/// 録画時のテープ速度に合わせる値。映像・走行・音声をまとめて返す (カスタムの映像の帯域などは変えない)
+export function speedDiff(format: TapeFormat, standard: Standard, speed: TapeSpeed): DeepPartial<Params> {
+  const { transport, audio } = speedSpecs[speed];
+  const diff: DeepPartial<Params> = { deck: { tape_speed: speed }, transport: { ...transport }, audio: { ...audio } };
+  if (format !== "custom" && hasTapeSpeeds(format)) diff.tape = speedTape(formatDiff(format, standard).tape!, speed);
+  return diff;
+}
+
+/// 録画時のテープ速度を変え、速度で決まる値を設定し直す
+export function setTapeSpeed(p: Params, speed: TapeSpeed): Params {
+  return applyDiff(p, speedDiff(p.tape.format, p.standard, speed));
+}
+
+/// フォーマットに合わせる値 (カスタムは何も変えない)。テープの速度は SP。
 /// `full` = false なら、テレビ方式で変わる値 (搬送波周波数・低域変換周波数) だけを返す
 export function formatDiff(format: TapeFormat, standard: Standard, full = true): DeepPartial<Params> {
   if (format === "custom") return { tape: { format } };
@@ -3303,9 +3371,15 @@ export function formatDiff(format: TapeFormat, standard: Standard, full = true):
 }
 
 /// テレビ方式とテープのフォーマットに合わせて値を設定し直す。
-/// `fullFormat` = false (方式だけを変えたとき) は、フォーマットの値のうち方式で変わるものだけ合わせる
+/// `fullFormat` = false (方式だけを変えたとき) は、フォーマットの値のうち方式で変わるものだけ合わせる。
+/// 録画時のテープ速度は保つ (速度を選べないフォーマットにしたときは SP に戻す)
 export function retarget(p: Params, standard: Standard, format: TapeFormat, fullFormat = true): Params {
-  return applyDiff(applyDiff(p, standardDiffs[standard]), formatDiff(format, standard, fullFormat));
+  const next = applyDiff(applyDiff(p, standardDiffs[standard]), formatDiff(format, standard, fullFormat));
+  const speed = p.deck.tape_speed;
+  if (!fullFormat || speed === "sp") return next;
+  if (!hasTapeSpeeds(format)) return setTapeSpeed(next, "sp");
+  if (format !== "custom") Object.assign(next.tape, speedTape(next.tape, speed));
+  return next;
 }
 
 // テレビ方式を切り替えたときに合わせる値 (その方式で一般的な値)

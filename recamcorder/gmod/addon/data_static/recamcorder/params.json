@@ -2643,8 +2643,8 @@
      "Font"
     ],
     "h": [
-     "表示に使うフォント。内蔵の書体か、フォントファイル (.ttf / .otf / .ttc) を選ぶ。\nRARVS OSD: 英数字と記号、一部の漢字。jiskan16 / jiskan24: JIS 第一・第二水準の漢字とかな。漢字 ROM を積んだデッキ風になる。\n例: C:\\Windows\\Fonts\\msgothic.ttc (日本語も表示できる)。フォントにない文字は内蔵フォントで代用する。",
-     "Font used for display: a built-in one or a font file (.ttf / .otf / .ttc).\nRARVS OSD: letters, symbols and some kanji. jiskan16 / jiskan24: kana and JIS level 1 and 2 kanji, like a deck with a kanji ROM.\nExample: C:\\Windows\\Fonts\\msgothic.ttc (can display Japanese). Glyphs missing from the font fall back to the built-in font."
+     "表示に使うフォント。内蔵の書体か、フォントファイル (.ttf / .otf / .ttc) を選ぶ。\nRARVS OSD: 英数字と記号、一部の漢字。jiskan16 / jiskan24: JIS 第一・第二水準の漢字とかな。漢字 ROM を積んだデッキ風になる。\nRARVS OSD Modern: Liberation Mono と Noto Sans JP を合成した、なめらかな書体。半角と全角の幅は 3:5 で、1:2 の版もある。\n例: C:\\Windows\\Fonts\\msgothic.ttc (日本語も表示できる)。フォントにない文字は内蔵フォントで代用する。",
+     "Font used for display: a built-in one or a font file (.ttf / .otf / .ttc).\nRARVS OSD: letters, symbols and some kanji. jiskan16 / jiskan24: kana and JIS level 1 and 2 kanji, like a deck with a kanji ROM.\nRARVS OSD Modern: a smooth font composed of Liberation Mono and Noto Sans JP. Half-width to full-width is 3:5; a 1:2 version is also available.\nExample: C:\\Windows\\Fonts\\msgothic.ttc (can display Japanese). Glyphs missing from the font fall back to the built-in font."
     ],
     "k": "text"
    },
@@ -7324,14 +7324,26 @@
     "step": 1
    },
    {
+    "p": "decoder.caption_font",
+    "l": [
+     "字幕デコーダのフォント",
+     "Caption decoder font"
+    ],
+    "h": [
+     "字幕の文字を描くフォント。5×7 ドットが、受像機の文字発生器の字形。文字は、32 桁 × 15 行の升に合わせて描く。\nフォントにない文字は 5×7 ドットで描く。",
+     "Font for caption characters. 5×7 dots is the receiver's character generator. Characters are fitted to the 32-column × 15-row grid.\nCharacters missing from the font are drawn with 5×7 dots."
+    ],
+    "k": "text"
+   },
+   {
     "p": "decoder.teletext_display",
     "l": [
      "文字放送受信機 (JTES)",
      "Teletext receiver (JTES)"
     ],
     "h": [
-     "受像機の文字放送受信機 (JTES)。14〜16・21 H / 277〜279・284 H のデータラインをスライスし、(272,190) 符号で誤り訂正、CRC で検査したデータグループからページを蓄えて、選んだページを 16 ドット漢字 ROM の字形で画面に出す。ページが届くまでは「さがしています」と出る。VHS の輝度帯域ではデータが潰れるので、テープを通すと受からない。",
-     "Receiver teletext decoder (JTES). Slices data lines on 14–16, 21 H / 277–279, 284 H, corrects errors with (272,190) coding, checks CRC, accumulates pages and draws the selected page with a 16-dot kanji ROM. Shows “searching” until the page arrives. VHS luma bandwidth smears the data, so it cannot be received through tape."
+     "受像機の文字放送受信機 (JTES)。14〜16・21 H / 277〜279・284 H のデータラインをスライスし、(272,190) 符号で誤り訂正、CRC で検査したデータグループからページを蓄えて、選んだページを画面に出す。ページが届くまでは「さがしています」と出る。VHS の輝度帯域ではデータが潰れるので、テープを通すと受からない。",
+     "Receiver teletext decoder (JTES). Slices data lines on 14–16, 21 H / 277–279, 284 H, corrects errors with (272,190) coding, checks CRC, accumulates pages and draws the selected page. Shows “searching” until the page arrives. VHS luma bandwidth smears the data, so it cannot be received through tape."
     ],
     "k": "bool"
    },
@@ -7376,6 +7388,18 @@
      "Shows text the sender has concealed, such as quiz answers. Changing the program or page conceals it again."
     ],
     "k": "bool"
+   },
+   {
+    "p": "decoder.teletext_font",
+    "l": [
+     "文字放送: フォント",
+     "Teletext: font"
+    ],
+    "h": [
+     "文字放送の文字を描くフォント。jiskan16 が受信機の漢字 ROM の字形。文字は、表示区画の大きさに合わせて描く。\n罫線、モザイク、外字、字幕用の記号は変わらない。フォントにない文字は jiskan16 で描く。",
+     "Font for teletext characters. jiskan16 is the receiver's kanji ROM. Characters are fitted to their display cells.\nRuled lines, mosaics, DRCS and caption symbols do not change. Characters missing from the font are drawn with jiskan16."
+    ],
+    "k": "text"
    }
   ]
  },

@@ -1,7 +1,7 @@
 // 組み込みプリセット。目的 (ファウンドフッテージ・古いカメラなど) と映像フォーマットでカテゴリに分ける。
 // 名前・説明の英訳は i18n/en.ts の presets / presetNotes / presetCategories (キーは日本語)。
 
-import { standardDiffs, type DeepPartial, type Params } from "#lib/params.ts";
+import { speedDiff, standardDiffs, type DeepPartial, type Params } from "#lib/params.ts";
 
 export type Preset = {
   name: string;
@@ -328,12 +328,7 @@ export const presetCategories: PresetCategory[] = [
         name: "VHS 3 倍 (EP)",
         note: "長時間録画。輪郭がぼけ、色ノイズが増え、音もこもる",
         osd: { ja: "VHS 3ﾊﾞｲ", en: "VHS EP" },
-        diff: {
-          tape: { luma_bw_mhz: 2.2, chroma_bw_khz: 350, chroma_phase_noise_deg: 6, dropout_rate: 0.00125, dropout_length: 160 },
-          transport: { jitter_samples: 0.8, head_switch_offset: 16 },
-          audio: { tape_speed: 0.333, hiss_db: -46, wow_pct: 0.2, flutter_pct: 0.12 },
-          deck: { tape_speed: "ep" },
-        },
+        diff: speedDiff("vhs", "ntsc", "ep"),
       },
       {
         name: "何度も再生したレンタルビデオ",

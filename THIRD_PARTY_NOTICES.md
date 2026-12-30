@@ -129,6 +129,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 | [851手書き雑フォント](https://pm85122.onamae.jp/851fontpage.html) (8:51:22 pm) を改造したもの | reVHS の日本語の手書き文字 | [独自の規約](https://pm85122.onamae.jp/851fontTerm.html)。改造、再配布、商用利用は自由。単品での販売は不可 |
 | jiskan16 | 文字放送の漢字、OSD の書体、RARVS OSD のかなと漢字のもと | [crates/rarvs-jtes/fonts/README.md](crates/rarvs-jtes/fonts/README.md) を参照 |
 | jiskan24、8x16rk・12x24rk (Copyright 1989 by Sony Corp.) | OSD の書体 | [crates/rarvs-osd/fonts/README.md](crates/rarvs-osd/fonts/README.md) を参照 |
+| RARVS OSD Modern ([Liberation Mono](https://github.com/liberationfonts/liberation-fonts) と [Noto Sans JP](https://fonts.google.com/noto/specimen/Noto+Sans+JP) を合成したもの) | OSD、字幕、文字放送の書体 | [SIL OFL 1.1](crates/rarvs-osd/fonts/modern/OFL.txt)。Copyright (c) 2010 Google Corporation with Reserved Font Arimo, Tinos and Cousine. Copyright (c) 2012 Red Hat, Inc. with Reserved Font Name Liberation. (c) 2014-2021 Adobe, with Reserved Font Name 'Source' |
 | 音楽 6 曲、テレビのスピーカーの応答 | reVHS | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。作者と変更点は冒頭の 2 つのファイルを参照 |
 | 8088 MPH のタイトル画面 (Desire/CRTC/Hornet) | 紹介サイト | 権利は作者にある。RARVS の出力例としての引用 |
 

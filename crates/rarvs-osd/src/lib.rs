@@ -21,6 +21,7 @@
 //! assert!(frame.data.iter().any(|&v| v > 200));
 //! ```
 
+pub mod cell;
 pub mod director;
 mod dots;
 pub mod face;

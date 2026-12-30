@@ -19,6 +19,9 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.rarvs-osd]
 opt-level = 3
+# 内蔵の書体 (約 8000 字) を読むのに時間がかかる
+[profile.dev.package.fontdue]
+opt-level = 3
 [profile.dev.package.rarvs-composite]
 opt-level = 3
 [profile.dev.package.rarvs-magnetic-core]

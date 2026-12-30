@@ -7,4 +7,5 @@ license.workspace = true
 
 [dependencies]
 rarvs-core = { path = "../rarvs-core" }
+rarvs-osd = { path = "../rarvs-osd" }
 serde.workspace = true

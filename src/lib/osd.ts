@@ -157,6 +157,10 @@ export const BUILTIN_FONTS: { value: string; key: string; ja: string }[] = [
   { value: "", key: "osdEd.font.vcr", ja: "内蔵 RARVS OSD (16 ドット)" },
   { value: "jiskan16", key: "osdEd.font.jiskan16", ja: "内蔵 jiskan16 (漢字 16 ドット)" },
   { value: "jiskan24", key: "osdEd.font.jiskan24", ja: "内蔵 jiskan24 (漢字 24 ドット)" },
+  { value: "rarvs_osd_modern_regular", key: "osdEd.font.modern", ja: "内蔵 RARVS OSD Modern" },
+  { value: "rarvs_osd_modern_bold", key: "osdEd.font.modernBold", ja: "内蔵 RARVS OSD Modern (太字)" },
+  { value: "rarvs_osd_modern_half_regular", key: "osdEd.font.modernHalf", ja: "内蔵 RARVS OSD Modern 1:2" },
+  { value: "rarvs_osd_modern_half_bold", key: "osdEd.font.modernHalfBold", ja: "内蔵 RARVS OSD Modern 1:2 (太字)" },
   { value: "5x7", key: "osdEd.font.5x7", ja: "内蔵 5×7 ドット" },
 ];
 

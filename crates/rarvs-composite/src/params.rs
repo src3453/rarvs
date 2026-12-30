@@ -478,6 +478,8 @@ pub struct DecoderParams {
     pub caption_display: bool,
     /// 字幕デコーダで表示するチャンネル (1〜4 = CC1〜CC4)
     pub caption_channel: u8,
+    /// 字幕デコーダの書体 ([`rarvs_osd::face::open`] の名前かパス)。"5x7" は受像機の文字発生器
+    pub caption_font: String,
     /// 文字放送受信機 (JTES): 14〜16・21 H / 277〜279・284 H を読み、選んだ番組・ページを画面に出す (NTSC)
     pub teletext_display: bool,
     /// 文字放送受信機で選ぶ番組番号 (マガジン 1、0〜999)
@@ -486,6 +488,8 @@ pub struct DecoderParams {
     pub teletext_page: u8,
     /// 文字放送受信機: コンシールで隠した部分を表示する
     pub teletext_reveal: bool,
+    /// 文字放送受信機の書体 ([`rarvs_osd::face::open`] の名前かパス)。"jiskan16" は受信機の漢字 ROM
+    pub teletext_font: String,
 }
 
 /// 色副搬送波 PLL と PAL アイデントがバーストを有効とみなす最小の振幅 [IRE]
@@ -538,10 +542,12 @@ impl Default for DecoderParams {
             vertical_position: 0.0,
             caption_display: false,
             caption_channel: 1,
+            caption_font: rarvs_cc::ROM_FONT.into(),
             teletext_display: false,
             teletext_program: 100,
             teletext_page: 1,
             teletext_reveal: false,
+            teletext_font: crate::teletext::ROM_FONT.into(),
         }
     }
 }

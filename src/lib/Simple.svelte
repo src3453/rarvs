@@ -16,10 +16,10 @@
     type RfStage,
     type Signal,
   } from "#lib/simple.ts";
-  import { isDigitalFormat, type Connection, type Params, type Standard, type TapeFormat, tunerIn } from "#lib/params.ts";
+  import { groups, hasTapeSpeeds, isDigitalFormat, type Connection, type Control, type Params, type Standard, type TapeFormat, type TapeSpeed, tunerIn } from "#lib/params.ts";
   import PresetMenu from "#lib/PresetMenu.svelte";
   import { tapePathCategories, type Preset } from "#lib/presets.ts";
-  import { pOption, sourceName, t } from "#lib/i18n.svelte.ts";
+  import { pLabel, pOption, sourceName, t } from "#lib/i18n.svelte.ts";
 
   let {
     params,
@@ -28,6 +28,7 @@
     onPickFile,
     onOpenCamera,
     onSetFormat,
+    onSetSpeed,
     onSetStandard,
     onApplyPreset,
   }: {
@@ -37,9 +38,13 @@
     onPickFile: () => void;
     onOpenCamera: () => void;
     onSetFormat: (f: TapeFormat) => void;
+    onSetSpeed: (s: TapeSpeed) => void;
     onSetStandard: (s: Standard) => void;
     onApplyPreset: (preset: Preset) => void;
   } = $props();
+
+  /** テープ速度の名前と選択肢は詳細モードと同じ */
+  const speedControl = groups.flatMap((g) => g.controls).find((c) => c.path === "deck.tape_speed") as Extract<Control, { kind: "select" }>;
 
   /** 代替経路 (MUSE / W-VHS / DVD / LD / CED / VCD) が有効な間は経路をいじらせない */
   let altPaths = $derived(params.muse.enabled || params.wvhs.enabled || params.dvd.enabled || params.ld.enabled || params.ced.enabled || params.vcd.enabled);
@@ -296,6 +301,14 @@
         {/each}
       </select>
     </label>
+    {#if hasTapeSpeeds(params.tape.format)}
+      <label class="field">
+        {pLabel(speedControl.path, speedControl.label)}
+        <select value={params.deck.tape_speed} onchange={(e) => onSetSpeed((e.target as HTMLSelectElement).value as TapeSpeed)}>
+          {#each speedControl.options as o (o.value)}<option value={o.value}>{pOption(speedControl.path, o.value, o.label)}</option>{/each}
+        </select>
+      </label>
+    {/if}
     {#if isDigitalFormat(params.tape.format)}
       <p class="note">{t("simple.deck.digital", "DV は詳細モードで設定します")}</p>
     {/if}

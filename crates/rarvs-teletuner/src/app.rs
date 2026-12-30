@@ -83,9 +83,10 @@ const KEYS: [(K, Key); 7] = [
     (K::PageDown, Key::NextPage),
 ];
 
-pub fn run(fields: &[Received], profile: Profile, page: Option<(u16, u8)>) -> Result<(), String> {
+pub fn run(fields: &[Received], profile: Profile, page: Option<(u16, u8)>, font: &str) -> Result<(), String> {
     let mut audio = open_audio().map_err(|e| eprintln!("音なしで動かします: {e}")).ok();
     let mut tuner = Tuner::new(profile, audio.as_ref().map_or(48_000, |a| a.rate));
+    tuner.set_font(font);
     if let Some((program, page)) = page {
         tuner.select(program, page);
     }

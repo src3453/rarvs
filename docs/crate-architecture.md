@@ -47,7 +47,7 @@
 ```text
 rarvs-core
   ├── rarvs-magnetic-core
-  ├── rarvs-cc
+  ├── rarvs-cc ── rarvs-osd
   ├── rarvs-jtes
   ├── rarvs-dv
   ├── rarvs-betacam ── rarvs-tape

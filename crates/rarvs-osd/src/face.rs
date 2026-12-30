@@ -5,9 +5,13 @@
 //!   画面上で正方形になるよう拡大する。漢字 ROM を持つキャラクタジェネレータ (16 ドット等) 風。
 //! - なめらか (`dots` = 0): 画素単位でアンチエイリアスして描く。
 //!
+//! 内蔵の RARVS OSD Modern ([`modern`]) も TrueType で、いつもなめらかに描く。
+//!
 //! どちらも最後は「セル左上を原点とした、サンプル × ライン単位のカバレッジマスク」にする。
 
 use crate::dots;
+use std::sync::OnceLock;
+
 use rarvs_core::font::{GLYPH_H, GLYPH_W, glyph};
 use crate::jis::Jis;
 use crate::Screen;
@@ -16,6 +20,9 @@ use crate::smooth::Smoothing;
 
 /// 外部フォントの em の高さ [ライン / サイズ]。大文字の高さが内蔵フォント (14 ライン/サイズ) と同程度になる
 const EM_LINES_PER_SIZE: f32 = 18.0;
+
+/// RARVS OSD Modern の半角の送り [ライン / サイズ]。内蔵のドットフォントの半角と同じ
+const MODERN_HALF_LINES: f32 = 9.0;
 
 /// セル左上を原点とするカバレッジ (0..1) のマスク
 #[derive(Clone, Debug, Default)]
@@ -66,6 +73,53 @@ pub enum Face {
     /// jiskan16 / jiskan24。1 字の高さは内蔵のドットフォントと同じ (12 ライン × サイズ)。
     /// ここにない字 (▶ やアイコン) は、内蔵のドットフォントの字で描く
     Jis { font: Jis, aspect: f32, smoothing: Smoothing },
+    /// 内蔵の RARVS OSD Modern (Liberation Mono と Noto Sans JP の合成)。
+    /// ここにない字 (アイコンなど) は、内蔵のドットフォントの字を、ベースラインをそろえて描く
+    Modern { font: &'static fontdue::Font, ascent: f32, descent: f32, aspect: f32, em_lines: f32 },
+}
+
+/// アウトラインの字形を描くのに要るもの
+struct Outline<'a> {
+    font: &'a fontdue::Font,
+    dots: u32,
+    aspect: f32,
+    em_lines: f32,
+    ascent: f32,
+    descent: f32,
+}
+
+/// 内蔵の RARVS OSD Modern のウェイト
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Weight {
+    Regular,
+    Bold,
+}
+
+/// 内蔵の RARVS OSD Modern の、半角と全角の幅の比
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pitch {
+    /// 3:5。欧文は Liberation Mono のままの幅
+    ThreeToFive,
+    /// 1:2。欧文を横に詰めてある
+    OneToTwo,
+}
+
+/// 内蔵の RARVS OSD Modern。データは、初めて使うときに 1 度だけ解釈する
+pub fn modern(pitch: Pitch, weight: Weight, aspect: f32) -> Face {
+    static FONTS: [OnceLock<fontdue::Font>; 4] = [const { OnceLock::new() }; 4];
+    let (i, data): (_, &'static [u8]) = match (pitch, weight) {
+        (Pitch::ThreeToFive, Weight::Regular) => (0, include_bytes!("../fonts/modern/rarvs_osd_modern_regular.ttf")),
+        (Pitch::ThreeToFive, Weight::Bold) => (1, include_bytes!("../fonts/modern/rarvs_osd_modern_bold.ttf")),
+        (Pitch::OneToTwo, Weight::Regular) => (2, include_bytes!("../fonts/modern/rarvs_osd_modern_half_regular.ttf")),
+        (Pitch::OneToTwo, Weight::Bold) => (3, include_bytes!("../fonts/modern/rarvs_osd_modern_half_bold.ttf")),
+    };
+    let font = FONTS[i].get_or_init(|| parse(data, 0).expect("built-in font"));
+    let (ascent, descent) = line_metrics(font);
+    let half = match pitch {
+        Pitch::ThreeToFive => 0.6,
+        Pitch::OneToTwo => 0.5,
+    };
+    Face::Modern { font, ascent, descent, aspect, em_lines: MODERN_HALF_LINES / half }
 }
 
 /// 内蔵のドットフォント。サイズ 2 で 1 ドット = 1.5 ライン、1 字の高さは 24 ライン
@@ -86,7 +140,8 @@ impl Default for Face {
     }
 }
 
-/// 設定の値から書体を作る。空は内蔵のドットフォント、"5x7" "jiskan16" "jiskan24" は内蔵の書体、ほかはファイルのパス
+/// 設定の値から書体を作る。空は内蔵のドットフォント、"5x7" "jiskan16" "jiskan24" "rarvs_osd_modern_regular" "rarvs_osd_modern_bold"
+/// "rarvs_osd_modern_half_regular" "rarvs_osd_modern_half_bold" は内蔵の書体、ほかはファイルのパス
 pub fn open(name: &str, index: u32, dots: u32, screen: &Screen) -> Result<Face, String> {
     let aspect = screen.sample_aspect;
     let jis = |font| Face::Jis { font, aspect, smoothing: Smoothing::NONE };
@@ -95,6 +150,10 @@ pub fn open(name: &str, index: u32, dots: u32, screen: &Screen) -> Result<Face, 
         "5x7" => Face::Builtin { pixel: screen.pixel },
         "jiskan16" => jis(Jis::Dots16),
         "jiskan24" => jis(Jis::Dots24),
+        "rarvs_osd_modern_regular" => modern(Pitch::ThreeToFive, Weight::Regular, aspect),
+        "rarvs_osd_modern_bold" => modern(Pitch::ThreeToFive, Weight::Bold, aspect),
+        "rarvs_osd_modern_half_regular" => modern(Pitch::OneToTwo, Weight::Regular, aspect),
+        "rarvs_osd_modern_half_bold" => modern(Pitch::OneToTwo, Weight::Bold, aspect),
         path => {
             let mut face = load(path, index, dots, aspect)?;
             if let Face::External { pixel, .. } = &mut face {
@@ -113,14 +172,22 @@ pub fn load(path: &str, index: u32, dots: u32, aspect: f32) -> Result<Face, Stri
 
 /// メモリ上のフォントデータから読む
 pub fn load_bytes(data: Vec<u8>, index: u32, dots: u32, aspect: f32) -> Result<Face, String> {
+    let font = parse(&data, index)?;
+    let (ascent, descent) = line_metrics(&font);
+    Ok(Face::External { font: Box::new(font), dots, ascent, descent, aspect, em_lines: EM_LINES_PER_SIZE, smoothing: Smoothing::NONE, pixel: 1.0 })
+}
+
+fn parse(data: &[u8], index: u32) -> Result<fontdue::Font, String> {
     let settings = fontdue::FontSettings { collection_index: index, scale: 64.0, ..Default::default() };
-    let font = fontdue::Font::from_bytes(data, settings).map_err(|e| format!("フォントを解釈できません: {e}"))?;
-    let (ascent, descent) = font
-        .horizontal_line_metrics(1.0)
+    fontdue::Font::from_bytes(data, settings).map_err(|e| format!("フォントを解釈できません: {e}"))
+}
+
+/// ベースラインより上と下の高さ [em]
+fn line_metrics(font: &fontdue::Font) -> (f32, f32) {
+    font.horizontal_line_metrics(1.0)
         .map(|m| (m.ascent, -m.descent))
         .filter(|(a, d)| *a > 0.0 && *d >= 0.0)
-        .unwrap_or((0.8, 0.2));
-    Ok(Face::External { font: Box::new(font), dots, ascent, descent, aspect, em_lines: EM_LINES_PER_SIZE, smoothing: Smoothing::NONE, pixel: 1.0 })
+        .unwrap_or((0.8, 0.2))
 }
 
 /// フォント名 (分かれば) を返す。GUI での確認用。
@@ -163,16 +230,65 @@ struct Bitmap {
 }
 
 impl Face {
+    fn outline(&self) -> Option<Outline<'_>> {
+        match self {
+            Face::External { font, dots, ascent, descent, aspect, em_lines, .. } => {
+                Some(Outline { font, dots: *dots, aspect: *aspect, em_lines: *em_lines, ascent: *ascent, descent: *descent })
+            }
+            Face::Modern { font, ascent, descent, aspect, em_lines } => {
+                Some(Outline { font, dots: 0, aspect: *aspect, em_lines: *em_lines, ascent: *ascent, descent: *descent })
+            }
+            _ => None,
+        }
+    }
+
+    /// `ch` をアウトラインで描くなら、その書体
+    fn outline_of(&self, ch: char) -> Option<Outline<'_>> {
+        self.outline().filter(|o| ch == ' ' || o.font.lookup_glyph_index(ch) != 0)
+    }
+
+    /// 文字を並べる升に合わせて描く。升は幅 `w`、高さ (1 em) `h` 画素で、左上が原点。`em_w` は 1 em の幅 [画素]。
+    /// 字は送りを升の中央に置き、升より広ければ横に縮める。この書体にない字は None
+    pub fn fit(&self, ch: char, w: f32, h: f32, em_w: f32) -> Option<Mask> {
+        // 縮めても線がきれいに残るように、アウトラインは大きめに描いてから面積平均で縮める
+        const OVERSAMPLE: f32 = 4.0;
+        // em の上端からベースラインまで。和文の仮想ボディの標準
+        const BASELINE: f32 = 0.88;
+        if let Some(o) = self.outline_of(ch) {
+            let px = (h.max(em_w) * OVERSAMPLE).ceil().clamp(1.0, 1024.0);
+            let (m, bytes) = o.font.rasterize(ch, px);
+            let (uw, uh) = (em_w / px, h / px);
+            let advance = m.advance_width * uw;
+            let squeeze = (w / advance.max(1e-3)).min(1.0);
+            let raster: Vec<f32> = bytes.iter().map(|&b| b as f32 / 255.0).collect();
+            let x = (w - advance * squeeze) / 2.0 + m.xmin as f32 * uw * squeeze;
+            let y = BASELINE * h - (m.ymin + m.height as i32) as f32 * uh;
+            return Some(resample(&raster, m.width, m.height, uw * squeeze, uh, x, y));
+        }
+        let g = self.bitmap(ch, 1)?;
+        let uw = (em_w / g.h as f32).min(w / g.w as f32);
+        let raster: Vec<f32> = g.dots.iter().map(|&d| d as f32).collect();
+        Some(resample(&raster, g.w, g.h, uw, h / g.h as f32, (w - g.w as f32 * uw) / 2.0, 0.0))
+    }
+
+    /// 半角の数字の送り [em]
+    pub fn half_width(&self) -> f32 {
+        match self.outline_of('0') {
+            Some(o) => o.font.metrics('0', 1.0).advance_width,
+            None => self.bitmap('0', 1).map_or(0.5, |g| g.w as f32 / g.h as f32),
+        }
+    }
+
     /// 内蔵の 5×7 ドットの文字の、1 ドットの大きさ [サンプル, ライン]
     fn builtin_unit(&self, size: u32) -> (f32, f32) {
         match self {
             // 5×7 の 1 ドットは、ドットフォントの 2 ドット
-            Face::Dots { aspect, .. } | Face::Jis { aspect, .. } => (2.0 * dot_lines(size) * aspect, 2.0 * dot_lines(size)),
+            Face::Dots { aspect, .. } | Face::Jis { aspect, .. } | Face::Modern { aspect, .. } => (2.0 * dot_lines(size) * aspect, 2.0 * dot_lines(size)),
             Face::Builtin { pixel } | Face::External { pixel, .. } => (2.0 * size as f32 * pixel, 2.0 * size as f32),
         }
     }
 
-    /// 内蔵のドットフォントと漢字 ROM の字形
+    /// ドットで描く字形 (内蔵のドットフォントと漢字 ROM。RARVS OSD Modern では、アウトラインにない字だけ)
     fn bitmap(&self, ch: char, size: u32) -> Option<Bitmap> {
         let vcr = |font: &dots::Font| {
             let g = font.glyphs.get(&ch)?;
@@ -184,6 +300,7 @@ impl Face {
                 Some((dots, w)) => Some(Bitmap { dots, w, h: font.height(), unit: jis_lines(*font, size) }),
                 None => vcr(dots::builtin()),
             },
+            Face::Modern { .. } if self.outline_of(ch).is_none() => vcr(dots::builtin()),
             _ => None,
         }
     }
@@ -192,9 +309,10 @@ impl Face {
     pub fn has(&self, ch: char) -> bool {
         match self {
             Face::Builtin { .. } => false,
-            Face::External { font, .. } => ch == ' ' || font.lookup_glyph_index(ch) != 0,
+            Face::External { .. } => self.outline_of(ch).is_some(),
             Face::Dots { font, .. } => font.glyphs.contains_key(&ch),
             Face::Jis { .. } => self.bitmap(ch, 1).is_some(),
+            Face::Modern { .. } => self.outline_of(ch).is_some() || self.bitmap(ch, 1).is_some(),
         }
     }
 
@@ -214,16 +332,17 @@ impl Face {
     /// 縦横の倍率 (横, 縦) と角の補間を指定してマスクを作る。内蔵のドットフォントでは、補間は使わない
     pub fn mask_with(&self, ch: char, size: u32, (sx, sy): (f32, f32), mut smoothing: Smoothing) -> Mask {
         let base = self.baseline(size) as f32;
-        if matches!(self, Face::Dots { .. }) {
+        if matches!(self, Face::Dots { .. } | Face::Modern { .. }) {
             smoothing = Smoothing::NONE;
         }
         let (raster, w, h, uw, uh, ox, oy) = match self {
-            Face::External { font, dots, aspect, em_lines, .. } if self.has(ch) => {
-                let (uw, uh, px) = raster_unit(size, *dots, *aspect, *em_lines);
+            Face::External { .. } | Face::Modern { .. } if self.outline_of(ch).is_some() => {
+                let Outline { font, dots, aspect, em_lines, .. } = self.outline().unwrap();
+                let (uw, uh, px) = raster_unit(size, dots, aspect, em_lines);
                 let (m, bytes) = font.rasterize(ch, px);
                 let ox = m.xmin as f32 * uw;
                 let oy = base - (m.ymin + m.height as i32) as f32 * uh;
-                if *dots == 0 {
+                if dots == 0 {
                     let raster: Vec<f32> = bytes.iter().map(|&b| b as f32 / 255.0).collect();
                     return resample(&raster, m.width, m.height, uw * sx, uh * sy, ox * sx, oy * sy);
                 }
@@ -234,10 +353,14 @@ impl Face {
                 let g = self.bitmap(ch, size).unwrap();
                 (g.dots, g.w, g.h, g.unit * aspect, g.unit, 0.0, 0.0)
             }
+            Face::Modern { aspect, .. } if self.has(ch) => {
+                let g = self.bitmap(ch, size).unwrap();
+                (g.dots, g.w, g.h, g.unit * aspect, g.unit, 0.0, (base - dots::ASCENT as f32 * g.unit).round())
+            }
             _ => {
                 // 内蔵の 5×7 ドットの字 (外部フォントの代用時はベースラインを揃える)。
                 // ドットフォントの英数字は 1 ドット下げて描いてあるので、それにそろえる
-                let down = if let Face::Dots { .. } | Face::Jis { .. } = self { dot_lines(size) } else { 0.0 };
+                let down = if let Face::Dots { .. } | Face::Jis { .. } | Face::Modern { .. } = self { dot_lines(size) } else { 0.0 };
                 let (uw, uh) = self.builtin_unit(size);
                 let raster =
                     glyph(ch).iter().flat_map(|row| (0..GLYPH_W).map(move |c| (row >> (GLYPH_W - 1 - c)) & 1)).collect();
@@ -253,14 +376,15 @@ impl Face {
 impl Metrics for Face {
     fn advance(&self, ch: char, size: u32) -> i32 {
         match self {
-            Face::External { font, dots, aspect, em_lines, .. } if self.has(ch) => {
-                let (uw, _, px) = raster_unit(size, *dots, *aspect, *em_lines);
+            Face::External { .. } | Face::Modern { .. } if self.outline_of(ch).is_some() => {
+                let Outline { font, dots, aspect, em_lines, .. } = self.outline().unwrap();
+                let (uw, _, px) = raster_unit(size, dots, aspect, em_lines);
                 (font.metrics(ch, px).advance_width * uw).round() as i32
             }
             Face::Dots { font, aspect } => {
                 (font.glyphs.get(&ch).map_or(dots::HALF, |g| g.w) as f32 * dot_lines(size) * aspect).round() as i32
             }
-            Face::Jis { aspect, .. } => {
+            Face::Jis { aspect, .. } | Face::Modern { aspect, .. } => {
                 let (w, unit) = self.bitmap(ch, size).map_or((dots::HALF, dot_lines(size)), |g| (g.w, g.unit));
                 (w as f32 * unit * aspect).round() as i32
             }
@@ -271,20 +395,23 @@ impl Metrics for Face {
     fn dot(&self, size: u32) -> (f32, f32) {
         match self {
             Face::Builtin { pixel } => (size as f32 * pixel, size as f32),
-            Face::Dots { aspect, .. } | Face::Jis { aspect, .. } | Face::External { aspect, .. } => {
+            Face::Dots { aspect, .. } | Face::Jis { aspect, .. } | Face::External { aspect, .. } | Face::Modern { aspect, .. } => {
                 (dot_lines(size) * aspect, dot_lines(size))
             }
         }
     }
 
     fn spacing(&self, ch: char, size: u32) -> i32 {
-        if self.has(ch) || matches!(self, Face::Dots { .. } | Face::Jis { .. }) { 0 } else { self.builtin_unit(size).0.round() as i32 }
+        if self.has(ch) || matches!(self, Face::Dots { .. } | Face::Jis { .. } | Face::Modern { .. }) { 0 } else { self.builtin_unit(size).0.round() as i32 }
     }
 
     fn baseline(&self, size: u32) -> i32 {
         match self {
             Face::Builtin { .. } => GLYPH_H as i32 * 2 * size as i32,
-            Face::External { ascent, em_lines, .. } => (ascent * em_lines * size as f32).round() as i32,
+            Face::External { .. } | Face::Modern { .. } => {
+                let o = self.outline().unwrap();
+                (o.ascent * o.em_lines * size as f32).round() as i32
+            }
             Face::Dots { .. } => (dots::ASCENT as f32 * dot_lines(size)).round() as i32,
             Face::Jis { font, .. } => (font.ascent() as f32 * jis_lines(*font, size)).round() as i32,
         }
@@ -294,8 +421,9 @@ impl Metrics for Face {
         match self {
             Face::Builtin { .. } => GLYPH_H as i32 * 2 * size as i32,
             Face::Dots { .. } | Face::Jis { .. } => (dots::HEIGHT as f32 * dot_lines(size)).round() as i32,
-            Face::External { ascent, descent, em_lines, .. } => {
-                ((ascent + descent) * em_lines * size as f32).round() as i32
+            Face::External { .. } | Face::Modern { .. } => {
+                let o = self.outline().unwrap();
+                ((o.ascent + o.descent) * o.em_lines * size as f32).round() as i32
             }
         }
     }
@@ -404,6 +532,53 @@ mod tests {
     fn the_dot_font_is_drawn_as_it_is() {
         let face = vcr(1.18);
         assert_eq!(face.mask_with('/', 2, (1.0, 1.0), Smoothing::default()).data, face.mask('/', 2).data);
+    }
+
+    /// RARVS OSD Modern: 半角の送りは RARVS OSD と同じで、全角はその 5/3 か 2 倍。JIS X 0208 の字がそろい、アイコンも出る
+    #[test]
+    fn modern_covers_jis_and_keeps_the_half_width() {
+        use {Pitch::*, Weight::*};
+        for (pitch, weight, full) in [(ThreeToFive, Regular, 60), (ThreeToFive, Bold, 60), (OneToTwo, Regular, 72), (OneToTwo, Bold, 72)] {
+            let face = modern(pitch, weight, 1.0);
+            assert_eq!([face.advance('A', 4), face.advance('ｱ', 4), face.advance('亜', 4)], [36, 36, full]);
+            assert_eq!(face.advance('A', 4), vcr(1.0).advance('A', 4));
+            for row in 0x21..=0x74u8 {
+                for cell in 0x21..=0x7E {
+                    if let Some(ch) = rarvs_jtes::font::glyph16(row, cell).map(|_| rarvs_jtes::code::glyph_char(rarvs_jtes::code::Glyph::Jis(row, cell))) {
+                        assert!(face.outline_of(ch).is_some(), "{ch} {row:x} {cell:x}");
+                    }
+                }
+            }
+            let icon = *dots::builtin().glyphs.keys().find(|c| ('\u{E000}'..='\u{F8FF}').contains(*c)).unwrap();
+            assert!(face.outline_of(icon).is_none() && face.has(icon));
+            assert!(face.mask(icon, 2).data.iter().any(|&v| v > 0.9));
+        }
+        for (pitch, weight) in [(ThreeToFive, Regular), (ThreeToFive, Bold), (OneToTwo, Regular), (OneToTwo, Bold)] {
+            // 0 の中央に点はない
+            let m = modern(pitch, weight, 1.0).mask('0', 8);
+            assert_eq!(m.data[m.h / 2 * m.w + m.w / 2], 0.0);
+        }
+        for pitch in [ThreeToFive, OneToTwo] {
+            let ink = |w| modern(pitch, w, 1.0).mask('H', 4).data.iter().sum::<f32>();
+            assert!(ink(Bold) > 1.2 * ink(Regular));
+        }
+    }
+
+    /// 升に合わせた字は、升からはみ出さず、中央に来る
+    #[test]
+    fn fitted_glyphs_stay_in_the_cell() {
+        for face in [modern(Pitch::ThreeToFive, Weight::Regular, 1.0), modern(Pitch::OneToTwo, Weight::Bold, 1.0), open("jiskan24", 0, 0, &Screen::progressive(640, 480, (4, 3), 60.0)).unwrap(), vcr(1.0)] {
+            for (ch, w, em_w) in [('田', 32.0, 32.0), ('H', 32.0, 32.0), ('田', 16.0, 32.0), ('H', 16.0, 32.0)] {
+                let Some(m) = face.fit(ch, w, 32.0, em_w) else { continue };
+                assert!(m.x >= 0 && m.x + m.w as i32 <= w as i32 && m.y >= 0 && m.y + m.h as i32 <= 32, "{ch} {w}");
+                let (mut sum, mut at) = (0.0, 0.0);
+                for (i, v) in m.data.iter().enumerate() {
+                    sum += v;
+                    at += v * ((i % m.w) as f32 + 0.5 + m.x as f32);
+                }
+                assert!((at / sum - w / 2.0).abs() < 0.1 * w, "{ch} {w}: {}", at / sum);
+            }
+        }
     }
 
     #[test]
