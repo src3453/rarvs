@@ -404,7 +404,7 @@ export type Params = {
   /** タイムコードの表示 (TCR.00:00:00;00) */
   timecode: {
     enabled: boolean;
-    /** {tc} {hh} {mm} {ss} {ff} {sep} {frame} {field} を置き換える。{hh:1} のように桁数を付けられる */
+    /** {tc} {hh} {mm} {ss} {ff} {sep} {frame} {field} {ld} {chapter} を置き換える。{hh:1} のように桁数を付けられる */
     format: string;
     /** NTSC をドロップフレームで数える。start とともに VITC と OSD の要素にも効く */
     drop_frame: boolean;
@@ -1047,6 +1047,9 @@ export const groups: Group[] = [
           { value: "{hh:1}:{mm}:{ss}.{ff}", label: "1:02:03.04" },
           { value: "{tc}.{field}", label: "01:02:03;04.1" },
           { value: "F{frame:6}", label: "F111582" },
+          { value: "{ld}", label: "LD: 43609 / 0:24:15.01" },
+          { value: "CH{chapter} {ld}", label: "LD: CH44 43609" },
+          { value: "{ld}  {tc}", label: "LD: 43609  00:24:15;02" },
         ],
       },
       b("timecode.drop_frame", "タイムコードをドロップフレームで数える"),
@@ -2134,9 +2137,9 @@ export const help: Record<string, string> = {
   "camera.camera_gamma": "カメラのガンマ補正。ターゲット γ × ガンマ補正 ≒ 0.45 で元の階調になる。",
 
   // OSD
-  "timecode.enabled": "タイムコードを画面に出す。普通はデッキの出力に重ね、再生信号に VITC があればその値を読む (VBI の VITC が記録する。初期値はオン)。VITC がない、または雑音で読めないときは動画の再生位置から作り、ソニーのベータカムのデッキのように、書式の {tcr} を T*R と表示する。OSD の表示がオフでも使える。",
+  "timecode.enabled": "タイムコードを画面に出す。普通はデッキの出力に重ね、再生信号に VITC があればその値を読む (VBI の VITC が記録する。初期値はオン)。VITC がなく LaserDisc のコードがあれば、その番号をタイムコードに変換する。どちらもない、または雑音で読めないときは動画の再生位置から作り、ソニーのベータカムのデッキのように、書式の {tcr} を T*R と表示する。OSD の表示がオフでも使える。",
   "timecode.burn": "録画する映像に文字を焼き込む。文字もテープの劣化を受け、早送り・巻き戻しではノイズバーを境に別のフレームの文字に変わる。値は VITC を読まず、動画の再生位置から直接作る。オフなら再生後のデッキの出力に重ねる。",
-  "timecode.format": "表示する文。{tcr} は TCR (VITC を読めないときは T*R)、{tc} は 00:00:00;00 の形、{hh} {mm} {ss} {ff} は時・分・秒・フレーム、{frame} は通しのフレーム数、{field} はフィールド (1 / 2)、{field:*} はスチルの第 2 フィールドだけ * (ベータカムのデッキの表記)。{hh:1} でゼロ埋めなし、{frame:6} で 6 桁にそろえる。例: {tcr}.{tc}{field:*}、{hh:1}時{mm}分{ss}秒。",
+  "timecode.format": "表示する文。{tcr} は TCR (VITC を読めないときは T*R)、{tc} は 00:00:00;00 の形、{hh} {mm} {ss} {ff} は時・分・秒・フレーム、{frame} は通しのフレーム数、{field} はフィールド (1 / 2)、{field:*} はスチルの第 2 フィールドだけ * (ベータカムのデッキの表記)。{hh:1} でゼロ埋めなし、{frame:6} で 6 桁にそろえる。{ld} は LaserDisc のピクチャ番号 (CAV) か時:分:秒.フレーム (CLV)、{chapter} はチャプタ (読めなければ -)。LaserDisc の {tc} は、最初の絵を開始値として変換した値。例: {tcr}.{tc}{field:*}、{hh:1}時{mm}分{ss}秒。",
   "timecode.drop_frame": "NTSC の 29.97 fps を実時間に合わせるため、毎分 (10 分ごとを除く) の先頭の番号 00 と 01 を飛ばす。オフなら番号を飛ばさず、1 時間で約 3.6 秒遅れる。PAL では効かない。VITC と OSD の要素の値にも効く。",
   "timecode.start": "先頭のフレームの値。時:分:秒:フレームの順に書く。例: 01:00:00:00。VITC と OSD の要素の値にも効く。",
   "timecode.margin_x": "画面の左右の端から文字の枠までの距離。中央に置くときは使わない。",

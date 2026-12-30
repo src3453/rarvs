@@ -99,6 +99,19 @@ impl LdSim {
         p: &LdParams,
         seed: u64,
     ) -> &VideoFrame {
+        self.process_with(input, parity, frame, p, seed, |_| {})
+    }
+
+    /// `overlay` で、プレイヤーの出力 (ケーブルと受像機の手前) の信号に表示を重ねる [`Self::process`]
+    pub fn process_with(
+        &mut self,
+        input: &VideoFrame,
+        parity: u8,
+        frame: u64,
+        p: &LdParams,
+        seed: u64,
+        overlay: impl FnOnce(&mut Field),
+    ) -> &VideoFrame {
         let (aw, h) = self.format.image_size();
         assert_eq!((input.width, input.height), (aw, h));
         let key = (p.clone(), seed);
@@ -126,6 +139,7 @@ impl LdSim {
             .signal
             .process(&mut self.field, &plan, &p.channel, seed);
         self.last_plan = plan;
+        overlay(&mut self.field);
         rarvs_composite::cable::process(&mut self.field, &self.cable, seed);
         self.decoder
             .decode_field(&self.field, &self.receiver, false, &mut self.rgba);

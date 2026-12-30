@@ -12,7 +12,7 @@ use crate::timing::*;
 use rarvs_composite::component::ComponentOut;
 use rarvs_composite::field::Field;
 use rarvs_composite::pal::{self, PB_PER_U, PR_PER_V};
-use rarvs_composite::vbi::Timecode;
+use crate::pipeline::ReadCode;
 use rarvs_fx::params::TbcParams;
 use rarvs_fx::tbc::Tbc;
 use rarvs_tape::deck::DigitalStill;
@@ -26,8 +26,8 @@ const SLOTS: usize = 3;
 /// 書き込んだままの再生信号
 struct Slot {
     field: Field,
-    /// 再生信号から読んだ VITC
-    vitc: Option<Timecode>,
+    /// 再生信号から読んだ VITC と LaserDisc のコード
+    code: ReadCode,
     /// 入力のフレーム番号
     number: Option<u64>,
 }
@@ -58,9 +58,9 @@ impl StillMemory {
     }
 
     /// 再生信号を 1 フィールド書き込む
-    pub fn write(&mut self, field: &Field, vitc: Option<Timecode>, number: Option<u64>) {
+    pub fn write(&mut self, field: &Field, code: ReadCode, number: Option<u64>) {
         let mut slot = if self.slots.len() < SLOTS {
-            Slot { field: Field::new(field.std), vitc: None, number: None }
+            Slot { field: Field::new(field.std), code: ReadCode::default(), number: None }
         } else {
             self.slots.remove(0)
         };
@@ -72,7 +72,7 @@ impl StillMemory {
             f.chroma.copy_from_slice(&field.chroma);
         }
         f.chroma_skew.extend_from_slice(&field.chroma_skew);
-        (slot.vitc, slot.number) = (vitc, number);
+        (slot.code, slot.number) = (code, number);
         self.slots.push(slot);
     }
 
@@ -110,10 +110,10 @@ impl StillMemory {
         }
     }
 
-    /// `field` を止めている絵で置き換え (Y/C 分離)、その絵の VITC を返す。[`Self::ready`] のときだけ呼ぶ
-    pub fn read(&mut self, field: &mut Field, mode: DigitalStill, bits: u32) -> Option<Timecode> {
-        let last = self.pick(mode).last()?;
-        let (vitc, key) = (last.vitc, (mode, bits, last.field.index));
+    /// `field` を止めている絵で置き換え (Y/C 分離)、その絵から読んだコードを返す。[`Self::ready`] のときだけ呼ぶ
+    pub fn read(&mut self, field: &mut Field, mode: DigitalStill, bits: u32) -> ReadCode {
+        let Some(last) = self.pick(mode).last() else { return ReadCode::default() };
+        let (code, key) = (last.code, (mode, bits, last.field.index));
         if self.key != Some(key) {
             self.pictures = self.pick(mode).iter().map(|s| Picture::new(&s.field, bits)).collect();
             self.key = Some(key);
@@ -121,7 +121,7 @@ impl StillMemory {
         let parity = field.parity;
         let picture = self.pictures.iter().find(|p| p.parity == parity).unwrap_or(&self.pictures[0]);
         picture.render(field);
-        vitc
+        code
     }
 }
 
@@ -367,7 +367,7 @@ mod tests {
                     raster::render_blanking(s, &info, f.line_mut(l));
                     f.line_mut(l)[s.active_start..s.active_end()].fill(20.0 + 10.0 * i as f32);
                 }
-                m.write(&f, None, Some(i / 2));
+                m.write(&f, ReadCode::default(), Some(i / 2));
             }
             let level = |m: &mut StillMemory, index: u64| {
                 let mut f = Field::new(s);

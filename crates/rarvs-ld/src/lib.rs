@@ -19,6 +19,7 @@ pub mod disc;
 pub mod format;
 pub mod params;
 pub mod signal;
+pub mod reader;
 mod sim;
 pub mod vbi;
 
@@ -27,4 +28,5 @@ pub use params::{
     LdAudioMode, LdChannelParams, LdDefectParams, LdDiscParams, LdDiscSize, LdDiscType, LdParams,
     LdSide,
 };
+pub use reader::{LdAddress, LdCode, LdReader};
 pub use sim::{LdSim, LdStats};

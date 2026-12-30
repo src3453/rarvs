@@ -17,7 +17,9 @@ use crate::params::{Connection, DecoderParams, DigitalStill, OsdMode, OsdParams,
 use rarvs_fx::rf::RfSim;
 use crate::still::StillMemory;
 use crate::tape::{TapeScan, TapeSim};
-use rarvs_composite::vbi::Timecode;
+use rarvs_composite::vbi::{Timecode, TimecodeClock};
+use rarvs_core::timecode;
+use rarvs_ld::{LdAddress, LdCode, LdReader};
 use rarvs_fx::tbc::Tbc;
 use crate::timing::Standard;
 use rayon::prelude::*;
@@ -106,6 +108,7 @@ pub struct Pipeline {
     timecode: Option<u64>,
     /// タイムコードの文字
     tcr: Osd,
+    ld_reader: LdReader,
     /// 直前のフィールドが受像機のデコーダを通ったか
     decoded: bool,
     pub timings: StageTimings,
@@ -158,6 +161,7 @@ impl Pipeline {
             signal: None,
             timecode: None,
             tcr: Osd::new(std),
+            ld_reader: LdReader::default(),
             decoded: false,
             timings: StageTimings::default(),
         }
@@ -567,15 +571,15 @@ impl Pipeline {
                     }
                 }
             }
-            // タイムコードリーダー: 再生信号の VITC を読む。なければ (読めなければ) 再生位置から作り、表示で区別する
+            // タイムコードリーダー: 再生信号の VITC か、LaserDisc のコードを読む。なければ (読めなければ) 再生位置から作り、表示で区別する
             let read_tcr = show_tcr && !burn_tcr;
-            let mut read = None;
+            let mut read = ReadCode::default();
             if held {
                 read = self.still.read(&mut self.field, still_mode, p.deck.still_bits);
             } else {
                 // メモリには、表示を後から入れても使えるように、いつも値を残す
                 if read_tcr || still_mode != DigitalStill::Off {
-                    read = rarvs_composite::vbi::read_vitc(&self.field);
+                    read = ReadCode { vitc: rarvs_composite::vbi::read_vitc(&self.field), ld: self.ld_reader.read(&self.field) };
                 }
                 if still_mode != DigitalStill::Off {
                     self.still.write(&self.field, read, self.timecode);
@@ -587,11 +591,7 @@ impl Pipeline {
             }
             if read_tcr {
                 // DV のタイムコードは VITC ではなくサブコードにあるので、読めなかったことにはしない
-                let value = match read {
-                    Some(tc) => Tcr::Read(tc),
-                    None if digital => Tcr::Position,
-                    None => Tcr::Unread,
-                };
+                let value = if digital && read.timecode(&p.timecode.clock(), self.field.std).is_none() { Tcr::Position } else { Tcr::Read(read) };
                 if update_tcr(&mut self.tcr, p, value, self.timecode, tcr_field, &self.field) {
                     osd::insert(&self.tcr, &mut self.field, opacity);
                 }
@@ -714,14 +714,67 @@ fn merge_yc(field: &mut Field) {
     field.set_separate(false);
 }
 
+/// 再生信号から読んだ VITC と LaserDisc のコード
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct ReadCode {
+    pub vitc: Option<Timecode>,
+    pub ld: LdCode,
+}
+
+impl ReadCode {
+    /// タイムコードにした値。VITC がなければ、LaserDisc の位置を先頭からのフレーム数にして `clock` で数える
+    fn timecode(&self, clock: &TimecodeClock, s: &Standard) -> Option<Timecode> {
+        self.vitc.or_else(|| Some(clock.at(s, self.ld.address?.frame(s))))
+    }
+}
+
+/// LaserDisc の置換。`{ld}` = CAV はピクチャ番号 (5 桁)、CLV は時:分:秒.フレーム、`{chapter}` = チャプタ (2 桁)。
+/// どちらも桁数を付けられる (`{ld:1}` = ゼロ埋めなし。CLV の時間には効かない)。読めなければ `-` を並べる
+fn expand_ld(code: &LdCode, key: &str) -> Option<String> {
+    let (name, digits) = key.split_once(':').map_or((key, None), |(n, d)| (n, Some(d)));
+    match name {
+        "ld" => match code.address {
+            Some(LdAddress::Picture(n)) => timecode::pad(n as u64, digits, 5),
+            Some(LdAddress::Time { hours, minutes, detail }) => {
+                let tail = detail.map_or(String::new(), |(s, f)| format!(":{s:02}.{f:02}"));
+                Some(format!("{hours}:{minutes:02}{tail}"))
+            }
+            None => Some("-----".into()),
+        },
+        "chapter" => code.chapter.map_or(Some("--".into()), |c| timecode::pad(c as u64, digits, 2)),
+        _ => None,
+    }
+}
+
+/// LaserDisc のプレイヤーの出力に重ねるタイムコード ([`rarvs_ld::LdSim::process_with`] で使う)
+pub struct LdTimecode {
+    osd: Osd,
+    reader: LdReader,
+}
+
+impl LdTimecode {
+    pub fn new(std: &'static Standard) -> Self {
+        Self { osd: Osd::new(std), reader: LdReader::default() }
+    }
+
+    /// 再生信号のコードを読んで、同じ信号に表示を重ねる
+    pub fn overlay(&mut self, field: &mut Field, p: &Params) {
+        if !p.timecode.enabled {
+            return;
+        }
+        let code = ReadCode { vitc: None, ld: self.reader.read(field) };
+        if update_tcr(&mut self.osd, p, Tcr::Read(code), None, TcrField { parity: field.parity, still: false }, field) {
+            osd::insert(&self.osd, field, p.osd.opacity.clamp(0.0, 1.0));
+        }
+    }
+}
+
 /// 表示するタイムコードの出どころ
 #[derive(Clone, Copy)]
 enum Tcr {
-    /// VITC から読んだ値
-    Read(Timecode),
-    /// VITC を読めなかった。値は再生位置から作り、見出しの `{tcr}` を `T*R` にする
-    Unread,
-    /// VITC を通さず、再生位置から作る
+    /// 再生信号から読んだ値。読めていなければ再生位置から作り、見出しの `{tcr}` を `T*R` にする
+    Read(ReadCode),
+    /// 再生信号を通さず、再生位置から作る
     Position,
 }
 
@@ -736,13 +789,16 @@ struct TcrField {
 /// タイムコードの表示を描く。フォント・文字サイズ・日時などは OSD の設定を使う。`frame` は入力のフレーム番号、`shown` はその中のフィールド
 fn update_tcr(osd: &mut Osd, p: &Params, value: Tcr, frame: Option<u64>, shown: TcrField, field: &Field) -> bool {
     let t = &p.timecode;
-    let tc = match value {
-        Tcr::Read(tc) => tc,
-        Tcr::Unread | Tcr::Position => t.clock().at(field.std, frame.unwrap_or(field.frame)),
+    let clock = t.clock();
+    let code = match value {
+        Tcr::Read(code) => code,
+        Tcr::Position => ReadCode::default(),
     };
+    let read = code.timecode(&clock, field.std);
+    let tc = read.unwrap_or_else(|| clock.at(field.std, frame.unwrap_or(field.frame)));
     // 読めないときの見出しは、ソニーのベータカムのデッキと同じ
-    let label = if matches!(value, Tcr::Unread) { "T*R" } else { "TCR" };
-    let text = tc.substitute_marked(field.std, shown.parity, label, shown.still, &t.format.replace("\\n", "\n"));
+    let label = if read.is_none() && matches!(value, Tcr::Read(_)) { "T*R" } else { "TCR" };
+    let text = tc.substitute_marked(field.std, shown.parity, label, shown.still, &|key| expand_ld(&code.ld, key), &t.format.replace("\\n", "\n"));
     let anchor = t.position.anchor();
     let align = ["left", "center", "right"][anchor.0 as usize];
     let bg = if t.background { "black" } else { "none" };
@@ -1140,6 +1196,58 @@ mod timecode_tests {
         check(Some((1235, false)), [false; 4]);
         check(Some((1234, true)), [false; 4]);
         check(Some((1235, true)), [true; 4]);
+    }
+
+    /// LaserDisc の信号では、ディスクの番号と、それを変換したタイムコードを出す。LD シミュレータの出力にも重なる
+    #[test]
+    fn laserdisc_address_is_shown_and_converted() {
+        use rarvs_ld::{LdDiscType, LdFormat, LdParams, LdSim};
+        for (disc_type, native) in [(LdDiscType::Cav, "43609"), (LdDiscType::Clv, "0:24:15.01")] {
+            let mut ld = LdParams::default();
+            (ld.disc.disc_type, ld.disc.chapter) = (disc_type, 44);
+            let mut p = Params::default();
+            (p.encoder.enabled, p.tape.enabled) = (true, false);
+            p.timecode.enabled = true;
+            let s = p.tv();
+            let (w, h) = s.image_size();
+            let text = |p: &Params, format: &str, code: Option<ReadCode>| {
+                let mut p = p.clone();
+                p.timecode.format = format.into();
+                let mut osd = Osd::new(s);
+                let mut v = VideoFrame::new(w, h);
+                let value = code.map_or(Tcr::Position, Tcr::Read);
+                update_tcr(&mut osd, &p, value, Some(0), TcrField { parity: 1, still: false }, &Field::new(s));
+                osd.burn_into(&mut v, 1.0);
+                v.data
+            };
+            let mut sim = LdSim::new(LdFormat::ntsc(w));
+            let mut pipe = Pipeline::new(p.clone());
+            let mut code = ReadCode::default();
+            let mut display = LdTimecode::new(s);
+            let input = VideoFrame::new(w, h);
+            for parity in 0..2 {
+                sim.process_with(&input, parity, 43_608, &ld, 1, |f| {
+                    code.ld = display.reader.read(f);
+                    pipe.set_timecode(Some(7));
+                    pipe.process_signal(f);
+                });
+            }
+            assert_eq!(pipe.ld_reader.read(&Field::new(s)), code.ld, "{disc_type:?}");
+            assert_eq!(code.timecode(&p.timecode.clock(), s).unwrap().to_string(), "00:24:15;02");
+            assert!(text(&p, "{ld} CH{chapter} {tcr} {tc}", Some(code)) == text(&p, &format!("{native} CH44 TCR 00:24:15;02"), None), "{disc_type:?} {code:?}");
+            // 開始値も効く。読めなければ番号は出さない
+            p.timecode.start = "01:00:00:00".into();
+            let want = p.timecode.clock().at(s, 43_608).to_string();
+            assert!(want.starts_with("01:24:15") && text(&p, "{tc}", Some(code)) == text(&p, &want, None));
+            assert!(text(&p, "{tcr} {ld} {chapter}", Some(ReadCode::default())) == text(&p, "T*R ----- --", None));
+            // シミュレータの出力に重なる
+            let mut shown = |on: bool| {
+                p.timecode.enabled = on;
+                let mut display = LdTimecode::new(s);
+                sim.process_with(&input, 0, 43_608, &ld, 1, |f| display.overlay(f, &p)).data.clone()
+            };
+            assert!(shown(true) != shown(false));
+        }
     }
 
     /// 開始値と数え方は VITC にも載り、VITC を読んだ表示と再生位置から作った表示が同じになる

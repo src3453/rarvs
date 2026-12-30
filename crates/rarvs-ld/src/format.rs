@@ -158,12 +158,24 @@ pub struct LdTime {
     pub frame: u8,
 }
 
+/// 1 秒のフレーム数の分子と分母
+fn frame_rate(pal: bool) -> (u64, u64) {
+    if pal { (25, 1) } else { (30_000, 1001) }
+}
+
+/// CLV の時間コードから、先頭から何枚目のフレームかを求める ([`time_code`] の逆)。
+/// 時間は実時間で、NTSC の 1 秒にはフレームが 29.97 枚入る
+pub fn frame_at(t: LdTime, pal: bool) -> u64 {
+    let (num, den) = frame_rate(pal);
+    let secs = (t.hours as u64 * 60 + t.minutes as u64) * 60 + t.seconds as u64;
+    (secs * num).div_ceil(den) + t.frame as u64
+}
+
 pub fn time_code(frame: u64, pal: bool) -> LdTime {
-    let fps = if pal { 25.0f64 } else { 30_000.0 / 1001.0 };
-    let t = frame as f64 / fps;
-    let whole = t.floor();
-    let secs = whole as u64;
-    let frame_in_sec = ((t - whole) * fps).floor() as u8;
+    // 整数で割る (浮動小数点では、丸めの誤差で前のフレームの番号になることがある)
+    let (num, den) = frame_rate(pal);
+    let secs = frame * den / num;
+    let frame_in_sec = (frame - (secs * num).div_ceil(den)) as u8;
     LdTime {
         hours: ((secs / 3600).min(9)) as u8,
         minutes: ((secs / 60) % 60) as u8,
@@ -175,6 +187,15 @@ pub fn time_code(frame: u64, pal: bool) -> LdTime {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clv_time_converts_back_to_frames() {
+        for pal in [false, true] {
+            for n in (0..200_000).step_by(7).chain(0..2000) {
+                assert_eq!(frame_at(time_code(n, pal), pal), n, "pal {pal}");
+            }
+        }
+    }
 
     #[test]
     fn ntsc_carrier_endpoints() {

@@ -623,7 +623,8 @@ fn render_wss(s: &Standard, y: &mut [f32]) {
         let mut bits = vec![true, false];
         bits.extend(data);
         bits.extend(crc6(&data));
-        nrz(y, &bits, us(s, 11.2), 8.0 * s.fs / (4.0 * s.fsc), 4.0, 70.0);
+        // 1 ビットは副搬送波の 8 周期 (2.235 µs)。22 ビットで 49.2 µs になる
+        nrz(y, &bits, us(s, 11.2), 8.0 * s.fs / s.fsc, 4.0, 70.0);
     }
 }
 
@@ -649,6 +650,20 @@ mod tests {
         let (rise, fall) = (cross(true), cross(false));
         assert!((rise[0] - 10.5).abs() < 0.05, "{rise:?}");
         assert!((rise[7] - fall[6] - 3.972).abs() < 0.05, "{rise:?} {fall:?}");
+    }
+
+    /// CGMS-A の基準ビットの幅は 2.235 µs で、22 ビットがラインの有効区間に収まる
+    #[test]
+    fn cgms_timing() {
+        for s in [&NTSC, &NTSC_228] {
+            let mut y = vec![0f32; s.line_samples];
+            render_wss(s, &mut y);
+            let start = us(s, 11.2);
+            let bit = us(s, 2.235);
+            let at = |k: f32| y[(start + k * bit) as usize];
+            assert!(at(0.1) > 60.0 && at(0.9) > 60.0 && at(1.1) < 10.0, "{} {} {}", at(0.1), at(0.9), at(1.1));
+            assert!((start + 22.0 * bit) < (s.active_start + s.active_width) as f32);
+        }
     }
 
     #[test]

@@ -133,23 +133,25 @@ impl Timecode {
             "field" => (parity as u64 % 2 + 1, 1),
             _ => return None,
         };
-        let Some(d) = digits else { return Some(format!("{value:0width$}")) };
-        let (blank, d) = match d.strip_prefix('_') {
-            Some(d) => (true, d),
-            None => (false, d),
-        };
-        let width = d.parse::<usize>().ok().filter(|w| (1..=9).contains(w))?;
-        Some(if blank { format!("{value:width$}") } else { format!("{value:0width$}") })
+        pad(value, digits, width)
     }
 
     /// 文の中の `{名前}` を [`Self::expand`] で置き換える。知らない名前と `\{` はそのまま残す
     pub fn substitute(&self, rate: impl Into<TimecodeRate>, parity: u8, text: &str) -> String {
-        self.substitute_marked(rate, parity, "TCR", false, text)
+        self.substitute_marked(rate, parity, "TCR", false, &|_| None, text)
     }
 
     /// 見出し `{tcr}` を `label` にし、`mark` なら `{field:*}` を第 2 フィールドで `*` にする [`Self::substitute`]。
-    /// どちらもソニーのベータカムのデッキの表記
-    pub fn substitute_marked(&self, rate: impl Into<TimecodeRate>, parity: u8, label: &str, mark: bool, text: &str) -> String {
+    /// どちらもソニーのベータカムのデッキの表記。`extra` は、ほかの名前の値を返す (知らない名前なら None)
+    pub fn substitute_marked(
+        &self,
+        rate: impl Into<TimecodeRate>,
+        parity: u8,
+        label: &str,
+        mark: bool,
+        extra: &dyn Fn(&str) -> Option<String>,
+        text: &str,
+    ) -> String {
         let rate = rate.into();
         let mut out = String::with_capacity(text.len());
         let mut rest = text;
@@ -159,7 +161,7 @@ impl Timecode {
             let value = |key: &str| match key {
                 "tcr" => Some(label.into()),
                 "field:*" if mark && parity % 2 == 1 => Some("*".into()),
-                _ => self.expand(rate, parity, key),
+                _ => extra(key).or_else(|| self.expand(rate, parity, key)),
             };
             let value = rest.strip_prefix('{').and_then(|r| r.split_once('}')).and_then(|(key, after)| Some((value(key)?, after)));
             if let Some((v, after)) = value {
@@ -179,6 +181,17 @@ impl Timecode {
     fn separator(&self) -> char {
         if self.drop_frame { ';' } else { ':' }
     }
+}
+
+/// 置換の桁数の指定 (`5` = ゼロ埋め、`_5` = 空白埋め、なければ `width` 桁にゼロ埋め) に従って数を書く。読めない指定なら None
+pub fn pad(value: u64, digits: Option<&str>, width: usize) -> Option<String> {
+    let Some(d) = digits else { return Some(format!("{value:0width$}")) };
+    let (blank, d) = match d.strip_prefix('_') {
+        Some(d) => (true, d),
+        None => (false, d),
+    };
+    let width = d.parse::<usize>().ok().filter(|w| (1..=9).contains(w))?;
+    Some(if blank { format!("{value:width$}") } else { format!("{value:0width$}") })
 }
 
 /// 時:分:秒:フレーム。ドロップフレームならフレームの前を `;` にする
@@ -224,10 +237,10 @@ mod tests {
         let sub = |t| tc.substitute(&NTSC, 1, t);
         assert_eq!(sub("TCR {tc}"), "TCR 01:02:03:04");
         assert_eq!(sub("{tcr} {tc}"), "TCR 01:02:03:04");
-        let deck = |parity, still| tc.substitute_marked(&NTSC, parity, "TCR", still, "{tcr}.{tc}{field:*}");
+        let deck = |parity, still| tc.substitute_marked(&NTSC, parity, "TCR", still, &|_| None, "{tcr}.{tc}{field:*}");
         assert_eq!([deck(0, true), deck(1, true)], ["TCR.01:02:03:04 ", "TCR.01:02:03:04*"]);
         assert_eq!([deck(0, false), deck(1, false)], ["TCR.01:02:03:04 "; 2]);
-        assert_eq!(tc.substitute_marked(&NTSC, 1, "T*R", false, r"{tcr} {ss} TCR \{tcr}"), r"T*R 03 TCR \{tcr}");
+        assert_eq!(tc.substitute_marked(&NTSC, 1, "T*R", false, &|_| None, r"{tcr} {ss} TCR \{tcr}"), r"T*R 03 TCR \{tcr}");
         assert_eq!(sub("{hh:1}:{mm}:{ss}.{ff:3}"), "1:02:03.004");
         assert_eq!(sub("{hh:_2}時{sep}{field}"), " 1時:2");
         assert_eq!(sub("F{frame:7} {frame}"), "F0111694 111694");

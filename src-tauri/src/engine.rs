@@ -23,6 +23,7 @@ use rarvs_dvdvideo::{DvdFormat, DvdSim};
 use rarvs_fx::audio::AudioProcessor;
 use rarvs_ced::{CedFormat, CedSim, CedStats};
 use rarvs_ld::{LdFormat, LdSim};
+use rarvs_ntsc::pipeline::LdTimecode;
 use rarvs_ntsc::adjust::InputAdjust;
 use rarvs_ntsc::params::{InputParams, SourceParams};
 use rarvs_ntsc::tape::deck::TapeMode;
@@ -1370,8 +1371,10 @@ fn export_ld(
     let mut sim = LdSim::new(ld_format(tv));
     sim.set_decoder_params(&params.decoder);
     sim.set_cable_params(&params.cable);
+    let mut display = LdTimecode::new(tv);
     export_disc(stream, output, audio, envelope, &params, cancel, progress, |input, parity, frame, out| {
-        video_to_rgba(sim.process(input, parity, frame, &params.ld, params.seed), out)
+        let played = sim.process_with(input, parity, frame, &params.ld, params.seed, |f| display.overlay(f, &params));
+        video_to_rgba(played, out)
     })
 }
 
@@ -1981,6 +1984,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
     // LaserDisc の経路 (MUSE / W-VHS が有効ならそちらが優先。DVD/VCD より優先)
     let mut ld_on = pipeline.params().ld.enabled;
     let mut ld_sim: Option<LdSim> = None;
+    let mut ld_timecode: Option<LdTimecode> = None;
     let mut ld_rgba = RgbaFrame::new(0, 0);
     let mut ld_input = rarvs_ntsc::VideoFrame::new(0, 0);
     let mut ld_field = 0u64;
@@ -3095,6 +3099,10 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             let p = pipeline.params();
             let rgb = input.rgb();
             let (w, h) = tv.image_size();
+            if ld_sim.is_none() {
+                ld_timecode = None;
+            }
+            let display = ld_timecode.get_or_insert_with(|| LdTimecode::new(tv));
             let sim = ld_sim.get_or_insert_with(|| {
                 LdSim::new(LdFormat {
                     active_width: w,
@@ -3112,7 +3120,7 @@ fn run(shared: Arc<Shared>, rx: Receiver<Cmd>) {
             rgb_to_video(&rgb, &mut ld_input);
             route_osd.burn_input(&mut ld_input);
             let t = Instant::now();
-            let frame = sim.process(&ld_input, parity, frame_no, &p.ld, p.seed);
+            let frame = sim.process_with(&ld_input, parity, frame_no, &p.ld, p.seed, |f| display.overlay(f, p));
             ld_ms = t.elapsed().as_secs_f32() * 1e3;
             video_to_rgba(frame, &mut ld_rgba);
             route_osd.burn_output(&mut ld_rgba.data);
