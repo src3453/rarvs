@@ -8,6 +8,9 @@ export type Mode =
 /** テープに録画した速さ */
 export type TapeSpeed = "sp" | "lp" | "ep";
 
+/** カセットの種類 */
+export type TapeFormat = "vhs" | "svhs";
+
 export interface DeckState {
   power: boolean;
   tape: string | null;
@@ -25,6 +28,7 @@ export interface DeckState {
   searching: boolean;
   /** 録画の速さ (`speed` はいまの送りの速さ) */
   tape_speed: TapeSpeed;
+  tape_format: TapeFormat;
   hifi: boolean;
   /** 設定のメニューを開いている */
   menu: boolean;
@@ -91,6 +95,7 @@ export interface Card {
   note: string;
   year: number;
   speed: TapeSpeed;
+  format: TapeFormat;
   seconds: number | null;
   wound: number;
   wear: number;

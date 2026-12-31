@@ -3,7 +3,7 @@
 //! 文字は RARVS に内蔵のドットフォントで描く。日本語は半角カナで書く。年は '87、時間は 01h23m45s の形にする。
 //! 濁点と半濁点も 1 文字ぶんの幅を取る。
 
-use crate::library::SLOTS;
+use crate::library::{Format, SLOTS};
 use crate::words::say;
 use rarvs_ntsc::params::Params;
 use rarvs_tape::deck::TapeSpeed;
@@ -112,6 +112,7 @@ pub enum Item {
     Blanks,
     Wear,
     Year,
+    Format,
     Speed,
 }
 
@@ -143,7 +144,7 @@ impl Page {
             }
             Page::Tracking => &[Item::AutoTracking, Item::Tracking],
             Page::Deck => &[Item::AutoPlay, Item::TapeLife, Item::Blanks],
-            Page::Tape => &[Item::Wear, Item::Year, Item::Speed],
+            Page::Tape => &[Item::Wear, Item::Year, Item::Format, Item::Speed],
         }
     }
 }
@@ -172,8 +173,16 @@ pub struct Values {
     pub settings: Settings,
     /// 手動のトラッキング (-1..1)
     pub tracking: f32,
-    /// 入っているテープの傷みと、録画した年と速さ
-    pub tape: Option<(f32, i32, TapeSpeed)>,
+    /// 入っているテープの傷みと、録画した年、種類、録画の速さ
+    pub tape: Option<(f32, i32, Format, TapeSpeed)>,
+}
+
+/// カセットの種類の表示
+pub fn format_name(format: Format) -> &'static str {
+    match format {
+        Format::Vhs => "VHS",
+        Format::Svhs => "S-VHS",
+    }
 }
 
 /// 録画の速さの表示
@@ -273,7 +282,8 @@ fn row(item: Item, v: &Values) -> (&'static str, String) {
         Item::Blanks => (say("ﾛｸｶﾞﾃｰﾌﾟ", "REC TAPES"), s.blanks.to_string()),
         Item::Wear => (say("ｲﾀﾐ", "DAMAGE"), v.tape.map_or("--".to_owned(), |t| format!("{:.0}%", t.0))),
         Item::Year => (say("ﾛｸｶﾞ", "YEAR"), v.tape.map_or("'--".to_owned(), |t| format!("'{:02}", t.1 % 100))),
-        Item::Speed => (say("ﾃｰﾌﾟｿｸﾄﾞ", "SPEED"), v.tape.map_or("--", |t| speed_name(t.2)).to_owned()),
+        Item::Format => (say("ﾌｫｰﾏｯﾄ", "FORMAT"), v.tape.map_or("--", |t| format_name(t.2)).to_owned()),
+        Item::Speed => (say("ﾃｰﾌﾟｿｸﾄﾞ", "SPEED"), v.tape.map_or("--", |t| speed_name(t.3)).to_owned()),
     }
 }
 
@@ -322,7 +332,7 @@ mod tests {
     fn rows_fit_the_screen() {
         let face = face::vcr(rarvs_ntsc::timing::NTSC.sample_aspect());
         let ctx = markup::Context::new("", 0, 60.0);
-        let v = Values { settings: Settings { contrast: -10, tape_life: 6000, ..Settings::default() }, tracking: -1.0, tape: Some((100.0, 1999, TapeSpeed::Ep)) };
+        let v = Values { settings: Settings { contrast: -10, tape_life: 6000, ..Settings::default() }, tracking: -1.0, tape: Some((100.0, 1999, Format::Svhs, TapeSpeed::Ep)) };
         let pages = [Page::Main, Page::Picture, Page::Tracking, Page::Deck, Page::Tape];
         for (japanese, page) in [false, true].into_iter().flat_map(|ja| pages.map(|p| (ja, p))) {
             crate::words::TESTING.set(japanese);

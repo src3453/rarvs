@@ -39,6 +39,15 @@ const DEMOS: [(&str, Words, Words, f32, i32); 7] = [
     ("aquarium", ("熱帯魚", "店頭用"), ("Tropical Fish", "for the shop window"), 26.0, 1992),
 ];
 
+/// カセットの種類。S-VHS は輝度の搬送波を上げて、細かいところまで記録する
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Format {
+    #[default]
+    Vhs,
+    Svhs,
+}
+
 /// テープごとに覚えておくこと
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -54,6 +63,7 @@ pub struct Memory {
     pub year: Option<i32>,
     /// 書き換えた録画の速さ。None なら長さから決めた速さ
     pub speed: Option<TapeSpeed>,
+    pub format: Format,
     /// 段ボール箱で取り寄せた動画か。古くなったら消してよい
     pub fetched: bool,
     /// 最後にデッキに入っていた (取り寄せた) 時刻 [Unix 秒]
@@ -94,6 +104,7 @@ pub struct TapeCard {
     pub year: i32,
     /// 録画の速さ。長さを調べ終わるまでは、書き換えていなければ標準
     pub speed: TapeSpeed,
+    pub format: Format,
     /// 調べ終わるまでは None
     pub seconds: Option<f64>,
     /// 巻き位置 (0 = 巻き戻してある、1 = 終わりまで巻いてある)
@@ -380,6 +391,7 @@ impl Library {
             note,
             year: m.year.unwrap_or(t.year),
             speed,
+            format: m.format,
             seconds,
             wound: seconds.map_or(0.0, |s| (m.pos / (s * crate::media::FIELD_RATE)).clamp(0.0, 1.0) as f32),
             wear: m.wear,
@@ -740,12 +752,13 @@ mod tests {
         assert_eq!(card.speed, TapeSpeed::Sp);
         l.set_seconds(&id, 7600.0);
         assert_eq!(l.card(&id).unwrap().speed, TapeSpeed::Ep);
-        l.update(&id, |m| m.speed = Some(TapeSpeed::Lp));
+        l.update(&id, |m| (m.speed, m.format) = (Some(TapeSpeed::Lp), Format::Svhs));
         l.save();
         assert_eq!(l.card(&id).unwrap().speed, TapeSpeed::Lp);
         let again = Library::open_at(&dir);
         assert_eq!((again.memory[&id].year, again.settings().color), (Some(1988), 3));
         assert_eq!(again.memory[&id].speed, Some(TapeSpeed::Lp));
+        assert_eq!((card.format, again.memory[&id].format), (Format::Vhs, Format::Svhs));
         assert_eq!(std::fs::read(dir.join("第2話.mkv")).unwrap(), b"x");
         assert!(dir.join("tapes.json").is_file());
         // すべて戻しても、ファイルは残る

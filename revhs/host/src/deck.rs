@@ -3,9 +3,9 @@
 //! 走行・ヘッドの軌跡・トラッキングは `rarvs-tape` のモデルがそのまま動く。ここにあるのは、その外側の
 //! カセットの出し入れ、テープの装填、早巻き、カウンタ、画面表示、裏の入力端子に来た映像の録画。
 
-use crate::library::{Library, Loaded, fade, now, slot_seconds, this_year};
+use crate::library::{Format, Library, Loaded, fade, now, slot_seconds, this_year};
 use crate::media::{FIELD_RATE, HEIGHT, Reel, WIDTH, sample_at};
-use crate::osd::{Action, Item, Key, Menu, Settings, Values, speed_name, tracking_bar};
+use crate::osd::{Action, Item, Key, Menu, Settings, Values, format_name, speed_name, tracking_bar};
 use crate::words::say;
 use crate::record::{GOP, Recorder, Saved};
 use crate::sound::MechanismSound;
@@ -189,6 +189,8 @@ pub struct DeckStatus {
     pub searching: bool,
     /// 録画の速さ (`speed` はいまの送りの速さ)
     pub tape_speed: TapeSpeed,
+    /// 入っているカセットの種類
+    pub tape_format: Format,
     pub hifi: bool,
     /// 録画しているか、録画を始めるところ
     pub recording: bool,
@@ -227,6 +229,7 @@ struct Tape {
     /// 録画の速さと、書き換える前の速さ
     speed: TapeSpeed,
     original_speed: TapeSpeed,
+    format: Format,
     counter_zero: f64,
 }
 
@@ -290,7 +293,7 @@ fn clock(seconds: i32) -> String {
 }
 
 /// テープの状態から、録画・再生の経路の設定を作る
-fn tape_params(wear: f32, fade: f32, speed: TapeSpeed, seed: i32) -> Params {
+fn tape_params(wear: f32, fade: f32, format: Format, speed: TapeSpeed, seed: i32) -> Params {
     // 遅いほど揺れが増えて輪郭がぼける。細いトラックで増える雑音は、テープの処理が速度から計算する
     // 細いトラックは小さい傷でも欠けるので、1 個の欠落は短く、数は多い (欠ける量は同じ)
     let (shake, luma, dropout) = match speed {
@@ -299,6 +302,10 @@ fn tape_params(wear: f32, fade: f32, speed: TapeSpeed, seed: i32) -> Params {
         TapeSpeed::Ep => (8.0, 0.85, 0.4),
     };
     let knobs = rarvs_ffi::knobs::Knobs {
+        format_index: match format {
+            Format::Vhs => 0,
+            Format::Svhs => 1,
+        },
         wear: (wear * 0.8) as f64,
         noise: (4.0 + wear * 0.4) as f64,
         shake: (5.0 + wear * 0.32 + shake) as f64,
@@ -344,7 +351,7 @@ impl Deck {
             unrecorded: 0,
             still: 0,
             fields: 0,
-            pipeline: Pipeline::new(tape_params(0.0, 0.0, TapeSpeed::Sp, 0)),
+            pipeline: Pipeline::new(tape_params(0.0, 0.0, Format::Vhs, TapeSpeed::Sp, 0)),
             audio: None,
             cursor: 0,
             sound: MechanismSound::new(),
@@ -371,8 +378,8 @@ impl Deck {
     /// 入っているテープと画質の設定から、信号の経路を作り直す。つなぎ方は変えない
     fn retune(&mut self) {
         let mut p = match &self.tape {
-            Some(t) => tape_params(t.wear, fade(t.year), t.speed, t.seed),
-            None => tape_params(0.0, 0.0, TapeSpeed::Sp, 0),
+            Some(t) => tape_params(t.wear, fade(t.year), t.format, t.speed, t.seed),
+            None => tape_params(0.0, 0.0, Format::Vhs, TapeSpeed::Sp, 0),
         };
         self.settings.apply(&mut p);
         if self.light {
@@ -455,7 +462,7 @@ impl Deck {
                 self.remember();
                 // 同じテープの入れ直しなら、読んでいるあいだに進んだぶんも引き継ぐ
                 if let Some(t) = self.tape.as_ref().filter(|t| t.id == l.id) {
-                    (l.memory.pos, l.memory.wear, l.year, l.speed) = (self.transport.position(), t.wear, t.year, t.speed);
+                    (l.memory.pos, l.memory.wear, l.memory.format, l.year, l.speed) = (self.transport.position(), t.wear, t.format, t.year, t.speed);
                 }
                 (self.wind, self.osd) = (0.0, None);
                 let pos = l.memory.pos.clamp(0.0, l.reel.end() - 2.0);
@@ -472,6 +479,7 @@ impl Deck {
                     protected: l.protected,
                     speed: l.speed,
                     original_speed: l.original_speed,
+                    format: l.memory.format,
                     counter_zero: pos,
                 });
                 self.retune();
@@ -729,7 +737,7 @@ impl Deck {
     fn change(&mut self, item: Item, dir: i32) {
         match item {
             Item::Tracking => self.manual = if dir == 0 { 0.0 } else { (self.manual + dir as f32 * 0.05).clamp(-1.0, 1.0) },
-            Item::Wear | Item::Year | Item::Speed => self.rewrite(item, dir),
+            Item::Wear | Item::Year | Item::Format | Item::Speed => self.rewrite(item, dir),
             Item::AutoPlay => {
                 self.settings.auto_play = !self.settings.auto_play;
                 self.library.lock().unwrap().set_settings(self.settings);
@@ -757,18 +765,24 @@ impl Deck {
         }
     }
 
-    /// 入っているテープの傷みか、録画した年か速さを書き換える
+    /// 入っているテープの傷みか、録画した年か、種類か、録画の速さを書き換える
     fn rewrite(&mut self, item: Item, dir: i32) {
         // 録っている途中で、テープの長さや傷みは変えられない
         if self.recording() {
             return;
         }
-        let Some(t) = self.tape.as_mut().filter(|_| dir != 0 || item == Item::Speed) else { return };
+        let Some(t) = self.tape.as_mut().filter(|_| dir != 0 || matches!(item, Item::Format | Item::Speed)) else { return };
         if item == Item::Wear {
             // 半端な値からは、まず隣の刻みに合わせる
             let at = t.wear.round() / WEAR_STEP;
             let next = if dir > 0 { at.floor() + 1.0 } else { at.ceil() - 1.0 };
             t.wear = (next * WEAR_STEP).clamp(0.0, 100.0);
+        } else if item == Item::Format {
+            t.format = match t.format {
+                Format::Vhs => Format::Svhs,
+                Format::Svhs => Format::Vhs,
+            };
+            self.library.lock().unwrap().update(&t.id, |m| m.format = t.format);
         } else if item == Item::Speed {
             // 端まで行ったら、反対の端に回る。決定ボタンは右と同じ
             t.speed = match (t.speed, dir < 0) {
@@ -1109,7 +1123,7 @@ impl Deck {
             return None;
         }
         if let Some(m) = &self.menu {
-            let tape = self.tape.as_ref().map(|t| (t.wear, t.year, t.speed));
+            let tape = self.tape.as_ref().map(|t| (t.wear, t.year, t.format, t.speed));
             return Some(m.draw(&Values { settings: self.settings, tracking: self.manual, tape }));
         }
         let shadow = |s: &str| format!("<edge=black>{s}</edge>");
@@ -1133,7 +1147,9 @@ impl Deck {
             out += &format!("<pos={},52><align=right>{}\n<align=left>", WIDTH - 64, shadow(self.source.name()));
         }
         if self.tape.is_some() && (standby || self.osd.is_some()) {
-            out += &format!("<pos=64,404>{}\n", shadow(&format!("{}  {}", speed_name(self.tape_speed()), clock(self.counter()))));
+            // 本物の S-VHS デッキのように、S-VHS のときだけ種類を出す
+            let format = if self.tape_format() == Format::Svhs { format!("{} ", format_name(Format::Svhs)) } else { String::new() };
+            out += &format!("<pos=64,404>{}\n", shadow(&format!("{format}{}  {}", speed_name(self.tape_speed()), clock(self.counter()))));
         }
         (!out.is_empty()).then_some(out)
     }
@@ -1201,6 +1217,10 @@ impl Deck {
         self.tape.as_ref().map_or(TapeSpeed::Sp, |t| t.speed)
     }
 
+    fn tape_format(&self) -> Format {
+        self.tape.as_ref().map_or(Format::Vhs, |t| t.format)
+    }
+
     fn counter(&self) -> i32 {
         let zero = self.tape.as_ref().map_or(0.0, |t| t.counter_zero);
         ((self.transport.position() - zero) / FIELD_RATE) as i32
@@ -1263,6 +1283,7 @@ impl Deck {
             tracking: self.manual,
             searching: self.phase == Phase::Run && self.tracking.searching(),
             tape_speed: self.tape_speed(),
+            tape_format: self.tape_format(),
             hifi: self.take.is_some() || (self.phase == Phase::Run && self.transport.locked() && self.unrecorded == 0),
             recording: self.recording(),
             menu: self.menu.is_some(),
@@ -1506,6 +1527,35 @@ mod tests {
         d.swap("demo-bars");
         until(&mut d, "insert", 4000);
         assert_eq!(d.pipeline.params().deck.tape_speed, TapeSpeed::Ep);
+    }
+
+    #[test]
+    fn the_menu_switches_the_tape_format() {
+        let mut d = deck();
+        d.insert("demo-bars");
+        until(&mut d, "play", 4000);
+        let vhs = d.pipeline.params().clone();
+        assert_eq!((d.status().tape_format, vhs.tape.format), (Format::Vhs, rarvs_ntsc::params::TapeFormat::Vhs));
+        use Button::*;
+        // TAPE: FORMAT
+        [Enter, Up, Enter, Up, Up, Right].into_iter().for_each(|b| d.press(b));
+        let p = d.pipeline.params();
+        assert_eq!(p.tape.format, rarvs_ntsc::params::TapeFormat::Svhs);
+        assert!(p.tape.luma_bw_mhz > vhs.tape.luma_bw_mhz * 1.5 && p.tape.fm_white_mhz > vhs.tape.fm_white_mhz);
+        assert_eq!(p.output.connection, vhs.output.connection, "テレビとの線は、さしてあるまま");
+        assert_eq!((d.status().tape_format, d.edited.take().as_deref()), (Format::Svhs, Some("demo-bars")));
+        assert_eq!(d.library.lock().unwrap().card("demo-bars").unwrap().format, Format::Svhs);
+        assert!(d.menu().unwrap().lines().any(|l| l.contains("FORMAT<pos=") && l.contains(">S-VHS")));
+        // 閉じた後の、再生中の表示
+        [Back, Back, Pause, Play].into_iter().for_each(|b| d.press(b));
+        assert!(d.menu().unwrap().contains("S-VHS SP  "), "{:?}", d.menu());
+        // 入れ直しても残り、決定で戻る
+        d.swap("demo-bars");
+        until(&mut d, "insert", 4000);
+        assert_eq!(d.pipeline.params().tape.format, rarvs_ntsc::params::TapeFormat::Svhs);
+        [Enter, Up, Enter, Up, Up, Enter].into_iter().for_each(|b| d.press(b));
+        assert_eq!(d.status().tape_format, Format::Vhs);
+        assert!(!d.menu().unwrap().contains("S-VHS"));
     }
 
     #[test]

@@ -19,11 +19,14 @@ const BANDS = [
   ["#c8432b", "#e39a2d"], ["#1f5f8b", "#6fb1c9"], ["#2f6b4a", "#a9b84a"], ["#b8860b", "#6b3f1d"],
   ["#2b2f36", "#c8432b"], ["#7a2f3c", "#d98f7a"], ["#30507a", "#c9b458"], ["#4b5b3a", "#d6c08a"],
 ];
+/** S-VHS のテープは、黒っぽい地に金か銀の高級品らしい色にする */
+const SUPER_BANDS = [["#14161b", "#c8a24c"], ["#182341", "#c3c9d2"], ["#35121a", "#c8a24c"], ["#14161b", "#c3c9d2"]];
 const INKS = ["#1c2740", "#26221e", "#7c1f1b", "#1d3f34"];
 
 function look(c: Card): Look {
   const r = random(hash(c.id));
-  const [band, band2] = BANDS[Math.floor(r() * BANDS.length)];
+  const bands = c.format === "svhs" ? SUPER_BANDS : BANDS;
+  const [band, band2] = bands[Math.floor(r() * bands.length)];
   // 古いテープほどラベルが焼けている
   const age = Math.min(1, Math.max(0, (new Date().getFullYear() - c.year) / 38));
   const paper = `rgb(${242 - 18 * age}, ${239 - 30 * age}, ${230 - 66 * age})`;
@@ -36,33 +39,43 @@ function drawSpine(card: Card): THREE.CanvasTexture {
     const l = look(card);
     g.fillStyle = l.paper;
     g.fillRect(0, 0, w, h);
+    const svhs = card.format === "svhs";
+    // S-VHS は帯を広げて、速さの上に種類を刷る
+    const band = svhs ? 100 : 62;
     g.fillStyle = l.band;
-    g.fillRect(0, 0, 62, h);
+    g.fillRect(0, 0, band, h);
     g.fillStyle = l.band2;
-    g.fillRect(62, 0, 16, h);
+    g.fillRect(band, 0, 16, h);
     g.fillRect(w - 26, 0, 26, h);
     g.save();
     g.translate(32, h / 2);
-    g.fillStyle = l.paper;
     g.textAlign = "center";
     g.textBaseline = "middle";
-    g.font = `bold 40px ${PRINT}`;
     g.rotate(-Math.PI / 2);
+    if (svhs) {
+      g.fillStyle = l.band2;
+      g.font = `italic bold 38px ${PRINT}`;
+      g.fillText("S-VHS", 0, 2, h - 12);
+      g.translate(0, 40);
+    }
+    g.fillStyle = l.paper;
+    g.font = `bold ${svhs ? 32 : 40}px ${PRINT}`;
     g.fillText(card.speed.toUpperCase(), 0, 2);
     g.restore();
 
     g.fillStyle = l.ink;
     g.textBaseline = "middle";
-    const room = w - 26 - 78 - 170;
+    const start = band + 42;
+    const room = w - 26 - (band + 16) - 170;
     if (vertical(card.title)) {
       g.save();
-      g.translate(104, h / 2);
+      g.translate(start, h / 2);
       g.rotate(-Math.PI / 2);
       column(g, card.title, 92, room, 0.45);
       g.restore();
     } else if (card.title) {
       g.textAlign = "left";
-      fit(g, card.title, 104, h / 2 + 4, room, say(78, 96), HAND, 0.5);
+      fit(g, card.title, start, h / 2 + 4, room, say(78, 96), HAND, 0.5);
     }
     g.textAlign = "right";
     g.font = `34px ${HAND}`;
@@ -89,7 +102,16 @@ function drawFace(card: Card, photo: HTMLImageElement | null, writing: string | 
     g.fillText("reVHS", 22, 29);
     g.textAlign = "right";
     g.font = `24px ${PRINT}`;
-    g.fillText("HIGH GRADE  T-120", w - 22, 30);
+    const svhs = card.format === "svhs";
+    g.fillText(svhs ? "SUPER HIGH GRADE  ST-120" : "HIGH GRADE  T-120", w - 22, 30);
+    if (svhs) {
+      g.fillStyle = l.band;
+      g.fillRect(0, 474, w, h - 474);
+      g.fillStyle = l.band2;
+      g.fillRect(0, 466, w, 8);
+      g.font = `italic bold 64px ${PRINT}`;
+      g.fillText("S-VHS", w - 26, 520);
+    }
 
     const left = photo ? 262 : 30;
     if (photo) {
@@ -130,6 +152,7 @@ function drawFace(card: Card, photo: HTMLImageElement | null, writing: string | 
     if (card.seconds) g.fillText(length(card.seconds), 270, 434);
     if (card.plays) g.fillText(say(`${card.plays}回`, card.plays === 1 ? "1 play" : `${card.plays} plays`), 520, 434);
     g.globalAlpha = 0.5;
+    if (svhs) g.fillStyle = l.paper;
     g.font = `20px ${PRINT}`;
     g.fillText("BE KIND, REWIND", 34, 520);
   });

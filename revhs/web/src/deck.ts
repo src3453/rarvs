@@ -203,7 +203,7 @@ export class VideoDeck {
     const at = Math.floor(performance.now() / 110) % 4;
     const moving = ["ff", "rew", "cue", "review", "thread", "unthread", "insert", "eject", "loading"].includes(s.mode);
     const time = `${now.getHours()}:${String(now.getMinutes()).padStart(2, "0")}`;
-    const key = [s.power, s.mode, s.counter, s.remain, s.display, s.tape, s.tape_speed, s.hifi, s.searching, s.recording, bars, moving && at, time, blink].join();
+    const key = [s.power, s.mode, s.counter, s.remain, s.display, s.tape, s.tape_speed, s.tape_format, s.hifi, s.searching, s.recording, bars, moving && at, time, blink].join();
     if (key === this.vfdKey) return;
     this.vfdKey = key;
 
@@ -322,7 +322,8 @@ export class VideoDeck {
         g.fillRect(74 + i * 54, 174 + row * 32, 46, 16);
       }
     }
-    text("dB", 850, 206, 22, true);
+    text("S-VHS", 852, 176, 44, !!s.tape && s.tape_format === "svhs");
+    text("dB", 850, 218, 22, true);
     g.globalAlpha = 1;
     g.shadowBlur = 0;
     this.vfd.needsUpdate = true;
