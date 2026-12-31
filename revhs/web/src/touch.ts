@@ -9,6 +9,8 @@ export interface Touch {
   release?: () => void;
   /** 動かさずに押して離したとき */
   click?: () => void;
+  /** 指したときに縁を光らせるもの。書かなければ、付けた部品そのもの */
+  mark?: () => Object3D[];
   /** 今は触れない */
   off?: () => boolean;
 }
@@ -16,6 +18,7 @@ export interface Touch {
 const touches = new WeakMap<Object3D, Touch>();
 
 export function touchable<T extends Object3D>(o: T, t: Touch): T {
+  t.mark ??= () => [o];
   touches.set(o, t);
   return o;
 }

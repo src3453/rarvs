@@ -261,7 +261,7 @@ MUSE / W-VHS の経路には掛からない。
 ### ビルド済みのアプリ
 
 master から自動で作ったビルドが [nightly リリース](https://github.com/src3453/rarvs/releases/tag/nightly)にある
-(Windows のインストーラー、Linux の deb、macOS の dmg、Windows 用の `revhs.exe`)。
+(Windows のインストーラー、Linux の deb、macOS の dmg、Windows 用の reVHS の `reVHS_windows_x64.zip`)。
 
 ### ソースから
 

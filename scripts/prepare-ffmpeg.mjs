@@ -1,6 +1,7 @@
 // ビルド時に LGPL 版の ffmpeg / ffprobe を src-tauri/binaries へ用意する (Tauri の externalBin 用)。
 // BtbN/FFmpeg-Builds の `*-lgpl` ビルド (libx264 などの GPL ライブラリを含まない) を取得し、
 // 下に書いた SHA-256 で検証してから `<名前>-<ターゲットtriple>[.exe]` として置く。
+// ライセンスの文面も `ffmpeg-LICENSE.txt` として置く (reVHS の配布物に入れる。scripts/package-revhs.mjs)。
 // `latest` は毎日作り直され、その間はファイルが消えて 404 になるので、日付付きのリリースに固定する。
 // 月末のビルドは 2 年間、ほかは 14 日間だけ残る。更新するときは月末のものを選び、
 // リリースの checksums.sha256 から `*-lgpl.zip` と `*-lgpl.tar.xz` の値を写す。
@@ -44,7 +45,8 @@ const win = platform.startsWith("win");
 const ext = win ? ".exe" : "";
 const names = ["ffmpeg", "ffprobe"];
 const dest = (n) => join(outDir, `${n}-${triple}${ext}`);
-if (names.every((n) => existsSync(dest(n)))) process.exit(0);
+const license = join(outDir, "ffmpeg-LICENSE.txt");
+if ([...names.map(dest), license].every((f) => existsSync(f))) process.exit(0);
 
 const archive = `ffmpeg-${VERSION}-${platform}-lgpl.${win ? "zip" : "tar.xz"}`;
 const get = async (url) => {
@@ -66,7 +68,8 @@ try {
   // Windows 10 以降の tar (bsdtar) は zip も展開できる。Git に付く GNU tar は展開できないので、場所を指定する
   const tar = process.platform === "win32" ? join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe") : "tar";
   execFileSync(tar, ["-xf", file, "-C", work], { stdio: "inherit" });
-  const dir = join(work, archive.replace(/\.(zip|tar\.xz)$/, ""), "bin");
+  const top = join(work, archive.replace(/\.(zip|tar\.xz)$/, ""));
+  const dir = join(top, "bin");
   mkdirSync(outDir, { recursive: true });
   for (const n of names) {
     const src = join(dir, `${n}${ext}`);
@@ -74,6 +77,7 @@ try {
     copyFileSync(src, dest(n));
     console.log(`${n}: ${dest(n)}`);
   }
+  copyFileSync(join(top, "LICENSE.txt"), license);
 } finally {
   rmSync(work, { recursive: true, force: true });
 }

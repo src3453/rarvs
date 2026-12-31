@@ -200,6 +200,7 @@ function go(to: ViewName): void {
   if (to === "inside") openLid(true);
   else if (to !== "deck") openLid(false);
   where = to;
+  wall.close = to === "wall";
   audio.watch(to === "tv");
   turn.set(0, 0);
   pan.set(0, 0);
@@ -999,6 +1000,8 @@ view.addEventListener("pointerleave", () => (last = null));
 
 function point(): void {
   if (!last || drag || last.pointerType === "touch") {
+    // 押しているあいだは、そのボタンの縁を残す
+    if (!last || !drag?.touch?.press) composer.mark([]);
     hint.classList.remove("on");
     if (!last) shelf.point(null);
     return;
@@ -1010,6 +1013,8 @@ function point(): void {
   const text = started ? (touch?.hint?.() ?? "") : say("ひもを引いて、灯りをつける", "Pull the cord to light the room");
   view.style.cursor = !started || touch?.click || touch?.press ? "pointer" : "default";
   if (text) hint.textContent = text;
+  // 名前の出ないもの (もう近づいているテレビなど) は、押しても何も起きないので光らせない
+  composer.mark(!started ? [room.cord] : text ? (touch?.mark?.() ?? []) : []);
   hint.classList.toggle("on", !!text);
   const w = hint.offsetWidth, h = hint.offsetHeight;
   hint.style.translate = `${Math.min(innerWidth - w - 8, last.clientX + 16)}px ${last.clientY + 22 + h > innerHeight ? last.clientY - h - 12 : last.clientY + 22}px`;

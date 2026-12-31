@@ -94,7 +94,7 @@ export class WallShelf {
       const half = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.34, 0.05), new THREE.MeshBasicMaterial({ visible: false }));
       half.position.x = s * 0.425;
       this.pager.add(half);
-      touchable(half, { off: () => !this.pager.visible, hint: () => (s < 0 ? say("前の列", "Previous") : say("次の列", "Next")), click: () => this.page(s) });
+      touchable(half, { mark: () => [this.pager], off: () => !this.pager.visible, hint: () => (s < 0 ? say("前の列", "Previous") : say("次の列", "Next")), click: () => this.page(s) });
     }
     this.group.add(this.rack);
   }

@@ -29,7 +29,7 @@ export class Room {
   private screen: THREE.SpotLight;
   private bounce: THREE.PointLight;
   private beadLight: THREE.MeshStandardMaterial;
-  private cord: THREE.Object3D;
+  readonly cord: THREE.Object3D;
   /** ひもの、引いていないときの高さ */
   private hang: number;
   private level = 0;

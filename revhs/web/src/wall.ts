@@ -93,6 +93,8 @@ export class WallBox {
   /** 伝えた状態が返ってくるのを待つ、残りの時間 */
   private unsure = 0;
   private moving = false;
+  /** もう近づいている */
+  close = false;
 
   /** デッキを部屋に置いてから作る */
   constructor(
@@ -151,7 +153,7 @@ export class WallBox {
     button("enter", say("これを映す", "Use this source"));
     button("sound", say("音声を入 / 切", "Audio on / off"));
     button("off", say("入力を切る", "Turn the source off"));
-    touchable(box, { hint: () => say("壁の箱に近づく", "Move closer to the wall box"), click: onBox });
+    touchable(box, { hint: () => (this.close ? "" : say("壁の箱に近づく", "Move closer to the wall box")), click: onBox });
 
     // 線: 箱の下から出て壁と台を伝い、デッキの裏で 3 本に分かれる
     const wire = new THREE.Group();
@@ -209,6 +211,7 @@ export class WallBox {
     reach(1.7, 0.4, 0.95, 0.4, floor + 0.2, 0.5);
     const touch: Touch = {
       hint: () => (this.want ? say("壁の箱の線を抜く", "Unplug the wall box") : say("壁の箱の線をデッキにさす", "Plug the wall box into the deck")),
+      mark: () => [wire],
       off: () => this.moving,
       click: onWire,
     };

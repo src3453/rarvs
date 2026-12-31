@@ -34,6 +34,8 @@ pub struct Settings {
     pub auto_tracking: bool,
     /// カセットを入れたら、そのまま再生を始める (つめの折れたテープだけ)
     pub auto_play: bool,
+    /// 再生した信号の、ラインごとの時間のずれを直す (TBC)
+    pub tbc: bool,
     /// 新品のテープの傷みが最大になるまでの再生時間 [分]
     pub tape_life: u32,
     /// 棚に置く、録画できるテープの本数
@@ -42,7 +44,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { brightness: 0, contrast: 0, color: 0, tint: 0, sharpness: 0, noise: 0, auto_tracking: true, auto_play: true, tape_life: 1200, blanks: 5 }
+        Self { brightness: 0, contrast: 0, color: 0, tint: 0, sharpness: 0, noise: 0, auto_tracking: true, auto_play: true, tbc: false, tape_life: 1200, blanks: 5 }
     }
 }
 
@@ -62,10 +64,15 @@ impl Settings {
         d.nr_bits = 0;
         p.tape.sharpness_db += v(self.sharpness) * 0.8;
         p.deck.auto_tracking = self.auto_tracking;
+        p.tbc.enabled = self.tbc;
     }
 
-    /// 項目の値を `dir` だけ動かす。画質とテープの寿命と本数の項目でなければ何もしない
+    /// 項目の値を `dir` だけ動かす。画質と TBC、テープの寿命と本数の項目でなければ何もしない
     pub fn change(&mut self, item: Item, dir: i32) {
+        if item == Item::Tbc {
+            self.tbc = !self.tbc;
+            return;
+        }
         if item == Item::TapeLife {
             let next = match dir {
                 0 => None,
@@ -86,7 +93,7 @@ impl Settings {
             Item::Tint => (&mut self.tint, -RANGE, RANGE),
             Item::Sharpness => (&mut self.sharpness, -RANGE, RANGE),
             Item::Noise => (&mut self.noise, 0, NOISE.len() as i32 - 1),
-            Item::Standard => return *self = Self { auto_tracking: self.auto_tracking, auto_play: self.auto_play, tape_life: self.tape_life, blanks: self.blanks, ..Self::default() },
+            Item::Standard => return *self = Self { auto_tracking: self.auto_tracking, auto_play: self.auto_play, tbc: self.tbc, tape_life: self.tape_life, blanks: self.blanks, ..Self::default() },
             _ => return,
         };
         *value = (*value + dir).clamp(low, high);
@@ -107,6 +114,7 @@ pub enum Item {
     AutoTracking,
     Tracking,
     AutoPlay,
+    Tbc,
     TapeLife,
     /// 録画できるテープの本数
     Blanks,
@@ -143,7 +151,7 @@ impl Page {
                 &[Item::Brightness, Item::Contrast, Item::Color, Item::Tint, Item::Sharpness, Item::Noise, Item::Standard]
             }
             Page::Tracking => &[Item::AutoTracking, Item::Tracking],
-            Page::Deck => &[Item::AutoPlay, Item::TapeLife, Item::Blanks],
+            Page::Deck => &[Item::AutoPlay, Item::Tbc, Item::TapeLife, Item::Blanks],
             Page::Tape => &[Item::Wear, Item::Year, Item::Format, Item::Speed],
         }
     }
@@ -278,6 +286,7 @@ fn row(item: Item, v: &Values) -> (&'static str, String) {
         Item::AutoTracking => (say("ﾓｰﾄﾞ", "MODE"), if s.auto_tracking { say("ｼﾞﾄﾞｳ", "AUTO") } else { say("ｼｭﾄﾞｳ", "MANUAL") }.to_owned()),
         Item::Tracking => (say("ﾁｮｳｾｲ", "ADJUST"), level((v.tracking * 20.0).round() as i32)),
         Item::AutoPlay => (say("ｼﾞﾄﾞｳｻｲｾｲ", "AUTO PLAY"), on(s.auto_play)),
+        Item::Tbc => ("TBC", on(s.tbc)),
         Item::TapeLife => (say("ﾃｰﾌﾟｼﾞｭﾐｮｳ", "TAPE LIFE"), format!("{} {}", s.tape_life, say("ﾌﾝ", "MIN"))),
         Item::Blanks => (say("ﾛｸｶﾞﾃｰﾌﾟ", "REC TAPES"), s.blanks.to_string()),
         Item::Wear => (say("ｲﾀﾐ", "DAMAGE"), v.tape.map_or("--".to_owned(), |t| format!("{:.0}%", t.0))),
@@ -323,8 +332,12 @@ mod tests {
         let mut p = Params::default();
         s.apply(&mut p);
         assert!(p.decoder.saturation.abs() < 1e-6 && !p.deck.auto_tracking);
+        assert!(!p.tbc.enabled);
+        s.change(Item::Tbc, 1);
+        s.apply(&mut p);
+        assert!(p.tbc.enabled);
         s.change(Item::Standard, 0);
-        assert_eq!(s, Settings { auto_tracking: false, tape_life: 5, ..Settings::default() });
+        assert_eq!(s, Settings { auto_tracking: false, tbc: true, tape_life: 5, ..Settings::default() });
     }
 
     /// どの行も画面に余裕をもって収まり、名前が値に重ならない。内蔵の書体にある字だけを使う

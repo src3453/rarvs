@@ -104,6 +104,11 @@ export class Cables {
     this.group.add(this.reach);
     this.touch = {
       hint: () => (this.next() === "s_video" ? say("S 端子に差し替える", "Switch to S-Video") : say("黄色の映像端子に差し替える", "Switch to composite video")),
+      // 動くのは、今ささっている映像の線だけ
+      mark: () => {
+        const l = this.video[this.next() === "s_video" ? "composite" : "s_video"];
+        return [l.tube, ...l.ends.map((e) => e.plug)];
+      },
       off: () => !!this.swap,
       click: onClick,
     };

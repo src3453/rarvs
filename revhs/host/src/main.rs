@@ -414,20 +414,50 @@ fn attach_console() {
     }
 }
 
+/// ダイアログを出し、押されたボタンの番号を返す
+#[cfg(windows)]
+fn message(text: &str, kind: u32) -> i32 {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn MessageBoxW(owner: *const u8, text: *const u16, title: *const u16, kind: u32) -> i32;
+    }
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let (text, title) = (wide(text), wide("reVHS"));
+    // SAFETY: どちらの文字列も 0 で終わり、呼び出しのあいだ生きている
+    unsafe { MessageBoxW(std::ptr::null(), text.as_ptr(), title.as_ptr(), kind) }
+}
+
+/// WebView2 ランタイムがなく、導入プログラムが実行ファイルの隣にあれば、尋ねてから入れる。
+/// 入らなかったときは、ウィンドウを開くところで理由を伝える
+#[cfg(windows)]
+fn prepare_webview() {
+    const YES_NO_QUESTION: u32 = 0x4 | 0x20;
+    const YES: i32 = 6;
+    if wry::webview_version().is_ok() {
+        return;
+    }
+    let setup = media::tool("MicrosoftEdgeWebview2Setup");
+    if !setup.is_file() {
+        return;
+    }
+    let ask = say(
+        "画面を出すための Microsoft Edge WebView2 ランタイムが、この PC に入っていません。\nインターネットからダウンロードして入れますか?",
+        "The Microsoft Edge WebView2 Runtime, which reVHS uses to show its window, is not installed on this PC.\nDownload and install it from the internet?",
+    );
+    if message(ask, YES_NO_QUESTION) == YES
+        && let Err(e) = std::process::Command::new(setup).arg("/install").status()
+    {
+        eprintln!("WebView2: {e}");
+    }
+}
+
 /// 始められない理由を伝えて終わる。`dialog` ならコンソールが見えないので、ダイアログでも出す
 fn fail(text: &str, dialog: bool) -> ! {
     eprintln!("{text}");
     #[cfg(windows)]
     if dialog {
-        #[link(name = "user32")]
-        unsafe extern "system" {
-            fn MessageBoxW(owner: *const u8, text: *const u16, title: *const u16, kind: u32) -> i32;
-        }
         const ICON_ERROR: u32 = 0x10;
-        let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
-        let (text, title) = (wide(text), wide("reVHS"));
-        // SAFETY: どちらの文字列も 0 で終わり、呼び出しのあいだ生きている
-        unsafe { MessageBoxW(std::ptr::null(), text.as_ptr(), title.as_ptr(), ICON_ERROR) };
+        message(text, ICON_ERROR);
     }
     #[cfg(not(windows))]
     let _ = dialog;
@@ -461,6 +491,10 @@ fn main() {
     // `--port 0` なら、空いている番号が決まる
     let port = listener.local_addr().map_or(port, |a| a.port());
     println!("reVHS - Built on the RARVS Project");
+    #[cfg(windows)]
+    if !serve {
+        prepare_webview();
+    }
     let library = Arc::new(Mutex::new(Library::open()));
     record::recover(&library);
     let (tx, rx) = mpsc::channel();

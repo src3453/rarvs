@@ -263,7 +263,7 @@ The panels below the preview show the signal being processed.
 ### Prebuilt app
 
 Automated builds from master are in the [nightly release](https://github.com/src3453/rarvs/releases/tag/nightly)
-(Windows installer, Linux deb, macOS dmg, and `revhs.exe` for Windows).
+(Windows installer, Linux deb, macOS dmg, and `reVHS_windows_x64.zip`, reVHS for Windows).
 
 ### From source
 

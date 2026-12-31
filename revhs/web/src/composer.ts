@@ -1,8 +1,8 @@
 // 部屋を描いてから画面に出すまで。何を通すかは画質 (`quality.ts`) で決まる。
 import * as THREE from "three/webgpu";
 import {
-  Fn, builtinAOContext, builtinIndirectSpecularContext, context, convertToTexture, float, fract, luminance, mrt, normalView, packNormalToRGB, pass, renderOutput, roughness, rtt, sample,
-  screenCoordinate, screenUV, sin, smoothstep, textureSize, uniform, unpackRGBToNormal, uv, vec2, vec4, velocity, velocityViewZ,
+  Fn, builtinAOContext, builtinIndirectSpecularContext, context, convertToTexture, float, fract, luminance, mix, mrt, normalView, packNormalToRGB, pass, renderOutput, roughness, rtt, sample,
+  screenCoordinate, screenUV, sin, smoothstep, textureSize, uniform, unpackRGBToNormal, uv, vec2, vec3, vec4, velocity, velocityViewZ,
 } from "three/tsl";
 import { bloom } from "three/examples/jsm/tsl/display/BloomNode.js";
 import { temporalDenoise } from "three/examples/jsm/tsl/display/DenoiseNode.js";
@@ -11,6 +11,7 @@ import { motionBlur } from "three/examples/jsm/tsl/display/MotionBlur.js";
 import { reprojectedBeauty } from "three/examples/jsm/tsl/display/ReprojectedBeautyNode.js";
 import { ssao } from "three/examples/jsm/tsl/display/SSAONode.js";
 import { ssr } from "three/examples/jsm/tsl/display/SSRNode.js";
+import { Edge } from "./edge.ts";
 import { Eye } from "./eye.ts";
 import { Lens } from "./lens.ts";
 import { settings } from "./quality.ts";
@@ -23,6 +24,8 @@ const ROUGH = [0.6, 0.85];
 const SHADE = { radius: 1.2, strength: 2 };
 /** シャッターを開けている時間 [秒]。フレームレートが違っても、ぶれの長さが同じになる */
 const SHUTTER = 1 / 90;
+/** 指したものの縁の色と、いちばん明るいところの濃さ */
+const EDGE = { color: [1, 0.86, 0.58], most: 0.85 };
 
 export class Composer {
   private pipeline: THREE.RenderPipeline;
@@ -30,12 +33,14 @@ export class Composer {
   /** ピントを合わせるレンズ。被写界深度を付けないときは `null` */
   readonly lens = settings.dof ? new Lens() : null;
   private scenePass: THREE.PassNode;
+  private edge: Edge;
   private time = uniform(0);
   /** 1 コマに動いた長さに対する、ぶれの長さ */
   private shutter = uniform(0);
 
   constructor(private renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
-    this.scenePass = pass(scene, camera, { samples: settings.smoothing === "msaa" ? 4 : 0 });
+    const samples = settings.smoothing === "msaa" ? 4 : 0;
+    this.scenePass = pass(scene, camera, { samples });
     const seen = settings.ssr || settings.ssao || settings.blur || this.lens ? this.rich(scene, camera) : this.scenePass.getTextureNode();
 
     // 慣れた目で見た明るさにしてから、にじませる
@@ -43,11 +48,14 @@ export class Composer {
     if (settings.bloom) light = light.add(bloom(vec4(light, 1), 0.15, 0.42, 0.95).rgb);
     let shown = renderOutput(vec4(light, 1));
     if (settings.smoothing === "fxaa") shown = fxaa(shown) as unknown as typeof shown;
+    // 縁は画面の色に重ねる。部屋の明るさにも、映り込みや露出にも影響しない
+    this.edge = new Edge(scene, camera, this.scenePass, samples);
+    const lined = mix(shown.rgb, vec3(...(EDGE.color as [number, number, number])), this.edge.strength.mul(EDGE.most));
 
     // 周辺の減光と、フィルムの粒
     const off = uv().sub(0.5);
     const grain = fract(sin(screenCoordinate.xy.dot(vec2(12.9898, 78.233)).add(this.time)).mul(43758.5453)).sub(0.5).mul(0.014);
-    this.pipeline = new THREE.RenderPipeline(renderer, vec4(shown.rgb.mul(off.dot(off).mul(0.55).oneMinus()).add(grain), 1));
+    this.pipeline = new THREE.RenderPipeline(renderer, vec4(lined.mul(off.dot(off).mul(0.55).oneMinus()).add(grain), 1));
     // 粒は、表示用の色に直したあとに足す
     this.pipeline.outputColorTransform = false;
   }
@@ -113,9 +121,15 @@ export class Composer {
     return rtt(steady, null, null, { resolutionScale: settings.ssrScale, depthBuffer: false });
   }
 
+  /** 縁を光らせるものを決める */
+  mark(objects: THREE.Object3D[]): void {
+    this.edge.mark(objects);
+  }
+
   render(dt: number): void {
     this.time.value = (this.time.value + dt) % 10;
     this.shutter.value = SHUTTER / dt;
+    this.edge.update(innerWidth, innerHeight);
     this.pipeline.render();
     // 次のコマの露出を決める
     this.eye.look(this.renderer, this.scenePass.getTexture("output"), dt);

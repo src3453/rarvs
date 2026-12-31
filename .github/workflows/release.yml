@@ -118,12 +118,17 @@ jobs:
       - name: Build application
         run: cargo build --release --locked -p revhs
 
-      - name: Upload executable
+      - name: Package with ffmpeg and the WebView2 installer
+        run: node scripts/package-revhs.mjs
+
+      - name: Upload packages
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: revhs-windows
-          path: target/release/revhs.exe
+          path: |
+            target/release/revhs.exe
+            target/release/reVHS_windows_x64.zip
           if-no-files-found: error
           retention-days: 7
 
@@ -178,9 +183,31 @@ jobs:
           tag_name: nightly
           name: RARVS Nightly
           body: |
+            master ブランチから自動で作った nightly ビルドです。
+
+            | ファイル | 内容 |
+            | --- | --- |
+            | `RARVS_*_x64-setup.exe` | RARVS (Windows)。ffmpeg 入り |
+            | `RARVS_*_amd64.deb` | RARVS (Linux)。ffmpeg 入り |
+            | `RARVS_*_aarch64.dmg` | RARVS (macOS、Apple シリコン)。ffmpeg は別に必要 |
+            | `reVHS_windows_x64.zip` | ビデオデッキのシミュレータ reVHS (Windows)。ffmpeg 入り。展開して `revhs.exe` を起動 |
+            | `revhs.exe` | reVHS の本体だけ。`ffmpeg.exe` と `ffprobe.exe` を PATH に通すか、同じフォルダに置く |
+
+            reVHS の画面には WebView2 ランタイムが必要です。入っていない PC では、zip 版が起動時に確認してから、インターネット経由でインストールします。YouTube の動画を見るには、別に `yt-dlp.exe` が必要です。
+
+            ---
+
             Automated nightly build from the master branch.
 
-            `revhs.exe` is reVHS, a VCR simulator for Windows. It runs without installation, but needs `ffmpeg.exe` and `ffprobe.exe` on PATH or in the same folder.
+            | File | Contents |
+            | --- | --- |
+            | `RARVS_*_x64-setup.exe` | RARVS for Windows, with ffmpeg |
+            | `RARVS_*_amd64.deb` | RARVS for Linux, with ffmpeg |
+            | `RARVS_*_aarch64.dmg` | RARVS for macOS (Apple silicon). Needs ffmpeg installed separately |
+            | `reVHS_windows_x64.zip` | reVHS, a VCR simulator for Windows, with ffmpeg. Extract it and run `revhs.exe` |
+            | `revhs.exe` | reVHS on its own. Needs `ffmpeg.exe` and `ffprobe.exe` on PATH or in the same folder |
+
+            reVHS shows its window with the WebView2 Runtime. On a PC without it, the zip version asks at startup and then installs it over the internet. Playing YouTube videos also needs `yt-dlp.exe`, which is not included.
           prerelease: true
           make_latest: false
           files: release-assets/**
