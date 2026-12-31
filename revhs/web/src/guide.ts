@@ -1,5 +1,6 @@
 // 起動したときに出す操作ガイド。閉じたあとは H で開き直せる。
 import { type Engine, type Quality, type Settings, type Smoothing, SCALE, chooseEngine, chooseQuality, chooseSettings, custom, engine, quality, settings, webgpu } from "./quality.ts";
+import type { RoomAudio } from "./audio.ts";
 import { type Language, choose, language, say } from "./words.ts";
 
 /** CC BY 4.0 の表示。`revhs/host/assets/music/SOURCES.md` と合わせる */
@@ -29,7 +30,7 @@ export class Guide {
   private box = document.getElementById("guide") as HTMLDialogElement;
 
   /** `windowed` は、自前のウィンドウで動いているか (F11 を受けられるか)。`reset` は、すべてをはじめの状態に戻す */
-  constructor(windowed: boolean, reset: () => void) {
+  constructor(windowed: boolean, audio: RoomAudio, reset: () => void) {
     const table = (rows: Row[], key: "kbd" | "span") => el("dl", "", ...rows.flatMap(([k, v]) => [el("dt", "", el(key, k)), el("dd", v)]));
 
     const title = el("h1", "reVHS");
@@ -72,6 +73,18 @@ export class Guide {
     );
     const picture = el("section", "", qualities, engines, about, this.advanced());
     picture.id = "guide-picture";
+    // 音の設定は、開き直さずにすぐ効く
+    const whine = el("input");
+    whine.type = "checkbox";
+    whine.checked = audio.whining;
+    whine.addEventListener("change", () => (audio.whining = whine.checked));
+    const sound = el(
+      "section",
+      "",
+      el("fieldset", "", el("legend", say("音", "Sound")), el("label", "", whine, say("ブラウン管の高周波音", "CRT whine"))),
+      el("p", say("テレビがついているあいだ、約 15.7 kHz の「キーン」という音が小さく鳴る。人によっては聞こえない。", "A faint, high-pitched tone (about 15.7 kHz) while the TV is on. Not everyone can hear it.")),
+    );
+    sound.id = "guide-sound";
     const steps = el(
       "ol",
       "",
@@ -146,8 +159,8 @@ export class Guide {
       el(
         "p",
         say(
-          "巻き位置、再生回数、傷み、書き直したラベルと録画の年、デッキとテレビの設定、画質、表示の言語を、はじめの状態に戻します。元には戻せません。デッキの中のテープは棚に戻ります。動画ファイルと録画は消えません。",
-          "This resets tape positions, play counts, damage, rewritten labels and years, the deck and TV settings, the graphics quality, and the language. It cannot be undone. A tape in the deck goes back to the shelf. Your video files and recordings are not deleted.",
+          "巻き位置、再生回数、傷み、書き直したラベルと録画の年、デッキとテレビの設定、画質、音、表示の言語を、はじめの状態に戻します。元には戻せません。デッキの中のテープは棚に戻ります。動画ファイルと録画は消えません。",
+          "This resets tape positions, play counts, damage, rewritten labels and years, the deck and TV settings, the graphics quality, the sound option, and the language. It cannot be undone. A tape in the deck goes back to the shelf. Your video files and recordings are not deleted.",
         ),
       ),
       cancel,
@@ -175,6 +188,7 @@ export class Guide {
         title,
         el("p", say("夜ふかしの部屋に、ブラウン管がひとつ。\n棚からテープを抜いて、この前の続きを見よう。", "A dark room, a glowing tube, a shelf of tapes.\nPick one and carry on from where you stopped.")),
         picture,
+        sound,
         el("h2", say("操作ガイド", "How to play a tape")),
         steps,
         el("section", "", el("h2", say("マウス", "Mouse")), table(mouse, "span")),

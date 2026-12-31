@@ -247,6 +247,10 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+#guide-sound {
+  margin-top: 0.6rem;
+}
+
 #guide select {
   font: inherit;
 }

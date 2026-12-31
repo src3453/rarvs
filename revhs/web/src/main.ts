@@ -852,7 +852,7 @@ view.addEventListener(
 
 // 自前のウィンドウで動いているときだけある (`revhs/host/src/window.rs`)
 const shell = (window as { ipc?: { postMessage(m: string): void } }).ipc;
-const guide = new Guide(!!shell, () => link.send({ t: "reset" }));
+const guide = new Guide(!!shell, audio, () => link.send({ t: "reset" }));
 
 const MENU_KEYS: Record<string, DeckButton> = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", Backspace: "back" };
 

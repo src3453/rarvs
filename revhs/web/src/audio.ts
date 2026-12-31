@@ -57,6 +57,13 @@ registerProcessor("revhs-tape", Tape);
 const DECK_GAIN = 0.75;
 const DECK_GAIN_WATCHING = 0.26;
 
+/** 水平偏向の周波数 [Hz]。NTSC の走査線は 1 秒に約 15734 本 */
+const WHINE_HZ = 4.5e6 / 286;
+/** ブラウン管の高周波音の大きさ。番組の音の後ろで、静かな所なら気づくくらい */
+const WHINE_GAIN = 0.012;
+/** 高周波音を切ってあることの印。ふだんは鳴らす */
+const WHINE_OFF = "revhs-whine-off";
+
 export interface SoundStats {
   /** 流す前にためてある長さ [秒] */
   buffered: number;
@@ -121,6 +128,9 @@ export class RoomAudio {
   private lidClose: AudioBuffer | null = null;
   private relayClick: AudioBuffer | null = null;
   private volume = 0;
+  /** テレビの電源が入っているか */
+  private lit = false;
+  private whineWanted = localStorage.getItem(WHINE_OFF) === null;
   private deckVolume = DECK_GAIN;
   /** 音を出し始めるまでは null */
   stats: SoundStats | null = null;
@@ -189,12 +199,12 @@ export class RoomAudio {
     this.deckGain.gain.value = this.deckVolume;
     this.tape.connect(this.deckGain, 1).connect(this.place(this.deckAt));
 
-    // 水平偏向 (15.734 kHz) のごく小さな鳴き
+    // 水平偏向 (15.734 kHz) の鳴き。スピーカーではなく、ブラウン管のうしろのトランスから出る
     const osc = ctx.createOscillator();
-    osc.frequency.value = 15734;
+    osc.frequency.value = WHINE_HZ;
     this.whine = ctx.createGain();
     this.whine.gain.value = 0;
-    osc.connect(this.whine).connect(this.place(this.tvLeft));
+    osc.connect(this.whine).connect(this.place(this.tvLeft.clone().lerp(this.tvRight, 0.5)));
     osc.start();
   }
 
@@ -220,9 +230,27 @@ export class RoomAudio {
 
   setTv(on: boolean, volume: number, mute: boolean): void {
     this.volume = on && !mute ? (volume / 30) ** 1.6 * 2.4 : 0;
+    this.lit = on;
     if (!this.ctx) return;
     this.tvGain?.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.03);
-    this.whine?.gain.setTargetAtTime(on ? 0.0012 : 0, this.ctx.currentTime, on ? 0.5 : 0.05);
+    this.setWhine(on ? 0.5 : 0.05);
+  }
+
+  /** ブラウン管の高周波音を鳴らすか。選んだものはブラウザに残す */
+  get whining(): boolean {
+    return this.whineWanted;
+  }
+
+  set whining(on: boolean) {
+    this.whineWanted = on;
+    if (on) localStorage.removeItem(WHINE_OFF);
+    else localStorage.setItem(WHINE_OFF, "1");
+    this.setWhine(0.05);
+  }
+
+  /** 音量や消音とは関係なく、テレビがついていれば鳴る。`ease` は変わる速さ [秒] */
+  private setWhine(ease: number): void {
+    if (this.ctx) this.whine?.gain.setTargetAtTime(this.lit && this.whineWanted ? WHINE_GAIN : 0, this.ctx.currentTime, ease);
   }
 
   /** テレビに近づいた・離れた。視点の動きに合わせてなめらかに変える */
