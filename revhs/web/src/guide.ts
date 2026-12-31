@@ -1,6 +1,7 @@
 // 起動したときに出す操作ガイド。閉じたあとは H で開き直せる。
 import { type Engine, type Quality, type Settings, type Smoothing, SCALE, EFFECT_SCALES, chooseEngine, chooseQuality, chooseSettings, custom, engine, quality, settings, webgpu } from "./quality.ts";
 import type { RoomAudio } from "./audio.ts";
+import { highlight } from "./edge.ts";
 import { type Language, choose, language, say } from "./words.ts";
 
 /** CC BY 4.0 の表示。`revhs/host/assets/music/SOURCES.md` と合わせる */
@@ -74,7 +75,18 @@ export class Guide {
     );
     const picture = el("section", "", qualities, engines, about, this.advanced());
     picture.id = "guide-picture";
-    // 音の設定は、開き直さずにすぐ効く
+    // ハイライトと音の設定は、開き直さずにすぐ効く
+    const lit = el("input");
+    lit.type = "checkbox";
+    lit.checked = highlight.on;
+    lit.addEventListener("change", () => (highlight.on = lit.checked));
+    const pointing = el(
+      "section",
+      "",
+      el("fieldset", "", el("legend", say("ハイライト", "Highlight")), el("label", "", lit, say("指したものを光らせる", "Light up what you point at"))),
+      el("p", say("マウスを当てると、押したときに動く部品がゆっくり明滅する。", "The part that a click would operate glows slowly under the mouse.")),
+    );
+    pointing.id = "guide-highlight";
     const whine = el("input");
     whine.type = "checkbox";
     whine.checked = audio.whining;
@@ -191,6 +203,7 @@ export class Guide {
         title,
         el("p", say("夜ふかしの部屋に、ブラウン管がひとつ。\n棚からテープを抜いて、この前の続きを見よう。", "A dark room, a glowing tube, a shelf of tapes.\nPick one and carry on from where you stopped.")),
         picture,
+        pointing,
         sound,
         el("h2", say("操作ガイド", "How to play a tape")),
         steps,

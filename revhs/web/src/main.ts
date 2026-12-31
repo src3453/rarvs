@@ -1000,7 +1000,7 @@ view.addEventListener("pointerleave", () => (last = null));
 
 function point(): void {
   if (!last || drag || last.pointerType === "touch") {
-    // 押しているあいだは、そのボタンの縁を残す
+    // 押しているあいだは、そのボタンを光らせておく
     if (!last || !drag?.touch?.press) composer.mark([]);
     hint.classList.remove("on");
     if (!last) shelf.point(null);

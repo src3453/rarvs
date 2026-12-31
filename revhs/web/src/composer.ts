@@ -24,8 +24,8 @@ const ROUGH = [0.6, 0.85];
 const SHADE = { radius: 1.2, strength: 2 };
 /** シャッターを開けている時間 [秒]。フレームレートが違っても、ぶれの長さが同じになる */
 const SHUTTER = 1 / 90;
-/** 指したものの縁の色と、いちばん明るいところの濃さ */
-const EDGE = { color: [1, 0.86, 0.58], most: 0.85 };
+/** 指したものを光らせる色と、縁の濃さ。面は、いちばん明るいときに元の明るさを `lift` だけ増やし、光を `add` だけ足す */
+const LIT = { color: [1, 0.86, 0.58], edge: 0.85, lift: 0.8, add: 0.08 };
 
 export class Composer {
   private pipeline: THREE.RenderPipeline;
@@ -48,9 +48,13 @@ export class Composer {
     if (settings.bloom) light = light.add(bloom(vec4(light, 1), 0.15, 0.42, 0.95).rgb);
     let shown = renderOutput(vec4(light, 1));
     if (settings.smoothing === "fxaa") shown = fxaa(shown) as unknown as typeof shown;
-    // 縁は画面の色に重ねる。部屋の明るさにも、映り込みや露出にも影響しない
+    // 光は画面の色に重ねる。部屋の明るさにも、映り込みや露出にも影響しない
     this.edge = new Edge(scene, camera, this.scenePass, samples);
-    const lined = mix(shown.rgb, vec3(...(EDGE.color as [number, number, number])), this.edge.strength.mul(EDGE.most));
+    const warm = vec3(...(LIT.color as [number, number, number]));
+    // 面は、明るいところほど控えめに足して (スクリーン合成)、模様や文字を残す
+    const gain = shown.rgb.mul(LIT.lift).add(LIT.add).mul(warm).mul(this.edge.glow);
+    const glowing = shown.rgb.add(gain.mul(shown.rgb.clamp(0, 1).oneMinus()));
+    const lined = mix(glowing, warm, this.edge.strength.mul(LIT.edge));
 
     // 周辺の減光と、フィルムの粒
     const off = uv().sub(0.5);
@@ -121,7 +125,7 @@ export class Composer {
     return rtt(steady, null, null, { resolutionScale: settings.ssrScale, depthBuffer: false });
   }
 
-  /** 縁を光らせるものを決める */
+  /** 光らせるものを決める */
   mark(objects: THREE.Object3D[]): void {
     this.edge.mark(objects);
   }
@@ -129,7 +133,7 @@ export class Composer {
   render(dt: number): void {
     this.time.value = (this.time.value + dt) % 10;
     this.shutter.value = SHUTTER / dt;
-    this.edge.update(innerWidth, innerHeight);
+    this.edge.update(innerWidth, innerHeight, dt);
     this.pipeline.render();
     // 次のコマの露出を決める
     this.eye.look(this.renderer, this.scenePass.getTexture("output"), dt);

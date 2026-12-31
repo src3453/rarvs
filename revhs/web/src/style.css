@@ -247,6 +247,7 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+#guide-highlight,
 #guide-sound {
   margin-top: 0.6rem;
 }
