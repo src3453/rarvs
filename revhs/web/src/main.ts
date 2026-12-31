@@ -15,7 +15,7 @@ import { type Card, type DeckButton, type DeckState, Link, type ParcelState, typ
 import { Flyer } from "./flyer.ts";
 import { Guide } from "./guide.ts";
 import { Parcel, letter } from "./parcel.ts";
-import { Grasp } from "./grasp.ts";
+import { Grasp, reachIn } from "./grasp.ts";
 import { models } from "./model.ts";
 import { createRenderer, settings } from "./quality.ts";
 import { Remote } from "./remote.ts";
@@ -383,6 +383,13 @@ function takeOut(): void {
 
 const ease = (t: number) => t * t * (3 - 2 * t);
 
+/** テレビの正面にいるとき、目からテレビの前の面までの距離。画面のすぐ前では、手に持ったものを手元に引く */
+function ahead(): number {
+  const p = camera.position, front = TV_AT.z + tv.centre.z;
+  // 枠は、画面より少し手前に出ている
+  return p.z > front && Math.abs(p.x - TV_AT.x) < 4 ? p.z - front - 0.2 : Infinity;
+}
+
 function moveHand(dt: number): void {
   if (grip === "none") return;
   const g = hand.group;
@@ -392,7 +399,7 @@ function moveHand(dt: number): void {
     const half = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * z;
     const side = near ? 0 : -Math.min(Math.max(0, half * camera.aspect - 1.05), half * 1.0);
     const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2 - (near ? 0.12 : 0.35) + spin.y, spin.x + (near ? 0 : 0.16), 0, "YXZ"));
-    grasp.hold(g, camera, new THREE.Vector3(side, near ? 0 : -half + 0.56, -z), q, 1 - Math.exp(-dt / 0.10));
+    grasp.hold(g, camera, new THREE.Vector3(side, near ? 0 : -half + 0.56, -z), q, 1 - Math.exp(-dt / 0.10), reachIn(ahead()));
     return;
   }
   grasp.drop();
@@ -1044,7 +1051,7 @@ function draw(now: number): void {
   if (f) tv.show(f);
   moveCamera(dt);
   moveHand(dt);
-  remote.update(dt, camera);
+  remote.update(dt, camera, reachIn(ahead()));
   focus(dt);
   cables.update(dt);
   wall.update(dt);

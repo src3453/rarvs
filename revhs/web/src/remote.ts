@@ -94,7 +94,8 @@ export class Remote {
     touchable(this.group, { hint: () => (this.held ? say("リモコンを置く", "Put the remote down") : say("リモコン", "Remote control")), click: onBody });
   }
 
-  update(dt: number, camera: THREE.PerspectiveCamera): void {
+  /** `reach` は、持ったときに目に寄せる割合 */
+  update(dt: number, camera: THREE.PerspectiveCamera, reach: number): void {
     const k = 1 - Math.exp(-dt / 0.07);
     if (this.held) {
       // 画面の右下。視野の広さに合わせて、端からはみ出さない位置に持つ
@@ -102,7 +103,7 @@ export class Remote {
       const half = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * z;
       const side = Math.min(half * camera.aspect - 0.42, half * 1.45);
       const turn = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2 - 0.22, 0, 0.06, "ZXY"));
-      this.grasp.hold(this.group, camera, new THREE.Vector3(side, -half + 1.08, -z), turn, k);
+      this.grasp.hold(this.group, camera, new THREE.Vector3(side, -half + 1.08, -z), turn, k, reach);
     } else {
       this.grasp.drop();
       this.group.position.lerp(this.rest, k);
