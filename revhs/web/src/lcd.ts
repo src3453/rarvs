@@ -15,8 +15,6 @@ import type { Face } from "./tv.ts";
 type Vec2 = THREE.Node<"vec2">;
 type Vec3 = THREE.Node<"vec3">;
 
-/** パネルの画素の数。届く映像 (754×480) より細かい */
-const PANEL = { w: 1024, h: 768 };
 /** 画素が目標の明るさに近づく速さ (時定数 [秒])。暗い色へ変わるときほど遅い */
 const RESPONSE = { dark: 0.016, light: 0.008 };
 /** 白を映したときに出す光 */
@@ -44,24 +42,30 @@ export class Panel implements Face {
   readonly leak = LEAK;
   private whole = target(1, 1);
   /** いまの画素の明るさと、前のコマの明るさ */
-  private cells = [target(PANEL.w, PANEL.h), target(PANEL.w, PANEL.h)];
+  private cells: THREE.RenderTarget[];
   private quad = new THREE.QuadMesh(new THREE.NodeMaterial());
   private weave = new THREE.NodeMaterial();
   private drive = new THREE.NodeMaterial();
   private frame = texture(new THREE.Texture());
   private osd = texture(new THREE.Texture());
   private picture = texture(this.whole.texture);
-  private before = texture(this.cells[1].texture);
-  private shown = texture(this.cells[0].texture);
+  private before = texture(new THREE.Texture());
+  private shown = texture(new THREE.Texture());
   private size = uniform(new THREE.Vector2(1, 1));
   private grow = uniform(1);
+  /** 映像を映す範囲。パネルの縦横に対する割合で、1 を超えると端が切れる */
+  private fit = uniform(new THREE.Vector2(1, 1));
   private passed = uniform(0);
   private light = uniform(0);
   private bright = 1;
   /** 電源を入れてからの時間 [秒]。切れていれば 0 */
   private lit = 0;
 
-  constructor() {
+  /** パネルの画素の数。届く映像 (754×480) より細かい */
+  constructor(private w: number, private h: number) {
+    this.cells = [target(w, h), target(w, h)];
+    this.before.value = this.cells[1].texture;
+    this.shown.value = this.cells[0].texture;
     this.weave.fragmentNode = this.deinterlace();
     this.drive.fragmentNode = this.respond();
     this.material.outputNode = this.look();
@@ -94,8 +98,10 @@ export class Panel implements Face {
   /** 画素ごとの目標の明るさを求めて、前の明るさから近づける */
   private respond() {
     return Fn(() => {
-      const q = uv().sub(0.5).mul(this.grow).toConst();
-      const inside = step(q.x.abs(), 0.5).mul(step(q.y.abs(), 0.5));
+      const p = uv().sub(0.5).div(this.fit).toConst(), q = p.mul(this.grow).toConst();
+      // オーバースキャンで広げた絵も、映す範囲からははみ出さない
+      const reach = max(max(p.x.abs(), p.y.abs()), max(q.x.abs(), q.y.abs()));
+      const inside = step(reach, 0.5);
       const c = this.scale(q.add(0.5)).mul(inside).toVar();
       // テレビの文字は、映像の広さとは関係なくパネルに直接描く
       const osd = this.osd.sample(uv()).level(int(0)).toConst();
@@ -109,7 +115,7 @@ export class Panel implements Face {
   private look() {
     return Fn(() => {
       const at = vec2(uv().x, uv().y.oneMinus()).toConst();
-      const grid = at.mul(vec2(PANEL.w, PANEL.h)).toConst();
+      const grid = at.mul(vec2(this.w, this.h)).toConst();
       // 画面の 1 画素に、パネルの画素がいくつ入るか
       const foot = vec2(length(vec2(dFdx(grid.x), dFdy(grid.x))), length(vec2(dFdx(grid.y), dFdy(grid.y)))).max(1e-3).toConst();
       // 寄ったときは画素の角を立て、離れたときは 4 点の平均でちらつきを抑える
@@ -117,7 +123,7 @@ export class Panel implements Face {
       const sharp = near.add(grid.sub(near).div(foot).clamp(-0.5, 0.5)).toConst();
       const wide = foot.sub(1).max(0).mul(0.3).toConst();
       let sum: Vec3 = vec3(0);
-      for (const [x, y] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) sum = sum.add(this.shown.sample(sharp.add(wide.mul(vec2(x, y))).div(vec2(PANEL.w, PANEL.h))).level(int(0)).rgb);
+      for (const [x, y] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) sum = sum.add(this.shown.sample(sharp.add(wide.mul(vec2(x, y))).div(vec2(this.w, this.h))).level(int(0)).rgb);
       const c = sum.div(4).toVar();
       // カラーフィルターは管面の蛍光体より色が薄い
       c.assign(mix(c, vec3(luma(c)), 0.05));
@@ -138,7 +144,7 @@ export class Panel implements Face {
       // バックライトは隅がわずかに暗い
       c.mulAssign(vec3(...WHITE).mul(this.light).mul(p.dot(p).mul(0.3).oneMinus()));
       // 枠のきわに落ちる影
-      const edge = min(min(uv().x, uv().x.oneMinus()).mul(4 / 3), min(uv().y, uv().y.oneMinus()));
+      const edge = min(min(uv().x, uv().x.oneMinus()).mul(this.w / this.h), min(uv().y, uv().y.oneMinus()));
       return vec4(c.mul(LIGHT).add(vec3(0.0022, 0.0023, 0.0026)).mul(smoothstep(-0.002, 0.004, edge)), 1);
     })();
   }
@@ -147,6 +153,8 @@ export class Panel implements Face {
     // 明るさのつまみはバックライトに効く。12 目盛りで 2 倍
     this.bright = 2 ** ((s.brightness - 15) / 12);
     this.grow.value = 1 - s.overscan / 100;
+    const wide = this.w / this.h / (4 / 3);
+    this.fit.value.set(s.fit === "normal" ? 1 / wide : 1, s.fit === "zoom" ? wide : 1);
   }
 
   update(dt: number, on: boolean): number {

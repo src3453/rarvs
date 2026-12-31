@@ -11,7 +11,7 @@ import { Cassette } from "./cassette.ts";
 import { Composer } from "./composer.ts";
 import { WallClock } from "./clock.ts";
 import { VideoDeck } from "./deck.ts";
-import { type Card, type DeckButton, type DeckState, Link, type Outputs, type ParcelState, type PictureState, type Shelf, type StreamState, type TvKind, type TvState, type WallState } from "./link.ts";
+import { type Card, type DeckButton, type DeckState, Link, type Outputs, type ParcelState, type PictureState, type Shelf, type StreamState, TV_KINDS, type TvKind, type TvState, type WallState } from "./link.ts";
 import { Flyer } from "./flyer.ts";
 import { Guide } from "./guide.ts";
 import { Output } from "./output.ts";
@@ -98,7 +98,7 @@ const link = new Link({
 });
 
 const room = new Room(scene, renderer, SCREEN_AT, () => pullCord());
-const televisions = (["crt", "lcd"] as const).map((kind) => new Television(kind, link, (at, down) => audio.key(at, down), rough));
+const televisions = TV_KINDS.map((kind) => new Television(kind, link, (at, down) => audio.key(at, down), rough));
 for (const t of televisions) {
   t.group.position.copy(TV_AT);
   t.group.visible = t.kind === "crt";
@@ -183,12 +183,12 @@ function viewOf(name: ViewName): (typeof VIEWS)[ViewName] {
   const v = VIEWS[name];
   if (name !== "tv") return v;
   const up = tv.centre.y - televisions[0].centre.y;
-  return { ...v, at: [v.at[0], v.at[1] + up, v.at[2]], look: [v.look[0], v.look[1] + up, TV_AT.z + tv.centre.z] };
+  return { ...v, width: tv.kind === "wide" ? 1.62 : v.width, at: [v.at[0], v.at[1] + up, v.at[2]], look: [v.look[0], v.look[1] + up, TV_AT.z + tv.centre.z] };
 }
 /** 寄り引きの範囲。テレビには、画面の手前のこの距離 (1 が約 10 cm) まで寄れる */
 const ZOOM = { near: 0.6, far: 1.12 }, CLOSEST = 0.8;
 /** 画面の半分の幅と高さに、枠のぶんを足したもの。寄ったときに見て回れる範囲 */
-const REACH = new THREE.Vector2(2.3, 1.8);
+const REACH = { crt: new THREE.Vector2(2.3, 1.8), lcd: new THREE.Vector2(2.3, 1.8), wide: new THREE.Vector2(2.8, 1.7) };
 let where: ViewName = "room";
 const eye = new THREE.Vector3(...VIEWS.room.at);
 const aim = new THREE.Vector3(...VIEWS.room.look);
@@ -235,7 +235,7 @@ function dolly(step: number): void {
   const half = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)), moved = (before - zoom) * full * half;
   // 引くにつれて、画面の真ん中に戻る
   const limit = (size: number, seen: number) => Math.max(0, size - zoom * full * half * seen);
-  const x = limit(REACH.x, camera.aspect), y = limit(REACH.y, 1);
+  const x = limit(REACH[tv.kind].x, camera.aspect), y = limit(REACH[tv.kind].y, 1);
   pan.x = THREE.MathUtils.clamp(pan.x + mouse.x * camera.aspect * moved, -x, x);
   pan.y = THREE.MathUtils.clamp(pan.y - mouse.y * moved, -y, y);
 }
@@ -735,7 +735,7 @@ function place(kind: TvKind, quiet: boolean): void {
 }
 
 function onState(d: DeckState, t: TvState, osd: string | null, p: ParcelState, w: WallState): void {
-  const kind = t.kind === "lcd" ? "lcd" : "crt";
+  const kind = t.kind;
   if (kind !== tv.kind) place(kind, !tvState);
   if (tvState && tvState.power !== t.power) audio.mains(SCREEN_AT, t.power, kind === "crt");
   const swapped = deckState?.tape !== d.tape;
@@ -1071,7 +1071,7 @@ addEventListener("keydown", (e) => {
     x: moveWire,
     d: toggleStats,
     t: advanceClock,
-    n: () => link.swap(tv.kind === "crt" ? "lcd" : "crt"),
+    n: () => link.swap(TV_KINDS[(TV_KINDS.indexOf(tv.kind) + 1) % TV_KINDS.length]),
     Escape: back,
     "1": () => go("room"),
     "2": () => go("tv"),

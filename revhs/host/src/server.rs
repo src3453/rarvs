@@ -355,7 +355,7 @@ mod tests {
         assert!(matches!(r(r#"{"t":"source","to":"line"}"#), Request::Machine(Cmd::Source { .. })));
         assert!(matches!(r(r#"{"t":"pick","at":1,"name":"x"}"#), Request::Machine(Cmd::Pick { at: 1, .. })));
         assert!(matches!(r(r#"{"t":"picture","to":{"color":3}}"#), Request::Machine(Cmd::Picture { .. })));
-        assert!(matches!(r(r#"{"t":"screen","to":{"volume":9,"mute":false,"brightness":15,"overscan":5,"yc":"3d"}}"#), Request::Machine(Cmd::Screen { .. })));
+        assert!(matches!(r(r#"{"t":"screen","to":{"volume":9,"mute":false,"brightness":15,"overscan":5,"yc":"3d","fit":"normal"}}"#), Request::Machine(Cmd::Screen { .. })));
         assert!(matches!(r(r#"{"t":"reset"}"#), Request::Machine(Cmd::Reset)));
         assert!(matches!(r(r#"{"t":"hold","id":null}"#), Request::Machine(Cmd::Hold { id: None })));
         assert!(serde_json::from_str::<Request>(r#"{"t":"drop"}"#).is_err());

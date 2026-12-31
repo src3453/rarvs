@@ -31,6 +31,8 @@ pub struct TvSettings {
     pub kind: TvKind,
     /// 液晶テレビの Y/C 分離。ブラウン管のテレビでは使わないが、取り替えても覚えておく
     pub yc: YcMode,
+    /// ワイドの液晶テレビの、4:3 の映像の映し方
+    pub fit: Fit,
 }
 
 /// 台に置いてあるテレビ
@@ -40,8 +42,42 @@ pub enum TvKind {
     /// ブラウン管
     #[default]
     Crt,
-    /// 液晶
+    /// 4:3 の液晶
     Lcd,
+    /// 16:9 の液晶
+    Wide,
+}
+
+/// 16:9 の画面に、4:3 の映像をどう映すか
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Fit {
+    /// 4:3 のまま。左右が空く
+    #[default]
+    Normal,
+    /// 形を保って横幅いっぱいに広げる。上下が切れる
+    Zoom,
+    /// 横に引き伸ばして、画面いっぱいにする
+    Full,
+}
+
+impl Fit {
+    fn step(self, dir: i8) -> Self {
+        match (self, dir) {
+            (Self::Normal, 1) | (Self::Full, -1) => Self::Zoom,
+            (Self::Zoom, 1) => Self::Full,
+            (Self::Zoom, -1) => Self::Normal,
+            _ => self,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Normal => say("ﾉｰﾏﾙ", "NORMAL"),
+            Self::Zoom => say("ｽﾞｰﾑ", "ZOOM"),
+            Self::Full => say("ﾌﾙ", "FULL"),
+        }
+    }
 }
 
 /// 液晶テレビのメニューで選ぶ Y/C 分離
@@ -98,7 +134,7 @@ pub fn separate(how: YcSeparation, p: &mut Params) {
 
 impl Default for TvSettings {
     fn default() -> Self {
-        Self { overscan: 5, kind: TvKind::Crt, yc: YcMode::default() }
+        Self { overscan: 5, kind: TvKind::Crt, yc: YcMode::default(), fit: Fit::default() }
     }
 }
 
@@ -107,6 +143,18 @@ impl Default for TvSettings {
 enum Row {
     Scan,
     Yc,
+    Fit,
+}
+
+impl TvKind {
+    /// メニューに出る項目
+    fn rows(self) -> &'static [Row] {
+        match self {
+            Self::Crt => &[Row::Scan],
+            Self::Lcd => &[Row::Scan, Row::Yc],
+            Self::Wide => &[Row::Scan, Row::Yc, Row::Fit],
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -178,6 +226,8 @@ pub struct TvStatus {
     pub cable: Option<Cable>,
     /// 液晶テレビの Y/C 分離
     pub yc: YcMode,
+    /// ワイドの液晶テレビの、4:3 の映像の映し方
+    pub fit: Fit,
 }
 
 /// 配信モードの画面で、まとめて変えられる値
@@ -188,6 +238,7 @@ pub struct Panel {
     pub brightness: u8,
     pub overscan: i8,
     pub yc: YcMode,
+    pub fit: Fit,
 }
 
 /// 放送している局: (チャンネル, 番組, 受信レベル [dB], 雑音 [IRE], ゴースト)
@@ -229,6 +280,7 @@ impl Tv {
                 menu: false,
                 cable: Some(Cable::Composite),
                 yc: settings.yc,
+                fit: settings.fit,
             },
             row: Row::Scan,
             air: None,
@@ -239,7 +291,7 @@ impl Tv {
     }
 
     pub fn settings(&self) -> TvSettings {
-        TvSettings { overscan: self.status.overscan, kind: self.status.kind, yc: self.status.yc }
+        TvSettings { overscan: self.status.overscan, kind: self.status.kind, yc: self.status.yc, fit: self.status.fit }
     }
 
     /// テレビを取り替える。線、電源、選んでいる入力は、前のテレビから引き継ぐ
@@ -276,7 +328,7 @@ impl Tv {
     pub fn adjust(&mut self, to: Panel) {
         let s = &mut self.status;
         (s.volume, s.mute, s.brightness) = (to.volume.min(LEVEL_MAX), to.mute, to.brightness.min(LEVEL_MAX));
-        (s.overscan, s.yc) = (to.overscan.clamp(-SCAN_MAX, SCAN_MAX), to.yc);
+        (s.overscan, s.yc, s.fit) = (to.overscan.clamp(-SCAN_MAX, SCAN_MAX), to.yc, to.fit);
         self.rewire();
         if self.status.menu {
             self.show_menu();
@@ -373,8 +425,11 @@ impl Tv {
         let name = if scan < 0 { say("ｱﾝﾀﾞｰｽｷｬﾝ", "UNDERSCAN") } else { say("ｵｰﾊﾞｰｽｷｬﾝ", "OVERSCAN") };
         let mark = |row| if self.row == row { '>' } else { ' ' };
         let mut text = format!("{}\n{}{name:<9} {:2}%", say("ﾃﾚﾋﾞ ﾒﾆｭｰ", "TV MENU"), mark(Row::Scan), scan.unsigned_abs());
-        if self.status.kind == TvKind::Lcd {
-            text += &format!("\n{}{} {}", mark(Row::Yc), say("YCﾌﾞﾝﾘ", "Y/C SEP"), self.status.yc.name());
+        for &row in &self.status.kind.rows()[1..] {
+            text += &match row {
+                Row::Fit => format!("\n{}{} {}", mark(row), say("ｶﾞﾒﾝ", "SCREEN"), self.status.fit.name()),
+                _ => format!("\n{}{} {}", mark(row), say("YCﾌﾞﾝﾘ", "Y/C SEP"), self.status.yc.name()),
+            };
         }
         self.osd = Some((text, MENU_FIELDS));
     }
@@ -392,14 +447,16 @@ impl Tv {
                 return self.osd = None;
             }
             Key::Up | Key::Down => {
-                // Y/C 分離を選べるのは、液晶テレビだけ
-                self.row = if self.row == Row::Scan && s.kind == TvKind::Lcd { Row::Yc } else { Row::Scan };
+                let rows = s.kind.rows();
+                let at = rows.iter().position(|r| *r == self.row).unwrap_or(0);
+                self.row = rows[(at + if key == Key::Down { 1 } else { rows.len() - 1 }) % rows.len()];
                 return self.show_menu();
             }
         };
         match self.row {
             Row::Scan if dir == 0 => s.overscan = TvSettings::default().overscan,
             Row::Scan => s.overscan = (s.overscan + dir).clamp(-SCAN_MAX, SCAN_MAX),
+            Row::Fit => s.fit = if dir == 0 { Fit::default() } else { s.fit.step(dir) },
             Row::Yc => {
                 let yc = if dir == 0 { YcMode::default() } else { self.status.yc.step(dir) };
                 if yc != self.status.yc {
@@ -625,6 +682,25 @@ mod tests {
         tv.navigate(Key::Up);
         tv.navigate(Key::Enter);
         assert_eq!(tv.settings().yc, YcMode::Three, "OK で標準に戻る");
+    }
+
+    #[test]
+    fn the_wide_lcd_picks_how_to_fit_the_picture() {
+        let mut tv = Tv::new(TvSettings { kind: TvKind::Wide, ..TvSettings::default() });
+        assert_eq!(tv.settings().separation(), YcSeparation::Comb3d);
+        tv.press(TvButton::Power);
+        tv.press(TvButton::Menu);
+        tv.navigate(Key::Up);
+        assert_eq!(tv.osd(), Some("TV MENU\n OVERSCAN   5%\n Y/C SEP 3D\n>SCREEN NORMAL"));
+        let mut go = |key| {
+            tv.navigate(key);
+            tv.settings().fit
+        };
+        assert_eq!([Key::Left, Key::Right, Key::Right, Key::Right].map(&mut go), [Fit::Normal, Fit::Zoom, Fit::Full, Fit::Full]);
+        assert_eq!(go(Key::Enter), Fit::Normal, "OK で標準に戻る");
+        tv.navigate(Key::Down);
+        assert_eq!(tv.osd(), Some("TV MENU\n>OVERSCAN   5%\n Y/C SEP 3D\n SCREEN NORMAL"));
+        assert_eq!(serde_json::to_string(&TvKind::Wide).unwrap(), "\"wide\"");
     }
 
     #[test]

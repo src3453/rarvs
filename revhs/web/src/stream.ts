@@ -2,7 +2,7 @@
 // 設定はデッキ本体が持つので、ここでは届いた値を見せて、変えたぶんを送る。
 import {
   type Cable, type Card, type DeckButton, type DeckState, type Link, type Outputs, type ParcelState, type PictureState, type Shelf, type SourceKind, type StreamLook, type StreamState,
-  type TapeFormat, type TapeSpeed, type TvKind, type TvState, type WallState, type YcMode,
+  type TapeFormat, type TapeSpeed, type TvKind, type TvState, type WallState, type Fit, type YcMode,
 } from "./link.ts";
 import { letter } from "./parcel.ts";
 import { length, say } from "./words.ts";
@@ -59,7 +59,7 @@ class Draft<T extends object> {
   }
 }
 
-type Screen = Pick<TvState, "volume" | "mute" | "brightness" | "overscan" | "yc">;
+type Screen = Pick<TvState, "volume" | "mute" | "brightness" | "overscan" | "yc" | "fit">;
 
 const clock = (seconds: number): string => {
   const s = Math.max(0, Math.round(seconds)), two = (n: number) => `${n}`.padStart(2, "0");
@@ -148,7 +148,7 @@ export class StreamPanel {
     [this.deck, this.tv, this.parcel, this.wall] = [deck, tv, parcel, wall];
     this.stream.take(stream);
     this.picture.take(picture);
-    this.screen.take({ volume: tv.volume, mute: tv.mute, brightness: tv.brightness, overscan: tv.overscan, yc: tv.yc });
+    this.screen.take({ volume: tv.volume, mute: tv.mute, brightness: tv.brightness, overscan: tv.overscan, yc: tv.yc, fit: tv.fit });
     if (this.expecting && parcel.state === "tape") {
       this.expecting = false;
       this.link.send({ t: "show", id: parcel.id });
@@ -444,10 +444,17 @@ export class StreamPanel {
       say("Y/C 分離", "Y/C separation"), [["1d", say("1 次元", "1D")], ["2d", say("2 次元", "2D")], ["3d", say("3 次元", "3D")]],
       () => this.screen.now?.yc, (to) => this.screen.set({ yc: to }),
     );
-    this.syncs.push(() => (yc.hidden = this.tv?.kind !== "lcd"));
+    const fit = this.select<Fit>(
+      say("4:3 の映像", "4:3 picture"), [["normal", say("そのまま", "Normal")], ["zoom", say("ズーム", "Zoom")], ["full", say("フル", "Full")]],
+      () => this.screen.now?.fit, (to) => this.screen.set({ fit: to }),
+    );
+    this.syncs.push(() => {
+      yc.hidden = this.tv?.kind === "crt";
+      fit.hidden = this.tv?.kind !== "wide";
+    });
     return this.section(
       say("テレビ", "Television"),
-      this.select<TvKind>(say("種類", "Type"), [["crt", say("ブラウン管", "CRT")], ["lcd", say("液晶", "LCD")]], () => this.tv?.kind, (to) => this.link.swap(to)),
+      this.select<TvKind>(say("種類", "Type"), [["crt", say("ブラウン管", "CRT")], ["lcd", say("液晶 (4:3)", "LCD (4:3)")], ["wide", say("液晶 (16:9)", "LCD (16:9)")]], () => this.tv?.kind, (to) => this.link.swap(to)),
       this.select<StreamState["framing"]>(
         say("映す範囲", "Framing"), [["screen", say("画面いっぱい", "Screen only")], ["set", say("テレビの枠まで", "Whole TV")]],
         () => this.stream.now?.framing, (framing) => this.change({ framing }),
@@ -455,6 +462,7 @@ export class StreamPanel {
       this.slider(say("画面の明るさ", "Screen brightness"), [0, 30], () => this.screen.now?.brightness, (brightness) => this.screen.set({ brightness })),
       this.slider(say("オーバースキャン", "Overscan"), [-12, 12], () => this.screen.now?.overscan, (overscan) => this.screen.set({ overscan }), "%"),
       yc,
+      fit,
       this.check(say("再生や入力の文字を出す", "Show on-screen text"), () => this.stream.now?.osd, (osd) => this.change({ osd })),
       this.check(say("部屋の灯りをつける", "Room light"), () => this.stream.now?.lamp, (lamp) => this.change({ lamp })),
     );

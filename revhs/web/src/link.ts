@@ -40,8 +40,11 @@ export interface DeckState {
 
 export type Cable = "composite" | "s_video";
 
-/** 台に置いてあるテレビ (ブラウン管か液晶) */
-export type TvKind = "crt" | "lcd";
+/** 台に置いてあるテレビ (ブラウン管、4:3 の液晶、16:9 の液晶)。チラシと N キーは、この順に回る */
+export const TV_KINDS = ["crt", "lcd", "wide"] as const;
+export type TvKind = (typeof TV_KINDS)[number];
+/** 16:9 の画面での 4:3 の映像の映し方: 左右を空ける、上下を切って広げる、横に引き伸ばす */
+export type Fit = "normal" | "zoom" | "full";
 
 export interface TvState {
   kind: TvKind;
@@ -61,6 +64,7 @@ export interface TvState {
   cable: Cable | null;
   /** 液晶テレビの Y/C 分離 */
   yc: YcMode;
+  fit: Fit;
 }
 
 export type YcMode = "1d" | "2d" | "3d";

@@ -27,7 +27,8 @@ export interface Face {
 /** テレビごとの、モデルの名前、画面の中心 (モデルの座標)、樹脂のしぼの深さ */
 const SETS = {
   crt: { model: "tv", centre: [0, 2.6, 1.9], grain: 2.5, face: () => new Tube() },
-  lcd: { model: "lcd", centre: [0, 3.0, 1.3], grain: 0.7, face: () => new Panel() },
+  lcd: { model: "lcd", centre: [0, 3.0, 1.3], grain: 0.7, face: () => new Panel(1024, 768) },
+  wide: { model: "lcd_wide", centre: [0, 2.906, 1.3], grain: 0.7, face: () => new Panel(1280, 720) },
 } as const satisfies Record<TvKind, { model: string; centre: [number, number, number]; grain: number; face: () => Face }>;
 
 /** 管面を動かす値 */
@@ -118,9 +119,9 @@ function print(g: CanvasRenderingContext2D, text: string, x: number, y: number, 
   g.fillText(text, x, y + (size * 7) / 8);
 }
 
-/** テレビのメニュー。1 行目が題、2 行目が走査の広さ、あれば 3 行目が Y/C 分離。選んでいる行は `>` で始まる */
+/** テレビのメニュー。1 行目が題、2 行目が走査の広さ、あれば続く行が Y/C 分離と画面の映し方。選んでいる行は `>` で始まる */
 function drawMenu(g: CanvasRenderingContext2D, title: string, rows: string[], scan: number): void {
-  const more = rows.length > 1 ? 44 : 0;
+  const more = 44 * (rows.length - 1);
   // 後ろの絵や、デッキのメニューと重なっても読めるように、地を黒くする
   g.fillStyle = "#000";
   g.fillRect(56, 120, 528, 240 + more);
@@ -129,7 +130,7 @@ function drawMenu(g: CanvasRenderingContext2D, title: string, rows: string[], sc
   put(title, 140);
   // `>` と空白は幅が違うので、印と名前を別に描いて左端をそろえる
   rows.forEach((row, i) => {
-    const y = 192 + i * 84;
+    const y = i ? 232 + i * 44 : 192;
     if (row[0] === ">") put(">", y);
     print(g, row.slice(1), 104, y, 32);
   });
@@ -145,7 +146,13 @@ function drawMenu(g: CanvasRenderingContext2D, title: string, rows: string[], sc
 function drawOsd(g: CanvasRenderingContext2D, w: number, h: number, text: string, scan: number): void {
   g.clearRect(0, 0, w, h);
   const [title, ...rows] = text.split("\n");
-  if (rows.length) return drawMenu(g, title, rows, scan);
+  if (rows.length) {
+    // メニューは 4:3 の幅で作ってあるので、横長の画面では真ん中に置く
+    g.save();
+    g.translate((w - 640) / 2, 0);
+    drawMenu(g, title, rows, scan);
+    return g.restore();
+  }
   g.fillStyle = "#fff";
   print(g, text, w - 44, 40, text.length <= 2 ? 64 : 32, "right");
   const level = /^(?:VOL|BRIGHT|ｵﾝﾘｮｳ|ｱｶﾙｻ)\s+(\d+)$/.exec(text);
@@ -182,7 +189,8 @@ export class Television {
     this.group = model.group;
     model.grain("shell", grain, SETS[kind].grain);
     this.frame = new THREE.DataTexture(new Uint8Array(754 * 480 * 4), 754, 480);
-    this.osd = canvas(640, 480, () => {});
+    // 横長の画面でも、字の形は変えない
+    this.osd = canvas(kind === "wide" ? 854 : 640, 480, () => {});
     // 映像と同じく、上の行から並べる
     this.osd.flipY = false;
     this.osd.minFilter = THREE.LinearFilter;

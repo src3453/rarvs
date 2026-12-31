@@ -698,7 +698,7 @@ impl Library {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tv::{TvKind, YcMode};
+    use crate::tv::{Fit, TvKind, YcMode};
     use std::cmp::Ordering::*;
 
     #[test]
@@ -774,11 +774,11 @@ mod tests {
         assert_eq!(std::fs::read(dir.join("第2話.mkv")).unwrap(), b"x");
         assert!(dir.join("tapes.json").is_file());
         // すべて戻しても、ファイルは残る
-        l.set_tv_settings(TvSettings { overscan: -4, kind: TvKind::Lcd, yc: YcMode::Two });
+        l.set_tv_settings(TvSettings { overscan: -4, kind: TvKind::Wide, yc: YcMode::Two, fit: Fit::Zoom });
         l.update("demo-cg", |m| (m.plays, m.wear) = (3, 80.0));
         l.update(&s.tapes[1].id, |m| (m.fetched, m.used, m.plays) = (true, 7, 2));
         l.save();
-        assert_eq!(Library::open_at(&dir).tv_settings(), TvSettings { overscan: -4, kind: TvKind::Lcd, yc: YcMode::Two });
+        assert_eq!(Library::open_at(&dir).tv_settings(), TvSettings { overscan: -4, kind: TvKind::Wide, yc: YcMode::Two, fit: Fit::Zoom });
         l.reset();
         let clean = Library::open_at(&dir);
         assert_eq!((clean.settings(), clean.tv_settings()), (Settings::default(), TvSettings::default()));
