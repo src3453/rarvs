@@ -11,7 +11,8 @@ import { Cassette } from "./cassette.ts";
 import { Composer } from "./composer.ts";
 import { WallClock } from "./clock.ts";
 import { VideoDeck } from "./deck.ts";
-import { type Card, type DeckButton, type DeckState, Link, type ParcelState, type Shelf, type TvState, type WallState } from "./link.ts";
+import { type Card, type DeckButton, type DeckState, Link, type ParcelState, type Shelf, type TvKind, type TvState, type WallState } from "./link.ts";
+import { Flyer } from "./flyer.ts";
 import { Guide } from "./guide.ts";
 import { Parcel, letter } from "./parcel.ts";
 import { Grasp } from "./grasp.ts";
@@ -54,6 +55,7 @@ const DECK_AT = new THREE.Vector3(4.05, BOARD, 2.95);
 const SCREEN_AT = TV_AT.clone().add(new THREE.Vector3(0, 2.6, 1.9));
 const WALL_AT = new THREE.Vector3(0.74, 5.4, 0);
 const CLOCK_AT = new THREE.Vector3(10.6, 9.7, 0);
+const FLYER_AT = new THREE.Vector3(-6.6, 11.2, 0.01);
 const audio = new RoomAudio(
   SCREEN_AT.clone().add(new THREE.Vector3(-2.44, 0, 0)),
   SCREEN_AT.clone().add(new THREE.Vector3(2.44, 0, 0)),
@@ -91,9 +93,14 @@ const link = new Link({
 });
 
 const room = new Room(scene, renderer, SCREEN_AT, () => pullCord());
-const tv = new Television(link, (at, down) => audio.key(at, down), rough);
-tv.group.position.copy(TV_AT);
-scene.add(tv.group);
+const televisions = (["crt", "lcd"] as const).map((kind) => new Television(kind, link, (at, down) => audio.key(at, down), rough));
+for (const t of televisions) {
+  t.group.position.copy(TV_AT);
+  t.group.visible = t.kind === "crt";
+  scene.add(t.group);
+}
+/** 台に置いてあるテレビ */
+let tv = televisions[0];
 const deck = new VideoDeck(link, (kind, at, down) => (kind === "relay" ? audio.relay(at) : audio.key(at, down)), rough);
 deck.group.position.copy(DECK_AT);
 deck.group.add(deck.cassette.group);
@@ -114,6 +121,7 @@ scene.add(remote.group);
 
 const cables = new Cables(
   link,
+  tv.model,
   BOARD,
   rough,
   (at, into, metal) => audio.plug(at, into, metal),
@@ -141,6 +149,10 @@ const clock = new WallClock();
 clock.group.position.copy(CLOCK_AT);
 scene.add(clock.group);
 
+const flyer = new Flyer((kind) => link.swap(kind));
+flyer.group.position.copy(FLYER_AT);
+scene.add(flyer.group);
+
 const stats = new Stats(renderer, { traffic: () => link.traffic, sound: () => audio.stats, deck: () => deckState });
 
 // ---- 視点 ----
@@ -161,6 +173,12 @@ const VIEWS: Record<ViewName, { at: [number, number, number]; look: [number, num
   clock: { at: [8.6, 9.5, 9.5], look: [8.8, 9.2, 0.2], width: 1.4 },
   shelf: { at: [4.65, 8.9, 10.6], look: [4.65, 8.75, 0.9], width: 1.5 },
 };
+/** 液晶テレビは画面が少し高いので、そのぶん目の高さを上げる */
+function viewOf(name: ViewName): (typeof VIEWS)[ViewName] {
+  const v = VIEWS[name], up = tv.centre.y - televisions[0].centre.y;
+  if (name !== "tv" || !up) return v;
+  return { ...v, at: [v.at[0], v.at[1] + up, v.at[2]], look: [v.look[0], v.look[1] + up, v.look[2]] };
+}
 let where: ViewName = "room";
 const eye = new THREE.Vector3(...VIEWS.room.at);
 const aim = new THREE.Vector3(...VIEWS.room.look);
@@ -187,7 +205,7 @@ function openLid(on: boolean): void {
 }
 
 function moveCamera(dt: number): void {
-  const v = VIEWS[where];
+  const v = viewOf(where);
   const k = 1 - Math.exp(-dt / 0.22);
   const look = new THREE.Vector3(...v.look);
   // 細長い窓では、入りきるまで下がる
@@ -217,7 +235,7 @@ const HELD = 1.1;
 function focus(dt: number): void {
   if (!composer.lens) return;
   // 近づいている途中でもぼけないように、視線の先ではなく、行き先のものまでの奥行きに合わせる
-  const at = -camera.worldToLocal(new THREE.Vector3(...VIEWS[where].look)).z;
+  const at = -camera.worldToLocal(new THREE.Vector3(...viewOf(where).look)).z;
   const [before, behind] = DEEP[where] ?? [0.9, 0.9];
   let near = at - before, far = at + behind;
   const include = (g: THREE.Object3D, only: boolean) => {
@@ -589,8 +607,22 @@ async function onCard(c: Card): Promise<void> {
   if (deckState?.tape === c.id && taken !== c.id) deck.cassette.show(c);
 }
 
+/** 台の上のテレビを取り替える */
+function place(kind: TvKind, quiet: boolean): void {
+  tv.group.visible = false;
+  tv = televisions.find((t) => t.kind === kind)!;
+  tv.group.visible = true;
+  const at = tv.group.localToWorld(tv.centre.clone());
+  room.face(at);
+  cables.attach(tv.model);
+  flyer.set(kind);
+  if (!quiet) audio.box(at);
+}
+
 function onState(d: DeckState, t: TvState, osd: string | null, p: ParcelState, w: WallState): void {
-  if (tvState && tvState.power !== t.power) audio.mains(SCREEN_AT, t.power);
+  const kind = t.kind === "lcd" ? "lcd" : "crt";
+  if (kind !== tv.kind) place(kind, !tvState);
+  if (tvState && tvState.power !== t.power) audio.mains(SCREEN_AT, t.power, kind === "crt");
   const swapped = deckState?.tape !== d.tape;
   const changed = swapped || deckState?.mode !== d.mode;
   deckState = d;
@@ -599,7 +631,7 @@ function onState(d: DeckState, t: TvState, osd: string | null, p: ParcelState, w
   tv.setState(t, osd);
   cables.set(t.cable);
   wall.set(w);
-  audio.setTv(t.power, t.volume, t.mute);
+  audio.setTv(t.power, t.volume, t.mute, kind === "crt");
   void onParcel(p);
   if (!d.tape) taken = null;
   if (!changed) return;
@@ -662,7 +694,7 @@ function pullCord(): void {
   const first = !room.lit;
   room.toggle();
   void audio.start().then(() => {
-    if (tvState) audio.setTv(tvState.power, tvState.volume, tvState.mute);
+    if (tvState) audio.setTv(tvState.power, tvState.volume, tvState.mute, tv.kind === "crt");
     if (first) audio.cord(room.bead.getWorldPosition(new THREE.Vector3()));
   });
   if (!first) audio.cord(room.bead.getWorldPosition(new THREE.Vector3()));
@@ -727,10 +759,11 @@ touchable(clock.knob, {
     audio.key(CLOCK_AT, true);
   },
 });
-touchable(tv.group, {
-  hint: () => (where === "tv" ? "" : say("テレビに近づく", "Move closer to the TV")),
-  click: () => go("tv"),
-});
+for (const t of televisions)
+  touchable(t.group, {
+    hint: () => (where === "tv" ? "" : say("テレビに近づく", "Move closer to the TV")),
+    click: () => go("tv"),
+  });
 touchable(deck.group, {
   hint: () => (grip === "hold" || grip === "look" ? say("テープを入れる", "Insert the tape") : where === "deck" ? "" : say("ビデオデッキに近づく", "Move closer to the deck")),
   click: () => (grip === "hold" || grip === "look" ? insert() : go("deck")),
@@ -894,6 +927,7 @@ addEventListener("keydown", (e) => {
     x: moveWire,
     d: toggleStats,
     t: advanceClock,
+    n: () => link.swap(tv.kind === "crt" ? "lcd" : "crt"),
     Escape: back,
     "1": () => go("room"),
     "2": () => go("tv"),
@@ -990,7 +1024,7 @@ function draw(now: number): void {
   room.update(dt, tv.glow, clock.hour);
   audio.listen(camera);
   point();
-  tv.scan(renderer);
+  tv.scan(renderer, dt);
   composer.render(dt);
   stats.end();
 }

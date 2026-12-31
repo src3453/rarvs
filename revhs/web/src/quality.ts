@@ -21,8 +21,14 @@ export interface Settings {
   shadow: number;
   smoothing: Smoothing;
   bloom: boolean;
-  /** 画面に見えている面どうしの照り返し (SSGI)。WebGPU のときだけ効く */
-  bounce: boolean;
+  /** 画面に見えているものの映り込み (SSR) */
+  ssr: boolean;
+  /** 映り込みを計算する細かさ。描く細かさに対する割合 */
+  ssrScale: number;
+  /** 物の隅や、接するところの陰り (SSAO) */
+  ssao: boolean;
+  /** 陰りを計算する細かさ。描く細かさに対する割合 */
+  ssaoScale: number;
   /** モーションブラー */
   blur: boolean;
   /** 被写界深度。ピントの外れたものをぼかす */
@@ -38,13 +44,15 @@ export interface Settings {
 const share = (most: number, scale = 1): number => Math.round((Math.min(devicePixelRatio, most) * scale * 100) / devicePixelRatio) / 100;
 
 export const PRESETS: Record<Quality, Settings> = {
-  low: { scale: share(1, 0.67), adapt: true, shadow: 0, smoothing: "fxaa", bloom: false, bounce: false, blur: false, dof: false, light: true },
-  standard: { scale: share(1.25), adapt: true, shadow: 1024, smoothing: "msaa", bloom: true, bounce: false, blur: false, dof: false, light: false },
-  high: { scale: share(1.5), adapt: true, shadow: 2048, smoothing: "msaa", bloom: true, bounce: true, blur: true, dof: true, light: false },
+  low: { scale: share(1, 0.67), adapt: true, shadow: 0, smoothing: "fxaa", bloom: false, ssr: false, ssrScale: 0.5, ssao: false, ssaoScale: 0.5, blur: false, dof: false, light: true },
+  standard: { scale: share(1.25), adapt: true, shadow: 1024, smoothing: "msaa", bloom: true, ssr: false, ssrScale: 0.5, ssao: false, ssaoScale: 0.5, blur: false, dof: false, light: false },
+  high: { scale: share(1.5), adapt: true, shadow: 2048, smoothing: "msaa", bloom: true, ssr: true, ssrScale: 0.5, ssao: true, ssaoScale: 0.5, blur: true, dof: true, light: false },
 };
 
 export const SCALE = { least: 0.25, most: 1 };
 export const SHADOWS = [0, 512, 1024, 2048];
+/** 映り込みと陰りの細かさ */
+export const EFFECT_SCALES = [0.25, 0.5, 0.75, 1];
 export const SMOOTHINGS: Smoothing[] = ["none", "fxaa", "msaa"];
 
 const stored = localStorage.getItem(QUALITY);
@@ -62,8 +70,10 @@ function changes(): Partial<Settings> {
   const good: { [K in keyof Settings]: (v: unknown) => boolean } = {
     scale: (v) => typeof v === "number" && v >= SCALE.least && v <= SCALE.most,
     shadow: (v) => SHADOWS.includes(v as number),
+    ssrScale: (v) => EFFECT_SCALES.includes(v as number),
+    ssaoScale: (v) => EFFECT_SCALES.includes(v as number),
     smoothing: (v) => SMOOTHINGS.includes(v as Smoothing),
-    adapt: isFlag, bloom: isFlag, bounce: isFlag, blur: isFlag, dof: isFlag, light: isFlag,
+    adapt: isFlag, bloom: isFlag, ssr: isFlag, ssao: isFlag, blur: isFlag, dof: isFlag, light: isFlag,
   };
   return Object.fromEntries(Object.entries(kept).filter(([k, v]) => good[k as keyof Settings]?.(v)));
 }

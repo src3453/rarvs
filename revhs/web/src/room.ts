@@ -90,8 +90,7 @@ export class Room {
 
     // 画面の光: 手前へ直接出るぶんと、部屋に当たって返ってくるぶん
     this.screen = new THREE.SpotLight("#fff", 0, 0, 1.35, 0.9, 1.6);
-    this.screen.position.copy(tv).z += 0.1;
-    this.screen.target.position.copy(tv).add(new THREE.Vector3(0, -3.4, 6));
+    this.face(tv);
     this.group.add(this.screen, this.screen.target);
     this.bounce = new THREE.PointLight("#fff", 0, 0, 1.2);
     this.bounce.position.set(tv.x + 1.5, 8.5, 13);
@@ -107,6 +106,12 @@ export class Room {
     });
     // 上の端だけが壁に付いている
     this.note = model.dress("note", new THREE.MeshStandardMaterial({ map: memo, roughness: 0.9 }));
+  }
+
+  /** 画面の光が出るところ (テレビの画面の中心) を決める */
+  face(tv: THREE.Vector3): void {
+    this.screen.position.copy(tv).z += 0.1;
+    this.screen.target.position.copy(tv).add(new THREE.Vector3(0, -3.4, 6));
   }
 
   /** ひもを引いて、灯りをつける・消す */

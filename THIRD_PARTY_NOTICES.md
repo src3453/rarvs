@@ -30,6 +30,14 @@ Copyright (c) 1994-2025 Lua.org, PUC-Rio.
 
 Copyright (c) 2024 Andrew Duffey
 
+## lcd3x
+
+- 出典: https://github.com/libretro/slang-shaders (`handheld/shaders/lcd3x.slang`)
+- 使用箇所: `revhs/web/src/lcd.ts` (reVHS の液晶テレビ)
+
+Author: Gigaherz
+License: Public domain
+
 ## Conner's Impulse Response Library
 
 - 出典: https://github.com/itsmusician/IR-Library (`Old Home Living Room.wav`)

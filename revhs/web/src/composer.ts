@@ -1,21 +1,26 @@
 // 部屋を描いてから画面に出すまで。何を通すかは画質 (`quality.ts`) で決まる。
 import * as THREE from "three/webgpu";
 import {
-  builtinIndirectDiffuseContext, convertToTexture, fract, mrt, normalView, packNormalToRGB, pass, renderOutput, rtt, sample, screenCoordinate, screenUV,
-  sin, uniform, unpackRGBToNormal, uv, vec2, vec3, vec4, velocity, velocityViewZ,
+  Fn, builtinAOContext, builtinIndirectSpecularContext, context, convertToTexture, float, fract, luminance, mrt, normalView, packNormalToRGB, pass, renderOutput, roughness, rtt, sample,
+  screenCoordinate, screenUV, sin, smoothstep, textureSize, uniform, unpackRGBToNormal, uv, vec2, vec4, velocity, velocityViewZ,
 } from "three/tsl";
 import { bloom } from "three/examples/jsm/tsl/display/BloomNode.js";
 import { temporalDenoise } from "three/examples/jsm/tsl/display/DenoiseNode.js";
 import { fxaa } from "three/examples/jsm/tsl/display/FXAANode.js";
 import { motionBlur } from "three/examples/jsm/tsl/display/MotionBlur.js";
 import { reprojectedBeauty } from "three/examples/jsm/tsl/display/ReprojectedBeautyNode.js";
-import { ssgi } from "three/examples/jsm/tsl/display/SSGINode.js";
+import { ssao } from "three/examples/jsm/tsl/display/SSAONode.js";
+import { ssr } from "three/examples/jsm/tsl/display/SSRNode.js";
 import { Eye } from "./eye.ts";
 import { Lens } from "./lens.ts";
-import { running, settings } from "./quality.ts";
+import { settings } from "./quality.ts";
 
-/** 照り返しの強さと、届く範囲 (部屋の長さの単位) */
-const GI = { strength: 6, radius: 10 };
+/** 映り込みを探す距離と、面の後ろを詰まっているとみなす厚み (部屋の長さの単位)。`most` より明るいものは抑え、粒が光らないようにする */
+const REFLECT = { reach: 14, thickness: 0.4, most: 2 };
+/** 面の粗さがこの範囲を超えると、映り込みをやめて部屋全体の環境光に任せる */
+const ROUGH = [0.6, 0.85];
+/** 陰りを探す半径 (部屋の長さの単位) と、その強さ */
+const SHADE = { radius: 1.2, strength: 2 };
 /** シャッターを開けている時間 [秒]。フレームレートが違っても、ぶれの長さが同じになる */
 const SHUTTER = 1 / 90;
 
@@ -30,10 +35,8 @@ export class Composer {
   private shutter = uniform(0);
 
   constructor(private renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
-    // WebGL 2 では照り返しの計算が粒だらけになるので、使わない
-    const bounce = settings.bounce && running(renderer) === "webgpu" && renderer.hasFeature("rg11b10ufloat-renderable");
     this.scenePass = pass(scene, camera, { samples: settings.smoothing === "msaa" ? 4 : 0 });
-    const seen = bounce || settings.blur || this.lens ? this.rich(scene, camera, bounce) : this.scenePass.getTextureNode();
+    const seen = settings.ssr || settings.ssao || settings.blur || this.lens ? this.rich(scene, camera) : this.scenePass.getTextureNode();
 
     // 慣れた目で見た明るさにしてから、にじませる
     let light = seen.rgb.mul(this.eye.exposure);
@@ -49,13 +52,13 @@ export class Composer {
     this.pipeline.outputColorTransform = false;
   }
 
-  /** 先に向きと動きだけを描き、それを使って照り返し、被写界深度、モーションブラーを加える */
-  private rich(scene: THREE.Scene, camera: THREE.PerspectiveCamera, bounce: boolean) {
+  /** 先に向きと動きだけを描き、それを使って映り込み、陰り、被写界深度、モーションブラーを加える */
+  private rich(scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
     const first = pass(scene, camera, { type: THREE.UnsignedByteType });
     first.transparent = false;
-    first.setMRT(mrt({ output: packNormalToRGB(normalView), velocity: vec3(velocity, velocityViewZ) }));
+    first.setMRT(mrt({ output: packNormalToRGB(normalView), velocity: vec4(velocity, velocityViewZ, roughness) }));
     first.getTexture("velocity").type = THREE.HalfFloatType;
-    if (bounce) this.bounce(first, camera);
+    this.surround(first, camera);
     const sharp = this.scenePass.getTextureNode();
     const drawn = this.lens?.blur(sharp, first.getViewZNode()) ?? sharp;
     if (!settings.blur) return drawn;
@@ -63,19 +66,51 @@ export class Composer {
     return motionBlur(convertToTexture(drawn), first.getTextureNode("velocity").xy.mul(vec2(0.5, -0.5)).mul(this.shutter));
   }
 
-  /** 前のコマの明るさから照り返しを求めて、部屋の間接光として使う */
-  private bounce(first: THREE.PassNode, camera: THREE.PerspectiveCamera): void {
-    const depth = first.getTextureNode("depth"), packed = first.getTextureNode();
+  /** 映り込み (SSR) と陰り (SSAO) を求めて、部屋の環境光に混ぜる。灯りから直接当たる光は変えない */
+  private surround(first: THREE.PassNode, camera: THREE.PerspectiveCamera): void {
+    const depth = first.getTextureNode("depth"), packed = first.getTextureNode(), moved = first.getTextureNode("velocity");
     const normal: any = sample((at) => unpackRGBToNormal(packed.sample(at)));
-    const gi = ssgi(rtt(reprojectedBeauty(this.scenePass, first)), depth, normal, camera);
-    gi.stepCount.value = 8;
-    gi.radius.value = GI.radius;
-    gi.giIntensity.value = GI.strength;
-    // 粗い粒は、照り返しだけを前のコマと重ねて消す (SVGF)。画面ごと重ねる TRAA では、動きの向きが分からない
-    // テレビの映像が尾を引き、走査線もぼける
-    const clean = temporalDenoise(vec4(gi.getGINode().rgb, gi.getAONode().r), { depth, normal, camera, velocity: first.getTextureNode("velocity"), alpha: true });
-    const light = clean.getTextureNode().sample(screenUV);
-    this.scenePass.contextNode = builtinIndirectDiffuseContext(vec4(light.rgb.mul(Math.PI), light.a.oneMinus()));
+    const contexts: any[] = [];
+    if (settings.ssr) {
+      const rough: any = sample((at) => moved.sample(at).w);
+      // 前のコマの絵から探す。粗い面ほど向きを散らして、ぼけた映り込みにする
+      const found = ssr(rtt(reprojectedBeauty(this.scenePass, first)) as any, depth, normal, { stochastic: true, roughnessNode: rough, camera });
+      found.resolutionScale = settings.ssrScale;
+      found.maxDistance.value = REFLECT.reach;
+      found.thickness.value = REFLECT.thickness;
+      found.maxLuminance.value = REFLECT.most;
+      // 散らした粒は、映り込みだけを前のコマと重ねて消す (SVGF)。画面ごと重ねる TRAA では、動きの向きが分からない
+      // テレビの映像が尾を引き、走査線もぼける
+      const clean = temporalDenoise(this.calm(found.getTextureNode()) as any, {
+        depth, normal, camera, velocity: moved as any, roughness: rough, hitDistance: found.getHitDistanceNode(), coverage: true,
+      });
+      const light = clean.getTextureNode().sample(screenUV);
+      const share = light.a.mul(smoothstep(ROUGH[0], ROUGH[1], rough.sample(screenUV)).oneMinus());
+      contexts.push(builtinIndirectSpecularContext(vec4(light.rgb.mul(share), share)));
+    }
+    if (settings.ssao) {
+      const shade = ssao(depth, normal, camera);
+      shade.resolutionScale = settings.ssaoScale;
+      shade.radius.value = SHADE.radius;
+      shade.intensity.value = SHADE.strength;
+      contexts.push(builtinAOContext(shade.getTextureNode().sample(screenUV).r));
+    }
+    if (contexts.length) this.scenePass.contextNode = context(Object.assign({}, ...contexts.map((c) => c.value)));
+  }
+
+  /** まわりの 8 画素のどれよりも明るい粒を、まわりに揃える。色は、見つかった割合を掛ける前の値に戻す */
+  private calm(found: THREE.TextureNode) {
+    const steady = Fn(() => {
+      const texel = vec2(1).div(vec2(textureSize(found))).toConst();
+      const here = found.sample(uv()).toConst();
+      const top = float(0).toVar();
+      for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]]) {
+        top.assign(top.max(luminance(found.sample(uv().add(texel.mul(vec2(x, y)))).rgb)));
+      }
+      const keep = top.div(luminance(here.rgb).max(1e-5)).min(1);
+      return vec4(here.rgb.mul(keep).div(here.a.max(1e-3)), here.a);
+    })();
+    return rtt(steady, null, null, { resolutionScale: settings.ssrScale, depthBuffer: false });
   }
 
   render(dt: number): void {

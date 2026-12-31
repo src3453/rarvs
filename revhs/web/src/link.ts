@@ -40,7 +40,11 @@ export interface DeckState {
 
 export type Cable = "composite" | "s_video";
 
+/** 台に置いてあるテレビ (ブラウン管か液晶) */
+export type TvKind = "crt" | "lcd";
+
 export interface TvState {
+  kind: TvKind;
   power: boolean;
   /** ビデオ (デッキ) を映している */
   video: boolean;
@@ -260,6 +264,11 @@ export class Link {
 
   tv(button: TvButton): void {
     this.send({ t: "tv", button });
+  }
+
+  /** テレビを取り替える */
+  swap(to: TvKind): void {
+    this.send({ t: "swap", to });
   }
 
   cable(to: Cable | null): void {

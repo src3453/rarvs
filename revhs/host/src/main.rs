@@ -34,7 +34,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 use tungstenite::Message;
-use tv::{Cable, Tv, TvButton};
+use tv::{Cable, Tv, TvButton, TvKind};
 use wall::{Wall, WallButton};
 use words::say;
 
@@ -45,6 +45,8 @@ const PORT: u16 = 7390;
 pub enum Cmd {
     Deck { button: Button },
     Tv { button: TvButton },
+    /// テレビを取り替える
+    Swap { to: TvKind },
     Insert { id: String },
     Take,
     Cable { to: Option<Cable> },
@@ -165,6 +167,10 @@ impl Engine {
                 None => self.deck.press(button),
             },
             Cmd::Tv { button } => self.tv.press(button),
+            Cmd::Swap { to } => {
+                self.tv.swap(to);
+                self.library.lock().unwrap().set_tv_settings(self.tv.settings());
+            }
             Cmd::Insert { id } => self.deck.insert(&id),
             Cmd::Take => {
                 let id = self.deck.status().tape;

@@ -1,15 +1,32 @@
-// ブラウン管テレビ。絵はデッキ本体が受像機の復調まで済ませて送ってくるので、ここでは管面だけを受け持つ:
-// 電子ビームの走査線、アパーチャグリル、管面の丸み、電源を入れてから温まるまでと、切ったときに縮む光。
+// テレビ。絵はデッキ本体が受像機の復調まで済ませて送ってくるので、ここでは画面だけを受け持つ。
+// 液晶パネルは `lcd.ts` にあり、ブラウン管の管面はここにある: 電子ビームの走査線、アパーチャグリル、管面の丸み、電源を入れてから温まるまでと、切ったときに縮む光。
 import * as THREE from "three/webgpu";
 import { Fn, exp, float, length, max, min, mix, normalView, positionViewDirection, pow, smoothstep, step, uniform, uv, vec2, vec3, vec4 } from "three/tsl";
 import { Beam, grille } from "./crt.ts";
-import type { Frame, Link, TvButton, TvState } from "./link.ts";
-import { models } from "./model.ts";
+import { Panel } from "./lcd.ts";
+import type { Frame, Link, TvButton, TvKind, TvState } from "./link.ts";
+import { type Model, models } from "./model.ts";
 import { type Touch, touchable } from "./touch.ts";
 import { canvas, type Grain, OSD } from "./textures.ts";
 import { say } from "./words.ts";
 
-export const SCREEN = { w: 4.07, h: 3.05 };
+/** 画面。ブラウン管の管面か、液晶のパネル */
+export interface Face {
+  readonly material: THREE.Material;
+  /** 前面の映り込みの粗さ */
+  readonly gloss: number;
+  set(s: TvState): void;
+  /** 電源を入れてからの様子を進めて、画面の明るさを返す。`load` は絵の平均の明るさ */
+  update(dt: number, on: boolean, load: number): number;
+  /** 部屋を描く前に、届いた映像とテレビの文字を画面の光に直す。`fresh` は、どちらかが変わったか */
+  render(renderer: THREE.WebGPURenderer, frame: THREE.DataTexture, osd: THREE.Texture, fresh: boolean, dt: number): void;
+}
+
+/** テレビごとの、モデルの名前、画面の中心 (モデルの座標)、樹脂のしぼの深さ */
+const SETS = {
+  crt: { model: "tv", centre: [0, 2.6, 1.9], grain: 2.5, face: () => new Tube() },
+  lcd: { model: "lcd", centre: [0, 3.0, 1.3], grain: 0.7, face: () => new Panel() },
+} as const satisfies Record<TvKind, { model: string; centre: [number, number, number]; grain: number; face: () => Face }>;
 
 /** 管面を動かす値 */
 const controls = () => ({ grow: uniform(1), bright: uniform(1), warm: uniform(0), shrink: uniform(1), spot: uniform(0), load: uniform(0) });
@@ -45,6 +62,47 @@ function tube(beam: Beam, u: ReturnType<typeof controls>): THREE.NodeMaterial {
     return vec4(c, 1);
   })();
   return material;
+}
+
+/** ブラウン管の管面 */
+class Tube implements Face {
+  readonly gloss = 0.3;
+  private controls = controls();
+  private beam = new Beam();
+  readonly material = tube(this.beam, this.controls);
+
+  set(s: TvState): void {
+    // 12 目盛りで 2 倍。真ん中 (15) が標準
+    this.controls.bright.value = 2 ** ((s.brightness - 15) / 12);
+    // 絵を広げるほど、端が枠に隠れる
+    this.controls.grow.value = 1 - s.overscan / 100;
+  }
+
+  update(dt: number, on: boolean, load: number): number {
+    const u = this.controls;
+    if (on) {
+      // ヒーターが温まるにつれて、ゆっくり明るくなる
+      u.shrink.value = 1;
+      u.spot.value = 0;
+      u.warm.value += (1 - u.warm.value) * (1 - Math.exp(-dt / (u.warm.value < 0.03 ? 6 : 0.55)));
+      if (u.warm.value < 0.03) u.warm.value = Math.min(0.031, u.warm.value + dt * 0.04);
+    } else if (u.warm.value > 0) {
+      u.shrink.value *= Math.exp(-dt / 0.028);
+      if (u.shrink.value < 0.004) {
+        u.spot.value = u.warm.value;
+        u.warm.value = 0;
+      }
+    } else {
+      u.shrink.value = 1;
+      u.spot.value *= Math.exp(-dt / 0.32);
+    }
+    u.load.value += (load - u.load.value) * (1 - Math.exp(-dt / 0.12));
+    return on ? u.warm.value ** 2 * u.bright.value : 0;
+  }
+
+  render(renderer: THREE.WebGPURenderer, frame: THREE.DataTexture, osd: THREE.Texture, fresh: boolean): void {
+    if (fresh) this.beam.render(renderer, frame, osd);
+  }
 }
 
 /**
@@ -93,8 +151,10 @@ export class Television {
   readonly group: THREE.Group;
   /** 画面から部屋に出る光の色と強さ */
   readonly glow = new THREE.Color(0, 0, 0);
-  private controls = controls();
-  private beam = new Beam();
+  /** 画面の中心 (部屋の向きのまま、モデルの原点から) */
+  readonly centre: THREE.Vector3;
+  readonly model: Model;
+  private face: Face;
   private fresh = true;
   private frame: THREE.DataTexture;
   private osd: THREE.CanvasTexture;
@@ -105,10 +165,12 @@ export class Television {
   private tick = 0;
   readonly buttons: { part: THREE.Object3D; z: number; press: number; want: number; held: number; send: (() => void) | null }[] = [];
 
-  constructor(link: Link, sfx: (at: THREE.Vector3, down: boolean) => void, grain: Grain) {
-    const model = models.tv;
+  constructor(readonly kind: TvKind, link: Link, sfx: (at: THREE.Vector3, down: boolean) => void, grain: Grain) {
+    const model = (this.model = models[SETS[kind].model]);
+    this.centre = new THREE.Vector3(...SETS[kind].centre);
+    this.face = SETS[kind].face();
     this.group = model.group;
-    model.grain("shell", grain, 2.5);
+    model.grain("shell", grain, SETS[kind].grain);
     this.frame = new THREE.DataTexture(new Uint8Array(754 * 480 * 4), 754, 480);
     this.osd = canvas(640, 480, () => {});
     // 映像と同じく、上の行から並べる
@@ -116,10 +178,10 @@ export class Television {
     this.osd.minFilter = THREE.LinearFilter;
     this.osd.generateMipmaps = false;
     this.setup(754, 480);
-    const screen = model.dress("screen", tube(this.beam, this.controls));
+    const screen = model.dress("screen", this.face.material);
     // 前面のガラスの映り込み
     if (screen instanceof THREE.Mesh) {
-      const glass = new THREE.Mesh(screen.geometry, new THREE.MeshPhysicalMaterial({ color: "#000", roughness: 0.3, transparent: true, opacity: 0.05, blending: THREE.AdditiveBlending, depthWrite: false }));
+      const glass = new THREE.Mesh(screen.geometry, new THREE.MeshPhysicalMaterial({ color: "#000", roughness: this.face.gloss, transparent: true, opacity: 0.05, blending: THREE.AdditiveBlending, depthWrite: false }));
       glass.position.z = 0.004;
       screen.add(glass);
     }
@@ -129,6 +191,8 @@ export class Television {
     model.dress("lamp", this.lamp);
     const button = (id: TvButton, name: string) => {
       const b = model.part(`button_${id}`);
+      // ブラウン管の主電源は、押す音も含めて `audio.mains` が鳴らす
+      const mains = id === "power" && kind === "crt";
       const e = { part: b, z: b.position.z, press: 0, want: 0, held: 0, send: REPEATS.has(id) ? () => link.tv(id) : null };
       this.buttons.push(e);
       const touch: Touch = {
@@ -136,11 +200,11 @@ export class Television {
         press: () => {
           e.want = 1;
           e.held = 0;
-          if (id !== "power") sfx(b.getWorldPosition(new THREE.Vector3()), true);
+          if (!mains) sfx(b.getWorldPosition(new THREE.Vector3()), true);
         },
         release: () => {
           e.want = 0;
-          if (id !== "power") sfx(b.getWorldPosition(new THREE.Vector3()), false);
+          if (!mains) sfx(b.getWorldPosition(new THREE.Vector3()), false);
           // 押し続けて動かしたあとは、離したときの 1 回を足さない
           if (!e.send || e.held < REPEAT_AFTER) link.tv(id);
         },
@@ -182,19 +246,15 @@ export class Television {
     }
   }
 
-  /** 部屋を描く前に、届いた映像とテレビの文字をビームの走査に直す */
-  scan(renderer: THREE.WebGPURenderer): void {
-    if (!this.fresh) return;
+  /** 部屋を描く前に、届いた映像とテレビの文字を画面の光に直す */
+  scan(renderer: THREE.WebGPURenderer, dt: number): void {
+    this.face.render(renderer, this.frame, this.osd, this.fresh, dt);
     this.fresh = false;
-    this.beam.render(renderer, this.frame, this.osd);
   }
 
   setState(s: TvState, osd: string | null): void {
     this.state = s;
-    // 12 目盛りで 2 倍。真ん中 (15) が標準
-    this.controls.bright.value = 2 ** ((s.brightness - 15) / 12);
-    // 絵を広げるほど、端が枠に隠れる
-    this.controls.grow.value = 1 - s.overscan / 100;
+    this.face.set(s);
     this.lamp.emissive.set(s.power ? "#28ff50" : "#ff2010");
     this.lamp.color.set(s.power ? "#031" : "#300");
     if (osd !== this.osdText) {
@@ -207,28 +267,10 @@ export class Television {
   }
 
   update(dt: number): void {
-    const u = this.controls;
-    const on = !!this.state?.power;
-    if (on) {
-      // ヒーターが温まるにつれて、ゆっくり明るくなる
-      u.shrink.value = 1;
-      u.spot.value = 0;
-      u.warm.value += (1 - u.warm.value) * (1 - Math.exp(-dt / (u.warm.value < 0.03 ? 6 : 0.55)));
-      if (u.warm.value < 0.03) u.warm.value = Math.min(0.031, u.warm.value + dt * 0.04);
-    } else if (u.warm.value > 0) {
-      u.shrink.value *= Math.exp(-dt / 0.028);
-      if (u.shrink.value < 0.004) {
-        u.spot.value = u.warm.value;
-        u.warm.value = 0;
-      }
-    } else {
-      u.shrink.value = 1;
-      u.spot.value *= Math.exp(-dt / 0.32);
-    }
+    const load = (this.target.r + this.target.g + this.target.b) / 3;
+    const lit = this.face.update(dt, !!this.state?.power, load);
     const k = 1 - Math.exp(-dt / 0.045);
-    const lit = on ? u.warm.value ** 2 * u.bright.value : 0;
     this.glow.lerp(new THREE.Color().copy(this.target).multiplyScalar(lit), k);
-    u.load.value += ((this.target.r + this.target.g + this.target.b) / 3 - u.load.value) * (1 - Math.exp(-dt / 0.12));
     for (const b of this.buttons) {
       if (b.send && b.want) {
         const next = b.held < REPEAT_AFTER ? REPEAT_AFTER : b.held + REPEAT_EVERY - ((b.held - REPEAT_AFTER) % REPEAT_EVERY);

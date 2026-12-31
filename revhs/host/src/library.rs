@@ -687,6 +687,7 @@ impl Library {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tv::TvKind;
     use std::cmp::Ordering::*;
 
     #[test]
@@ -762,11 +763,11 @@ mod tests {
         assert_eq!(std::fs::read(dir.join("第2話.mkv")).unwrap(), b"x");
         assert!(dir.join("tapes.json").is_file());
         // すべて戻しても、ファイルは残る
-        l.set_tv_settings(TvSettings { overscan: -4 });
+        l.set_tv_settings(TvSettings { overscan: -4, kind: TvKind::Lcd });
         l.update("demo-cg", |m| (m.plays, m.wear) = (3, 80.0));
         l.update(&s.tapes[1].id, |m| (m.fetched, m.used, m.plays) = (true, 7, 2));
         l.save();
-        assert_eq!(Library::open_at(&dir).tv_settings().overscan, -4);
+        assert_eq!(Library::open_at(&dir).tv_settings(), TvSettings { overscan: -4, kind: TvKind::Lcd });
         l.reset();
         let clean = Library::open_at(&dir);
         assert_eq!((clean.settings(), clean.tv_settings()), (Settings::default(), TvSettings::default()));
@@ -778,7 +779,7 @@ mod tests {
         // 前の版の settings.json も読める
         std::fs::write(dir.join("settings.json"), r#"{"color":2,"auto_tracking":false}"#).unwrap();
         let old = Library::open_at(&dir);
-        assert_eq!((old.settings().color, old.settings().auto_play, old.settings().blanks, old.tv_settings().overscan), (2, true, 5, 5));
+        assert_eq!((old.settings().color, old.settings().auto_play, old.settings().blanks, old.tv_settings()), (2, true, 5, TvSettings::default()));
         assert!(l.browse(&dir.join("ない").to_string_lossy()).error.is_some());
         std::fs::remove_dir_all(dir).unwrap();
     }

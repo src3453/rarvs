@@ -1,5 +1,5 @@
 // 起動したときに出す操作ガイド。閉じたあとは H で開き直せる。
-import { type Engine, type Quality, type Settings, type Smoothing, SCALE, chooseEngine, chooseQuality, chooseSettings, custom, engine, quality, settings, webgpu } from "./quality.ts";
+import { type Engine, type Quality, type Settings, type Smoothing, SCALE, EFFECT_SCALES, chooseEngine, chooseQuality, chooseSettings, custom, engine, quality, settings, webgpu } from "./quality.ts";
 import type { RoomAudio } from "./audio.ts";
 import { type Language, choose, language, say } from "./words.ts";
 
@@ -66,9 +66,10 @@ export class Guide {
       (custom ? say("「詳しい設定」で変えた項目がある。", "Some items were changed under “Advanced settings”.") : {
         low: say("影とにじみを省き、粗く描く。ビデオの信号も簡単な計算で済ませる。", "No shadows or bloom, drawn at a lower resolution, with a simpler video signal model."),
         standard: say("影とにじみを付ける。画素の細かい画面では、少し粗く描く。", "Shadows and bloom, drawn slightly coarser on high-density displays."),
-        high: engine === "webgpu"
-          ? say("光の照り返し、被写界深度、モーションブラーを加え、影を細かくする。GPU の負荷が高い。", "Adds bounced light, depth of field, motion blur and finer shadows. Heavy on the GPU.")
-          : say("被写界深度とモーションブラーを加え、影を細かくする。光の照り返しは WebGPU のときだけ。", "Adds depth of field, motion blur and finer shadows. Bounced light needs WebGPU."),
+        high: say(
+          "映り込み、隅の陰り、被写界深度、モーションブラーを加え、影を細かくする。GPU の負荷が高い。",
+          "Adds reflections, ambient occlusion, depth of field, motion blur and finer shadows. Heavy on the GPU.",
+        ),
       }[quality]) + (webgpu ? "" : say("この環境では WebGPU を使えない。", " WebGPU is not available here.")),
     );
     const picture = el("section", "", qualities, engines, about, this.advanced());
@@ -82,7 +83,7 @@ export class Guide {
       "section",
       "",
       el("fieldset", "", el("legend", say("音", "Sound")), el("label", "", whine, say("ブラウン管の高周波音", "CRT whine"))),
-      el("p", say("テレビがついているあいだ、約 15.7 kHz の「キーン」という音が小さく鳴る。人によっては聞こえない。", "A faint, high-pitched tone (about 15.7 kHz) while the TV is on. Not everyone can hear it.")),
+      el("p", say("ブラウン管テレビがついているあいだ、約 15.7 kHz の「キーン」という音が小さく鳴る。人によっては聞こえない。", "A faint, high-pitched tone (about 15.7 kHz) while the CRT TV is on. Not everyone can hear it.")),
     );
     sound.id = "guide-sound";
     const steps = el(
@@ -95,6 +96,7 @@ export class Guide {
         ...(windowed ? [say("動画ファイルをウィンドウに落とすと、すぐにデッキに入る", "Or drop a video file on the window; it goes straight into the deck")] : []),
         say("右の段ボール箱のラベルに YouTube の URL を書くと、テープが届く", "Write a YouTube URL on the cardboard box at the right to order a tape"),
         say("テレビの POWER とデッキの PLAY を押す", "Press POWER on the TV and PLAY on the deck"),
+        say("壁のチラシをクリックすると、テレビがブラウン管と液晶とで入れ替わる", "Click the flyer on the wall to swap the TV between CRT and LCD"),
         say("カメラやほかのアプリの映像は、壁の箱で選ぶ。デッキの電源を入れて、VIDEO SWITCH を LINE IN にすると、テレビに映る", "For a camera or another app, pick it on the wall box, turn the deck on, and set its VIDEO SWITCH to LINE IN"),
         say("その映像を録るには、棚の録画用テープをデッキに入れて、REC を押す", "To record it, put a blank tape from the shelf in the deck and press REC"),
       ].map((t) => el("li", t)),
@@ -119,6 +121,7 @@ export class Guide {
       ["P", say("テレビの電源", "TV power")],
       ["V", say("入力切替", "TV input")],
       ["M", say("テレビのメニュー", "TV menu")],
+      ["N", say("テレビの取り替え (ブラウン管 / 液晶)", "Swap the TV (CRT / LCD)")],
       ["C", say("映像の線の差し替え", "Swap the video cable")],
       ["X", say("壁の箱の線をさす / 抜く", "Plug / unplug the wall box")],
       ["R", say("リモコン", "Remote control")],
@@ -225,7 +228,7 @@ export class Guide {
       chooseSettings(next);
     });
     const touched = () => (apply.disabled = (Object.keys(next) as (keyof Settings)[]).every((k) => next[k] === settings[k]));
-    const check = (key: "adapt" | "bloom" | "bounce" | "blur" | "dof" | "light", name: string) => {
+    const check = (key: "adapt" | "bloom" | "ssr" | "ssao" | "blur" | "dof" | "light", name: string) => {
       const box = el("input");
       box.type = "checkbox";
       box.checked = next[key];
@@ -245,6 +248,9 @@ export class Guide {
       return el("label", "", el("span", name), list);
     };
 
+    const portion = (key: "ssrScale" | "ssaoScale", name: string) =>
+      select(name, `${next[key]}`, EFFECT_SCALES.map((s) => [`${s}`, `${s * 100}%`]), (to) => (next[key] = +to));
+
     const scale = el("input"), percent = el("output");
     scale.type = "range";
     scale.min = `${SCALE.least * 100}`;
@@ -262,8 +268,6 @@ export class Guide {
       say("アンチエイリアス", "Anti-aliasing"), next.smoothing,
       [["none", say("なし", "None")], ["fxaa", "FXAA"], ["msaa", "MSAA 4x"]], (to) => (next.smoothing = to),
     );
-    const bounce = check("bounce", say("光の照り返し (SSGI)", "Bounced light (SSGI)"));
-    bounce.querySelector("input")!.disabled = engine !== "webgpu";
     touched();
 
     const items = el(
@@ -280,7 +284,10 @@ export class Guide {
       check("blur", say("モーションブラー", "Motion blur")),
       check("dof", say("被写界深度", "Depth of field")),
       check("light", say("ビデオ信号の簡易モデル", "Simpler video signal model")),
-      bounce,
+      check("ssr", say("映り込み (SSR)", "Reflections (SSR)")),
+      portion("ssrScale", say("SSR の解像度", "SSR resolution")),
+      check("ssao", say("隅の陰り (SSAO)", "Ambient occlusion (SSAO)")),
+      portion("ssaoScale", say("SSAO の解像度", "SSAO resolution")),
     );
     const box = el("details", "", el("summary", say("詳しい設定", "Advanced settings")), items, apply);
     box.open = custom;

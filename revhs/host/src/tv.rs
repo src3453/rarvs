@@ -18,6 +18,8 @@ pub const CHANNELS: u8 = 12;
 const LEVEL_MAX: u8 = 30;
 /// 走査の広さの幅 [%]。正なら絵の端が枠に隠れ (オーバースキャン)、負なら絵のまわりに黒い縁が出る (アンダースキャン)
 const SCAN_MAX: i8 = 12;
+/// 電源を入れたときに、入力の名前を出しておく長さ [フィールド]。管面が温まって絵が見えてくるまでのぶん、長めにする
+const WARM_UP: u32 = 330;
 /// メニューを触らないまま放っておくと閉じる [フィールド]
 const MENU_FIELDS: u32 = 60 * 60;
 
@@ -26,11 +28,23 @@ const MENU_FIELDS: u32 = 60 * 60;
 #[serde(default)]
 pub struct TvSettings {
     pub overscan: i8,
+    pub kind: TvKind,
+}
+
+/// 台に置いてあるテレビ
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TvKind {
+    /// ブラウン管
+    #[default]
+    Crt,
+    /// 液晶
+    Lcd,
 }
 
 impl Default for TvSettings {
     fn default() -> Self {
-        Self { overscan: 5 }
+        Self { overscan: 5, kind: TvKind::Crt }
     }
 }
 
@@ -86,6 +100,7 @@ pub fn touching(loose: u32, plugged: bool) -> bool {
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct TvStatus {
+    pub kind: TvKind,
     pub power: bool,
     /// ビデオ入力 (デッキ) を映している
     pub video: bool,
@@ -128,6 +143,7 @@ impl Tv {
     pub fn new(settings: TvSettings) -> Self {
         Self {
             status: TvStatus {
+                kind: settings.kind,
                 power: false,
                 video: true,
                 channel: 1,
@@ -146,7 +162,17 @@ impl Tv {
     }
 
     pub fn settings(&self) -> TvSettings {
-        TvSettings { overscan: self.status.overscan }
+        TvSettings { overscan: self.status.overscan, kind: self.status.kind }
+    }
+
+    /// テレビを取り替える。線、電源、選んでいる入力は、前のテレビから引き継ぐ
+    pub fn swap(&mut self, to: TvKind) {
+        if self.status.kind == to {
+            return;
+        }
+        self.status.kind = to;
+        self.status.menu = false;
+        self.osd = self.status.power.then(|| (self.source(), WARM_UP));
     }
 
     /// 映像の線を差し替える・抜く
@@ -185,8 +211,7 @@ impl Tv {
         let menu = std::mem::take(&mut s.menu);
         if b == TvButton::Power {
             s.power = !s.power;
-            // 管面が温まって絵が見えてくるまでのぶん、長めに出しておく
-            self.osd = s.power.then(|| (self.source(), 330));
+            self.osd = s.power.then(|| (self.source(), WARM_UP));
             return;
         }
         if !s.power {
@@ -377,7 +402,7 @@ mod tests {
 
     #[test]
     fn the_scan_goes_both_ways() {
-        let mut tv = Tv::new(TvSettings { overscan: 100 });
+        let mut tv = Tv::new(TvSettings { overscan: 100, ..TvSettings::default() });
         assert_eq!(tv.status.overscan, 12);
         tv.press(TvButton::Power);
         tv.press(TvButton::Menu);
@@ -395,6 +420,20 @@ mod tests {
         tv.press(TvButton::Menu);
         (0..MENU_FIELDS).for_each(|_| tv.step());
         assert!(!tv.status.menu && tv.osd().is_none(), "放っておくと閉じる");
+    }
+
+    #[test]
+    fn swapping_keeps_the_input() {
+        let mut tv = Tv::new(TvSettings::default());
+        tv.swap(TvKind::Lcd);
+        assert_eq!((tv.settings().kind, tv.osd()), (TvKind::Lcd, None), "電源が切れていれば何も出ない");
+        tv.press(TvButton::Power);
+        tv.press(TvButton::ChUp);
+        tv.press(TvButton::Menu);
+        tv.swap(TvKind::Crt);
+        let s = tv.status;
+        assert_eq!((s.kind, s.power, s.video, s.channel, s.menu), (TvKind::Crt, true, false, 1, false));
+        assert_eq!(tv.osd(), Some("1"));
     }
 
     #[test]

@@ -21,6 +21,8 @@ interface End {
   jack: THREE.Vector3;
   rest: THREE.Vector3;
   yaw: number;
+  /** 端子の面の向き。0 なら手前、π/2 なら右 */
+  turn: number;
   /** 0 = ささっている、1 = 台の上 */
   out: number;
   want: number;
@@ -33,6 +35,9 @@ interface Lead {
   radius: number;
   /** 台の上を渡るところの奥行き */
   lane: number;
+  kind: Jack;
+  /** 台に置いたとき、もう一方の線とずらす長さ */
+  spread: number;
 }
 
 export const ease = (t: number) => t * t * (3 - 2 * t);
@@ -58,51 +63,78 @@ export class Cables {
   private known: Cable | null | undefined;
   /** 伝えた状態が返ってくるのを待つ、残りの時間 */
   private unsure = 0;
+  /** 線のまわりの、触れるところ */
+  private reach = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 0.9), new THREE.MeshBasicMaterial({ visible: false }));
+  private rest: Lead[];
+  private touch: Touch;
   private swap: { to: Cable; t: number; cut: boolean } | null = null;
 
-  /** テレビとデッキを部屋に置いてから作る */
+  /** テレビとデッキを部屋に置いてから作る。`tv` は、つなぐテレビのモデル */
   constructor(
     private link: Link,
+    tv: Model,
     /** 台の上面の高さ */
-    board: number,
+    private board: number,
     grain: Grain,
     private sfx: (at: THREE.Vector3, into: boolean, metal: boolean) => void,
     onClick: () => void,
   ) {
     models.plugs.grain("shell", grain, 1);
-    const jacks = [(k: Jack) => jack(models.tv, "input1", k), (k: Jack) => jack(models.deck, "output", k)];
 
     const lead = (kind: Jack, radius: number, lane: number, spread = 0): Lead => {
-      const ends = jacks.map((j, i): End => {
-        const s = i ? -1 : 1;
-        const at = j(kind).add(V(0, 0, 0.03));
+      const ends = [tv, models.deck].map((model, i): End => {
         const p = plug(kind);
         this.group.add(p);
-        return { plug: p, jack: at, rest: V(at.x + spread, board + 0.078, at.z + 0.34), yaw: s * 0.3, out: 0, want: 0, wait: 0 };
+        return { plug: p, ...this.fit(model, i ? "output" : "input1", kind, spread), yaw: i ? -0.3 : 0.3, out: 0, want: 0, wait: 0 };
       }) as [End, End];
       const tube = new THREE.Mesh(new THREE.BufferGeometry(), rubber);
       tube.castShadow = tube.receiveShadow = true;
       this.group.add(tube);
-      return { ends, tube, radius, lane };
+      return { ends, tube, radius, lane, kind, spread };
     };
-    const floor = jacks[1]("composite").z;
+    const floor = jack(models.deck, "output", "composite").z;
     this.video = {
       composite: lead("composite", 0.026, floor + 1.02),
       s_video: lead("s_video", 0.034, floor + 1.16, -0.25),
     };
-    for (const l of [lead("left", 0.026, floor + 0.96), lead("right", 0.026, floor + 0.90)]) this.lay(l);
+    this.rest = [lead("left", 0.026, floor + 0.96), lead("right", 0.026, floor + 0.90)];
 
     // 細い線は狙いにくいので、まわりごと触れるようにする
-    const [a, b] = [jacks[0]("s_video"), jacks[1]("right")];
-    const reach = new THREE.Mesh(new THREE.BoxGeometry(b.x - a.x + 0.16, a.y + 0.10 - board, 0.9), new THREE.MeshBasicMaterial({ visible: false }));
-    reach.position.set((a.x + b.x) / 2, (board + a.y + 0.10) / 2, floor + 0.52);
-    this.group.add(reach);
-    const touch: Touch = {
+    this.reach.position.z = floor + 0.52;
+    this.group.add(this.reach);
+    this.touch = {
       hint: () => (this.next() === "s_video" ? say("S 端子に差し替える", "Switch to S-Video") : say("黄色の映像端子に差し替える", "Switch to composite video")),
       off: () => !!this.swap,
       click: onClick,
     };
-    for (const o of [this.group, models.tv.part("input1"), models.deck.part("output")]) touchable(o, touch);
+    for (const o of [this.group, models.deck.part("output")]) touchable(o, this.touch);
+    this.attach(tv);
+  }
+
+  /** 端子の位置と向き、抜いたときに置くところ */
+  private fit(model: Model, panel: string, kind: Jack, spread: number): Pick<End, "jack" | "rest" | "turn"> {
+    const at = jack(model, panel, kind);
+    const out = V(0, 0, 1).applyQuaternion(model.part(`${panel}_${kind}`).getWorldQuaternion(new THREE.Quaternion()));
+    const turn = Math.atan2(out.x, out.z);
+    at.addScaledVector(out, 0.03);
+    // 横向きの端子の線は、テレビの右に置く
+    const rest = at.clone().addScaledVector(out, 0.34).add(V(spread * Math.cos(turn), 0, 0.5 * Math.sin(turn) - spread * Math.sin(turn)));
+    rest.y = this.board + 0.078;
+    return { jack: at, rest, turn };
+  }
+
+  /** テレビを取り替えたとき、線のテレビ側をつなぎ替える */
+  attach(tv: Model): void {
+    touchable(tv.part("input1"), this.touch);
+    for (const l of [...Object.values(this.video), ...this.rest]) {
+      Object.assign(l.ends[0], this.fit(tv, "input1", l.kind, l.spread));
+      this.lay(l);
+    }
+    const from = Math.min(...this.rest.map((l) => l.ends[0].jack.x), this.video.s_video.ends[0].jack.x), to = jack(models.deck, "output", "right").x;
+    const top = Math.min(...this.rest.map((l) => l.ends[0].jack.y)) + 0.1;
+    this.reach.scale.set(to - from + 0.16, top - this.board, 1);
+    this.reach.position.x = (from + to) / 2;
+    this.reach.position.y = (this.board + top) / 2;
   }
 
   private next(): Cable {
@@ -183,11 +215,12 @@ export class Cables {
       // まっすぐ引き抜いてから、弧を描いて台に置く
       const pull = part(e.out, 0, 0.4), drop = part(e.out, 0.35, 1);
       const p = e.jack.clone();
-      p.z += 0.30 * pull;
+      p.x += 0.30 * pull * Math.sin(e.turn);
+      p.z += 0.30 * pull * Math.cos(e.turn);
       p.lerp(e.rest, drop);
       p.y += 0.16 * Math.sin(Math.PI * drop);
       e.plug.position.copy(p);
-      e.plug.rotation.set(0.25 * Math.sin(Math.PI * drop), e.yaw * drop, 0);
+      e.plug.rotation.set(0.25 * Math.sin(Math.PI * drop), THREE.MathUtils.lerp(e.turn, e.yaw, drop), 0);
       e.plug.updateMatrix();
       const back = V(0, 0, 1).applyQuaternion(e.plug.quaternion);
       return { at: p.clone().addScaledVector(back, 0.36), back };

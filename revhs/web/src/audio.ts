@@ -130,6 +130,8 @@ export class RoomAudio {
   private volume = 0;
   /** テレビの電源が入っているか */
   private lit = false;
+  /** ブラウン管のテレビか。液晶なら高周波音は出ない */
+  private tube = true;
   private whineWanted = localStorage.getItem(WHINE_OFF) === null;
   private deckVolume = DECK_GAIN;
   /** 音を出し始めるまでは null */
@@ -228,7 +230,8 @@ export class RoomAudio {
     if (this.tape && this.ctx?.state === "running") this.tape.port.postMessage(samples);
   }
 
-  setTv(on: boolean, volume: number, mute: boolean): void {
+  setTv(on: boolean, volume: number, mute: boolean, tube: boolean): void {
+    this.tube = tube;
     this.volume = on && !mute ? (volume / 30) ** 1.6 * 2.4 : 0;
     this.lit = on;
     if (!this.ctx) return;
@@ -248,9 +251,9 @@ export class RoomAudio {
     this.setWhine(0.05);
   }
 
-  /** 音量や消音とは関係なく、テレビがついていれば鳴る。`ease` は変わる速さ [秒] */
+  /** 音量や消音とは関係なく、ブラウン管のテレビがついていれば鳴る。`ease` は変わる速さ [秒] */
   private setWhine(ease: number): void {
-    if (this.ctx) this.whine?.gain.setTargetAtTime(this.lit && this.whineWanted ? WHINE_GAIN : 0, this.ctx.currentTime, ease);
+    if (this.ctx) this.whine?.gain.setTargetAtTime(this.lit && this.tube && this.whineWanted ? WHINE_GAIN : 0, this.ctx.currentTime, ease);
   }
 
   /** テレビに近づいた・離れた。視点の動きに合わせてなめらかに変える */
@@ -334,8 +337,12 @@ export class RoomAudio {
     this.tones(at, [{ from: down ? 170 : 210, gain: down ? 0.09 : 0.04, decay: 0.012 }], [{ hz: down ? 900 : 1500, q: 0.8, gain: down ? 0.12 : 0.05, decay: 0.008 }]);
   }
 
-  /** テレビの主電源。入れるときはスイッチと消磁の録音、切るときはボタンと、画面が消えるときのハムと高音の録音 */
-  mains(at: Vector3, on: boolean): void {
+  /**
+   * テレビの主電源。入れるときはスイッチと消磁の録音、切るときはボタンと、画面が消えるときのハムと高音の録音。
+   * 液晶テレビは消磁もハムもなく、中のリレーが小さく鳴るだけ
+   */
+  mains(at: Vector3, on: boolean, tube: boolean): void {
+    if (!tube) return this.play(this.relayClick, at, 0.2);
     if (on) return this.play(this.crtOn, at, 0.8);
     this.play(this.crtOff, at, 0.37);
   }
