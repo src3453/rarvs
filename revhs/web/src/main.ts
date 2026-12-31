@@ -173,18 +173,25 @@ const VIEWS: Record<ViewName, { at: [number, number, number]; look: [number, num
   clock: { at: [8.6, 9.5, 9.5], look: [8.8, 9.2, 0.2], width: 1.4 },
   shelf: { at: [4.65, 8.9, 10.6], look: [4.65, 8.75, 0.9], width: 1.5 },
 };
-/** 液晶テレビは画面が少し高いので、そのぶん目の高さを上げる */
+/** 液晶テレビは画面が少し高いので、そのぶん目の高さを上げる。ぎりぎりまで寄れるように、画面の面を見る */
 function viewOf(name: ViewName): (typeof VIEWS)[ViewName] {
-  const v = VIEWS[name], up = tv.centre.y - televisions[0].centre.y;
-  if (name !== "tv" || !up) return v;
-  return { ...v, at: [v.at[0], v.at[1] + up, v.at[2]], look: [v.look[0], v.look[1] + up, v.look[2]] };
+  const v = VIEWS[name];
+  if (name !== "tv") return v;
+  const up = tv.centre.y - televisions[0].centre.y;
+  return { ...v, at: [v.at[0], v.at[1] + up, v.at[2]], look: [v.look[0], v.look[1] + up, TV_AT.z + tv.centre.z] };
 }
+/** 寄り引きの範囲。テレビには、画面の手前のこの距離 (1 が約 10 cm) まで寄れる */
+const ZOOM = { near: 0.6, far: 1.12 }, CLOSEST = 0.8;
+/** 画面の半分の幅と高さに、枠のぶんを足したもの。寄ったときに見て回れる範囲 */
+const REACH = new THREE.Vector2(2.3, 1.8);
 let where: ViewName = "room";
 const eye = new THREE.Vector3(...VIEWS.room.at);
 const aim = new THREE.Vector3(...VIEWS.room.look);
 /** 見回したぶん (左右・上下) と、近寄ったぶん */
 const turn = new THREE.Vector2();
 let zoom = 1;
+/** テレビに寄ったとき、画面のどこを見ているか (いつもの位置からのずれ) */
+const pan = new THREE.Vector2();
 const mouse = new THREE.Vector2(0, 0);
 const drift = new THREE.Vector2();
 
@@ -195,6 +202,7 @@ function go(to: ViewName): void {
   where = to;
   audio.watch(to === "tv");
   turn.set(0, 0);
+  pan.set(0, 0);
   zoom = 1;
 }
 
@@ -204,13 +212,35 @@ function openLid(on: boolean): void {
   audio.lid(DECK_AT.clone().add(new THREE.Vector3(0, 1, 0)), on);
 }
 
+/** 寄り引きする前の、目から見ている点までの距離。細長い窓では、入りきるまで下がる */
+function reach(v: (typeof VIEWS)[ViewName]): number {
+  return new THREE.Vector3(...v.at).distanceTo(new THREE.Vector3(...v.look)) * Math.max(1, v.width / camera.aspect);
+}
+
+/** ホイールで寄り引きする。テレビでは、マウスの指すところへ寄っていく */
+function dolly(step: number): void {
+  if (where !== "tv") {
+    zoom = THREE.MathUtils.clamp(zoom * Math.exp(step * 0.0006), ZOOM.near, ZOOM.far);
+    return;
+  }
+  const full = reach(viewOf("tv")), before = zoom;
+  zoom = THREE.MathUtils.clamp(zoom * Math.exp(step * 0.0012), CLOSEST / full, ZOOM.far);
+  // 距離 1 のところで見える、半分の高さ
+  const half = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)), moved = (before - zoom) * full * half;
+  // 引くにつれて、画面の真ん中に戻る
+  const limit = (size: number, seen: number) => Math.max(0, size - zoom * full * half * seen);
+  const x = limit(REACH.x, camera.aspect), y = limit(REACH.y, 1);
+  pan.x = THREE.MathUtils.clamp(pan.x + mouse.x * camera.aspect * moved, -x, x);
+  pan.y = THREE.MathUtils.clamp(pan.y - mouse.y * moved, -y, y);
+}
+
 function moveCamera(dt: number): void {
   const v = viewOf(where);
   const k = 1 - Math.exp(-dt / 0.22);
   const look = new THREE.Vector3(...v.look);
-  // 細長い窓では、入りきるまで下がる
-  const back = Math.max(1, v.width / camera.aspect) * zoom;
-  const at = new THREE.Vector3(...v.at).sub(look).multiplyScalar(back);
+  const at = new THREE.Vector3(...v.at).sub(look).setLength(reach(v) * zoom);
+  look.x += pan.x;
+  look.y += pan.y;
   drift.lerp(mouse, 1 - Math.exp(-dt / 0.35));
   const right = new THREE.Vector3(1, 0, 0);
   at.applyAxisAngle(new THREE.Vector3(0, 1, 0), -turn.x - drift.x * 0.035);
@@ -856,6 +886,8 @@ function back(): void {
     grip = "hold";
     spin.set(0, 0);
   } else if (where === "inside") go("deck");
+  // 画面のすぐ前からは、まずいつもの距離に戻る
+  else if (where === "tv" && zoom < ZOOM.near) go("tv");
   else go("room");
 }
 
@@ -878,7 +910,7 @@ view.addEventListener(
       wheel = 0;
       if (moved || where === "shelf") return;
     }
-    zoom = THREE.MathUtils.clamp(zoom * Math.exp(step * 0.0006), 0.6, 1.12);
+    dolly(step);
   },
   { passive: false },
 );

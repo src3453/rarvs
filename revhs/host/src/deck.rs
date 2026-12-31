@@ -6,6 +6,7 @@
 use crate::library::{Format, Library, Loaded, fade, now, slot_seconds, this_year};
 use crate::media::{FIELD_RATE, HEIGHT, Reel, WIDTH, sample_at};
 use crate::osd::{Action, Item, Key, Menu, Settings, Values, format_name, speed_name, tracking_bar};
+use crate::tv::TvKind;
 use crate::words::say;
 use crate::record::{GOP, Recorder, Saved};
 use crate::sound::MechanismSound;
@@ -260,6 +261,8 @@ pub struct Deck {
     settings: Settings,
     /// テープの信号を軽い近似で計算する
     light: bool,
+    /// つないであるテレビ
+    tv: TvKind,
     menu: Option<Menu>,
     /// メニューで書き換えたか、録画したテープ。棚とラベルの表示に反映する
     pub edited: Option<String>,
@@ -360,6 +363,7 @@ impl Deck {
             message: None,
             settings,
             light: false,
+            tv: TvKind::default(),
             menu: None,
             edited: None,
             restocked: false,
@@ -387,6 +391,7 @@ impl Deck {
         }
         let connection = self.pipeline.params().output.connection;
         p.output.connection = connection;
+        self.tv.separate(&mut p);
         self.pipeline.set_params(p);
         // テープも電波も通らない、線 1 本ぶんの信号
         let mut p = Params { seed: 4409, ..Params::default() };
@@ -394,6 +399,7 @@ impl Deck {
         p.tape.enabled = false;
         p.rf.enabled = false;
         p.output.connection = connection;
+        self.tv.separate(&mut p);
         self.through.set_params(p);
     }
 
@@ -401,6 +407,14 @@ impl Deck {
     pub fn set_light(&mut self, light: bool) {
         if self.light != light {
             self.light = light;
+            self.retune();
+        }
+    }
+
+    /// テレビを取り替える
+    pub fn face(&mut self, tv: TvKind) {
+        if self.tv != tv {
+            self.tv = tv;
             self.retune();
         }
     }
@@ -1295,6 +1309,7 @@ impl Deck {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rarvs_ntsc::params::YcSeparation;
 
     fn deck() -> Deck {
         // 手元の覚え書きは読まない。保存先もないので、save は呼ばない
@@ -1373,6 +1388,8 @@ mod tests {
         d.insert("demo-bars");
         until(&mut d, "play", 4000);
         assert_eq!(d.pipeline.params().output.connection, Connection::SVideo);
+        d.face(TvKind::Lcd);
+        assert_eq!((d.pipeline.params().output.connection, d.pipeline.params().decoder.yc_separation), (Connection::SVideo, YcSeparation::Comb3d));
         let mut brightest = |wired: bool| {
             // 前のフィールドの絵が残らなくなるまで進めてから測る
             (0..4).for_each(|_| {

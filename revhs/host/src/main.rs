@@ -169,6 +169,7 @@ impl Engine {
             Cmd::Tv { button } => self.tv.press(button),
             Cmd::Swap { to } => {
                 self.tv.swap(to);
+                self.deck.face(to);
                 self.library.lock().unwrap().set_tv_settings(self.tv.settings());
             }
             Cmd::Insert { id } => self.deck.insert(&id),
@@ -209,6 +210,7 @@ impl Engine {
                 self.library.lock().unwrap().reset();
                 self.deck = Deck::new(self.library.clone());
                 self.tv = Tv::new(self.library.lock().unwrap().tv_settings());
+                self.deck.face(self.tv.status.kind);
                 self.wall = Wall::new();
                 // 画面は、これを受け取ると自分の設定も消して開き直す
                 self.broadcast(server::json(&serde_json::json!({ "t": "reset" })));
@@ -467,8 +469,10 @@ fn main() {
     // ウィンドウは主スレッドでしか動かせないので、デッキを別のスレッドで回す
     let engine = std::thread::spawn(move || {
         let tv = Tv::new(library.lock().unwrap().tv_settings());
+        let mut deck = Deck::new(library.clone());
+        deck.face(tv.status.kind);
         let engine = Engine {
-            deck: Deck::new(library.clone()),
+            deck,
             library,
             tv,
             parcel: Parcel::default(),

@@ -7,7 +7,7 @@ use crate::osd::Key;
 use crate::programs;
 use crate::words::say;
 use rarvs_fx::audio::AudioProcessor;
-use rarvs_ntsc::params::{AudioMode, Connection, Params, RfParams, RfPlacement};
+use rarvs_ntsc::params::{AudioMode, Connection, MotionFallback, Params, RfParams, RfPlacement, YcSeparation};
 use rarvs_ntsc::{Pipeline, RgbFrame, RgbaFrame};
 use rarvs_tape::deck::LineSource;
 use serde::{Deserialize, Serialize};
@@ -40,6 +40,17 @@ pub enum TvKind {
     Crt,
     /// 液晶
     Lcd,
+}
+
+impl TvKind {
+    /// コンポジット信号から輝度と色を分ける回路を選ぶ。S 映像端子から来た信号は、もともと分かれているので通らない。
+    /// ブラウン管のほうは、フィルターだけの簡単なもの。液晶のほうは 3 次元 Y/C 分離で、動くところは上下のラインと比べる
+    pub fn separate(self, p: &mut Params) {
+        (p.decoder.yc_separation, p.decoder.motion_fallback) = match self {
+            TvKind::Crt => (YcSeparation::Notch, MotionFallback::default()),
+            TvKind::Lcd => (YcSeparation::Comb3d, MotionFallback::Adaptive2d),
+        };
+    }
 }
 
 impl Default for TvSettings {
@@ -171,6 +182,11 @@ impl Tv {
             return;
         }
         self.status.kind = to;
+        if let Some(air) = &mut self.air {
+            let mut p = air.pipeline.params().clone();
+            to.separate(&mut p);
+            air.pipeline.set_params(p);
+        }
         self.status.menu = false;
         self.osd = self.status.power.then(|| (self.source(), WARM_UP));
     }
@@ -285,7 +301,7 @@ impl Tv {
         }
         let want = (self.status.power && !self.status.video).then_some(self.status.channel);
         if self.air.as_ref().map(|a| a.channel) != want {
-            self.air = want.map(tune);
+            self.air = want.map(|channel| tune(channel, self.status.kind));
         }
     }
 
@@ -311,10 +327,11 @@ impl Tv {
     }
 }
 
-fn tune(channel: u8) -> Air {
+fn tune(channel: u8, kind: TvKind) -> Air {
     let station = STATIONS.iter().find(|s| s.0 == channel);
     let mut p = Params { seed: channel as u64 * 7717, ..Params::default() };
     p.tape.enabled = false;
+    kind.separate(&mut p);
     p.audio.mode = AudioMode::Linear;
     p.audio.hiss_db = -90.0;
     p.audio.wow_pct = 0.0;
@@ -434,6 +451,21 @@ mod tests {
         let s = tv.status;
         assert_eq!((s.kind, s.power, s.video, s.channel, s.menu), (TvKind::Crt, true, false, 1, false));
         assert_eq!(tv.osd(), Some("1"));
+    }
+
+    #[test]
+    fn the_lcd_separates_the_color_in_three_dimensions() {
+        let mut tv = Tv::new(TvSettings::default());
+        let how = |tv: &Tv| tv.air.as_ref().unwrap().pipeline.params().decoder.yc_separation;
+        tv.press(TvButton::Power);
+        tv.press(TvButton::ChUp);
+        tv.step();
+        assert_eq!(how(&tv), YcSeparation::Notch);
+        tv.swap(TvKind::Lcd);
+        assert_eq!(how(&tv), YcSeparation::Comb3d, "放送を見たまま取り替えても効く");
+        tv.press(TvButton::ChUp);
+        tv.step();
+        assert_eq!(how(&tv), YcSeparation::Comb3d);
     }
 
     #[test]
