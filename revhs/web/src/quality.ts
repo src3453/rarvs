@@ -1,5 +1,6 @@
 // 画質と、描画に使う API。操作ガイドで選び、ページを開き直して効かせる。
 import * as THREE from "three/webgpu";
+import { TONES, type Tone } from "./tone.ts";
 
 export type Quality = "low" | "standard" | "high";
 export type Engine = "webgpu" | "webgl";
@@ -33,6 +34,12 @@ export interface Settings {
   blur: boolean;
   /** 被写界深度。ピントの外れたものをぼかす */
   dof: boolean;
+  /** トーンマッピングの方式 */
+  tone: Tone;
+  /** HDR の画面なら、SDR の白より明るい光も出す */
+  hdr: boolean;
+  /** HDR で出すいちばん明るい光。SDR の白に対する倍率 */
+  peak: number;
   /** デッキ本体に、ビデオの信号を簡単な計算で済ませてもらう */
   light: boolean;
 }
@@ -43,16 +50,20 @@ export interface Settings {
  */
 const share = (most: number, scale = 1): number => Math.round((Math.min(devicePixelRatio, most) * scale * 100) / devicePixelRatio) / 100;
 
+/** 光の扱い。画質にはよらない */
+const TONE = { tone: "neutral", hdr: false, peak: 4 } as const;
+
 export const PRESETS: Record<Quality, Settings> = {
-  low: { scale: share(1, 0.67), adapt: true, shadow: 0, smoothing: "fxaa", bloom: false, ssr: false, ssrScale: 0.5, ssao: false, ssaoScale: 0.5, blur: false, dof: false, light: true },
-  standard: { scale: share(1.25), adapt: true, shadow: 1024, smoothing: "msaa", bloom: true, ssr: false, ssrScale: 0.5, ssao: false, ssaoScale: 0.5, blur: false, dof: false, light: false },
-  high: { scale: share(1.5), adapt: true, shadow: 2048, smoothing: "msaa", bloom: true, ssr: true, ssrScale: 0.5, ssao: true, ssaoScale: 0.5, blur: true, dof: true, light: false },
+  low: { scale: share(1, 0.67), adapt: true, shadow: 0, smoothing: "fxaa", bloom: false, ssr: false, ssrScale: 0.5, ssao: false, ssaoScale: 0.5, blur: false, dof: false, light: true, ...TONE },
+  standard: { scale: share(1.25), adapt: true, shadow: 1024, smoothing: "msaa", bloom: true, ssr: false, ssrScale: 0.5, ssao: false, ssaoScale: 0.5, blur: false, dof: false, light: false, ...TONE },
+  high: { scale: share(1.5), adapt: true, shadow: 2048, smoothing: "msaa", bloom: true, ssr: true, ssrScale: 0.5, ssao: true, ssaoScale: 0.5, blur: true, dof: true, light: false, ...TONE },
 };
 
 export const SCALE = { least: 0.25, most: 1 };
 export const SHADOWS = [0, 512, 1024, 2048];
 /** 映り込みと陰りの細かさ */
 export const EFFECT_SCALES = [0.25, 0.5, 0.75, 1];
+export const PEAKS = [2, 3, 4, 6, 8];
 export const SMOOTHINGS: Smoothing[] = ["none", "fxaa", "msaa"];
 
 const stored = localStorage.getItem(QUALITY);
@@ -73,7 +84,9 @@ function changes(): Partial<Settings> {
     ssrScale: (v) => EFFECT_SCALES.includes(v as number),
     ssaoScale: (v) => EFFECT_SCALES.includes(v as number),
     smoothing: (v) => SMOOTHINGS.includes(v as Smoothing),
-    adapt: isFlag, bloom: isFlag, ssr: isFlag, ssao: isFlag, blur: isFlag, dof: isFlag, light: isFlag,
+    tone: (v) => TONES.includes(v as Tone),
+    peak: (v) => PEAKS.includes(v as number),
+    hdr: isFlag, adapt: isFlag, bloom: isFlag, ssr: isFlag, ssao: isFlag, blur: isFlag, dof: isFlag, light: isFlag,
   };
   return Object.fromEntries(Object.entries(kept).filter(([k, v]) => good[k as keyof Settings]?.(v)));
 }
@@ -86,6 +99,9 @@ export const custom = Object.keys(changed).length > 0;
 /** WebGPU が使えるか。API があっても、GPU やドライバーが対応していないことがある */
 export const webgpu: boolean = !!(await navigator.gpu?.requestAdapter().catch(() => null));
 export const engine: Engine = webgpu && localStorage.getItem(ENGINE) !== "webgl" ? "webgpu" : "webgl";
+
+/** いまウィンドウがある画面が HDR か */
+export const hdrDisplay = matchMedia("(dynamic-range: high)");
 
 function keep(key: string, value: string, usual: string): void {
   if (value === usual) localStorage.removeItem(key);
@@ -113,11 +129,12 @@ export function chooseSettings(to: Settings): void {
 }
 
 export async function createRenderer(canvas: HTMLCanvasElement): Promise<THREE.WebGPURenderer> {
-  const renderer = new THREE.WebGPURenderer({ canvas, antialias: false, powerPreference: "high-performance", forceWebGL: engine === "webgl" });
+  const renderer = new THREE.WebGPURenderer({ canvas, antialias: false, powerPreference: "high-performance", forceWebGL: engine === "webgl", ...(settings.hdr && engine === "webgpu" && { outputType: THREE.HalfFloatType }) });
   await renderer.init();
   renderer.shadowMap.enabled = settings.shadow > 0;
   renderer.shadowMap.type = THREE.PCFShadowMap;
-  renderer.toneMapping = THREE.NeutralToneMapping;
+  // トーンマッピングは `composer.ts` でまとめて掛ける
+  renderer.toneMapping = THREE.NoToneMapping;
   return renderer;
 }
 

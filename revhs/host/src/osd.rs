@@ -67,6 +67,21 @@ impl Settings {
         p.tbc.enabled = self.tbc;
     }
 
+    /// 配信モードの画面で選んだ、画質と TBC の値を写す。ほかの項目は変えない
+    pub fn adopt(&mut self, to: Self) {
+        let v = |n: i32| n.clamp(-RANGE, RANGE);
+        *self = Self {
+            brightness: v(to.brightness),
+            contrast: v(to.contrast),
+            color: v(to.color),
+            tint: v(to.tint),
+            sharpness: v(to.sharpness),
+            noise: to.noise.clamp(0, NOISE.len() as i32 - 1),
+            tbc: to.tbc,
+            ..*self
+        };
+    }
+
     /// 項目の値を `dir` だけ動かす。画質と TBC、テープの寿命と本数の項目でなければ何もしない
     pub fn change(&mut self, item: Item, dir: i32) {
         if item == Item::Tbc {

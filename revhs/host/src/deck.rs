@@ -6,14 +6,15 @@
 use crate::library::{Format, Library, Loaded, fade, now, slot_seconds, this_year};
 use crate::media::{FIELD_RATE, HEIGHT, Reel, WIDTH, sample_at};
 use crate::osd::{Action, Item, Key, Menu, Settings, Values, format_name, speed_name, tracking_bar};
-use crate::tv::TvKind;
+use crate::stream::{Look, Stream};
+use crate::tv::{TvSettings, separate};
 use crate::words::say;
 use crate::record::{GOP, Recorder, Saved};
 use crate::sound::MechanismSound;
 use rarvs_decksound::assets::Shot;
 use rarvs_decksound::layers::Motion;
 use rarvs_fx::audio::AudioProcessor;
-use rarvs_ntsc::params::{AudioMode, Connection, LumaModel, MagneticModel, Params};
+use rarvs_ntsc::params::{AudioMode, Connection, LumaModel, MagneticModel, Params, YcSeparation};
 use rarvs_ntsc::{Pipeline, RgbFrame, RgbaFrame};
 use rarvs_tape::deck::{Deck as Transport, TapeMode, TapeScan, TapeSpeed};
 use rarvs_tape::tracking::{Tracking, rf_profile};
@@ -134,7 +135,7 @@ fn no_signal() -> &'static str {
 }
 
 /// ビデオスイッチで選んだ、テレビに出す映像
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Source {
     /// デッキの映像。止まっているあいだは青い画面で、録画中は録っている映像
@@ -261,8 +262,8 @@ pub struct Deck {
     settings: Settings,
     /// テープの信号を軽い近似で計算する
     light: bool,
-    /// つないであるテレビ
-    tv: TvKind,
+    /// つないであるテレビの Y/C 分離
+    separation: YcSeparation,
     menu: Option<Menu>,
     /// メニューで書き換えたか、録画したテープ。棚とラベルの表示に反映する
     pub edited: Option<String>,
@@ -274,6 +275,11 @@ pub struct Deck {
     line_sound: Vec<f32>,
     /// 入力をそのままテレビへ通す、テープの劣化のない経路
     through: Pipeline,
+    /// 配信モードで入力に劣化を付けるときの、音の経路
+    line_audio: Option<AudioProcessor>,
+    stream: Stream,
+    /// 頭まで戻して、読めるのを待っている (繰り返し再生)
+    looping: bool,
     /// テープを巻き終えたら録画を始める
     armed: bool,
     take: Option<Recorder>,
@@ -297,6 +303,12 @@ fn clock(seconds: i32) -> String {
 
 /// テープの状態から、録画・再生の経路の設定を作る
 fn tape_params(wear: f32, fade: f32, format: Format, speed: TapeSpeed, seed: i32) -> Params {
+    look_params(&Look { wear: wear * 0.8, noise: 4.0 + wear * 0.4, shake: 5.0 + wear * 0.32, fade, tracking: 0.0, format, speed }, seed)
+}
+
+/// 劣化の度合いから、録画・再生の経路の設定を作る
+fn look_params(look: &Look, seed: i32) -> Params {
+    let Look { format, speed, .. } = *look;
     // 遅いほど揺れが増えて輪郭がぼける。細いトラックで増える雑音は、テープの処理が速度から計算する
     // 細いトラックは小さい傷でも欠けるので、1 個の欠落は短く、数は多い (欠ける量は同じ)
     let (shake, luma, dropout) = match speed {
@@ -309,10 +321,10 @@ fn tape_params(wear: f32, fade: f32, format: Format, speed: TapeSpeed, seed: i32
             Format::Vhs => 0,
             Format::Svhs => 1,
         },
-        wear: (wear * 0.8) as f64,
-        noise: (4.0 + wear * 0.4) as f64,
-        shake: (5.0 + wear * 0.32 + shake) as f64,
-        fade: fade as f64,
+        wear: look.wear as f64,
+        noise: look.noise as f64,
+        shake: (look.shake + shake) as f64,
+        fade: look.fade as f64,
         seed,
         ..Default::default()
     };
@@ -363,7 +375,7 @@ impl Deck {
             message: None,
             settings,
             light: false,
-            tv: TvKind::default(),
+            separation: TvSettings::default().separation(),
             menu: None,
             edited: None,
             restocked: false,
@@ -371,6 +383,9 @@ impl Deck {
             line: None,
             line_sound: Vec::new(),
             through: Pipeline::new(Params::default()),
+            line_audio: None,
+            stream: Stream::default(),
+            looping: false,
             armed: false,
             take: None,
             saving: Vec::new(),
@@ -381,7 +396,9 @@ impl Deck {
 
     /// 入っているテープと画質の設定から、信号の経路を作り直す。つなぎ方は変えない
     fn retune(&mut self) {
+        let look = self.look();
         let mut p = match &self.tape {
+            t if self.stream.on => look_params(&look.unwrap_or_default(), t.as_ref().map_or(0, |t| t.seed)),
             Some(t) => tape_params(t.wear, fade(t.year), t.format, t.speed, t.seed),
             None => tape_params(0.0, 0.0, Format::Vhs, TapeSpeed::Sp, 0),
         };
@@ -391,16 +408,78 @@ impl Deck {
         }
         let connection = self.pipeline.params().output.connection;
         p.output.connection = connection;
-        self.tv.separate(&mut p);
+        separate(self.separation, &mut p);
+        if self.stream.on && look.is_none() {
+            p.tape.enabled = false;
+        }
         self.pipeline.set_params(p);
-        // テープも電波も通らない、線 1 本ぶんの信号
-        let mut p = Params { seed: 4409, ..Params::default() };
+        const SEED: i32 = 4409;
+        let mut p = match &look {
+            // 配信モードでは、入力の映像もテープに録ったように見せられる
+            Some(l) => look_params(l, SEED),
+            // テープも電波も通らない、線 1 本ぶんの信号
+            None => Params { seed: SEED as u64, ..Params::default() },
+        };
         self.settings.apply(&mut p);
-        p.tape.enabled = false;
         p.rf.enabled = false;
+        match &look {
+            Some(l) => {
+                if self.light {
+                    lighten(&mut p);
+                }
+                self.through.set_tracking(rf_profile(&p.deck, l.tracking / 100.0, self.through.standard().raster_lines));
+                self.line_audio = Some(AudioProcessor::new(&p.audio, &p.audio_env(), 48_000));
+            }
+            None => {
+                p.tape.enabled = false;
+                self.through.set_tracking(Vec::new());
+                self.line_audio = None;
+            }
+        }
         p.output.connection = connection;
-        self.tv.separate(&mut p);
+        separate(self.separation, &mut p);
         self.through.set_params(p);
+    }
+
+    /// 配信モードで付ける劣化。切ってあるか、配信モードでなければ None
+    fn look(&self) -> Option<Look> {
+        (self.stream.on && self.stream.effect).then_some(self.stream.look)
+    }
+
+    /// 配信モードの設定を変える
+    pub fn set_stream(&mut self, to: Stream) {
+        let before = (self.stream.on, self.look());
+        if to.on && !self.stream.on {
+            self.menu = None;
+        }
+        self.stream = to;
+        if before == (to.on, self.look()) {
+            return;
+        }
+        self.retune();
+        if self.audio.is_some() {
+            self.open_audio();
+        }
+    }
+
+    pub fn settings(&self) -> Settings {
+        self.settings
+    }
+
+    /// 画質の設定をまとめて変える
+    pub fn adjust(&mut self, to: Settings) {
+        let before = self.settings;
+        self.settings.adopt(to);
+        if self.settings != before {
+            self.library.lock().unwrap().set_settings(self.settings);
+            self.retune();
+        }
+    }
+
+    /// 電源を入れて、テレビに出す映像を選ぶ
+    pub fn select(&mut self, source: Source) {
+        self.power = true;
+        self.source = source;
     }
 
     /// 軽い近似との切り替え。テープは止めない
@@ -411,10 +490,11 @@ impl Deck {
         }
     }
 
-    /// テレビを取り替える
-    pub fn face(&mut self, tv: TvKind) {
-        if self.tv != tv {
-            self.tv = tv;
+    /// テレビを取り替えたか、テレビの Y/C 分離を切り替えた
+    pub fn face(&mut self, tv: TvSettings) {
+        let separation = tv.separation();
+        if self.separation != separation {
+            self.separation = separation;
             self.retune();
         }
     }
@@ -497,8 +577,16 @@ impl Deck {
                     counter_zero: pos,
                 });
                 self.retune();
-                self.audio = None;
-                self.pull_in();
+                (self.audio, self.looping) = (None, false);
+                if self.stream.on {
+                    // 配信モードでは機構の動きを見せないので、読めしだい再生する
+                    self.power = true;
+                    self.phase = Phase::Stop;
+                    self.play();
+                    self.phase = Phase::Threading(0, TapeMode::Play);
+                } else {
+                    self.pull_in();
+                }
             }
         }
     }
@@ -1023,6 +1111,21 @@ impl Deck {
     fn run(&mut self, end: f64) {
         let mode = self.transport.mode();
         let pos = self.transport.position();
+        if self.looping {
+            // 頭の映像が読めるまで、終わりの絵のまま待つ
+            if !self.tape.as_ref().is_some_and(|t| t.reel.ready(pos)) {
+                return;
+            }
+            self.looping = false;
+        }
+        // 録画用テープは、録ってある所の終わりで繰り返す
+        let last = self.tape.as_ref().map_or(end, |t| (t.reel.recorded_end() as f64).min(end));
+        if self.stream.on && self.stream.repeat && last > 60.0 && pos >= last - 4.0 && matches!(mode, TapeMode::Play | TapeMode::Cue) {
+            self.transport.set_mode(TapeMode::Play);
+            self.transport.seek(0.0);
+            self.looping = true;
+            return;
+        }
         // テープの端: 先端まで来たら自動で巻き戻し、頭まで戻ったら再生に移る
         if pos >= end - 4.0 && matches!(mode, TapeMode::Play | TapeMode::Cue) {
             return self.unthread(After::Rewind);
@@ -1040,7 +1143,8 @@ impl Deck {
         let mut deck = p.deck.clone();
         deck.tracking = self.manual;
         self.tracking.step(&deck, seed, std.field_rate, mode == TapeMode::Play);
-        let offset = self.tracking.offset();
+        // 配信モードでは、設定したずれのまま保つ
+        let offset = if self.stream.on { self.look().map_or(0.0, |l| l.tracking / 100.0) } else { self.tracking.offset() };
         // 通常再生のずれは RF レベルの側で、それ以外はヘッドの軌跡の側で掛ける
         let play = mode == TapeMode::Play;
         let rf = if play { rf_profile(&deck, offset, std.raster_lines) } else { Vec::new() };
@@ -1140,6 +1244,9 @@ impl Deck {
             let tape = self.tape.as_ref().map(|t| (t.wear, t.year, t.format, t.speed));
             return Some(m.draw(&Values { settings: self.settings, tracking: self.manual, tape }));
         }
+        if self.stream.on && !self.stream.osd {
+            return None;
+        }
         let shadow = |s: &str| format!("<edge=black>{s}</edge>");
         let mut out = String::new();
         // 映像が出ているときは、上に重ねたままにしない
@@ -1173,6 +1280,9 @@ impl Deck {
         out.fill(0.0);
         if self.monitoring() {
             out.iter_mut().zip(&self.line_sound).for_each(|(o, v)| *o = *v);
+            if let Some(p) = &mut self.line_audio {
+                p.process(out);
+            }
             return;
         }
         let Some(p) = &mut self.audio else { return };
@@ -1309,7 +1419,7 @@ impl Deck {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rarvs_ntsc::params::YcSeparation;
+    use crate::tv::TvKind;
 
     fn deck() -> Deck {
         // 手元の覚え書きは読まない。保存先もないので、save は呼ばない
@@ -1380,6 +1490,56 @@ mod tests {
         until(&mut d, "play", 4000);
     }
 
+    fn stream() -> Stream {
+        Stream { on: true, ..Stream::default() }
+    }
+
+    #[test]
+    fn streaming_replaces_the_damage_and_gives_it_back() {
+        let mut d = deck();
+        d.insert("demo-bars");
+        until(&mut d, "play", 4000);
+        let noise = |d: &Deck| (d.pipeline.params().tape.enabled, d.pipeline.params().tape.clone());
+        let own = noise(&d).1;
+        d.set_stream(stream());
+        assert!(noise(&d).0 && d.through.params().tape.enabled, "入力の映像にも劣化が付く");
+        assert_ne!(noise(&d).1, own);
+        d.set_stream(Stream { effect: false, ..stream() });
+        assert!(!noise(&d).0 && !d.through.params().tape.enabled);
+        d.set_stream(Stream { on: false, ..stream() });
+        assert_eq!(noise(&d), (true, own), "テープの傷みは書き換えない");
+        assert!(!d.through.params().tape.enabled);
+    }
+
+    #[test]
+    fn streaming_plays_at_once_and_repeats() {
+        let mut d = deck();
+        d.settings.auto_play = false;
+        d.set_stream(stream());
+        d.select(Source::Line);
+        d.swap("demo-bars");
+        until(&mut d, "play", 4000);
+        assert_eq!(d.status().source, Source::Deck);
+        let end = d.tape.as_ref().unwrap().reel.recorded_end() as f64;
+        d.transport.seek(end - 10.0);
+        (0..30).for_each(|_| d.step());
+        assert_eq!(d.status().mode, "play");
+        assert!(d.transport.position() < 30.0, "{}", d.transport.position());
+        d.set_stream(Stream { repeat: false, ..stream() });
+        d.transport.seek(d.tape.as_ref().unwrap().reel.end() - 10.0);
+        until(&mut d, "unthread", 30);
+    }
+
+    #[test]
+    fn streaming_can_hide_the_osd() {
+        let mut d = deck();
+        d.set_stream(stream());
+        d.select(Source::Line);
+        assert!(d.menu().is_some_and(|m| m.contains("NO SIGNAL")));
+        d.set_stream(Stream { osd: false, ..stream() });
+        assert_eq!(d.menu(), None);
+    }
+
     /// 絵の違いそのものは `rarvs-ntsc` のテストで確かめてある
     #[test]
     fn the_connection_survives_a_new_tape() {
@@ -1388,7 +1548,7 @@ mod tests {
         d.insert("demo-bars");
         until(&mut d, "play", 4000);
         assert_eq!(d.pipeline.params().output.connection, Connection::SVideo);
-        d.face(TvKind::Lcd);
+        d.face(TvSettings { kind: TvKind::Lcd, ..TvSettings::default() });
         assert_eq!((d.pipeline.params().output.connection, d.pipeline.params().decoder.yc_separation), (Connection::SVideo, YcSeparation::Comb3d));
         let mut brightest = |wired: bool| {
             // 前のフィールドの絵が残らなくなるまで進めてから測る

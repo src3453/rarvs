@@ -1,7 +1,7 @@
 // 部屋を描いてから画面に出すまで。何を通すかは画質 (`quality.ts`) で決まる。
 import * as THREE from "three/webgpu";
 import {
-  Fn, builtinAOContext, builtinIndirectSpecularContext, context, convertToTexture, float, fract, luminance, mix, mrt, normalView, packNormalToRGB, pass, renderOutput, roughness, rtt, sample,
+  Fn, builtinAOContext, builtinIndirectSpecularContext, context, convertToTexture, float, fract, luminance, mix, mrt, normalView, packNormalToRGB, pass, roughness, rtt, sRGBTransferOETF, sample,
   screenCoordinate, screenUV, sin, smoothstep, textureSize, uniform, unpackRGBToNormal, uv, vec2, vec3, vec4, velocity, velocityViewZ,
 } from "three/tsl";
 import { bloom } from "three/examples/jsm/tsl/display/BloomNode.js";
@@ -14,7 +14,8 @@ import { ssr } from "three/examples/jsm/tsl/display/SSRNode.js";
 import { Edge } from "./edge.ts";
 import { Eye } from "./eye.ts";
 import { Lens } from "./lens.ts";
-import { settings } from "./quality.ts";
+import { hdrDisplay, running, settings } from "./quality.ts";
+import { tonemap } from "./tone.ts";
 
 /** 映り込みを探す距離と、面の後ろを詰まっているとみなす厚み (部屋の長さの単位)。`most` より明るいものは抑え、粒が光らないようにする */
 const REFLECT = { reach: 14, thickness: 0.4, most: 2 };
@@ -27,6 +28,24 @@ const SHUTTER = 1 / 90;
 /** 指したものを光らせる色と、縁の濃さ。面は、いちばん明るいときに元の明るさを `lift` だけ増やし、光を `add` だけ足す */
 const LIT = { color: [1, 0.86, 0.58], edge: 0.85, lift: 0.8, add: 0.08 };
 
+const BRIGHTNESS = "revhs-brightness";
+/** 画面全体の明るさの幅と刻み [%] */
+export const BRIGHTNESS_RANGE = { least: 50, most: 200, step: 5 };
+const kept = Number(localStorage.getItem(BRIGHTNESS) ?? 100);
+const exposure = uniform(kept >= BRIGHTNESS_RANGE.least && kept <= BRIGHTNESS_RANGE.most ? kept / 100 : 1);
+
+/** 画面全体の明るさ [%]。トーンマッピングの露出として渡す。100 が標準で、変えるとすぐ効く。選んだものはブラウザに残す */
+export const brightness = {
+  get percent(): number {
+    return Math.round(exposure.value * 100);
+  },
+  set percent(to: number) {
+    exposure.value = to / 100;
+    if (to === 100) localStorage.removeItem(BRIGHTNESS);
+    else localStorage.setItem(BRIGHTNESS, `${to}`);
+  },
+};
+
 export class Composer {
   private pipeline: THREE.RenderPipeline;
   private eye = new Eye();
@@ -35,6 +54,10 @@ export class Composer {
   private scenePass: THREE.PassNode;
   private edge: Edge;
   private time = uniform(0);
+  /** 画面に出せるいちばん明るい光。1 が SDR の白 */
+  private peak = uniform(1);
+  /** 配信モードか。周辺の減光とフィルムの粒を足さず、露出も動かさない */
+  private plain = uniform(0);
   /** 1 コマに動いた長さに対する、ぶれの長さ */
   private shutter = uniform(0);
 
@@ -44,9 +67,9 @@ export class Composer {
     const seen = settings.ssr || settings.ssao || settings.blur || this.lens ? this.rich(scene, camera) : this.scenePass.getTextureNode();
 
     // 慣れた目で見た明るさにしてから、にじませる
-    let light = seen.rgb.mul(this.eye.exposure);
+    let light = seen.rgb.mul(mix(this.eye.exposure, float(1), this.plain));
     if (settings.bloom) light = light.add(bloom(vec4(light, 1), 0.15, 0.42, 0.95).rgb);
-    let shown = renderOutput(vec4(light, 1));
+    let shown = vec4(sRGBTransferOETF(tonemap(settings.tone, light, exposure, this.peak)) as THREE.Node<"vec3">, 1);
     if (settings.smoothing === "fxaa") shown = fxaa(shown) as unknown as typeof shown;
     // 光は画面の色に重ねる。部屋の明るさにも、映り込みや露出にも影響しない
     this.edge = new Edge(scene, camera, this.scenePass, samples);
@@ -58,10 +81,17 @@ export class Composer {
 
     // 周辺の減光と、フィルムの粒
     const off = uv().sub(0.5);
-    const grain = fract(sin(screenCoordinate.xy.dot(vec2(12.9898, 78.233)).add(this.time)).mul(43758.5453)).sub(0.5).mul(0.014);
-    this.pipeline = new THREE.RenderPipeline(renderer, vec4(lined.mul(off.dot(off).mul(0.55).oneMinus()).add(grain), 1));
+    const grain = fract(sin(screenCoordinate.xy.dot(vec2(12.9898, 78.233)).add(this.time)).mul(43758.5453)).sub(0.5).mul(0.014).mul(this.plain.oneMinus());
+    this.pipeline = new THREE.RenderPipeline(renderer, vec4(lined.mul(off.dot(off).mul(0.55).mul(this.plain.oneMinus()).oneMinus()).add(grain), 1));
     // 粒は、表示用の色に直したあとに足す
     this.pipeline.outputColorTransform = false;
+
+    // 光の上限は、ウィンドウを HDR の画面と SDR の画面のあいだで動かしたときにも合わせ直す
+    if (settings.hdr && running(renderer) === "webgpu") {
+      const fit = () => void (this.peak.value = hdrDisplay.matches ? settings.peak : 1);
+      hdrDisplay.addEventListener("change", fit);
+      fit();
+    }
   }
 
   /** 先に向きと動きだけを描き、それを使って映り込み、陰り、被写界深度、モーションブラーを加える */
@@ -123,6 +153,10 @@ export class Composer {
       return vec4(here.rgb.mul(keep).div(here.a.max(1e-3)), here.a);
     })();
     return rtt(steady, null, null, { resolutionScale: settings.ssrScale, depthBuffer: false });
+  }
+
+  set steady(on: boolean) {
+    this.plain.value = +on;
   }
 
   /** 光らせるものを決める */

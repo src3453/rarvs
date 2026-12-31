@@ -25,6 +25,8 @@ pub enum WallButton {
     Enter,
     Off,
     Sound,
+    /// 選ぶのをやめる
+    Cancel,
 }
 
 impl WallButton {
@@ -50,6 +52,8 @@ pub struct WallStatus {
     /// 選んでいる途中の、何番目か (1 から) と全部の数
     pub index: usize,
     pub count: usize,
+    /// 選んでいる途中の、見つかった入力の名前
+    pub names: Vec<String>,
     /// まだ一覧が届いていない
     pub scanning: bool,
     pub trouble: Option<Trouble>,
@@ -88,6 +92,8 @@ pub struct Wall {
     wire: bool,
     /// 線の接点が落ち着くまで [フィールド]
     loose: u32,
+    /// 選びかけのまま放っておいても、選び続ける
+    pub patient: bool,
 }
 
 impl Wall {
@@ -104,6 +110,7 @@ impl Wall {
             // 裏の端子は普段は見えないので、はじめからさしておく
             wire: true,
             loose: 0,
+            patient: false,
         }
     }
 
@@ -144,8 +151,20 @@ impl Wall {
             }
             WallButton::Off => self.off(),
             WallButton::Sound => self.sound = !self.sound,
+            WallButton::Cancel => self.choice = None,
             _ => {}
         }
+    }
+
+    /// 一覧から直接選んで決める。並びは探し直すたびに変わるので、名前が合わなければ名前のほうで探す
+    pub fn pick(&mut self, at: usize, name: &str) -> bool {
+        let Some(c) = &mut self.choice else { return false };
+        let found = c.entries();
+        let exact = found.get(at).is_some_and(|e| e.name == name).then_some(at);
+        let Some(at) = exact.or_else(|| found.iter().position(|e| e.name == name)) else { return false };
+        c.at = at;
+        self.press(WallButton::Enter);
+        true
     }
 
     /// 入力を切る。カメラも放す
@@ -191,7 +210,7 @@ impl Wall {
             c.at = was.and_then(|w| c.entries().iter().position(|e| e.same(&w))).unwrap_or(c.at.min(last));
             (c.scan, c.age) = (None, 0);
         }
-        if c.idle >= CHOOSE_FIELDS {
+        if c.idle >= CHOOSE_FIELDS && !self.patient {
             self.choice = None;
         } else if c.scan.is_none() && c.age >= RESCAN_FIELDS && c.kind != Kind::Camera {
             // カメラは、一覧を作るたびに ffmpeg が全部の機器に触るので、探し直さない
@@ -222,6 +241,7 @@ impl Wall {
             name: source.map(|s| s.1.name.clone()),
             index: 0,
             count: 0,
+            names: Vec::new(),
             scanning: false,
             trouble: None,
             source: source.map(|s| s.0),
@@ -236,6 +256,7 @@ impl Wall {
             s.name = here.map(|e| e.name.clone());
             s.index = here.map_or(0, |_| c.at + 1);
             s.count = c.entries().len();
+            s.names = c.entries().iter().map(|e| e.name.clone()).collect();
             s.scanning = c.found.is_none();
             s.trouble = c.found.as_ref().and_then(|f| f.as_ref().err().copied());
         }
@@ -296,6 +317,26 @@ mod tests {
         assert!(!w.status().choosing, "放っておくと戻る");
         w.press(WallButton::Off);
         assert_eq!((w.status().source, w.status().kind), (None, None));
+    }
+
+    #[test]
+    fn a_name_can_be_picked_from_the_list() {
+        let mut w = Wall::with_list(|_| Ok(vec![entry("a"), entry("b"), entry("c")]));
+        assert!(!w.pick(0, "a"), "種類を選ぶ前");
+        w.patient = true;
+        w.press(WallButton::Spout);
+        settle(&mut w);
+        assert_eq!(w.status().names, ["a", "b", "c"]);
+        (0..CHOOSE_FIELDS).for_each(|_| w.step());
+        assert!(w.status().choosing);
+        settle(&mut w);
+        assert!(!w.pick(1, "消えた"));
+        assert!(w.pick(0, "c"), "並びが変わっても、名前で選ぶ");
+        let s = w.status();
+        assert_eq!((s.choosing, s.name.as_deref()), (false, Some("c")));
+        w.press(WallButton::Spout);
+        w.press(WallButton::Cancel);
+        assert!(!w.status().choosing && w.status().source.is_some());
     }
 
     /// GPU が必要: 実際の送信元を選んで、デッキに届く絵になるまで

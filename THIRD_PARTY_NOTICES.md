@@ -38,6 +38,13 @@ Copyright (c) 2024 Andrew Duffey
 Author: Gigaherz
 License: Public domain
 
+## GT7 Tone Mapping
+
+- 出典: https://blog.selfshadow.com/publications/s2025-shading-course/ (`gt7_tone_mapping.cpp`)
+- 使用箇所: `revhs/web/src/tone.ts` (reVHS のトーンマッピング)
+
+Copyright (c) 2025 Polyphony Digital Inc.
+
 ## Conner's Impulse Response Library
 
 - 出典: https://github.com/itsmusician/IR-Library (`Old Home Living Room.wav`)

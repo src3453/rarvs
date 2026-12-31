@@ -8,6 +8,8 @@
 import * as THREE from "three/webgpu";
 import { Fn, dFdx, dFdy, dot, exp, float, floor, int, length, max, min, mix, normalView, positionViewDirection, pow, sin, smoothstep, step, texture, uniform, uv, vec2, vec3, vec4 } from "three/tsl";
 import type { TvState } from "./link.ts";
+import { settings } from "./quality.ts";
+import { FAINT } from "./tone.ts";
 import type { Face } from "./tv.ts";
 
 type Vec2 = THREE.Node<"vec2">;
@@ -17,8 +19,15 @@ type Vec3 = THREE.Node<"vec3">;
 const PANEL = { w: 1024, h: 768 };
 /** 画素が目標の明るさに近づく速さ (時定数 [秒])。暗い色へ変わるときほど遅い */
 const RESPONSE = { dark: 0.016, light: 0.008 };
-/** 黒を映しているときに漏れるバックライトの光。白に対する割合で、コントラスト比は 500:1 */
-const LEAK = 1 / 500;
+/** 白を映したときに出す光 */
+const LIGHT = 1.5;
+/**
+ * 黒を映しているときに漏れるバックライトの光。白に対する割合。
+ * コントラスト比 900:1 のパネルの黒 (1.5 / 900 = 0.0017) が、トーンマッピングで沈んだあとにその明るさで見えるように、方式ごとに変える
+ */
+const LEAK = FAINT[settings.tone] / LIGHT;
+/** 上下の縁の冷陰極管に近いところで、漏れる光が増える割合 */
+const BLEED = 0.35;
 /** 白の色。冷陰極管のバックライトは、少し青い */
 const WHITE = [0.95, 1, 1.07] as const;
 /** lcd3x の `brighten_lcd` と `brighten_scanlines`。大きいほど縞が薄い */
@@ -32,6 +41,7 @@ const target = (w: number, h: number) =>
 export class Panel implements Face {
   readonly material = new THREE.NodeMaterial();
   readonly gloss = 0.55;
+  readonly leak = LEAK;
   private whole = target(1, 1);
   /** いまの画素の明るさと、前のコマの明るさ */
   private cells = [target(PANEL.w, PANEL.h), target(PANEL.w, PANEL.h)];
@@ -121,13 +131,15 @@ export class Panel implements Face {
 
       // 斜めから見ると、白が沈んで黒が浮く
       const facing = normalView.dot(positionViewDirection).clamp(0, 1).toConst();
-      c.assign(c.mul(mix(float(0.62), float(1), facing)).add(float(LEAK).mul(facing.oneMinus().mul(5).add(1))));
-      // バックライトは隅がわずかに暗い
       const p = uv().sub(0.5).toConst();
+      const bleed = exp(p.y.abs().sub(0.5).mul(16)).mul(BLEED).add(1);
+      const leak = float(LEAK).mul(bleed).mul(facing.oneMinus().mul(2.5).add(1));
+      c.assign(c.mul(mix(float(0.62), float(1), facing)).add(leak));
+      // バックライトは隅がわずかに暗い
       c.mulAssign(vec3(...WHITE).mul(this.light).mul(p.dot(p).mul(0.3).oneMinus()));
       // 枠のきわに落ちる影
       const edge = min(min(uv().x, uv().x.oneMinus()).mul(4 / 3), min(uv().y, uv().y.oneMinus()));
-      return vec4(c.mul(1.5).add(vec3(0.0022, 0.0023, 0.0026)).mul(smoothstep(-0.002, 0.004, edge)), 1);
+      return vec4(c.mul(LIGHT).add(vec3(0.0022, 0.0023, 0.0026)).mul(smoothstep(-0.002, 0.004, edge)), 1);
     })();
   }
 

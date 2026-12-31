@@ -59,10 +59,59 @@ export interface TvState {
   menu: boolean;
   /** ささっている映像の線。抜けていれば null */
   cable: Cable | null;
+  /** 液晶テレビの Y/C 分離 */
+  yc: YcMode;
+}
+
+export type YcMode = "1d" | "2d" | "3d";
+
+/** 配信モードで付ける、テープの劣化 (0〜100) */
+export interface StreamLook {
+  wear: number;
+  noise: number;
+  shake: number;
+  fade: number;
+  tracking: number;
+  format: TapeFormat;
+  speed: TapeSpeed;
+}
+
+/** 配信モードの設定 */
+export interface StreamState {
+  on: boolean;
+  /** 画面だけを映すか、テレビの枠まで映すか */
+  framing: "screen" | "set";
+  lamp: boolean;
+  /** デッキとテレビの画面表示を出す */
+  osd: boolean;
+  /** デッキの動作音と、ブラウン管の高周波音を出す */
+  mechanism: boolean;
+  repeat: boolean;
+  /** `look` の劣化を付ける */
+  effect: boolean;
+  look: StreamLook;
+  /** ほかのアプリへ送る */
+  ndi: boolean;
+  spout: boolean;
+}
+
+/** 送り先の様子 */
+export type OutputState = { state: "off" | "starting" | "failed" } | { state: "on"; name: string };
+export type Outputs = Record<"ndi" | "spout", OutputState>;
+
+/** デッキの設定のうち、画質 (-10〜10、`noise` は 0〜3) と TBC */
+export interface PictureState {
+  brightness: number;
+  contrast: number;
+  color: number;
+  tint: number;
+  sharpness: number;
+  noise: number;
+  tbc: boolean;
 }
 
 export type SourceKind = "camera" | "window" | "ndi" | "spout";
-export type WallButton = SourceKind | "up" | "down" | "enter" | "off" | "sound";
+export type WallButton = SourceKind | "up" | "down" | "enter" | "off" | "sound" | "cancel";
 
 /** 壁の箱の液晶とランプに出すもの */
 export interface WallState {
@@ -73,6 +122,8 @@ export interface WallState {
   name: string | null;
   index: number;
   count: number;
+  /** 選んでいる途中の、見つかった入力の名前 */
+  names: string[];
   scanning: boolean;
   trouble: "unsupported" | "runtime" | "ffmpeg" | "failed" | null;
   /** 映しているものの種類と、その様子 */
@@ -129,6 +180,8 @@ export interface Frame {
   width: number;
   height: number;
   parity: number;
+  /** フィールドの番号 */
+  field: number;
   pixels: Uint8Array;
 }
 
@@ -149,6 +202,8 @@ export interface Traffic {
 
 export interface Listener {
   state(deck: DeckState, tv: TvState, osd: string | null, parcel: ParcelState, wall: WallState): void;
+  /** 配信モードの設定と、デッキの画質 */
+  stream(s: StreamState, picture: PictureState, outputs: Outputs): void;
   shelf(s: Shelf): void;
   card(c: Card): void;
   message(text: string): void;
@@ -213,7 +268,10 @@ export class Link {
   }
 
   private text(m: any): void {
-    if (m.t === "state") this.on.state(m.deck, m.tv, m.tv_osd, m.parcel, m.wall);
+    if (m.t === "state") {
+      this.on.state(m.deck, m.tv, m.tv_osd, m.parcel, m.wall);
+      if (m.stream) this.on.stream(m.stream, m.picture, m.outputs);
+    }
     else if (m.t === "shelf") this.on.shelf(m.shelf);
     else if (m.t === "card" && m.card) this.on.card(m.card);
     else if (m.t === "stats") this.on.stats(m);
@@ -238,6 +296,7 @@ export class Link {
     }
     this.latest = {
       parity: head.getUint8(1),
+      field: head.getUint32(8, true),
       width: head.getUint16(4, true),
       height: head.getUint16(6, true),
       pixels: new Uint8Array(b, 12),

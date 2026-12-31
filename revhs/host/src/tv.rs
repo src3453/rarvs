@@ -29,6 +29,8 @@ const MENU_FIELDS: u32 = 60 * 60;
 pub struct TvSettings {
     pub overscan: i8,
     pub kind: TvKind,
+    /// 液晶テレビの Y/C 分離。ブラウン管のテレビでは使わないが、取り替えても覚えておく
+    pub yc: YcMode,
 }
 
 /// 台に置いてあるテレビ
@@ -42,21 +44,69 @@ pub enum TvKind {
     Lcd,
 }
 
-impl TvKind {
-    /// コンポジット信号から輝度と色を分ける回路を選ぶ。S 映像端子から来た信号は、もともと分かれているので通らない。
-    /// ブラウン管のほうは、フィルターだけの簡単なもの。液晶のほうは 3 次元 Y/C 分離で、動くところは上下のラインと比べる
-    pub fn separate(self, p: &mut Params) {
-        (p.decoder.yc_separation, p.decoder.motion_fallback) = match self {
-            TvKind::Crt => (YcSeparation::Notch, MotionFallback::default()),
-            TvKind::Lcd => (YcSeparation::Comb3d, MotionFallback::Adaptive2d),
-        };
+/// 液晶テレビのメニューで選ぶ Y/C 分離
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum YcMode {
+    /// 1 本のラインの中だけで、周波数で分ける
+    #[serde(rename = "1d")]
+    One,
+    /// 上下のラインとも比べる
+    #[serde(rename = "2d")]
+    Two,
+    /// 止まっているところは前のコマと、動くところは上下のラインと比べる
+    #[default]
+    #[serde(rename = "3d")]
+    Three,
+}
+
+impl YcMode {
+    fn step(self, dir: i8) -> Self {
+        match (self, dir) {
+            (Self::One, 1) | (Self::Three, -1) => Self::Two,
+            (Self::Two, 1) => Self::Three,
+            (Self::Two, -1) => Self::One,
+            _ => self,
+        }
     }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::One => say("1ｼﾞｹﾞﾝ", "1D"),
+            Self::Two => say("2ｼﾞｹﾞﾝ", "2D"),
+            Self::Three => say("3ｼﾞｹﾞﾝ", "3D"),
+        }
+    }
+}
+
+impl TvSettings {
+    /// コンポジット信号から輝度と色を分ける回路。ブラウン管のほうは、いつもフィルターだけの簡単なもの
+    pub fn separation(self) -> YcSeparation {
+        match (self.kind, self.yc) {
+            (TvKind::Crt, _) | (_, YcMode::One) => YcSeparation::Notch,
+            (_, YcMode::Two) => YcSeparation::Adaptive2d,
+            (_, YcMode::Three) => YcSeparation::Comb3d,
+        }
+    }
+}
+
+/// Y/C 分離の回路を入れる。S 映像端子から来た信号は、もともと分かれているので通らない
+pub fn separate(how: YcSeparation, p: &mut Params) {
+    p.decoder.yc_separation = how;
+    // 3 次元のときの、動くところの分け方
+    p.decoder.motion_fallback = MotionFallback::Adaptive2d;
 }
 
 impl Default for TvSettings {
     fn default() -> Self {
-        Self { overscan: 5, kind: TvKind::Crt }
+        Self { overscan: 5, kind: TvKind::Crt, yc: YcMode::default() }
     }
+}
+
+/// テレビのメニューの項目
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Row {
+    Scan,
+    Yc,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -126,6 +176,18 @@ pub struct TvStatus {
     pub menu: bool,
     /// ささっている映像の線。抜けていれば None
     pub cable: Option<Cable>,
+    /// 液晶テレビの Y/C 分離
+    pub yc: YcMode,
+}
+
+/// 配信モードの画面で、まとめて変えられる値
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+pub struct Panel {
+    pub volume: u8,
+    pub mute: bool,
+    pub brightness: u8,
+    pub overscan: i8,
+    pub yc: YcMode,
 }
 
 /// 放送している局: (チャンネル, 番組, 受信レベル [dB], 雑音 [IRE], ゴースト)
@@ -143,6 +205,8 @@ struct Air {
 
 pub struct Tv {
     pub status: TvStatus,
+    /// メニューで選んでいる項目
+    row: Row,
     air: Option<Air>,
     frame: RgbFrame,
     osd: Option<(String, u32)>,
@@ -164,7 +228,9 @@ impl Tv {
                 overscan: settings.overscan.clamp(-SCAN_MAX, SCAN_MAX),
                 menu: false,
                 cable: Some(Cable::Composite),
+                yc: settings.yc,
             },
+            row: Row::Scan,
             air: None,
             frame: RgbFrame::new(WIDTH, HEIGHT),
             osd: None,
@@ -173,7 +239,7 @@ impl Tv {
     }
 
     pub fn settings(&self) -> TvSettings {
-        TvSettings { overscan: self.status.overscan, kind: self.status.kind }
+        TvSettings { overscan: self.status.overscan, kind: self.status.kind, yc: self.status.yc }
     }
 
     /// テレビを取り替える。線、電源、選んでいる入力は、前のテレビから引き継ぐ
@@ -182,13 +248,49 @@ impl Tv {
             return;
         }
         self.status.kind = to;
-        if let Some(air) = &mut self.air {
-            let mut p = air.pipeline.params().clone();
-            to.separate(&mut p);
-            air.pipeline.set_params(p);
-        }
+        self.rewire();
         self.status.menu = false;
         self.osd = self.status.power.then(|| (self.source(), WARM_UP));
+    }
+
+    /// 音量のつまみで決まる倍率。画面側の `audio.ts` の `setTv` と同じ
+    pub fn gain(&self) -> f32 {
+        let s = &self.status;
+        if s.power && !s.mute { (s.volume as f32 / LEVEL_MAX as f32).powf(1.6) * 2.4 } else { 0.0 }
+    }
+
+    /// 電源を入れて、デッキの映像を映す
+    pub fn watch_video(&mut self) {
+        if !self.status.power {
+            self.press(TvButton::Power);
+        }
+        if !self.status.video {
+            self.press(TvButton::Input);
+        }
+        if self.status.cable.is_none() {
+            self.plug(Some(Cable::Composite));
+        }
+    }
+
+    /// 音量や明るさを、画面に出さずに変える
+    pub fn adjust(&mut self, to: Panel) {
+        let s = &mut self.status;
+        (s.volume, s.mute, s.brightness) = (to.volume.min(LEVEL_MAX), to.mute, to.brightness.min(LEVEL_MAX));
+        (s.overscan, s.yc) = (to.overscan.clamp(-SCAN_MAX, SCAN_MAX), to.yc);
+        self.rewire();
+        if self.status.menu {
+            self.show_menu();
+        }
+    }
+
+    /// 受信中の放送に、いまの Y/C 分離を効かせる
+    fn rewire(&mut self) {
+        let how = self.settings().separation();
+        if let Some(air) = &mut self.air {
+            let mut p = air.pipeline.params().clone();
+            separate(how, &mut p);
+            air.pipeline.set_params(p);
+        }
     }
 
     /// 映像の線を差し替える・抜く
@@ -248,7 +350,10 @@ impl Tv {
             TvButton::BrightUp => s.brightness = (s.brightness + 1).min(LEVEL_MAX),
             TvButton::BrightDown => s.brightness = s.brightness.saturating_sub(1),
             TvButton::Menu if menu => return self.osd = None,
-            TvButton::Menu => return self.show_menu(),
+            TvButton::Menu => {
+                self.row = Row::Scan;
+                return self.show_menu();
+            }
             TvButton::Power => {}
         }
         let s = self.status;
@@ -266,21 +371,42 @@ impl Tv {
         self.status.menu = true;
         let scan = self.status.overscan;
         let name = if scan < 0 { say("ｱﾝﾀﾞｰｽｷｬﾝ", "UNDERSCAN") } else { say("ｵｰﾊﾞｰｽｷｬﾝ", "OVERSCAN") };
-        self.osd = Some((format!("{}\n>{name:<9} {:2}%", say("ﾃﾚﾋﾞ ﾒﾆｭｰ", "TV MENU"), scan.unsigned_abs()), MENU_FIELDS));
+        let mark = |row| if self.row == row { '>' } else { ' ' };
+        let mut text = format!("{}\n{}{name:<9} {:2}%", say("ﾃﾚﾋﾞ ﾒﾆｭｰ", "TV MENU"), mark(Row::Scan), scan.unsigned_abs());
+        if self.status.kind == TvKind::Lcd {
+            text += &format!("\n{}{} {}", mark(Row::Yc), say("YCﾌﾞﾝﾘ", "Y/C SEP"), self.status.yc.name());
+        }
+        self.osd = Some((text, MENU_FIELDS));
     }
 
     /// メニューが出ているあいだの、リモコンの矢印と OK と BACK
     pub fn navigate(&mut self, key: Key) {
         let s = &mut self.status;
-        match key {
-            Key::Left => s.overscan = (s.overscan - 1).max(-SCAN_MAX),
-            Key::Right => s.overscan = (s.overscan + 1).min(SCAN_MAX),
-            Key::Enter => s.overscan = TvSettings::default().overscan,
+        let dir = match key {
+            Key::Left => -1,
+            Key::Right => 1,
+            // 標準に戻す
+            Key::Enter => 0,
             Key::Back => {
                 s.menu = false;
                 return self.osd = None;
             }
-            Key::Up | Key::Down => {}
+            Key::Up | Key::Down => {
+                // Y/C 分離を選べるのは、液晶テレビだけ
+                self.row = if self.row == Row::Scan && s.kind == TvKind::Lcd { Row::Yc } else { Row::Scan };
+                return self.show_menu();
+            }
+        };
+        match self.row {
+            Row::Scan if dir == 0 => s.overscan = TvSettings::default().overscan,
+            Row::Scan => s.overscan = (s.overscan + dir).clamp(-SCAN_MAX, SCAN_MAX),
+            Row::Yc => {
+                let yc = if dir == 0 { YcMode::default() } else { self.status.yc.step(dir) };
+                if yc != self.status.yc {
+                    self.status.yc = yc;
+                    self.rewire();
+                }
+            }
         }
         self.show_menu();
     }
@@ -301,7 +427,8 @@ impl Tv {
         }
         let want = (self.status.power && !self.status.video).then_some(self.status.channel);
         if self.air.as_ref().map(|a| a.channel) != want {
-            self.air = want.map(|channel| tune(channel, self.status.kind));
+            let how = self.settings().separation();
+            self.air = want.map(|channel| tune(channel, how));
         }
     }
 
@@ -327,11 +454,11 @@ impl Tv {
     }
 }
 
-fn tune(channel: u8, kind: TvKind) -> Air {
+fn tune(channel: u8, how: YcSeparation) -> Air {
     let station = STATIONS.iter().find(|s| s.0 == channel);
     let mut p = Params { seed: channel as u64 * 7717, ..Params::default() };
     p.tape.enabled = false;
-    kind.separate(&mut p);
+    separate(how, &mut p);
     p.audio.mode = AudioMode::Linear;
     p.audio.hiss_db = -90.0;
     p.audio.wow_pct = 0.0;
@@ -466,6 +593,38 @@ mod tests {
         tv.press(TvButton::ChUp);
         tv.step();
         assert_eq!(how(&tv), YcSeparation::Comb3d);
+    }
+
+    #[test]
+    fn the_menu_picks_the_separation_on_the_lcd() {
+        let mut tv = Tv::new(TvSettings { kind: TvKind::Lcd, ..TvSettings::default() });
+        tv.press(TvButton::Power);
+        tv.press(TvButton::ChUp);
+        tv.step();
+        tv.press(TvButton::Menu);
+        assert_eq!(tv.osd(), Some("TV MENU\n>OVERSCAN   5%\n Y/C SEP 3D"));
+        tv.navigate(Key::Down);
+        let mut go = |key| {
+            tv.navigate(key);
+            assert_eq!(tv.air.as_ref().unwrap().pipeline.params().decoder.yc_separation, tv.settings().separation(), "放送を見たまま効く");
+            tv.settings().separation()
+        };
+        assert_eq!(go(Key::Right), YcSeparation::Comb3d);
+        assert_eq!(go(Key::Left), YcSeparation::Adaptive2d);
+        assert_eq!(go(Key::Left), YcSeparation::Notch);
+        assert_eq!(go(Key::Left), YcSeparation::Notch);
+        assert_eq!(tv.osd(), Some("TV MENU\n OVERSCAN   5%\n>Y/C SEP 1D"));
+        assert_eq!(tv.settings().overscan, 5);
+        tv.swap(TvKind::Crt);
+        tv.press(TvButton::Menu);
+        tv.navigate(Key::Down);
+        assert_eq!(tv.osd(), Some("TV MENU\n>OVERSCAN   5%"), "ブラウン管では選べない");
+        tv.swap(TvKind::Lcd);
+        assert_eq!(tv.settings().yc, YcMode::One, "取り替えても覚えている");
+        tv.press(TvButton::Menu);
+        tv.navigate(Key::Up);
+        tv.navigate(Key::Enter);
+        assert_eq!(tv.settings().yc, YcMode::Three, "OK で標準に戻る");
     }
 
     #[test]

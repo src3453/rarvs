@@ -247,6 +247,21 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+#guide-brightness fieldset {
+  align-items: center;
+}
+
+#guide-brightness output {
+  min-width: 3em;
+  font-variant-numeric: tabular-nums;
+}
+
+/* つまみを動かしているあいだは、部屋の明るさがそのまま見えるようにする */
+#guide:has(#guide-brightness input:active)::backdrop {
+  background: transparent;
+}
+
+#guide-brightness,
 #guide-highlight,
 #guide-sound {
   margin-top: 0.6rem;
@@ -353,6 +368,7 @@ body {
   background: #23211c1a;
 }
 
+#guide-stream p,
 #guide-reset p {
   margin-bottom: 0.6rem;
 }
@@ -374,4 +390,215 @@ body {
   #guide dl {
     grid-template-columns: max-content 1fr;
   }
+}
+
+/* 配信モード。設定画面を閉じているあいだは、映像のほかに何も重ねない */
+#room.streaming {
+  cursor: none;
+}
+
+#room.streaming.awake {
+  cursor: default;
+}
+
+#stream {
+  position: fixed;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: min(24rem, 100vw);
+  box-sizing: border-box;
+  padding: 0 1.25rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: #ece7da;
+  color: #23211c;
+  font: 14px/1.6 var(--ui);
+  accent-color: #23211c;
+}
+
+#stream [hidden],
+#stream[hidden] {
+  display: none;
+}
+
+#stream header,
+#stream footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+
+#stream header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 0.9rem 0 0.6rem;
+  background: inherit;
+}
+
+#stream footer {
+  margin: 1.5rem 0 1.25rem;
+}
+
+#stream h1 {
+  margin: 0;
+  font-size: 18px;
+}
+
+#stream h2 {
+  margin: 1.25rem 0 0.4rem;
+  font-size: 15px;
+}
+
+#stream section:first-of-type h2 {
+  margin-top: 0;
+}
+
+#stream p {
+  margin: 0.4rem 0;
+  font-size: 13px;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+#stream .note {
+  padding: 0.5em 0.8em;
+  background: #23211c;
+  color: #ece7da;
+}
+
+#stream label {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  min-height: 1.9rem;
+}
+
+#stream .row {
+  display: grid;
+  grid-template-columns: 9.5em 1fr;
+  gap: 0.6rem;
+}
+
+#stream .row:has(output) {
+  grid-template-columns: 9.5em 1fr 2.6em;
+}
+
+#stream .row input,
+#stream .row select {
+  min-width: 0;
+  width: 100%;
+  margin: 0;
+}
+
+#stream output {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+#stream label:has(:disabled) {
+  opacity: 0.5;
+}
+
+#stream button,
+#stream select,
+#stream input[type="url"] {
+  font: inherit;
+}
+
+#stream button {
+  padding: 0.35em 0.9em;
+  border: 0;
+  background: none;
+  box-shadow: inset 0 0 0 1px #23211c;
+  color: inherit;
+  cursor: pointer;
+}
+
+#stream button:hover {
+  background: #23211c1a;
+}
+
+#stream button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+#stream button[aria-pressed="true"],
+#stream button[aria-current] {
+  background: #23211c;
+  color: #ece7da;
+}
+
+#stream .pick,
+#stream .keys,
+#stream .url {
+  display: flex;
+  margin: 0.4rem 0;
+}
+
+#stream .pick button,
+#stream .keys button {
+  flex: 1 1 auto;
+  padding-inline: 0.4em;
+}
+
+#stream .pick button + button,
+#stream .keys button + button {
+  margin-left: -1px;
+}
+
+#stream .url {
+  gap: 0.5rem;
+}
+
+#stream .url input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.35em 0.5em;
+  border: 1px solid #23211c;
+  background: #fffaf0;
+  color: inherit;
+}
+
+#stream ul {
+  max-height: 15rem;
+  margin: 0.4rem 0;
+  padding: 0;
+  overflow-y: auto;
+  border-block: 1px solid #23211c40;
+  list-style: none;
+}
+
+#stream li button {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.8em;
+  width: 100%;
+  box-shadow: none;
+  text-align: left;
+}
+
+#stream li span {
+  overflow-wrap: anywhere;
+}
+
+#stream li small {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  opacity: 0.75;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#stream :focus-visible {
+  outline: 2px solid #235f86;
+  outline-offset: 2px;
+}
+
+#stream li :focus-visible {
+  outline-offset: -2px;
 }

@@ -5,6 +5,7 @@
 
 use crate::Cmd;
 use crate::library::{Library, Shelf};
+use crate::output::Outputs;
 use crate::words::{self, say};
 use serde::Deserialize;
 use std::io::{Read, Write};
@@ -48,11 +49,12 @@ struct Site {
     root: Option<PathBuf>,
     library: Arc<Mutex<Library>>,
     engine: mpsc::Sender<Cmd>,
+    outputs: Arc<Outputs>,
 }
 
-pub fn serve(listener: TcpListener, root: Option<PathBuf>, library: Arc<Mutex<Library>>, engine: mpsc::Sender<Cmd>) {
+pub fn serve(listener: TcpListener, root: Option<PathBuf>, library: Arc<Mutex<Library>>, engine: mpsc::Sender<Cmd>, outputs: Arc<Outputs>) {
     let port = listener.local_addr().map_or(0, |a| a.port());
-    let site = Arc::new(Site { port, root, library, engine });
+    let site = Arc::new(Site { port, root, library, engine, outputs });
     for stream in listener.incoming().flatten() {
         let site = site.clone();
         std::thread::spawn(move || site.handle(stream));
@@ -123,6 +125,9 @@ impl Site {
             // ブラウザは必ず Origin を付ける
             if head.origin.is_some() {
                 let _ = stream.set_read_timeout(None);
+                if head.path == "/ws/out" {
+                    return self.pictures(stream);
+                }
                 // 棚やテープの題を送る前に、ページの言語に合わせる
                 words::follow(&head.path);
                 self.websocket(stream);
@@ -188,6 +193,24 @@ impl Site {
             ),
             _ => ("404 Not Found", "text/plain", vec![]),
         }
+    }
+
+    /// NDI と Spout2 で送る絵を、画面から受け取る
+    fn pictures(&self, stream: TcpStream) {
+        let Ok(mut ws) = tungstenite::accept(stream) else { return };
+        if !self.outputs.claim() {
+            let _ = ws.close(None);
+            return;
+        }
+        // 受け入れたことを知らせる
+        if ws.send(Message::Text("ok".into())).is_ok() {
+            while let Ok(m) = ws.read() {
+                if let Message::Binary(b) = m {
+                    self.outputs.picture(&b);
+                }
+            }
+        }
+        self.outputs.release();
     }
 
     fn websocket(&self, stream: TcpStream) {
@@ -284,11 +307,15 @@ pub fn video(frame: &rarvs_ntsc::RgbaFrame, field: u64) -> Message {
     Message::Binary(Bytes::from(b))
 }
 
+/// 音声を整数にするときの上限。テープやデッキを通した音は ±1 を超えることがあり、ここで切ると、
+/// 画面側のコンプレッサーでは直せない。画面側の `audio.ts` の `FULL` と同じ値にする
+const FULL: f32 = 2.0;
+
 /// 音: `[2, 左の音量, 右の音量, 0]` + (左, 右, 機構) の i16。音量は 0..255 で、テープの音のもの
 pub fn audio(tape: &[f32], mechanism: &[f32], levels: [f32; 2]) -> Message {
     let mut b = Vec::with_capacity(4 + mechanism.len() * 6);
     b.extend([2, (levels[0].min(1.0) * 255.0) as u8, (levels[1].min(1.0) * 255.0) as u8, 0]);
-    let i = |v: f32| ((v.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes();
+    let i = |v: f32| (((v / FULL).clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes();
     for (t, m) in tape.chunks_exact(2).zip(mechanism) {
         b.extend(i(t[0]));
         b.extend(i(t[1]));
@@ -324,6 +351,11 @@ mod tests {
         assert!(matches!(r(r#"{"t":"wire","on":true}"#), Request::Machine(Cmd::Wire { on: true })));
         assert!(matches!(r(r#"{"t":"unbox"}"#), Request::Machine(Cmd::Unbox)));
         assert!(matches!(r(r#"{"t":"quality","light":true}"#), Request::Machine(Cmd::Quality { light: true })));
+        assert!(matches!(r(r#"{"t":"stream","to":{"on":true,"framing":"set","look":{"format":"svhs","speed":"ep"}}}"#), Request::Machine(Cmd::Stream { .. })));
+        assert!(matches!(r(r#"{"t":"source","to":"line"}"#), Request::Machine(Cmd::Source { .. })));
+        assert!(matches!(r(r#"{"t":"pick","at":1,"name":"x"}"#), Request::Machine(Cmd::Pick { at: 1, .. })));
+        assert!(matches!(r(r#"{"t":"picture","to":{"color":3}}"#), Request::Machine(Cmd::Picture { .. })));
+        assert!(matches!(r(r#"{"t":"screen","to":{"volume":9,"mute":false,"brightness":15,"overscan":5,"yc":"3d"}}"#), Request::Machine(Cmd::Screen { .. })));
         assert!(matches!(r(r#"{"t":"reset"}"#), Request::Machine(Cmd::Reset)));
         assert!(matches!(r(r#"{"t":"hold","id":null}"#), Request::Machine(Cmd::Hold { id: None })));
         assert!(serde_json::from_str::<Request>(r#"{"t":"drop"}"#).is_err());

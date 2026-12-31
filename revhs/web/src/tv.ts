@@ -15,6 +15,8 @@ export interface Face {
   readonly material: THREE.Material;
   /** 前面の映り込みの粗さ */
   readonly gloss: number;
+  /** 黒を映していても出る光。白に対する割合 */
+  readonly leak: number;
   set(s: TvState): void;
   /** 電源を入れてからの様子を進めて、画面の明るさを返す。`load` は絵の平均の明るさ */
   update(dt: number, on: boolean, load: number): number;
@@ -67,6 +69,7 @@ function tube(beam: Beam, u: ReturnType<typeof controls>): THREE.NodeMaterial {
 /** ブラウン管の管面 */
 class Tube implements Face {
   readonly gloss = 0.3;
+  readonly leak = 0;
   private controls = controls();
   private beam = new Beam();
   readonly material = tube(this.beam, this.controls);
@@ -115,28 +118,34 @@ function print(g: CanvasRenderingContext2D, text: string, x: number, y: number, 
   g.fillText(text, x, y + (size * 7) / 8);
 }
 
-/** テレビのメニュー。1 行目が題、2 行目が選んでいる項目 */
-function drawMenu(g: CanvasRenderingContext2D, title: string, row: string, scan: number): void {
+/** テレビのメニュー。1 行目が題、2 行目が走査の広さ、あれば 3 行目が Y/C 分離。選んでいる行は `>` で始まる */
+function drawMenu(g: CanvasRenderingContext2D, title: string, rows: string[], scan: number): void {
+  const more = rows.length > 1 ? 44 : 0;
   // 後ろの絵や、デッキのメニューと重なっても読めるように、地を黒くする
   g.fillStyle = "#000";
-  g.fillRect(56, 120, 528, 240);
+  g.fillRect(56, 120, 528, 240 + more);
   g.fillStyle = "#fff";
   const put = (text: string, y: number) => print(g, text, 80, y, 32);
   put(title, 140);
-  put(row, 192);
+  // `>` と空白は幅が違うので、印と名前を別に描いて左端をそろえる
+  rows.forEach((row, i) => {
+    const y = 192 + i * 84;
+    if (row[0] === ">") put(">", y);
+    print(g, row.slice(1), 104, y, 32);
+  });
   // 目盛り: 真ん中が 0、左がアンダースキャン、右がオーバースキャン
   for (let i = -12; i <= 12; i++) {
     const tall = i === scan ? 28 : i === 0 ? 16 : 6;
     g.fillRect(320 + i * 16 - 2, 248 - tall / 2, i === scan ? 8 : 4, tall);
   }
-  put(say("< >:ﾁｮｳｾｲ OK:ﾋｮｳｼﾞｭﾝ", "< >:ADJUST OK:RESET"), 284);
-  put(say("BACK:ｵﾜﾘ", "BACK:EXIT"), 320);
+  put(say("< >:ﾁｮｳｾｲ OK:ﾋｮｳｼﾞｭﾝ", "< >:ADJUST OK:RESET"), 284 + more);
+  put(say("BACK:ｵﾜﾘ", "BACK:EXIT"), 320 + more);
 }
 
 function drawOsd(g: CanvasRenderingContext2D, w: number, h: number, text: string, scan: number): void {
   g.clearRect(0, 0, w, h);
-  const [title, row] = text.split("\n");
-  if (row) return drawMenu(g, title, row, scan);
+  const [title, ...rows] = text.split("\n");
+  if (rows.length) return drawMenu(g, title, rows, scan);
   g.fillStyle = "#fff";
   print(g, text, w - 44, 40, text.length <= 2 ? 64 : 32, "right");
   const level = /^(?:VOL|BRIGHT|ｵﾝﾘｮｳ|ｱｶﾙｻ)\s+(\d+)$/.exec(text);
@@ -154,6 +163,7 @@ export class Television {
   /** 画面の中心 (部屋の向きのまま、モデルの原点から) */
   readonly centre: THREE.Vector3;
   readonly model: Model;
+  readonly screen: THREE.Object3D;
   private face: Face;
   private fresh = true;
   private frame: THREE.DataTexture;
@@ -178,7 +188,7 @@ export class Television {
     this.osd.minFilter = THREE.LinearFilter;
     this.osd.generateMipmaps = false;
     this.setup(754, 480);
-    const screen = model.dress("screen", this.face.material);
+    const screen = (this.screen = model.dress("screen", this.face.material));
     // 前面のガラスの映り込み
     if (screen instanceof THREE.Mesh) {
       const glass = new THREE.Mesh(screen.geometry, new THREE.MeshPhysicalMaterial({ color: "#000", roughness: this.face.gloss, transparent: true, opacity: 0.05, blending: THREE.AdditiveBlending, depthWrite: false }));
@@ -270,7 +280,7 @@ export class Television {
     const load = (this.target.r + this.target.g + this.target.b) / 3;
     const lit = this.face.update(dt, !!this.state?.power, load);
     const k = 1 - Math.exp(-dt / 0.045);
-    this.glow.lerp(new THREE.Color().copy(this.target).multiplyScalar(lit), k);
+    this.glow.lerp(new THREE.Color().copy(this.target).addScalar(this.face.leak).multiplyScalar(lit), k);
     for (const b of this.buttons) {
       if (b.send && b.want) {
         const next = b.held < REPEAT_AFTER ? REPEAT_AFTER : b.held + REPEAT_EVERY - ((b.held - REPEAT_AFTER) % REPEAT_EVERY);

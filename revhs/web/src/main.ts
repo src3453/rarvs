@@ -11,9 +11,10 @@ import { Cassette } from "./cassette.ts";
 import { Composer } from "./composer.ts";
 import { WallClock } from "./clock.ts";
 import { VideoDeck } from "./deck.ts";
-import { type Card, type DeckButton, type DeckState, Link, type ParcelState, type Shelf, type TvKind, type TvState, type WallState } from "./link.ts";
+import { type Card, type DeckButton, type DeckState, Link, type Outputs, type ParcelState, type PictureState, type Shelf, type StreamState, type TvKind, type TvState, type WallState } from "./link.ts";
 import { Flyer } from "./flyer.ts";
 import { Guide } from "./guide.ts";
+import { Output } from "./output.ts";
 import { Parcel, letter } from "./parcel.ts";
 import { Grasp, reachIn } from "./grasp.ts";
 import { models } from "./model.ts";
@@ -22,6 +23,7 @@ import { Remote } from "./remote.ts";
 import { BOARD, MEMO, Room } from "./room.ts";
 import { WallShelf } from "./shelf.ts";
 import { Stats } from "./stats.ts";
+import { StreamPanel } from "./stream.ts";
 import { fonts, grain } from "./textures.ts";
 import { type Touch, touchOf, touchable } from "./touch.ts";
 import { Television } from "./tv.ts";
@@ -64,10 +66,13 @@ const audio = new RoomAudio(
 
 let deckState: DeckState | null = null;
 let tvState: TvState | null = null;
+let wallState: WallState | null = null;
+let parcelState: ParcelState = { state: "empty" };
 const cards = new Map<string, Card>();
 
 const link = new Link({
   state: onState,
+  stream: onStream,
   shelf: onShelf,
   card: onCard,
   message: (text) => tell(text),
@@ -235,7 +240,73 @@ function dolly(step: number): void {
   pan.y = THREE.MathUtils.clamp(pan.y - mouse.y * moved, -y, y);
 }
 
+// ---- 配信モード ----
+
+let stream: StreamState | null = null;
+const output = new Output();
+/** 映しているフィールドの番号 */
+let field = 0;
+/** 画面のまわりに残す余白。管面の丸い角が切れないようにする */
+const MARGIN = { screen: 1.015, set: 1.04 };
+const measured = new Map<string, THREE.Box3>();
+
+function onStream(s: StreamState, picture: PictureState, outputs: Outputs): void {
+  const was = !!stream?.on, first = !stream;
+  stream = s;
+  panel.state(deckState!, tvState!, parcelState, wallState!, s, picture, outputs);
+  output.want(s.on && (outputs.ndi.state === "on" || outputs.spout.state === "on"));
+  audio.quiet = s.on && !s.mechanism;
+  if (s.on) room.lit = s.lamp;
+  if (s.on !== was) (s.on ? enterStream : leaveStream)(first);
+}
+
+function enterStream(first: boolean): void {
+  stopWriting(true);
+  stopAddress();
+  if (grip !== "none") {
+    grip = "none";
+    trip = null;
+    hand.group.visible = false;
+    away();
+  }
+  remote.held = false;
+  go("tv");
+  note.hidden = true;
+  if (!first || !guide.reopened) guide.close();
+  composer.steady = true;
+  view.classList.add("streaming");
+  // 窓では操作の前でも鳴らせる。ブラウザでは、最初に押したときに鳴り始める
+  started = true;
+  void audio.start().then(() => tvState && audio.setTv(tvState.power, tvState.volume, tvState.mute, tv.kind === "crt"));
+}
+
+function leaveStream(): void {
+  panel.toggle(false);
+  composer.steady = false;
+  view.classList.remove("streaming", "awake");
+  room.lit = true;
+  go("room");
+}
+
+/** テレビの正面から、画面か、テレビの全体がちょうど収まるところに置く */
+function fixCamera(framing: StreamState["framing"]): void {
+  const key = `${tv.kind}-${framing}`;
+  let box = measured.get(key);
+  if (!box) {
+    tv.group.updateWorldMatrix(true, true);
+    measured.set(key, (box = new THREE.Box3().setFromObject(framing === "screen" ? tv.screen : tv.group)));
+  }
+  const size = box.getSize(new THREE.Vector3()), centre = box.getCenter(new THREE.Vector3());
+  const half = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  aim.set(centre.x, centre.y, box.max.z);
+  eye.copy(aim).z += (Math.max(size.y, size.x / camera.aspect) / 2 / half) * MARGIN[framing];
+  camera.position.copy(eye);
+  camera.lookAt(aim);
+  camera.updateMatrixWorld();
+}
+
 function moveCamera(dt: number): void {
+  if (stream?.on) return fixCamera(stream.framing);
   const v = viewOf(where);
   const k = 1 - Math.exp(-dt / 0.22);
   const look = new THREE.Vector3(...v.look);
@@ -265,6 +336,10 @@ const HELD = 1.1;
 /** 見ているものにピントを合わせる。手に持ったものは、奥を見ていてもぼかさない */
 function focus(dt: number): void {
   if (!composer.lens) return;
+  if (stream?.on) {
+    composer.lens.focus(camera.near, camera.far, 0, dt);
+    return;
+  }
   // 近づいている途中でもぼけないように、視線の先ではなく、行き先のものまでの奥行きに合わせる
   const at = -camera.worldToLocal(new THREE.Vector3(...viewOf(where).look)).z;
   const [before, behind] = DEEP[where] ?? [0.9, 0.9];
@@ -629,6 +704,7 @@ async function onShelf(s: Shelf): Promise<void> {
   await fonts(PRINTED + s.name + s.folders.map((f) => f.name).join("") + s.tapes.map((t) => t.title + t.note).join(""));
   if (n !== asked) return;
   shelf.show(s);
+  panel.show(s);
   away();
   if (s.error) tell(say(`この箱は開けられません。\n${s.error}`, `This box cannot be opened.\n${s.error}`));
 }
@@ -637,6 +713,7 @@ async function onCard(c: Card): Promise<void> {
   cards.set(c.id, c);
   await fonts(PRINTED + c.title + c.note);
   shelf.refresh(c);
+  panel.card(c);
   if (parcel.state.state === "tape" && parcel.state.id === c.id) parcel.tape.show(c);
   if (hand.card?.id === c.id) {
     hand.show(c);
@@ -665,6 +742,8 @@ function onState(d: DeckState, t: TvState, osd: string | null, p: ParcelState, w
   const changed = swapped || deckState?.mode !== d.mode;
   deckState = d;
   tvState = t;
+  parcelState = p;
+  wallState = w;
   deck.state = d;
   tv.setState(t, osd);
   cables.set(t.cable);
@@ -698,7 +777,8 @@ let noteTimer = 0;
 function tell(text: string, keep = false): void {
   clearTimeout(noteTimer);
   note.textContent = text;
-  note.hidden = false;
+  note.hidden = !!stream?.on;
+  if (stream?.on) panel.say(text);
   if (!keep) noteTimer = window.setTimeout(() => (note.hidden = true), 5000);
   // 読めなかったテープは、手元に戻る
   if (grip === "carry" && trip?.sent) {
@@ -715,6 +795,7 @@ function onConnected(on: boolean): void {
     held = null;
     away();
     note.hidden = true;
+    panel.say(null);
     link.browse(shelf?.shelf?.path ?? "");
   } else {
     tell(
@@ -846,6 +927,11 @@ function inHand(o: THREE.Object3D | null): boolean {
 
 view.addEventListener("pointerdown", (e) => {
   if (e.button !== 0 || drag) return;
+  if (stream?.on) {
+    void audio.start();
+    panel.toggle();
+    return;
+  }
   if (writing) stopWriting(true);
   stopAddress();
   view.setPointerCapture(e.pointerId);
@@ -855,6 +941,7 @@ view.addEventListener("pointerdown", (e) => {
 });
 
 view.addEventListener("pointermove", (e) => {
+  if (stream?.on) return wake();
   mouse.set((e.clientX / innerWidth) * 2 - 1, (e.clientY / innerHeight) * 2 - 1);
   if (!drag) return;
   if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return;
@@ -901,14 +988,23 @@ function back(): void {
 
 view.addEventListener("contextmenu", (e) => {
   e.preventDefault();
-  back();
+  if (!stream?.on) back();
 });
+
+let sleep = 0;
+/** 配信モードでは、マウスを動かしているあいだだけカーソルを出す */
+function wake(): void {
+  view.classList.add("awake");
+  clearTimeout(sleep);
+  sleep = window.setTimeout(() => view.classList.remove("awake"), 1500);
+}
 
 let wheel = 0;
 view.addEventListener(
   "wheel",
   (e) => {
     e.preventDefault();
+    if (stream?.on) return;
     const step = e.deltaY * (e.deltaMode === 1 ? 32 : 1);
     if (where === "shelf" || shelfUnder) {
       // 棚は、まとまった量だけ回すと次の列へ
@@ -925,9 +1021,13 @@ view.addEventListener(
 
 // 自前のウィンドウで動いているときだけある (`revhs/host/src/window.rs`)
 const shell = (window as { ipc?: { postMessage(m: string): void } }).ipc;
-const guide = new Guide(!!shell, audio, () => link.send({ t: "reset" }));
+const guide: Guide = new Guide(!!shell, audio, () => link.send({ t: "reset" }), () => panel.enter());
+const panel: StreamPanel = new StreamPanel(link, !!shell, () => guide.show());
 
 const MENU_KEYS: Record<string, DeckButton> = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", Backspace: "back" };
+
+/** 配信モードでも効くキー */
+const STREAM_KEYS = new Set([" ", "s", "i", "d", "arrowleft", "arrowright", "arrowup", "arrowdown"]);
 
 addEventListener("keydown", (e) => {
   if (e.key === "F11" && shell) {
@@ -937,6 +1037,9 @@ addEventListener("keydown", (e) => {
   }
   // ガイドを読んでいるあいだは、部屋には触らない
   if (guide.shown) return;
+  // 設定画面の部品を動かしているキーは、デッキには効かせない
+  if (stream?.on && e.key === "Escape") return panel.toggle(false);
+  if (e.target instanceof Element && e.target.closest("#stream")) return;
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   // メニューが画面に出ているあいだは、矢印で項目を選ぶ (押し続けると繰り返す)
   const menu = started && tvState?.power && (tvState.menu || (deckState?.menu && tvState.video)) ? MENU_KEYS[e.key] : undefined;
@@ -946,6 +1049,7 @@ addEventListener("keydown", (e) => {
   }
   if (e.repeat) return;
   if (e.key.toLowerCase() === "h") return guide.show();
+  if (e.key.toLowerCase() === "b") return stream?.on ? panel.leave() : panel.enter();
   if (!started) return pullCord();
   const keys: Record<string, () => void> = {
     " ": () => link.deck(["play", "rec", "rec_pause"].includes(deckState?.mode ?? "") ? "pause" : "play"),
@@ -981,7 +1085,7 @@ addEventListener("keydown", (e) => {
     "0": () => go("clock"),
   };
   const f = keys[e.key.length === 1 ? e.key.toLowerCase() : e.key];
-  if (!f) return;
+  if (!f || (stream?.on && !STREAM_KEYS.has(e.key.toLowerCase()))) return;
   e.preventDefault();
   f();
 });
@@ -999,6 +1103,13 @@ view.addEventListener("pointermove", (e) => (last = e));
 view.addEventListener("pointerleave", () => (last = null));
 
 function point(): void {
+  if (stream?.on) {
+    composer.mark([]);
+    hint.classList.remove("on");
+    shelf.point(null);
+    view.style.cursor = "";
+    return;
+  }
   if (!last || drag || last.pointerType === "touch") {
     // 押しているあいだは、そのボタンを光らせておく
     if (!last || !drag?.touch?.press) composer.mark([]);
@@ -1041,6 +1152,7 @@ let before = performance.now();
 let slow = 0;
 function draw(now: number): void {
   requestAnimationFrame(draw);
+  if (output.early(now)) return;
   const raw = (now - before) / 1000;
   const dt = Math.min(0.05, Math.max(0.001, raw));
   before = now;
@@ -1053,7 +1165,10 @@ function draw(now: number): void {
     resize();
   }
   const f = link.take();
-  if (f) tv.show(f);
+  if (f) {
+    tv.show(f);
+    field = f.field;
+  }
   moveCamera(dt);
   moveHand(dt);
   remote.update(dt, camera, reachIn(ahead()));
@@ -1070,6 +1185,7 @@ function draw(now: number): void {
   point();
   tv.scan(renderer, dt);
   composer.render(dt);
+  output.capture(view, now, field);
   stats.end();
 }
 requestAnimationFrame(draw);

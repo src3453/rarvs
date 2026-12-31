@@ -13,21 +13,25 @@ mod fetch;
 mod library;
 mod media;
 mod osd;
+mod output;
 mod programs;
 mod record;
 mod server;
 mod sound;
+mod stream;
 mod tv;
 mod wall;
 mod window;
 mod words;
 
-use deck::{Button, Deck};
+use deck::{Button, Deck, Source};
 use fetch::Parcel;
 use library::Library;
 use media::{FIELD_RATE, SAMPLE_RATE};
+use output::Outputs;
 use serde::Deserialize;
 use server::{Client, Connection};
+use stream::Stream;
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
@@ -61,6 +65,18 @@ pub enum Cmd {
     Unbox,
     /// 手に持っているテープ
     Hold { id: Option<String> },
+    /// 配信モードの切り替えと設定
+    Stream { to: Stream },
+    /// 配信モードで、棚のテープをすぐに映す
+    Show { id: String },
+    /// 配信モードで、一覧の外部入力をすぐに映す
+    Pick { at: usize, name: String },
+    /// 配信モードで、テレビに出す映像を選ぶ
+    Source { to: Source },
+    /// 配信モードの画面で変えた、デッキの画質
+    Picture { to: osd::Settings },
+    /// 配信モードの画面で変えた、テレビの音量や明るさ
+    Screen { to: tv::Panel },
     /// 画面で選んだ画質。`light` なら、テープの信号を軽い近似で計算する
     Quality { light: bool },
     /// 設定と、テープごとに覚えたことを、すべてはじめの状態に戻す
@@ -139,6 +155,8 @@ struct Engine {
     tv: Tv,
     parcel: Parcel,
     wall: Wall,
+    stream: Stream,
+    outputs: Arc<Outputs>,
     held: Option<String>,
     clients: Vec<Client>,
     samples: SampleClock,
@@ -153,6 +171,30 @@ struct Engine {
 }
 
 impl Engine {
+    /// 配信モードで、選んだ映像がテレビに出るところまでつなぐ
+    fn air(&mut self, source: Source) {
+        self.tv.watch_video();
+        if let Some(c) = self.tv.status.cable {
+            self.deck.connect(c.connection());
+        }
+        self.deck.select(source);
+        if source == Source::Line {
+            self.wall.plug(true);
+        }
+    }
+
+    fn set_stream(&mut self, to: Stream) {
+        let entering = to.on && !self.stream.on;
+        self.stream = to;
+        self.deck.set_stream(to);
+        self.wall.patient = to.on;
+        self.outputs.set(to.on && to.ndi, to.on && to.spout);
+        if entering {
+            self.tv.status.menu = false;
+            self.air(self.deck.status().source);
+        }
+    }
+
     fn command(&mut self, c: Cmd) {
         match c {
             // 矢印と OK と BACK は、テレビのメニューが出ていれば、そちらに効く
@@ -160,6 +202,7 @@ impl Engine {
                 Some(key) => {
                     let before = self.tv.settings();
                     self.tv.navigate(key);
+                    self.deck.face(self.tv.settings());
                     if self.tv.settings() != before {
                         self.library.lock().unwrap().set_tv_settings(self.tv.settings());
                     }
@@ -169,7 +212,7 @@ impl Engine {
             Cmd::Tv { button } => self.tv.press(button),
             Cmd::Swap { to } => {
                 self.tv.swap(to);
-                self.deck.face(to);
+                self.deck.face(self.tv.settings());
                 self.library.lock().unwrap().set_tv_settings(self.tv.settings());
             }
             Cmd::Insert { id } => self.deck.insert(&id),
@@ -204,14 +247,37 @@ impl Engine {
             Cmd::Fetch { url } => self.parcel.order(&url, &self.library),
             Cmd::Unbox => self.parcel.clear(),
             Cmd::Hold { id } => self.held = id,
+            Cmd::Stream { to } => {
+                let to = to.clamped();
+                self.set_stream(to);
+                self.library.lock().unwrap().set_stream(to);
+            }
+            Cmd::Show { id } => {
+                self.air(self.deck.status().source);
+                self.deck.swap(&id);
+            }
+            Cmd::Pick { at, name } => {
+                if self.wall.pick(at, &name) {
+                    self.air(Source::Line);
+                }
+            }
+            Cmd::Source { to } => self.air(to),
+            Cmd::Picture { to } => self.deck.adjust(to),
+            Cmd::Screen { to } => {
+                self.tv.adjust(to);
+                self.deck.face(self.tv.settings());
+                self.library.lock().unwrap().set_tv_settings(self.tv.settings());
+            }
             Cmd::Quality { light } => self.deck.set_light(light),
             Cmd::Reset => {
                 // 入っているテープは、巻き位置を書き留めずに棚へ戻す
                 self.library.lock().unwrap().reset();
                 self.deck = Deck::new(self.library.clone());
                 self.tv = Tv::new(self.library.lock().unwrap().tv_settings());
-                self.deck.face(self.tv.status.kind);
+                self.deck.face(self.tv.settings());
                 self.wall = Wall::new();
+                self.stream = Stream::default();
+                self.outputs.set(false, false);
                 // 画面は、これを受け取ると自分の設定も消して開き直す
                 self.broadcast(server::json(&serde_json::json!({ "t": "reset" })));
             }
@@ -230,6 +296,10 @@ impl Engine {
                 for id in [self.deck.status().tape, self.parcel.tape()].into_iter().flatten() {
                     let Some(card) = self.library.lock().unwrap().card(&id) else { continue };
                     let _ = c.tx.try_send(server::json(&serde_json::json!({ "t": "card", "card": card })));
+                }
+                // 配信モードのまま閉じていたら、つないだところでテレビを点ける
+                if self.clients.is_empty() && self.stream.on {
+                    self.air(self.deck.status().source);
                 }
                 self.clients.push(c);
                 self.sent.clear();
@@ -301,6 +371,7 @@ impl Engine {
             tape.fill(0.0);
             self.tv.receive(&mut tape).map(|f| server::video(f, self.fields))
         };
+        self.outputs.sound(&tape, self.tv.gain());
         let drawn = Instant::now();
         self.broadcast(server::audio(&tape, &mechanism, self.levels));
         if let Some(m) = picture {
@@ -316,7 +387,9 @@ impl Engine {
             self.broadcast(server::json(&serde_json::json!({ "t": "message", "text": text })));
         }
         if self.fields.is_multiple_of(2) {
-            let state = serde_json::json!({ "t": "state", "deck": self.deck.status(), "tv": self.tv.status, "tv_osd": self.tv.osd(), "parcel": self.parcel.status(), "wall": self.wall.status() });
+            let hidden = self.stream.on && !self.stream.osd && !self.tv.status.menu;
+            let osd = self.tv.osd().filter(|_| !hidden);
+            let state = serde_json::json!({ "t": "state", "deck": self.deck.status(), "tv": self.tv.status, "tv_osd": osd, "parcel": self.parcel.status(), "wall": self.wall.status(), "stream": self.stream, "outputs": self.outputs.status(), "picture": self.deck.settings() });
             let text = state.to_string();
             if text != self.sent {
                 self.broadcast(Message::Text(text.clone().into()));
@@ -344,6 +417,7 @@ impl Engine {
             std::thread::sleep(Duration::from_millis(50));
         }
         self.save();
+        self.outputs.close();
     }
 
     fn run(mut self, rx: mpsc::Receiver<Cmd>) {
@@ -499,18 +573,23 @@ fn main() {
     record::recover(&library);
     let (tx, rx) = mpsc::channel();
     let (shelf, commands) = (library.clone(), tx.clone());
-    std::thread::spawn(move || server::serve(listener, web_root(), shelf, commands));
+    let outputs = Arc::new(Outputs::default());
+    let pictures = outputs.clone();
+    std::thread::spawn(move || server::serve(listener, web_root(), shelf, commands, pictures));
     // ウィンドウは主スレッドでしか動かせないので、デッキを別のスレッドで回す
     let engine = std::thread::spawn(move || {
         let tv = Tv::new(library.lock().unwrap().tv_settings());
         let mut deck = Deck::new(library.clone());
-        deck.face(tv.status.kind);
-        let engine = Engine {
+        deck.face(tv.settings());
+        let stream = library.lock().unwrap().stream();
+        let mut engine = Engine {
             deck,
             library,
             tv,
             parcel: Parcel::default(),
             wall: Wall::new(),
+            stream: Stream::default(),
+            outputs,
             held: None,
             clients: Vec::new(),
             samples: SampleClock::default(),
@@ -521,6 +600,7 @@ fn main() {
             meter: Meter::new(),
             resets: 0,
         };
+        engine.set_stream(stream);
         engine.run(rx);
     });
     if serve {

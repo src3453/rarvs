@@ -1,6 +1,8 @@
 // 起動したときに出す操作ガイド。閉じたあとは H で開き直せる。
-import { type Engine, type Quality, type Settings, type Smoothing, SCALE, EFFECT_SCALES, chooseEngine, chooseQuality, chooseSettings, custom, engine, quality, settings, webgpu } from "./quality.ts";
+import { type Engine, type Quality, type Settings, type Smoothing, SCALE, EFFECT_SCALES, PEAKS, chooseEngine, chooseQuality, chooseSettings, custom, engine, hdrDisplay, quality, settings, webgpu } from "./quality.ts";
+import type { Tone } from "./tone.ts";
 import type { RoomAudio } from "./audio.ts";
+import { BRIGHTNESS_RANGE, brightness } from "./composer.ts";
 import { highlight } from "./edge.ts";
 import { type Language, choose, language, say } from "./words.ts";
 
@@ -30,8 +32,11 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, text = "", ...inside:
 export class Guide {
   private box = document.getElementById("guide") as HTMLDialogElement;
 
-  /** `windowed` は、自前のウィンドウで動いているか (F11 を受けられるか)。`reset` は、すべてをはじめの状態に戻す */
-  constructor(windowed: boolean, audio: RoomAudio, reset: () => void) {
+  /** 画質などを選んで開き直したところか */
+  readonly reopened = sessionStorage.getItem(REOPEN) !== null;
+
+  /** `windowed` は、自前のウィンドウで動いているか (F11 を受けられるか)。`reset` は、すべてをはじめの状態に戻す。`stream` は、配信モードにする */
+  constructor(windowed: boolean, audio: RoomAudio, reset: () => void, stream: () => void) {
     const table = (rows: Row[], key: "kbd" | "span") => el("dl", "", ...rows.flatMap(([k, v]) => [el("dt", "", el(key, k)), el("dd", v)]));
 
     const title = el("h1", "reVHS");
@@ -75,7 +80,34 @@ export class Guide {
     );
     const picture = el("section", "", qualities, engines, about, this.advanced());
     picture.id = "guide-picture";
-    // ハイライトと音の設定は、開き直さずにすぐ効く
+    // 明るさとハイライトと音の設定は、開き直さずにすぐ効く
+    const level = el("input"), percent = el("output"), usual = el("button", say("標準に戻す", "Reset"));
+    level.type = "range";
+    [level.min, level.max, level.step] = [BRIGHTNESS_RANGE.least, BRIGHTNESS_RANGE.most, BRIGHTNESS_RANGE.step].map(String);
+    level.setAttribute("aria-label", say("画面の明るさ", "Screen brightness"));
+    usual.type = "button";
+    usual.className = "plain";
+    const show = () => {
+      level.value = `${brightness.percent}`;
+      percent.textContent = `${brightness.percent}%`;
+      usual.disabled = brightness.percent === 100;
+    };
+    level.addEventListener("input", () => {
+      brightness.percent = +level.value;
+      show();
+    });
+    usual.addEventListener("click", () => {
+      brightness.percent = 100;
+      show();
+    });
+    show();
+    const light = el(
+      "section",
+      "",
+      el("fieldset", "", el("legend", say("画面の明るさ", "Screen brightness")), level, percent, usual),
+      el("p", say("部屋も含めた全体の明るさ。テレビだけを変えるときは、テレビの BRIGHT を押す。", "Brightness of the whole view, room included. To change only the TV, press BRIGHT on the TV.")),
+    );
+    light.id = "guide-brightness";
     const lit = el("input");
     lit.type = "checkbox";
     lit.checked = highlight.on;
@@ -140,6 +172,7 @@ export class Guide {
       ["L", say("灯り", "Lamp")],
       ["T", say("時計を 1 時間進める", "Clock 1 hour ahead")],
       ["0 - 9", say("見る場所を変える", "Change the view")],
+      ["B", say("配信モードにする / 部屋に戻る", "Streaming mode / back to the room")],
       ["D", say("デバッグ表示", "Debug overlay")],
       ...(windowed ? [["F11", say("全画面", "Full screen")] as Row] : []),
       ["H", say("このガイド", "This guide")],
@@ -174,8 +207,8 @@ export class Guide {
       el(
         "p",
         say(
-          "巻き位置、再生回数、傷み、書き直したラベルと録画の年、デッキとテレビの設定、画質、音、表示の言語を、はじめの状態に戻します。元には戻せません。デッキの中のテープは棚に戻ります。動画ファイルと録画は消えません。",
-          "This resets tape positions, play counts, damage, rewritten labels and years, the deck and TV settings, the graphics quality, the sound option, and the language. It cannot be undone. A tape in the deck goes back to the shelf. Your video files and recordings are not deleted.",
+          "巻き位置、再生回数、傷み、書き直したラベルと録画の年、デッキとテレビの設定、画質、画面の明るさ、音、表示の言語を、はじめの状態に戻します。元には戻せません。デッキの中のテープは棚に戻ります。動画ファイルと録画は消えません。",
+          "This resets tape positions, play counts, damage, rewritten labels and years, the deck and TV settings, the graphics quality, the screen brightness, the sound option, and the language. It cannot be undone. A tape in the deck goes back to the shelf. Your video files and recordings are not deleted.",
         ),
       ),
       cancel,
@@ -192,6 +225,21 @@ export class Guide {
     };
     sure(false);
     this.box.addEventListener("close", () => sure(false));
+    const live = el("button", say("配信モードにする", "Start streaming mode"));
+    live.type = "button";
+    live.className = "plain";
+    live.addEventListener("click", () => {
+      this.box.close();
+      stream();
+    });
+    const casting = el(
+      "section",
+      "",
+      el("h2", say("配信モード", "Streaming mode")),
+      el("p", say("テレビの画面だけを映す。画面をクリックすると、動画、カメラ、エフェクトなどを選べる。", "Shows only the TV screen. Click it to choose a video or camera and set the effects.")),
+      live,
+    );
+    casting.id = "guide-stream";
     const wipe = el("section", "", el("h2", say("リセット", "Reset")), ask, warning);
     wipe.id = "guide-reset";
 
@@ -203,10 +251,12 @@ export class Guide {
         title,
         el("p", say("夜ふかしの部屋に、ブラウン管がひとつ。\n棚からテープを抜いて、この前の続きを見よう。", "A dark room, a glowing tube, a shelf of tapes.\nPick one and carry on from where you stopped.")),
         picture,
+        light,
         pointing,
         sound,
         el("h2", say("操作ガイド", "How to play a tape")),
         steps,
+        casting,
         el("section", "", el("h2", say("マウス", "Mouse")), table(mouse, "span")),
         el("section", "", el("h2", say("キー", "Keys")), table(keys, "kbd")),
         el(
@@ -226,9 +276,8 @@ export class Guide {
     );
     // 紙の外を押しても閉じる
     this.box.addEventListener("click", (e) => e.target === this.box && this.box.close());
-    const reopen = sessionStorage.getItem(REOPEN) !== null;
     sessionStorage.removeItem(REOPEN);
-    if (this.wanted || reopen) this.show();
+    if (this.wanted || this.reopened) this.show();
   }
 
   /** 画質の項目を 1 つずつ変える。まとめて選んでから、ページを開き直して効かせる */
@@ -241,7 +290,7 @@ export class Guide {
       chooseSettings(next);
     });
     const touched = () => (apply.disabled = (Object.keys(next) as (keyof Settings)[]).every((k) => next[k] === settings[k]));
-    const check = (key: "adapt" | "bloom" | "ssr" | "ssao" | "blur" | "dof" | "light", name: string) => {
+    const check = (key: "adapt" | "bloom" | "ssr" | "ssao" | "blur" | "dof" | "light" | "hdr", name: string) => {
       const box = el("input");
       box.type = "checkbox";
       box.checked = next[key];
@@ -281,6 +330,14 @@ export class Guide {
       say("アンチエイリアス", "Anti-aliasing"), next.smoothing,
       [["none", say("なし", "None")], ["fxaa", "FXAA"], ["msaa", "MSAA 4x"]], (to) => (next.smoothing = to),
     );
+    const tone = select<Tone>(
+      say("トーンマッピング", "Tone mapping"), next.tone,
+      [["neutral", "Neutral"], ["aces", "ACES"], ["agx", "AgX"], ["gt7", "GT7"], ["reinhard", "Reinhard"], ["none", say("なし", "None")]], (to) => (next.tone = to),
+    );
+    const hdr = check("hdr", say("HDR で出力", "HDR output"));
+    const why = engine === "webgl" ? say("WebGPU だけ", "WebGPU only") : hdrDisplay.matches ? "" : say("今の画面は SDR", "this display is SDR");
+    if (why) hdr.append(` (${why})`);
+    hdr.querySelector("input")!.disabled = engine === "webgl" && !next.hdr;
     touched();
 
     const items = el(
@@ -293,6 +350,9 @@ export class Guide {
         [["0", say("なし", "None")], ["512", say("粗い", "Coarse")], ["1024", say("標準", "Standard")], ["2048", say("細かい", "Fine")]], (to) => (next.shadow = +to),
       ),
       check("bloom", say("ブルーム", "Bloom")),
+      tone,
+      hdr,
+      select(say("HDR の最大の明るさ", "HDR peak brightness"), `${next.peak}`, PEAKS.map((p) => [`${p}`, say(`SDR の白の ${p} 倍`, `${p}× SDR white`)]), (to) => (next.peak = +to)),
       smoothing,
       check("blur", say("モーションブラー", "Motion blur")),
       check("dof", say("被写界深度", "Depth of field")),
@@ -313,6 +373,10 @@ export class Guide {
 
   get shown(): boolean {
     return this.box.open;
+  }
+
+  close(): void {
+    this.box.close();
   }
 
   show(): void {

@@ -7,6 +7,7 @@
 
 use crate::media::{Reel, probe_seconds};
 use crate::osd::Settings;
+use crate::stream::Stream;
 use crate::tv::TvSettings;
 use crate::words::say;
 use rarvs_tape::deck::TapeSpeed;
@@ -154,6 +155,8 @@ struct Saved {
     deck: Settings,
     #[serde(default)]
     tv: TvSettings,
+    #[serde(default)]
+    stream: Stream,
 }
 
 /// はじめの録画の速さ。T-120 に標準で入りきらない長さは 3 倍で録ってある
@@ -344,6 +347,14 @@ impl Library {
 
     pub fn set_tv_settings(&mut self, s: TvSettings) {
         (self.settings.tv, self.dirty) = (s, true);
+    }
+
+    pub fn stream(&self) -> Stream {
+        self.settings.stream
+    }
+
+    pub fn set_stream(&mut self, s: Stream) {
+        (self.settings.stream, self.dirty) = (s, true);
     }
 
     /// 設定と、テープごとに覚えたことを、はじめの状態に戻して書き出す。
@@ -687,7 +698,7 @@ impl Library {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tv::TvKind;
+    use crate::tv::{TvKind, YcMode};
     use std::cmp::Ordering::*;
 
     #[test]
@@ -763,11 +774,11 @@ mod tests {
         assert_eq!(std::fs::read(dir.join("第2話.mkv")).unwrap(), b"x");
         assert!(dir.join("tapes.json").is_file());
         // すべて戻しても、ファイルは残る
-        l.set_tv_settings(TvSettings { overscan: -4, kind: TvKind::Lcd });
+        l.set_tv_settings(TvSettings { overscan: -4, kind: TvKind::Lcd, yc: YcMode::Two });
         l.update("demo-cg", |m| (m.plays, m.wear) = (3, 80.0));
         l.update(&s.tapes[1].id, |m| (m.fetched, m.used, m.plays) = (true, 7, 2));
         l.save();
-        assert_eq!(Library::open_at(&dir).tv_settings(), TvSettings { overscan: -4, kind: TvKind::Lcd });
+        assert_eq!(Library::open_at(&dir).tv_settings(), TvSettings { overscan: -4, kind: TvKind::Lcd, yc: YcMode::Two });
         l.reset();
         let clean = Library::open_at(&dir);
         assert_eq!((clean.settings(), clean.tv_settings()), (Settings::default(), TvSettings::default()));

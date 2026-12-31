@@ -12,8 +12,47 @@ import relay from "./assets/relay.wav?url";
 import roomIr from "./assets/room-ir.wav?url";
 import speakerIr from "./assets/tv-speaker-ir.wav?url";
 
-// 受け取った音を少しためてから流す。左右 (テレビ) と機構の 3 チャンネル
+/** 届く音声の整数の上限が表す大きさ。`host/src/server.rs` の `FULL` と同じ値にする */
+const FULL = 2;
+/** 出力の波形の上限 (-1 dBFS) */
+const CEILING = 0.89;
+
+// Tape: 受け取った音を少しためてから流す。左右 (テレビ) と機構の 3 チャンネル。
+// Limiter: 2.7 ミリ秒先までの山を見て、上限を超えないように前もって音量を下げる
 const WORKLET = `
+class Limiter extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.size = 128; this.at = 0; this.held = 1; this.sum = this.size;
+    this.wave = [0, 1].map(() => new Float32Array(this.size));
+    this.want = new Float32Array(this.size).fill(1);
+    this.ease = new Float32Array(this.size).fill(1);
+    this.release = 1 - Math.exp(-1 / (0.15 * sampleRate));
+  }
+  process([input], [output]) {
+    const n = output[0].length, size = this.size;
+    for (let i = 0; i < n; i++) {
+      const l = input[0]?.[i] ?? 0, r = (input[1] ?? input[0])?.[i] ?? 0, at = this.at;
+      this.want[at] = Math.min(1, ${CEILING} / Math.max(Math.abs(l), Math.abs(r), 1e-9));
+      let low = 1;
+      for (let k = 0; k < size; k++) if (this.want[k] < low) low = this.want[k];
+      this.held = Math.min(low, this.held + (1 - this.held) * this.release);
+      this.sum += this.held - this.ease[at];
+      this.ease[at] = this.held;
+      this.wave[0][at] = l; this.wave[1][at] = r;
+      this.at = (at + 1) % size;
+      // いちばん古い音に、その音が窓にあったあいだの平均を掛ける
+      const gain = this.sum / size;
+      output[0][i] = this.wave[0][this.at] * gain;
+      output[1][i] = this.wave[1][this.at] * gain;
+    }
+    // 足し引きの誤差をためない
+    this.sum = this.ease.reduce((a, b) => a + b, 0);
+    return true;
+  }
+}
+registerProcessor("revhs-limiter", Limiter);
+
 class Tape extends AudioWorkletProcessor {
   constructor() {
     super();
@@ -24,7 +63,7 @@ class Tape extends AudioWorkletProcessor {
       const s = e.data, n = s.length / 3;
       let w = (this.read + this.count) % this.size;
       for (let i = 0; i < n; i++) {
-        for (let c = 0; c < 3; c++) this.ring[c][w] = s[i * 3 + c] / 32768;
+        for (let c = 0; c < 3; c++) this.ring[c][w] = s[i * 3 + c] * ${FULL / 32768};
         w = (w + 1) % this.size;
       }
       this.count += n;
@@ -52,6 +91,9 @@ class Tape extends AudioWorkletProcessor {
 }
 registerProcessor("revhs-tape", Tape);
 `;
+
+/** コンプレッサーのあとの音量。自動で持ち上がった小さな音 (操作音など) を、ちょうどよい大きさに戻す */
+const TRIM = 0.6;
 
 /** デッキの機構の音の大きさ。テレビを見ているあいだは、番組の音の邪魔をしないように絞る */
 const DECK_GAIN = 0.75;
@@ -134,6 +176,8 @@ export class RoomAudio {
   private tube = true;
   private whineWanted = localStorage.getItem(WHINE_OFF) === null;
   private deckVolume = DECK_GAIN;
+  private near = false;
+  private muffled = false;
   /** 音を出し始めるまでは null */
   stats: SoundStats | null = null;
 
@@ -162,10 +206,13 @@ export class RoomAudio {
     void load(ctx, relay).then((b) => (this.relayClick = b));
     const speaker = load(ctx, speakerIr);
 
+    // 部屋の音はすべて、ここで大きすぎるところを抑えてから出す
     const out = ctx.createDynamicsCompressor();
-    out.threshold.value = -8;
-    out.ratio.value = 6;
-    out.connect(ctx.destination);
+    out.threshold.value = -16;
+    out.knee.value = 12;
+    out.ratio.value = 4;
+    out.attack.value = 0.005;
+    out.release.value = 0.2;
     // 実際の居間の響き。直接音は別に鳴らすので、反射だけが入っている
     const room = ctx.createConvolver();
     this.room = room;
@@ -178,6 +225,10 @@ export class RoomAudio {
     const url = URL.createObjectURL(new Blob([WORKLET], { type: "text/javascript" }));
     await ctx.audioWorklet.addModule(url);
     URL.revokeObjectURL(url);
+    // コンプレッサーは、全体を自動で持ち上げるので、そのぶんを戻す
+    const trim = ctx.createGain();
+    trim.gain.value = TRIM;
+    out.connect(trim).connect(new AudioWorkletNode(ctx, "revhs-limiter", { outputChannelCount: [2] })).connect(ctx.destination);
     this.tape = new AudioWorkletNode(ctx, "revhs-tape", { numberOfInputs: 0, numberOfOutputs: 2, outputChannelCount: [2, 1] });
     this.tape.port.onmessage = (e) => (this.stats = e.data);
 
@@ -253,12 +304,25 @@ export class RoomAudio {
 
   /** 音量や消音とは関係なく、ブラウン管のテレビがついていれば鳴る。`ease` は変わる速さ [秒] */
   private setWhine(ease: number): void {
-    if (this.ctx) this.whine?.gain.setTargetAtTime(this.lit && this.tube && this.whineWanted ? WHINE_GAIN : 0, this.ctx.currentTime, ease);
+    if (this.ctx) this.whine?.gain.setTargetAtTime(this.lit && this.tube && this.whineWanted && !this.muffled ? WHINE_GAIN : 0, this.ctx.currentTime, ease);
   }
 
   /** テレビに近づいた・離れた。視点の動きに合わせてなめらかに変える */
   watch(on: boolean): void {
-    this.deckVolume = on ? DECK_GAIN_WATCHING : DECK_GAIN;
+    this.near = on;
+    this.setDeck();
+  }
+
+  /** デッキの動作音と高周波音を止めておく (配信モード) */
+  set quiet(on: boolean) {
+    if (this.muffled === on) return;
+    this.muffled = on;
+    this.setDeck();
+    this.setWhine(0.05);
+  }
+
+  private setDeck(): void {
+    this.deckVolume = this.muffled ? 0 : this.near ? DECK_GAIN_WATCHING : DECK_GAIN;
     if (this.ctx) this.deckGain?.gain.setTargetAtTime(this.deckVolume, this.ctx.currentTime, 0.22);
   }
 
