@@ -204,6 +204,11 @@ impl Pipeline {
         self.menu_params = markup.map(|markup| OsdParams { enabled: true, markup, scale: 2, ..OsdParams::default() });
     }
 
+    /// メニュー表示に、全角のかなと漢字 (jiskan16) を使えるようにするか。英数字と記号の形は変わらない
+    pub fn set_menu_kanji(&mut self, on: bool) {
+        self.menu.set_kanji(on);
+    }
+
     /// 次のフィールドの走査の状態 (早送り・巻き戻し・スチル)。None で通常再生に戻す。
     /// 入力には、その走査で読める行を並べた画像を渡すこと ([`crate::tape::deck`])
     pub fn set_tape_scan(&mut self, scan: Option<TapeScan>) {

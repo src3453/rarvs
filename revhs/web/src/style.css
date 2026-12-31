@@ -263,7 +263,8 @@ body {
 
 #guide-brightness,
 #guide-highlight,
-#guide-sound {
+#guide-sound,
+#guide-osd {
   margin-top: 0.6rem;
 }
 

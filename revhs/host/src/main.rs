@@ -51,6 +51,8 @@ pub enum Cmd {
     Tv { button: TvButton },
     /// テレビを取り替える
     Swap { to: TvKind },
+    /// デッキとテレビの画面表示を、漢字で書くか、半角カナで書くか
+    Osd { kanji: bool },
     Insert { id: String },
     Take,
     Cable { to: Option<Cable> },
@@ -214,6 +216,10 @@ impl Engine {
                 self.tv.swap(to);
                 self.deck.face(self.tv.settings());
                 self.library.lock().unwrap().set_tv_settings(self.tv.settings());
+            }
+            Cmd::Osd { kanji } => {
+                words::set_kanji(kanji);
+                self.tv.reword();
             }
             Cmd::Insert { id } => self.deck.insert(&id),
             Cmd::Take => {

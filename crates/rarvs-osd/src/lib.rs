@@ -84,6 +84,17 @@ impl Osd {
         let screen = screen.into();
         Self { face: Arc::new(face::vcr(screen.sample_aspect)), fixed_face: true, ..Self::new(screen) }
     }
+
+    /// [`with_vcr_face`](Self::with_vcr_face) の書体で、かなと漢字も描けるようにするか
+    pub fn set_kanji(&mut self, on: bool) {
+        if on == matches!(*self.face, Face::Jis { .. }) {
+            return;
+        }
+        let aspect = self.screen.sample_aspect;
+        self.face = Arc::new(if on { face::vcr_kanji(aspect) } else { face::vcr(aspect) });
+        self.cache.clear();
+        self.last.clear();
+    }
 }
 
 impl Osd {

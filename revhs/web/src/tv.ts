@@ -7,8 +7,8 @@ import { Panel } from "./lcd.ts";
 import type { Frame, Link, TvButton, TvKind, TvState } from "./link.ts";
 import { type Model, models } from "./model.ts";
 import { type Touch, touchable } from "./touch.ts";
-import { canvas, type Grain, OSD } from "./textures.ts";
-import { say } from "./words.ts";
+import { canvas, dots, type Grain } from "./textures.ts";
+import { osd, say } from "./words.ts";
 
 /** 画面。ブラウン管の管面か、液晶のパネル */
 export interface Face {
@@ -109,15 +109,8 @@ class Tube implements Face {
   }
 }
 
-/**
- * 1 行を、左上を `x`、`y` に合わせて描く。書体は RARVS のドットフォントで、日本語は半角カナだけ。
- * `size` は 1 字の高さで、うち上の 7/8 がベースラインより上。幅は字ごとに違う
- */
-function print(g: CanvasRenderingContext2D, text: string, x: number, y: number, size: number, align: CanvasTextAlign = "left"): void {
-  g.font = `${size}px ${OSD}`;
-  g.textAlign = align;
-  g.fillText(text, x, y + (size * 7) / 8);
-}
+/** 題や、右上の字の形。漢字では、デッキの画面と同じく、縦長にして字間を空ける */
+const look = () => (osd.kanji ? { tall: 1.3, gap: 3 } : {});
 
 /** テレビのメニュー。1 行目が題、2 行目が走査の広さ、あれば続く行が Y/C 分離と画面の映し方。選んでいる行は `>` で始まる */
 function drawMenu(g: CanvasRenderingContext2D, title: string, rows: string[], scan: number): void {
@@ -126,21 +119,21 @@ function drawMenu(g: CanvasRenderingContext2D, title: string, rows: string[], sc
   g.fillStyle = "#000";
   g.fillRect(56, 120, 528, 240 + more);
   g.fillStyle = "#fff";
-  const put = (text: string, y: number) => print(g, text, 80, y, 32);
-  put(title, 140);
+  const put = (text: string, y: number) => dots(g, text, 80, y, 32);
+  dots(g, title, 80, osd.kanji ? 134 : 140, 32, look());
   // `>` と空白は幅が違うので、印と名前を別に描いて左端をそろえる
   rows.forEach((row, i) => {
     const y = i ? 232 + i * 44 : 192;
     if (row[0] === ">") put(">", y);
-    print(g, row.slice(1), 104, y, 32);
+    dots(g, row.slice(1), 104, y, 32);
   });
   // 目盛り: 真ん中が 0、左がアンダースキャン、右がオーバースキャン
   for (let i = -12; i <= 12; i++) {
     const tall = i === scan ? 28 : i === 0 ? 16 : 6;
     g.fillRect(320 + i * 16 - 2, 248 - tall / 2, i === scan ? 8 : 4, tall);
   }
-  put(say("< >:ﾁｮｳｾｲ OK:ﾋｮｳｼﾞｭﾝ", "< >:ADJUST OK:RESET"), 284 + more);
-  put(say("BACK:ｵﾜﾘ", "BACK:EXIT"), 320 + more);
+  put(say(osd.kanji ? "< >:調整 OK:標準" : "< >:ﾁｮｳｾｲ OK:ﾋｮｳｼﾞｭﾝ", "< >:ADJUST OK:RESET"), 284 + more);
+  put(say(osd.kanji ? "BACK:終了" : "BACK:ｵﾜﾘ", "BACK:EXIT"), 320 + more);
 }
 
 function drawOsd(g: CanvasRenderingContext2D, w: number, h: number, text: string, scan: number): void {
@@ -154,8 +147,9 @@ function drawOsd(g: CanvasRenderingContext2D, w: number, h: number, text: string
     return g.restore();
   }
   g.fillStyle = "#fff";
-  print(g, text, w - 44, 40, text.length <= 2 ? 64 : 32, "right");
-  const level = /^(?:VOL|BRIGHT|ｵﾝﾘｮｳ|ｱｶﾙｻ)\s+(\d+)$/.exec(text);
+  if (/^\d+$/.test(text)) return dots(g, text, w - 44, 40, 64, { align: "right" });
+  dots(g, text, w - 44, osd.kanji ? 34 : 40, 32, { align: "right", ...look() });
+  const level = /^(?:VOL|BRIGHT|ｵﾝﾘｮｳ|ｱｶﾙｻ|音量|明るさ)\s+(\d+)$/.exec(text);
   if (level) for (let i = 0; i < 30; i++) g.fillRect(w - 44 - (30 - i) * 7, 84, i < +level[1] ? 4 : 1, 16);
 }
 

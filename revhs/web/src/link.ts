@@ -1,5 +1,5 @@
 // デッキ本体 (revhs/host) との通信。機構の状態はすべて向こうが持ち、こちらは操作を伝えて結果を描く。
-import { language } from "./words.ts";
+import { language, osd } from "./words.ts";
 
 export type Mode =
   | "empty" | "loading" | "insert" | "stop" | "thread" | "unthread" | "play" | "cue" | "review" | "still"
@@ -263,7 +263,7 @@ export class Link {
   }
 
   private open(): void {
-    this.worker.postMessage({ open: `ws://${location.host}/ws?lang=${language}` });
+    this.worker.postMessage({ open: `ws://${location.host}/ws?lang=${language}&osd=${osd.kanji ? "kanji" : "kana"}` });
   }
 
   private turn(on: boolean): void {
@@ -332,6 +332,11 @@ export class Link {
   /** テレビを取り替える */
   swap(to: TvKind): void {
     this.send({ t: "swap", to });
+  }
+
+  /** デッキとテレビの画面表示を、漢字で書くか */
+  osd(kanji: boolean): void {
+    this.send({ t: "osd", kanji });
   }
 
   cable(to: Cable | null): void {

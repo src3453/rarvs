@@ -5,10 +5,10 @@
 
 use crate::library::{Format, Library, Loaded, fade, now, slot_seconds, this_year};
 use crate::media::{FIELD_RATE, HEIGHT, Reel, WIDTH, sample_at};
-use crate::osd::{Action, Item, Key, Menu, Settings, Values, format_name, speed_name, tracking_bar};
+use crate::osd::{Action, Item, Key, Menu, Settings, Values, format_name, heading, speed_name, tracking_bar};
 use crate::stream::{Look, Stream};
 use crate::tv::{TvSettings, separate};
-use crate::words::say;
+use crate::words::{caption, kanji, say};
 use crate::record::{GOP, Recorder, Saved};
 use crate::sound::MechanismSound;
 use rarvs_decksound::assets::Shot;
@@ -115,23 +115,23 @@ enum After {
 // 何か所かで出す、画面の文字。字の選び方は [`crate::osd`] と同じ
 
 fn stopped() -> &'static str {
-    say("ﾃｲｼ ■", "STOP ■")
+    caption("ﾃｲｼ ■", "停止", "STOP ■")
 }
 
 fn forward() -> &'static str {
-    say("ﾊﾔｵｸﾘ ▶▶", "FF ▶▶")
+    caption("ﾊﾔｵｸﾘ ▶▶", "早送り", "FF ▶▶")
 }
 
 fn rewind() -> &'static str {
-    say("ﾏｷﾓﾄﾞｼ ◀◀", "REW ◀◀")
+    caption("ﾏｷﾓﾄﾞｼ ◀◀", "巻戻し", "REW ◀◀")
 }
 
 fn no_tape() -> &'static str {
-    say("ﾃｰﾌﾟｶﾞｱﾘﾏｾﾝ", "NO TAPE")
+    caption("ﾃｰﾌﾟｶﾞｱﾘﾏｾﾝ", "テープがありません", "NO TAPE")
 }
 
 fn no_signal() -> &'static str {
-    say("ｼﾝｺﾞｳｶﾞｱﾘﾏｾﾝ", "NO SIGNAL")
+    caption("ｼﾝｺﾞｳｶﾞｱﾘﾏｾﾝ", "信号がありません", "NO SIGNAL")
 }
 
 /// ビデオスイッチで選んだ、テレビに出す映像
@@ -147,8 +147,8 @@ pub enum Source {
 impl Source {
     fn name(self) -> &'static str {
         match self {
-            Source::Deck => say("ﾃﾞｯｷ", "DECK"),
-            Source::Line => say("ﾗｲﾝﾆｭｳﾘｮｸ", "LINE IN"),
+            Source::Deck => caption("ﾃﾞｯｷ", "デッキ", "DECK"),
+            Source::Line => caption("ﾗｲﾝﾆｭｳﾘｮｸ", "ライン入力", "LINE IN"),
         }
     }
 }
@@ -298,6 +298,9 @@ fn wear_per_field(life: u32) -> f64 {
 
 fn clock(seconds: i32) -> String {
     let s = seconds.unsigned_abs();
+    if kanji() {
+        return format!("{}{}:{:02}:{:02}", if seconds < 0 { "-" } else { "" }, s / 3600, s / 60 % 60, s % 60);
+    }
     format!("{}{:02}h{:02}m{:02}s", if seconds < 0 { "-" } else { " " }, s / 3600, s / 60 % 60, s % 60)
 }
 
@@ -677,7 +680,7 @@ impl Deck {
             Button::TrackUp | Button::TrackDown => {
                 let step = if b == Button::TrackUp { 0.05 } else { -0.05 };
                 self.manual = (self.manual + step).clamp(-1.0, 1.0);
-                self.osd = Some((format!("{}\n{}", say("ﾄﾗｯｷﾝｸﾞ", "TRACKING"), tracking_bar(self.manual)), OSD_FIELDS));
+                self.osd = Some((format!("{}\n{}", caption("ﾄﾗｯｷﾝｸﾞ", "トラッキング", "TRACKING"), tracking_bar(self.manual)), OSD_FIELDS));
             }
             Button::Reset => {
                 let pos = self.transport.position();
@@ -711,7 +714,7 @@ impl Deck {
     }
 
     fn rec_text(&self) -> &'static str {
-        if self.take.as_ref().is_some_and(|t| t.paused) { say("ﾛｸｶﾞ ｲﾁｼﾞﾃｲｼ", "REC PAUSE") } else { say("ﾛｸｶﾞ ●", "REC ●") }
+        if self.take.as_ref().is_some_and(|t| t.paused) { caption("ﾛｸｶﾞ ｲﾁｼﾞﾃｲｼ", "録画 一時停止", "REC PAUSE") } else { caption("ﾛｸｶﾞ ●", "録画", "REC ●") }
     }
 
     fn recording(&self) -> bool {
@@ -721,8 +724,8 @@ impl Deck {
     /// 録画ボタン。つめの残ったテープが止まっていて、入力に映像が来ているときだけ効く
     fn record(&mut self) {
         let refusal = match (&self.tape, self.phase) {
-            (Some(t), Phase::Stop) if self.saving(&t.id) => say("ｵﾏﾁｸﾀﾞｻｲ", "PLEASE WAIT"),
-            (Some(t), Phase::Stop) if t.protected => say("ﾛｸｶﾞﾃﾞｷﾏｾﾝ", "CANNOT REC"),
+            (Some(t), Phase::Stop) if self.saving(&t.id) => caption("ｵﾏﾁｸﾀﾞｻｲ", "お待ちください", "PLEASE WAIT"),
+            (Some(t), Phase::Stop) if t.protected => caption("ﾛｸｶﾞﾃﾞｷﾏｾﾝ", "録画できません", "CANNOT REC"),
             (Some(_), Phase::Stop) if self.line.is_none() => no_signal(),
             (Some(_), Phase::Stop) => {
                 self.go(TapeMode::Play);
@@ -928,10 +931,10 @@ impl Deck {
 
     fn go(&mut self, mode: TapeMode) {
         self.show(Some(match mode {
-            TapeMode::Play => say("ｻｲｾｲ ▶", "PLAY ▶"),
+            TapeMode::Play => caption("ｻｲｾｲ ▶", "再生", "PLAY ▶"),
             TapeMode::Cue => forward(),
             TapeMode::Review => rewind(),
-            TapeMode::Still => say("ｲﾁｼﾞﾃｲｼ", "PAUSE"),
+            TapeMode::Still => caption("ｲﾁｼﾞﾃｲｼ", "静止", "PAUSE"),
             TapeMode::Stop => stopped(),
         }));
         match self.phase {
@@ -1203,10 +1206,12 @@ impl Deck {
         let menu = self.menu().filter(|_| wired);
         let output = self.output();
         if output == Output::Line && wired && let Some(line) = &self.line {
+            self.through.set_menu_kanji(kanji());
             self.through.set_menu(menu);
             let field = self.through.field_index();
             return (self.through.process_field(line), field);
         }
+        self.pipeline.set_menu_kanji(kanji());
         self.pipeline.set_menu(menu);
         let field = self.pipeline.field_index();
         let color = match output {
@@ -1248,29 +1253,49 @@ impl Deck {
             return None;
         }
         let shadow = |s: &str| format!("<edge=black>{s}</edge>");
+        // 動作。漢字の並べ方は、RARVS の OSD のプリセット「据え置きデッキ (漢字)」に合わせてある
+        let state = |s: &str| if kanji() { format!("<pos={},48><align=right>{}\n<align=left>", WIDTH - 64, shadow(&heading(s))) } else { format!("<pos=64,52>{}\n", shadow(s)) };
         let mut out = String::new();
         // 映像が出ているときは、上に重ねたままにしない
         let monitoring = self.monitoring();
         let standby = if monitoring { self.line.is_none() } else { self.phase != Phase::Run };
         if let Some((text, _)) = self.osd.as_ref().filter(|o| !o.0.is_empty()) {
+            let bar = text.contains('\n');
             for (i, line) in text.lines().enumerate() {
                 let red = self.recording() && line == self.rec_text();
                 let line = if red { format!("<color=red>{line}</color>") } else { line.to_owned() };
-                out += &format!("<pos=64,{}>{}\n", 52 + i * 34, shadow(&line));
+                out += &if !kanji() {
+                    format!("<pos=64,{}>{}\n", 52 + i * 34, shadow(&line))
+                } else if bar {
+                    // トラッキングの調整は、下の中央に出す
+                    format!("<pos={},{}><align=center>{}\n<align=left>", WIDTH / 2, 334 + i * 32, shadow(&line))
+                } else {
+                    state(&line)
+                };
             }
         } else if standby && monitoring {
-            out += &format!("<pos=64,52>{}\n", shadow(no_signal()));
+            out += &state(no_signal());
         } else if standby && self.phase == Phase::Empty && self.loader.is_none() {
-            out += &format!("<pos=64,52>{}\n", shadow(no_tape()));
+            out += &state(no_tape());
         }
         if standby || self.osd.is_some() {
             // 選んでいる映像の名前。右上に、右端をそろえて書く
-            out += &format!("<pos={},52><align=right>{}\n<align=left>", WIDTH - 64, shadow(self.source.name()));
+            // 漢字では、右上に動作を書くので、左上に書く
+            out += &if kanji() {
+                format!("<pos=64,52>{}\n", shadow(self.source.name()))
+            } else {
+                format!("<pos={},52><align=right>{}\n<align=left>", WIDTH - 64, shadow(self.source.name()))
+            };
         }
         if self.tape.is_some() && (standby || self.osd.is_some()) {
             // 本物の S-VHS デッキのように、S-VHS のときだけ種類を出す
             let format = if self.tape_format() == Format::Svhs { format!("{} ", format_name(Format::Svhs)) } else { String::new() };
-            out += &format!("<pos=64,404>{}\n", shadow(&format!("{format}{}  {}", speed_name(self.tape_speed()), clock(self.counter()))));
+            let (speed, count) = (speed_name(self.tape_speed()), clock(self.counter()));
+            out += &if kanji() {
+                format!("<pos=64,404>{}\n<pos={},404><align=right>{}\n<align=left>", shadow(&format!("{format}{speed}")), WIDTH - 64, shadow(&count))
+            } else {
+                format!("<pos=64,404>{}\n", shadow(&format!("{format}{speed}  {count}")))
+            };
         }
         (!out.is_empty()).then_some(out)
     }
@@ -1793,6 +1818,31 @@ mod tests {
         until(&mut d, "stop", 4000);
         d.feed(None, &[]);
         assert_eq!(says(&mut d).as_deref(), Some("NO SIGNAL"));
+    }
+
+    /// 漢字では、動作を右上、映像の名前を左上、カウンタを右下に書く
+    #[test]
+    fn the_kanji_captions_follow_the_preset() {
+        crate::words::TESTING.set(true);
+        crate::words::TESTING_KANJI.set(true);
+        let mut d = deck();
+        d.power = true;
+        d.settings.auto_play = false;
+        let state = |s: &str| format!("<pos=690,48><align=right><edge=black><height=1.3><spacing=3>{s}</spacing></height></edge>");
+        let m = d.menu().unwrap();
+        assert!(m.contains(&state("テープがありません")) && m.contains("<pos=64,52><edge=black>デッキ</edge>"), "{m}");
+        d.insert("demo-bars");
+        until(&mut d, "stop", 4000);
+        d.press(Button::Play);
+        let m = d.menu().unwrap();
+        assert!(m.contains(&state("再生")) && m.contains("<pos=690,404><align=right><edge=black>0:0"), "{m}");
+        assert!(m.contains("<pos=64,404><edge=black>標準</edge>"), "{m}");
+        assert_eq!([TapeSpeed::Lp, TapeSpeed::Ep].map(speed_name), ["2倍", "3倍"]);
+        d.press(Button::TrackUp);
+        assert!(d.menu().unwrap().contains("<align=center><edge=black>トラッキング</edge>"));
+        crate::words::TESTING_KANJI.set(false);
+        assert!(d.menu().unwrap().contains("<pos=64,404><edge=black>SP   00h0"));
+        crate::words::TESTING.set(false);
     }
 
     #[test]

@@ -1021,7 +1021,7 @@ view.addEventListener(
 
 // 自前のウィンドウで動いているときだけある (`revhs/host/src/window.rs`)
 const shell = (window as { ipc?: { postMessage(m: string): void } }).ipc;
-const guide: Guide = new Guide(!!shell, audio, () => link.send({ t: "reset" }), () => panel.enter());
+const guide: Guide = new Guide(!!shell, audio, () => link.send({ t: "reset" }), () => panel.enter(), (kanji) => link.osd(kanji));
 const panel: StreamPanel = new StreamPanel(link, !!shell, () => guide.show());
 
 const MENU_KEYS: Record<string, DeckButton> = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", Backspace: "back" };

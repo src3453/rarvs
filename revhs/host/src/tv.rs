@@ -5,7 +5,7 @@
 use crate::media::{FIELD_RATE, HEIGHT, Reel, WIDTH, sample_at};
 use crate::osd::Key;
 use crate::programs;
-use crate::words::say;
+use crate::words::caption;
 use rarvs_fx::audio::AudioProcessor;
 use rarvs_ntsc::params::{AudioMode, Connection, MotionFallback, Params, RfParams, RfPlacement, YcSeparation};
 use rarvs_ntsc::{Pipeline, RgbFrame, RgbaFrame};
@@ -73,9 +73,9 @@ impl Fit {
 
     fn name(self) -> &'static str {
         match self {
-            Self::Normal => say("ﾉｰﾏﾙ", "NORMAL"),
-            Self::Zoom => say("ｽﾞｰﾑ", "ZOOM"),
-            Self::Full => say("ﾌﾙ", "FULL"),
+            Self::Normal => caption("ﾉｰﾏﾙ", "ノーマル", "NORMAL"),
+            Self::Zoom => caption("ｽﾞｰﾑ", "ズーム", "ZOOM"),
+            Self::Full => caption("ﾌﾙ", "フル", "FULL"),
         }
     }
 }
@@ -107,9 +107,9 @@ impl YcMode {
 
     fn name(self) -> &'static str {
         match self {
-            Self::One => say("1ｼﾞｹﾞﾝ", "1D"),
-            Self::Two => say("2ｼﾞｹﾞﾝ", "2D"),
-            Self::Three => say("3ｼﾞｹﾞﾝ", "3D"),
+            Self::One => caption("1ｼﾞｹﾞﾝ", "1次元", "1D"),
+            Self::Two => caption("2ｼﾞｹﾞﾝ", "2次元", "2D"),
+            Self::Three => caption("3ｼﾞｹﾞﾝ", "3次元", "3D"),
         }
     }
 }
@@ -192,8 +192,8 @@ impl Cable {
 
     fn name(self) -> &'static str {
         match self {
-            Cable::Composite => say("ﾋﾞﾃﾞｵ 1", "VIDEO 1"),
-            Cable::SVideo => say("Sﾋﾞﾃﾞｵ 1", "S-VIDEO 1"),
+            Cable::Composite => caption("ﾋﾞﾃﾞｵ 1", "ビデオ 1", "VIDEO 1"),
+            Cable::SVideo => caption("Sﾋﾞﾃﾞｵ 1", "Sビデオ 1", "S-VIDEO 1"),
         }
     }
 }
@@ -411,24 +411,31 @@ impl Tv {
         let s = self.status;
         let text = match b {
             TvButton::Input | TvButton::ChUp | TvButton::ChDown => self.source(),
-            TvButton::BrightUp | TvButton::BrightDown => format!("{} {:2}", say("ｱｶﾙｻ", "BRIGHT"), s.brightness),
-            _ if s.mute => say("ｼｮｳｵﾝ", "MUTE").to_owned(),
-            _ => format!("{} {:2}", say("ｵﾝﾘｮｳ", "VOL"), s.volume),
+            TvButton::BrightUp | TvButton::BrightDown => format!("{} {:2}", caption("ｱｶﾙｻ", "明るさ", "BRIGHT"), s.brightness),
+            _ if s.mute => caption("ｼｮｳｵﾝ", "消音", "MUTE").to_owned(),
+            _ => format!("{} {:2}", caption("ｵﾝﾘｮｳ", "音量", "VOL"), s.volume),
         };
         self.osd = Some((text, 150));
+    }
+
+    /// 画面表示の字が変わったら、開いているメニューを書き直す
+    pub fn reword(&mut self) {
+        if self.status.menu {
+            self.show_menu();
+        }
     }
 
     /// メニューを開いて、今の値を書く。`>` の行が、選んでいる項目
     fn show_menu(&mut self) {
         self.status.menu = true;
         let scan = self.status.overscan;
-        let name = if scan < 0 { say("ｱﾝﾀﾞｰｽｷｬﾝ", "UNDERSCAN") } else { say("ｵｰﾊﾞｰｽｷｬﾝ", "OVERSCAN") };
+        let name = if scan < 0 { caption("ｱﾝﾀﾞｰｽｷｬﾝ", "アンダースキャン", "UNDERSCAN") } else { caption("ｵｰﾊﾞｰｽｷｬﾝ", "オーバースキャン", "OVERSCAN") };
         let mark = |row| if self.row == row { '>' } else { ' ' };
-        let mut text = format!("{}\n{}{name:<9} {:2}%", say("ﾃﾚﾋﾞ ﾒﾆｭｰ", "TV MENU"), mark(Row::Scan), scan.unsigned_abs());
+        let mut text = format!("{}\n{}{name:<9} {:2}%", caption("ﾃﾚﾋﾞ ﾒﾆｭｰ", "テレビ メニュー", "TV MENU"), mark(Row::Scan), scan.unsigned_abs());
         for &row in &self.status.kind.rows()[1..] {
             text += &match row {
-                Row::Fit => format!("\n{}{} {}", mark(row), say("ｶﾞﾒﾝ", "SCREEN"), self.status.fit.name()),
-                _ => format!("\n{}{} {}", mark(row), say("YCﾌﾞﾝﾘ", "Y/C SEP"), self.status.yc.name()),
+                Row::Fit => format!("\n{}{} {}", mark(row), caption("ｶﾞﾒﾝ", "画面", "SCREEN"), self.status.fit.name()),
+                _ => format!("\n{}{} {}", mark(row), caption("YCﾌﾞﾝﾘ", "YC分離", "Y/C SEP"), self.status.yc.name()),
             };
         }
         self.osd = Some((text, MENU_FIELDS));

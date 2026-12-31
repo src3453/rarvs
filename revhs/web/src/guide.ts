@@ -4,7 +4,7 @@ import type { Tone } from "./tone.ts";
 import type { RoomAudio } from "./audio.ts";
 import { BRIGHTNESS_RANGE, brightness } from "./composer.ts";
 import { highlight } from "./edge.ts";
-import { type Language, choose, language, say } from "./words.ts";
+import { type Language, choose, language, osd, say } from "./words.ts";
 
 /** CC BY 4.0 の表示。`revhs/host/assets/music/SOURCES.md` と合わせる */
 const MUSIC: [string, string][] = [
@@ -36,7 +36,7 @@ export class Guide {
   readonly reopened = sessionStorage.getItem(REOPEN) !== null;
 
   /** `windowed` は、自前のウィンドウで動いているか (F11 を受けられるか)。`reset` は、すべてをはじめの状態に戻す。`stream` は、配信モードにする */
-  constructor(windowed: boolean, audio: RoomAudio, reset: () => void, stream: () => void) {
+  constructor(windowed: boolean, audio: RoomAudio, reset: () => void, stream: () => void, script: (kanji: boolean) => void) {
     const table = (rows: Row[], key: "kbd" | "span") => el("dl", "", ...rows.flatMap(([k, v]) => [el("dt", "", el(key, k)), el("dd", v)]));
 
     const title = el("h1", "reVHS");
@@ -130,6 +130,25 @@ export class Guide {
       el("p", say("ブラウン管テレビがついているあいだ、約 15.7 kHz の「キーン」という音が小さく鳴る。人によっては聞こえない。", "A faint, high-pitched tone (about 15.7 kHz) while the CRT TV is on. Not everyone can hear it.")),
     );
     sound.id = "guide-sound";
+    const pick = (kanji: boolean, name: string) => {
+      const o = el("input");
+      o.type = "radio";
+      o.name = "osd";
+      o.checked = osd.kanji === kanji;
+      o.addEventListener("change", () => {
+        osd.kanji = kanji;
+        script(kanji);
+      });
+      return el("label", "", o, name);
+    };
+    // 英語の画面表示には、選べる字がない
+    const captions = el(
+      "section",
+      "",
+      el("fieldset", "", el("legend", "画面表示の字"), pick(false, "カタカナ"), pick(true, "漢字")),
+      el("p", "デッキとテレビが画面に出す文字を、カタカナで書くか、漢字で書くか。"),
+    );
+    captions.id = "guide-osd";
     const steps = el(
       "ol",
       "",
@@ -207,7 +226,7 @@ export class Guide {
       el(
         "p",
         say(
-          "巻き位置、再生回数、傷み、書き直したラベルと録画の年、デッキとテレビの設定、画質、画面の明るさ、音、表示の言語を、はじめの状態に戻します。元には戻せません。デッキの中のテープは棚に戻ります。動画ファイルと録画は消えません。",
+          "巻き位置、再生回数、傷み、書き直したラベルと録画の年、デッキとテレビの設定、画質、画面の明るさ、音、画面表示の字、表示の言語を、はじめの状態に戻します。元には戻せません。デッキの中のテープは棚に戻ります。動画ファイルと録画は消えません。",
           "This resets tape positions, play counts, damage, rewritten labels and years, the deck and TV settings, the graphics quality, the screen brightness, the sound option, and the language. It cannot be undone. A tape in the deck goes back to the shelf. Your video files and recordings are not deleted.",
         ),
       ),
@@ -254,6 +273,7 @@ export class Guide {
         light,
         pointing,
         sound,
+        ...(language === "ja" ? [captions] : []),
         el("h2", say("操作ガイド", "How to play a tape")),
         steps,
         casting,

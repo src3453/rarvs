@@ -16,6 +16,21 @@ export function choose(to: Language): void {
   location.reload();
 }
 
+const KANJI = "revhs-osd-kanji";
+let full = localStorage.getItem(KANJI) !== null;
+
+/** デッキとテレビの画面表示を、半角カナではなく漢字で書くか。日本語の表示だけで効く */
+export const osd = {
+  get kanji(): boolean {
+    return language === "ja" && full;
+  },
+  set kanji(on: boolean) {
+    full = on;
+    if (on) localStorage.setItem(KANJI, "1");
+    else localStorage.removeItem(KANJI);
+  },
+};
+
 export const say = <T>(japanese: T, english: T): T => (language === "ja" ? japanese : english);
 
 const CJK = /[\u3000-\u30ff\u3400-\u9fff\uff00-\uffef]/;

@@ -2,6 +2,7 @@
 // 選べるものの一覧と選んだものは `revhs/host` が持ち、ここでは液晶に書いて、押したボタンを伝える。
 import * as THREE from "three";
 import { type Jack, MOVE, SETTLE, jack, part, plug, rubber } from "./cable.ts";
+import { stamp, typeset, width } from "./jis.ts";
 import type { Link, SourceKind, WallButton, WallState } from "./link.ts";
 import { models } from "./model.ts";
 import { canvas, type Grain } from "./textures.ts";
@@ -46,7 +47,7 @@ function lines(s: WallState): { title: string; right: string; name: string; foot
   if (s.scanning) return { title, right: "", name: say("探しています…", "Searching…"), foot: "" };
   if (s.trouble) return { title, right: "", name: TROUBLE[s.trouble], foot: "" };
   if (!s.count) return { title, right: "0/0", name: say("見つかりません", "Nothing found"), foot: "" };
-  return { title, right: `${s.index}/${s.count}`, name: s.name ?? "", foot: say("▲▼ 選ぶ   ENTER 決める", "▲▼ select  ENTER set") };
+  return { title, right: `${s.index}/${s.count}`, name: s.name ?? "", foot: say("▲▼選ぶ ENTER決める", "▲▼ select  ENTER set") };
 }
 
 interface Tail {
@@ -330,22 +331,24 @@ export class WallBox {
     g.fillStyle = "#fff";
     g.fillRect(0, 0, cols, rows);
     g.fillStyle = "#000";
-    g.textBaseline = "middle";
-    const font = (size: number) => (g.font = `${size}px "MS Gothic", "Osaka-Mono", "Noto Sans Mono CJK JP", monospace`);
-    font(14);
-    g.fillText(text.title, 5, 12);
-    g.textAlign = "right";
-    g.fillText(text.right, cols - 5, 12);
-    g.textAlign = "left";
-    g.fillText(text.foot, 5, 53);
+    // 字は 1 ドットが液晶の 1 点
+    const put = (line: ReturnType<typeof typeset>, x: number, y: number) => {
+      for (const glyph of line) {
+        stamp(g, glyph, x, y);
+        x += glyph.w;
+      }
+    };
+    const right = typeset(text.right), name = typeset(text.name);
+    put(typeset(text.title), 5, 3);
+    put(right, cols - 5 - width(right), 3);
+    put(typeset(text.foot), 5, 45);
     g.fillRect(4, 21, cols - 8, 1);
-    font(16);
-    this.over = Math.max(0, Math.ceil(g.measureText(text.name).width) - (cols - 10));
+    this.over = Math.max(0, width(name) - (cols - 10));
     g.save();
     g.beginPath();
     g.rect(5, 23, cols - 10, 20);
     g.clip();
-    g.fillText(text.name, 5 - shift, 34);
+    put(name, 5 - shift, 25);
     g.restore();
     const bits = g.getImageData(0, 0, cols, rows).data;
     const c = this.lcd.image as HTMLCanvasElement;

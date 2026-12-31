@@ -71,8 +71,9 @@ pub enum Face {
     /// フォントにない字は、内蔵の 5×7 ドットの字を、同じ高さと送りで描く
     Dots { font: &'static dots::Font, aspect: f32 },
     /// jiskan16 / jiskan24。1 字の高さは内蔵のドットフォントと同じ (12 ライン × サイズ)。
-    /// ここにない字 (▶ やアイコン) は、内蔵のドットフォントの字で描く
-    Jis { font: Jis, aspect: f32, smoothing: Smoothing },
+    /// ここにない字 (▶ やアイコン) は、内蔵のドットフォントの字で描く。
+    /// `mixed` なら、かなと漢字だけを漢字 ROM の字にし、英数字と記号は内蔵のドットフォントのままにする
+    Jis { font: Jis, aspect: f32, smoothing: Smoothing, mixed: bool },
     /// 内蔵の RARVS OSD Modern (Liberation Mono と Noto Sans JP の合成)。
     /// ここにない字 (アイコンなど) は、内蔵のドットフォントの字を、ベースラインをそろえて描く
     Modern { font: &'static fontdue::Font, ascent: f32, descent: f32, aspect: f32, em_lines: f32 },
@@ -127,6 +128,16 @@ pub fn vcr(aspect: f32) -> Face {
     Face::Dots { font: dots::builtin(), aspect }
 }
 
+/// [`vcr`] に、jiskan16 のかなと漢字を足したもの。英数字、記号、アイコンは [`vcr`] と同じ
+pub fn vcr_kanji(aspect: f32) -> Face {
+    Face::Jis { font: Jis::Dots16, aspect, smoothing: Smoothing::NONE, mixed: true }
+}
+
+/// 全角のかな、漢字、全角の記号
+fn full_width(ch: char) -> bool {
+    matches!(ch, '\u{3000}'..='\u{9FFF}' | '\u{FF01}'..='\u{FF60}')
+}
+
 /// ドット表示の文字の角の補間を設定する。
 pub fn set_smoothing(face: &mut Face, smooth: Smoothing) {
     if let Face::External { smoothing, .. } | Face::Jis { smoothing, .. } = face {
@@ -144,7 +155,7 @@ impl Default for Face {
 /// "rarvs_osd_modern_half_regular" "rarvs_osd_modern_half_bold" は内蔵の書体、ほかはファイルのパス
 pub fn open(name: &str, index: u32, dots: u32, screen: &Screen) -> Result<Face, String> {
     let aspect = screen.sample_aspect;
-    let jis = |font| Face::Jis { font, aspect, smoothing: Smoothing::NONE };
+    let jis = |font| Face::Jis { font, aspect, smoothing: Smoothing::NONE, mixed: false };
     Ok(match name {
         "" => vcr(aspect),
         "5x7" => Face::Builtin { pixel: screen.pixel },
@@ -296,7 +307,7 @@ impl Face {
         };
         match self {
             Face::Dots { font, .. } => vcr(font),
-            Face::Jis { font, .. } => match font.glyph(ch) {
+            Face::Jis { font, mixed, .. } => match font.glyph(ch).filter(|_| !mixed || full_width(ch)) {
                 Some((dots, w)) => Some(Bitmap { dots, w, h: font.height(), unit: jis_lines(*font, size) }),
                 None => vcr(dots::builtin()),
             },

@@ -2,6 +2,7 @@
 import * as THREE from "three";
 import plasticNormal from "./assets/textures/plastic-normal.jpg?url&no-inline";
 import plasticRoughness from "./assets/textures/plastic-roughness.jpg?url&no-inline";
+import { jis, loadJis, stamp } from "./jis.ts";
 import { say } from "./words.ts";
 
 export type Draw = (g: CanvasRenderingContext2D, w: number, h: number) => void;
@@ -75,10 +76,38 @@ export const HAND = say("", '"Covered By Your Grace", ') + '"851 Tegaki Zatsu", 
 export const OSD = '"RARVS OSD"';
 export const PRINT = '"Helvetica Neue", Arial, "Yu Gothic UI", "Hiragino Sans", sans-serif';
 
-/** 描く前に、手書きの字体を読み込んでおく */
+/** テレビの画面で、jiskan16 の字形を使う字 (全角のかな、漢字、記号) */
+const wide = (char: string) => (/^[\u3000-\u9fff\uff01-\uff60]$/.test(char) ? jis(char) : undefined);
+
+/**
+ * テレビの画面の 1 行を、左上を `x`、`y` に合わせて描く。かなと漢字は jiskan16、ほかは RARVS のドットフォント。
+ * `size` は 1 字の高さで、うち上の 7/8 がベースラインより上。幅は字ごとに違う。`tall` は縦の倍率、`gap` は字間に足すドット数
+ */
+export function dots(g: CanvasRenderingContext2D, text: string, x: number, y: number, size: number, { align = "left", tall = 1, gap = 0 }: { align?: "left" | "right"; tall?: number; gap?: number } = {}): void {
+  const dot = size / 16;
+  g.save();
+  g.font = `${size}px ${OSD}`;
+  g.textAlign = "left";
+  const cells = [...text].map((char) => {
+    const glyph = wide(char);
+    return { char, glyph, width: (glyph ? size : g.measureText(char).width) + gap * dot };
+  });
+  const total = cells.reduce((a, c) => a + c.width, -gap * dot);
+  g.translate(align === "right" ? x - total : x, y);
+  g.scale(1, tall);
+  let at = 0;
+  for (const { char, glyph, width } of cells) {
+    if (glyph) stamp(g, glyph, at, 0, dot);
+    else g.fillText(char, at, (size * 7) / 8);
+    at += width;
+  }
+  g.restore();
+}
+
+/** 描く前に、手書きの字体と、画面や液晶の字を読み込んでおく */
 export async function fonts(text: string): Promise<void> {
   const wait = new Promise<void>((r) => setTimeout(r, 2500));
-  const all = Promise.all([document.fonts.load(`48px ${HAND}`, text + "0123456789"), document.fonts.load('italic 700 48px "DSEG7 Classic"', "0:"), document.fonts.load(`32px ${OSD}`, "Aｱ")]);
+  const all = Promise.all([document.fonts.load(`48px ${HAND}`, text + "0123456789"), document.fonts.load('italic 700 48px "DSEG7 Classic"', "0:"), document.fonts.load(`32px ${OSD}`, "Aｱ"), loadJis()]);
   await Promise.race([all.then(() => {}, () => {}), wait]);
 }
 
