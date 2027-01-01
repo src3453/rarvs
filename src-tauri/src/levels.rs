@@ -1,6 +1,6 @@
 //! OSD のレベルメーターに渡す音声のピークと、オシロスコープに渡す最近の音声。
 
-use crate::ffmpeg::AUDIO_RATE;
+use crate::format::AUDIO_RATE;
 use std::collections::VecDeque;
 use std::sync::Mutex;
 

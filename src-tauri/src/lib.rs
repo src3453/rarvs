@@ -4,6 +4,7 @@ mod deck;
 mod decksound;
 mod engine;
 mod ffmpeg;
+mod format;
 mod levels;
 mod livein;
 #[cfg(target_os = "macos")]
@@ -14,6 +15,7 @@ mod muse;
 mod osd;
 mod outputs;
 mod procaudio;
+mod route;
 mod scope;
 mod signal;
 mod still;
@@ -31,12 +33,8 @@ use rarvs_livein::ndi;
 use rarvs_livein::spout;
 use serde::Deserialize;
 use std::path::PathBuf;
-use std::sync::Mutex;
 use tauri::{Manager, State};
 use tauri::ipc::Response;
-use rarvs_core::aspect::{FOUR_THREE, SIXTEEN_NINE};
-use rarvs_core::timecode::Timecode;
-use rarvs_osd::{OsdScene, SceneInput, Screen};
 use rarvs_ntsc::Params;
 use rarvs_ntsc::params::{OsdParams, TvStandard};
 
@@ -318,16 +316,6 @@ async fn get_sync_view(
     pre_lines: f64,
     hold: Option<f64>,
 ) -> Result<Response, String> {
-    let fields = {
-        let ring = engine.shared.scope.lock().unwrap();
-        let f = ring.newer(0, scope::RING_FIELDS);
-        if f.last().is_none_or(|l| l.id <= after) && after != 0 {
-            return Ok(Response::new(Vec::new()));
-        }
-        // 1 フレーム + 前後の余白を、垂直同期がどこにあっても取れるだけ
-        let n = f.len().min(if frame { 6 } else { 4 });
-        f[f.len() - n..].to_vec()
-    };
     // anchor: 0 = 第 1 フィールド、1 = 第 2 フィールド、それ以外 = どちらでも
     let anchor = match anchor {
         0 => syncview::Anchor::Field1,
@@ -342,6 +330,9 @@ async fn get_sync_view(
         sync,
         pre_lines,
         hold,
+    };
+    let Some(fields) = syncview::fields(&engine.shared.scope.lock().unwrap(), after, frame) else {
+        return Ok(Response::new(Vec::new()));
     };
     Ok(Response::new(
         syncview::render(&fields, &req).map_or_else(Vec::new, |i| i.to_bytes()),
@@ -528,36 +519,11 @@ async fn load_osd(path: PathBuf) -> Result<OsdParams, String> {
     serde_json::from_value(v).map_err(|e| e.to_string())
 }
 
-/// OSD の要素が画面のどこに出るか (エディタの枠)
-#[derive(serde::Serialize)]
-struct OsdLayout {
-    width: usize,
-    height: usize,
-    /// マークアップの `<pos=X,Y>` の座標の範囲
-    markup: (usize, usize),
-    /// 要素と同じ順の (左, 上, 右, 下) [画素]。描くものがなければ null
-    rects: Vec<Option<[i32; 4]>>,
-}
-
 #[tauri::command]
-async fn osd_layout(engine: State<'_, Engine>, params: OsdParams, standard: TvStandard, hd: bool, wide: bool) -> Result<OsdLayout, String> {
+async fn osd_layout(engine: State<'_, Engine>, params: OsdParams, standard: TvStandard, hd: bool, wide: bool) -> Result<osd::OsdLayout, String> {
     // スクリプトの値と時刻は、いま映っているものに合わせる
     let playout = engine.shared.director.lock().unwrap().playout();
-    // 書体を読み直さないよう使い回す
-    static SCENE: Mutex<Option<(Screen, OsdScene)>> = Mutex::new(None);
-    let screen = if hd {
-        osd::hd_screen(muse::FORMAT.size)
-    } else {
-        osd::sd_screen(standard.spec(), if wide { SIXTEEN_NINE } else { FOUR_THREE })
-    };
-    let mut slot = SCENE.lock().unwrap();
-    if slot.as_ref().is_none_or(|s| s.0 != screen) {
-        *slot = Some((screen, OsdScene::new(screen)));
-    }
-    let scene = &mut slot.as_mut().unwrap().1;
-    let input = SceneInput { field_index: 0, timecode: Timecode::from_frame(screen.timecode, 0), audio: None };
-    let rects = scene.rects(&params, &input, &playout);
-    Ok(OsdLayout { width: screen.width, height: screen.height, markup: screen.markup_size, rects })
+    Ok(osd::layout(&params, &playout, standard, hd, wide))
 }
 
 /// 出ている OSD のページと、スクリプトの状態

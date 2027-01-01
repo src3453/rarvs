@@ -12,5 +12,5 @@
     "moduleResolution": "bundler"
   },
   "include": ["src", "test", "*"],
-  "exclude": ["src/service-worker", "src-tauri", "target", "crates"]
+  "exclude": ["src/service-worker", "src/web/pkg", "build-web", "src-tauri", "target", "crates"]
 }

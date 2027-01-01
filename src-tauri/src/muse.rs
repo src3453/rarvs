@@ -5,21 +5,25 @@
 //! (`rarvs-muse` の CPU 版、rayon で並列化、1 フレーム 60〜90 ms) に戻る。
 //! プレビューでは [`MuseWorker`] で別スレッドに回し、処理が追いつかないフレームは捨てる。
 //! 書き出しでは [`MuseChain`] を同期的に呼んで全フレームを処理する。
+//!
+//! Web 版 (`crates/rarvs-web`) もこのファイルを使う。wasm では GPU 版と別スレッドを省き、CPU 版だけになる。
 
-use crate::ffmpeg::VideoFormat;
+use crate::format::VideoFormat;
 use crate::still::Raster;
 use crate::wvhs::{WvhsChain, picture_from_rgb8_into};
 use rarvs_muse::decoder::{Decoder, DecoderConfig, DecoderMode};
 use rarvs_muse::encoder::{Encoder, EncoderConfig, VectorMode};
 use rarvs_muse::format::{DECODED_HEIGHT, DECODED_WIDTH};
 use rarvs_muse::signal::{MuseFrame, Picture};
+#[cfg(not(target_arch = "wasm32"))]
 use rarvs_muse::{GpuContext, GpuMuseChain, MuseInput, Transmission};
 use rarvs_ntsc::params::{MuseDecoderMode, MuseParams, WvhsParams};
 use rarvs_ntsc::{LinearFrame, RgbFrame};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Instant;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::OnceLock;
+#[cfg(not(target_arch = "wasm32"))]
+pub use worker::MuseWorker;
+use web_time::Instant;
 
 /// MUSE のフレーム (処理格子 1122×1032、30 Hz、16:9)
 pub const FORMAT: VideoFormat = VideoFormat {
@@ -118,6 +122,7 @@ impl MuseOwnedIn {
 }
 
 /// GPU (プロセスで 1 つ)。使えなければ None (理由は一度だけ標準エラーに出す)
+#[cfg(not(target_arch = "wasm32"))]
 fn gpu_context() -> Option<&'static GpuContext> {
     static GPU: OnceLock<Option<GpuContext>> = OnceLock::new();
     GPU.get_or_init(|| match GpuContext::new() {
@@ -197,6 +202,7 @@ pub struct MuseTimings {
 }
 
 enum Backend {
+    #[cfg(not(target_arch = "wasm32"))]
     Gpu {
         gpu: &'static GpuContext,
         chain: Box<GpuMuseChain>,
@@ -222,17 +228,21 @@ pub struct MuseChain {
 
 impl MuseChain {
     pub fn new(p: &MuseParams, seed: u64) -> Self {
+        let cpu = || Backend::Cpu {
+            enc: Box::new(Encoder::new(encoder_config(p))),
+            dec: Box::new(Decoder::new(decoder_config(p))),
+            out: None,
+            signal: None,
+        };
+        #[cfg(target_arch = "wasm32")]
+        let backend = cpu();
+        #[cfg(not(target_arch = "wasm32"))]
         let backend = match gpu_context().filter(|_| p.gpu) {
             Some(gpu) => Backend::Gpu {
                 gpu,
                 chain: Box::new(GpuMuseChain::new(gpu, encoder_config(p), decoder_config(p))),
             },
-            None => Backend::Cpu {
-                enc: Box::new(Encoder::new(encoder_config(p))),
-                dec: Box::new(Decoder::new(decoder_config(p))),
-                out: None,
-                signal: None,
-            },
+            None => cpu(),
         };
         Self {
             key: Key::of(p),
@@ -245,7 +255,7 @@ impl MuseChain {
 
     /// GPU で処理している
     pub fn on_gpu(&self) -> bool {
-        matches!(self.backend, Backend::Gpu { .. })
+        !matches!(self.backend, Backend::Cpu { .. })
     }
 
     /// 1 フレームを通す。エンコーダは 1 フレーム先読みするので、出力は 1 フレーム遅れる
@@ -262,6 +272,7 @@ impl MuseChain {
             0.0
         };
         match &mut self.backend {
+            #[cfg(not(target_arch = "wasm32"))]
             Backend::Gpu { gpu, chain } => {
                 let t = Instant::now();
                 // デコーダの動き検出の設定は作り直さずに変えられる (前フレームを保つ)
@@ -322,6 +333,7 @@ impl MuseChain {
     /// 最後に復号したフレームを RGBA8 (1122 × 1032 × 4) で `out` に書く
     pub fn read_rgba(&mut self, out: &mut Vec<u8>) {
         match &mut self.backend {
+            #[cfg(not(target_arch = "wasm32"))]
             Backend::Gpu { gpu, chain } => {
                 let t = Instant::now();
                 *out = chain.dec.read_rgba8(gpu);
@@ -335,6 +347,7 @@ impl MuseChain {
     /// 最後に送った信号 (伝送路の後、`.u16` 書き出し用)
     pub fn last_signal(&mut self) -> Option<MuseFrame> {
         match &mut self.backend {
+            #[cfg(not(target_arch = "wasm32"))]
             Backend::Gpu { gpu, chain } => Some(chain.dec.read_signal(gpu)),
             Backend::Cpu { signal, .. } => signal.take(),
         }
@@ -392,14 +405,6 @@ fn gaussian(rng: &mut u64) -> f32 {
     let u1 = (next_u32(rng) as f32 + 1.0) / 4_294_967_296.0;
     let u2 = next_u32(rng) as f32 / 4_294_967_296.0;
     (-2.0 * u1.ln()).sqrt() * (std::f32::consts::TAU * u2).cos()
-}
-
-/// 復号した 1 フレーム
-pub struct MuseOutput {
-    pub rgba: Vec<u8>,
-    pub timings: MuseTimings,
-    /// GPU で処理した
-    pub gpu: bool,
 }
 
 /// ハイビジョンの経路: MUSE (送出 → 伝送路 → 受信) と W-VHS (記録 → テープ → 再生) の、有効なものを順に通す。
@@ -497,77 +502,94 @@ impl HdChain {
     }
 }
 
-type Job = (MuseOwnedIn, MuseParams, WvhsParams, u64);
+/// プレビュー用の処理スレッド (wasm にはスレッドがない)
+#[cfg(not(target_arch = "wasm32"))]
+mod worker {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
+    use std::sync::{Arc, Mutex};
 
-/// プレビュー用: MUSE の処理を別スレッドで回す。処理中に来たフレームは捨てる
-pub struct MuseWorker {
-    tx: Option<SyncSender<Job>>,
-    pub latest: Arc<Mutex<Option<MuseOutput>>>,
-    busy: Arc<AtomicBool>,
-    thread: Option<std::thread::JoinHandle<()>>,
-}
+    /// 復号した 1 フレーム
+    pub struct MuseOutput {
+        pub rgba: Vec<u8>,
+        pub timings: MuseTimings,
+        /// GPU で処理した
+        pub gpu: bool,
+    }
 
-impl MuseWorker {
-    pub fn start() -> Self {
-        let (tx, rx) = sync_channel(1);
-        let latest = Arc::new(Mutex::new(None));
-        let busy = Arc::new(AtomicBool::new(false));
-        let (out, b) = (latest.clone(), busy.clone());
-        let thread = std::thread::Builder::new()
-            .name("vhs-muse".into())
-            .spawn(move || worker(rx, out, b))
-            .unwrap();
-        Self {
-            tx: Some(tx),
-            latest,
-            busy,
-            thread: Some(thread),
+    type Job = (MuseOwnedIn, MuseParams, WvhsParams, u64);
+
+    /// プレビュー用: MUSE の処理を別スレッドで回す。処理中に来たフレームは捨てる
+    pub struct MuseWorker {
+        tx: Option<SyncSender<Job>>,
+        pub latest: Arc<Mutex<Option<MuseOutput>>>,
+        busy: Arc<AtomicBool>,
+        thread: Option<std::thread::JoinHandle<()>>,
+    }
+
+    impl MuseWorker {
+        pub fn start() -> Self {
+            let (tx, rx) = sync_channel(1);
+            let latest = Arc::new(Mutex::new(None));
+            let busy = Arc::new(AtomicBool::new(false));
+            let (out, b) = (latest.clone(), busy.clone());
+            let thread = std::thread::Builder::new()
+                .name("vhs-muse".into())
+                .spawn(move || worker(rx, out, b))
+                .unwrap();
+            Self {
+                tx: Some(tx),
+                latest,
+                busy,
+                thread: Some(thread),
+            }
+        }
+
+        /// 処理スレッドが空いている (次のフレームを受け取れる)
+        pub fn idle(&self) -> bool {
+            !self.busy.load(Ordering::Acquire)
+        }
+
+        /// 処理を頼む。前のフレームを処理中なら捨てて false
+        pub fn submit(&self, input: MuseOwnedIn, p: &MuseParams, w: &WvhsParams, seed: u64) -> bool {
+            self.busy.store(true, Ordering::Release);
+            match self
+                .tx
+                .as_ref()
+                .map(|tx| tx.try_send((input, p.clone(), w.clone(), seed)))
+            {
+                Some(Ok(())) => true,
+                Some(Err(TrySendError::Full(_))) => true,
+                Some(Err(TrySendError::Disconnected(_))) | None => false,
+            }
         }
     }
 
-    /// 処理スレッドが空いている (次のフレームを受け取れる)
-    pub fn idle(&self) -> bool {
-        !self.busy.load(Ordering::Acquire)
-    }
-
-    /// 処理を頼む。前のフレームを処理中なら捨てて false
-    pub fn submit(&self, input: MuseOwnedIn, p: &MuseParams, w: &WvhsParams, seed: u64) -> bool {
-        self.busy.store(true, Ordering::Release);
-        match self
-            .tx
-            .as_ref()
-            .map(|tx| tx.try_send((input, p.clone(), w.clone(), seed)))
-        {
-            Some(Ok(())) => true,
-            Some(Err(TrySendError::Full(_))) => true,
-            Some(Err(TrySendError::Disconnected(_))) | None => false,
+    impl Drop for MuseWorker {
+        fn drop(&mut self) {
+            self.tx.take();
+            if let Some(t) = self.thread.take() {
+                let _ = t.join();
+            }
         }
     }
-}
 
-impl Drop for MuseWorker {
-    fn drop(&mut self) {
-        self.tx.take();
-        if let Some(t) = self.thread.take() {
-            let _ = t.join();
+    fn worker(rx: Receiver<Job>, out: Arc<Mutex<Option<MuseOutput>>>, busy: Arc<AtomicBool>) {
+        let mut chain: Option<HdChain> = None;
+        while let Ok((input, p, w, seed)) = rx.recv() {
+            let c = chain.get_or_insert_with(|| HdChain::new(seed));
+            if c.process(input.as_in(), &p, &w) {
+                let mut rgba = Vec::new();
+                c.read_rgba(&mut rgba);
+                *out.lock().unwrap() = Some(MuseOutput {
+                    rgba,
+                    timings: c.timings,
+                    gpu: c.on_gpu(),
+                });
+            }
+            busy.store(false, Ordering::Release);
         }
-    }
-}
-
-fn worker(rx: Receiver<Job>, out: Arc<Mutex<Option<MuseOutput>>>, busy: Arc<AtomicBool>) {
-    let mut chain: Option<HdChain> = None;
-    while let Ok((input, p, w, seed)) = rx.recv() {
-        let c = chain.get_or_insert_with(|| HdChain::new(seed));
-        if c.process(input.as_in(), &p, &w) {
-            let mut rgba = Vec::new();
-            c.read_rgba(&mut rgba);
-            *out.lock().unwrap() = Some(MuseOutput {
-                rgba,
-                timings: c.timings,
-                gpu: c.on_gpu(),
-            });
-        }
-        busy.store(false, Ordering::Release);
     }
 }
 

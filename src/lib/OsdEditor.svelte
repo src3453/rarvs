@@ -2,6 +2,7 @@
   // OSD のエディタ。アプリの上に重ねて開き、いまの映像の上で要素を選んで動かす。
   // 変更はそのまま params に入るので、映っている OSD は実際の処理を通ったもの。
   import { invoke } from "@tauri-apps/api/core";
+  import { WEB } from "#lib/web.ts";
   import { open, save } from "@tauri-apps/plugin-dialog";
   import { onMount, untrack } from "svelte";
   import { engineMessage, t } from "#lib/i18n.svelte.ts";
@@ -467,7 +468,7 @@
         {#each ADDERS as a (a.key)}
           <button class="item" onclick={() => { close(); add(a.make()); }}>{t(a.key, a.ja)}</button>
         {/each}
-        <button class="item" onclick={() => { close(); addImage(); }}>{t("osdEd.add.image", "画像…")}</button>
+        {#if !WEB}<button class="item" onclick={() => { close(); addImage(); }}>{t("osdEd.add.image", "画像…")}</button>{/if}
       {/snippet}
     </Menu>
     <Menu label={t("osdEd.programs", "プログラム")} title={t("osdEd.programs.title", "状況で切り替わるページの見本。いつも出す要素・ページ・スクリプトをすべて置き換える (元に戻せる)")}>
@@ -492,8 +493,10 @@
       <input type="checkbox" bind:checked={previewing} />{t("osdEd.preview", "編集中のページを出しておく")}
     </label>
     <label class="check"><input type="checkbox" bind:checked={osd.enabled} />{t("osdEd.enabled", "OSD を表示")}</label>
+    {#if !WEB}
     <button onclick={loadFile}>{t("osdEd.load", "読み込む…")}</button>
     <button onclick={saveFile}>{t("osdEd.save", "保存…")}</button>
+    {/if}
     <button class="primary" onclick={onclose}>{t("osdEd.close", "閉じる")}</button>
   </header>
 
@@ -518,6 +521,7 @@
           {/if}
         </div>
       {/each}
+      {#if !WEB}
       <div class="page-row" class:on={selected === "script"}>
         <span></span>
         <button onclick={() => { openPage(null); selected = "script"; }}>
@@ -525,6 +529,7 @@
           {#if status.script_error}<span class="err">{t("osdEd.script.error", "エラー")}</span>{/if}
         </button>
       </div>
+      {/if}
     </div>
     <div class="ops page-ops">
       <Menu label={t("osdEd.addPage", "ページを追加")}>

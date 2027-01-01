@@ -41,6 +41,7 @@
 | `rarvs-livein` | Live input and sharing: window capture (WGC), app audio loopback, NDI, Spout2, and the window list | Implemented in `crates/rarvs-livein`; has no dependency on the signal crates; used by `rarvs-gui` and `revhs` |
 | `recam-core`, `recam-ffi`, `recam-gmod` | reCamcorder: camcorder simulation for games, its C ABI, and the Garry's Mod module | In `recamcorder/`, a derived project; depends on `rarvs-ntsc`, the disc crates, `rarvs-fx`, and `rarvs-ffi`. Nothing in `crates/` depends on it. See [its README](../recamcorder/README.md) |
 | `rarvs-gui` | Tauri application, source management, preview, recording, and orchestration of the signal crates | Current `src-tauri` package |
+| `rarvs-web` | Browser build of the app: runs the same routes in WebAssembly on the CPU, behind the same command names as `rarvs-gui`. Inputs are test patterns, a camera and video files; the browser does all video and audio decoding and encoding | Implemented in `crates/rarvs-web`; compiles the route modules of `src-tauri/src` directly, so those modules must not use Tauri, files or threads. The UI side is `src/web` |
 
 `rarvs-composite` owns the composite signal representation and its codec. `rarvs-ntsc` is the VHS/NTSC product pipeline built on it, and `rarvs-pal` owns the PAL GPU shader module. The PAL timing table and PAL CPU color math are shared codec code and therefore live in `rarvs-core`/`rarvs-composite`, not in the PAL product crate.
 
@@ -76,6 +77,8 @@ rarvs-wvhs ── rarvs-fm-core ── rarvs-magnetic-core
 rarvs-gui ── rarvs-composite, rarvs-ntsc, rarvs-fx, rarvs-dvdvideo, rarvs-vcd,
              rarvs-muse, rarvs-wvhs, rarvs-pal, rarvs-livein, rarvs-osd,
              rarvs-signalfile
+
+rarvs-web ── rarvs-ntsc, the disc crates, rarvs-muse, rarvs-wvhs, rarvs-osd
 
 revhs ── rarvs-livein (also: rarvs-ntsc, rarvs-tape, rarvs-fx, rarvs-decksound)
 ```

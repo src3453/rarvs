@@ -4,11 +4,13 @@
 //! 復号した後の絵に重ねる。
 
 use crate::muse::MuseOwnedIn;
-use rarvs_core::aspect::FOUR_THREE;
-use rarvs_ntsc::params::{OsdMode, OsdParams};
+use rarvs_core::aspect::{FOUR_THREE, SIXTEEN_NINE};
+use rarvs_core::timecode::Timecode;
+use rarvs_ntsc::params::{OsdMode, OsdParams, TvStandard};
 use rarvs_ntsc::{Params, Standard, VideoFrame};
 use rarvs_osd::overlay::Overlay;
 use rarvs_osd::{Osd, OsdScene, Playout, SceneInput, Screen, SharedDirector};
+use std::sync::Mutex;
 
 /// `(w, h)` 画素のハイビジョンの絵。経路の外から来る絵は、大きさが処理格子と違うことがある
 pub fn hd_screen((w, h): (usize, usize)) -> Screen {
@@ -20,6 +22,35 @@ pub fn hd_screen((w, h): (usize, usize)) -> Screen {
 pub fn sd_screen(std: &Standard, aspect: (u32, u32)) -> Screen {
     let s = Screen::from(std);
     if aspect == FOUR_THREE { s } else { s.with_aspect(aspect) }
+}
+
+/// OSD の要素が画面のどこに出るか (エディタの枠)
+#[derive(serde::Serialize)]
+pub struct OsdLayout {
+    width: usize,
+    height: usize,
+    /// マークアップの `<pos=X,Y>` の座標の範囲
+    markup: (usize, usize),
+    /// 要素と同じ順の (左, 上, 右, 下) [画素]。描くものがなければ null
+    rects: Vec<Option<[i32; 4]>>,
+}
+
+pub fn layout(params: &OsdParams, playout: &Playout, standard: TvStandard, hd: bool, wide: bool) -> OsdLayout {
+    // 書体を読み直さないよう使い回す
+    static SCENE: Mutex<Option<(Screen, OsdScene)>> = Mutex::new(None);
+    let screen = if hd {
+        hd_screen(crate::muse::FORMAT.size)
+    } else {
+        sd_screen(standard.spec(), if wide { SIXTEEN_NINE } else { FOUR_THREE })
+    };
+    let mut slot = SCENE.lock().unwrap();
+    if slot.as_ref().is_none_or(|s| s.0 != screen) {
+        *slot = Some((screen, OsdScene::new(screen)));
+    }
+    let scene = &mut slot.as_mut().unwrap().1;
+    let input = SceneInput { field_index: 0, timecode: Timecode::from_frame(screen.timecode, 0), audio: None };
+    let rects = scene.rects(params, &input, playout);
+    OsdLayout { width: screen.width, height: screen.height, markup: screen.markup_size, rects }
 }
 
 /// 同じ大きさの絵に重ねるもの

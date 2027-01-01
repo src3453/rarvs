@@ -7,6 +7,8 @@ Desktop.ini
 # Node / Svelte
 node_modules/
 /build/
+/build-web/
+/src/web/pkg/
 /.svelte-kit/
 /package/
 .env

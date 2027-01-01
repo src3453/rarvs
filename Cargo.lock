@@ -4330,6 +4330,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-dialog",
  "tauri-plugin-opener",
+ "web-time",
  "wgpu",
  "windows",
 ]
@@ -4446,6 +4447,7 @@ dependencies = [
  "rayon",
  "serde",
  "serde_json",
+ "web-time",
 ]
 
 [[package]]
@@ -4544,6 +4546,31 @@ dependencies = [
  "rayon",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "rarvs-web"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "js-sys",
+ "rarvs-ced",
+ "rarvs-composite",
+ "rarvs-core",
+ "rarvs-dvdvideo",
+ "rarvs-fx",
+ "rarvs-ld",
+ "rarvs-muse",
+ "rarvs-ntsc",
+ "rarvs-osd",
+ "rarvs-signalfile",
+ "rarvs-vcd",
+ "rarvs-wvhs",
+ "rayon",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
+ "web-time",
 ]
 
 [[package]]

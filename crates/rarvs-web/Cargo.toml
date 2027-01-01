@@ -1,0 +1,45 @@
+[package]
+name = "rarvs-web"
+description = "WebAssembly build of the RARVS preview engine for the browser"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+# ブラウザには待てるスレッドも同期の読み戻しもないので、GPU の経路は入れない
+[dependencies]
+rarvs-core = { path = "../rarvs-core" }
+rarvs-composite = { path = "../rarvs-composite", default-features = false }
+rarvs-ntsc = { path = "../rarvs-ntsc", default-features = false }
+rarvs-osd = { path = "../rarvs-osd" }
+rarvs-fx = { path = "../rarvs-fx" }
+rarvs-dvdvideo = { path = "../rarvs-dvdvideo", default-features = false }
+rarvs-vcd = { path = "../rarvs-vcd" }
+rarvs-ld = { path = "../rarvs-ld" }
+rarvs-ced = { path = "../rarvs-ced" }
+rarvs-muse = { path = "../rarvs-muse", default-features = false }
+rarvs-wvhs = { path = "../rarvs-wvhs" }
+rarvs-signalfile = { path = "../rarvs-signalfile" }
+image = { version = "0.25", default-features = false }
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+web-time = "1"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"
+js-sys = "0.3"
+
+# 手元のテスト。共有するモジュールは wasm 以外では GPU の経路も持つ
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rarvs-muse = { path = "../rarvs-muse" }
+
+[dev-dependencies]
+# 共有する still.rs のテストが EXR を読み書きする
+image = { version = "0.25", default-features = false, features = ["png", "exr"] }
+
+[lints.rust]
+# src-tauri と共有するモジュールは、デスクトップ版だけが使う関数も持つ
+dead_code = "allow"

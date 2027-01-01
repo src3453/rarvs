@@ -7,7 +7,7 @@ license.workspace = true
 
 [features]
 default = ["gpu"]
-gpu = ["rarvs-composite/gpu", "rarvs-tubecam/gpu", "dep:bytemuck"]
+gpu = ["rarvs-composite/gpu", "rarvs-dvdvideo/gpu", "rarvs-tubecam/gpu", "dep:bytemuck"]
 
 [[example]]
 name = "gpu_bench"
@@ -40,16 +40,18 @@ required-features = ["gpu"]
 [dependencies]
 bytemuck = { version = "1", features = ["derive"], optional = true }
 rayon.workspace = true
+# wasm では標準の時計が使えない (ほかの環境では std::time のまま)
+web-time = "1"
 rarvs-core = { path = "../rarvs-core" }
 rarvs-betacam = { path = "../rarvs-betacam" }
 rarvs-dv = { path = "../rarvs-dv" }
-rarvs-dvdvideo = { path = "../rarvs-dvdvideo" }
+rarvs-dvdvideo = { path = "../rarvs-dvdvideo", default-features = false }
 rarvs-vcd = { path = "../rarvs-vcd" }
 rarvs-ld = { path = "../rarvs-ld" }
 rarvs-ced = { path = "../rarvs-ced" }
 rarvs-fx = { path = "../rarvs-fx" }
 rarvs-magnetic-core = { path = "../rarvs-magnetic-core" }
-rarvs-composite = { path = "../rarvs-composite" }
+rarvs-composite = { path = "../rarvs-composite", default-features = false }
 rarvs-osd = { path = "../rarvs-osd" }
 rarvs-fm-core = { path = "../rarvs-fm-core" }
 rarvs-tape = { path = "../rarvs-tape" }

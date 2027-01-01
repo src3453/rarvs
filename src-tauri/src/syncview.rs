@@ -5,7 +5,7 @@
 //! 幅がラインの長さとずれていれば、水平同期のパルスが斜めの帯になる。帰線区間・VBI・同期も全部見える。
 //! 画素は信号のレベルそのもの ([`RANGE_LO`]..[`RANGE_HI`] IRE を 0..255) で、色付けとレベル調整は表示側でする。
 
-use crate::scope::ScopeField;
+use crate::scope::{RING_FIELDS, ScopeField, ScopeRing};
 use std::sync::Arc;
 
 /// 画像に入れる信号の範囲 [IRE] (この範囲を 0..255 にする。同期の下・スーパーホワイトの上も見えるように広めにとる)
@@ -38,6 +38,17 @@ pub struct SyncViewReq {
     pub pre_lines: f64,
     /// 垂直同期を見失ったときに保つ位置 (前の画像の 1 行目のライン番号)。None なら保たずにフリーラン
     pub hold: Option<f64>,
+}
+
+/// 画像 1 枚に要るフィールド。`after` より新しいものがなければ None
+pub fn fields(ring: &ScopeRing, after: u64, frame: bool) -> Option<Vec<Arc<ScopeField>>> {
+    let f = ring.newer(0, RING_FIELDS);
+    if f.last().is_none_or(|l| l.id <= after) && after != 0 {
+        return None;
+    }
+    // 1 フレーム + 前後の余白を、垂直同期がどこにあっても取れるだけ
+    let n = f.len().min(if frame { 6 } else { 4 });
+    Some(f[f.len() - n..].to_vec())
 }
 
 /// 並べた信号のうち、1 つのフィールドが受け持つ区間

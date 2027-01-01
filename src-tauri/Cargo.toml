@@ -41,6 +41,8 @@ tauri-plugin-dialog = "2"
 # ブラウン管シェーダー (RetroArch slang)
 librashader = { version = "0.12.1", default-features = false, features = ["runtime-wgpu", "presets", "preprocess"] }
 wgpu = "30"
+# muse.rs を Web 版と共有するため (wasm 以外では std::time のまま)
+web-time = "1"
 pollster = "0.4"
 # ウィンドウ / NDI / Spout2 の受信と、NDI / Spout2 の送信
 rarvs-livein = { path = "../crates/rarvs-livein" }

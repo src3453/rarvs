@@ -5,6 +5,15 @@ on:
     branches: [master]
     paths:
       - "site/**"
+      # Web 版 (/app/)
+      - "src/**"
+      - "src-tauri/src/**"
+      - "crates/**"
+      - "scripts/build-wasm.mjs"
+      - ".cargo/**"
+      - "Cargo.*"
+      - "package*.json"
+      - "vite.config.js"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -25,10 +34,36 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+
+      # 版は Cargo.lock の wasm-bindgen に合わせる
+      - name: Install wasm-bindgen
+        run: |
+          version=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')
+          cargo install wasm-bindgen-cli --version "$version" --locked
+
+      - name: Build the web app
+        run: |
+          npm ci
+          npm run wasm
+          npm run build:web
+          cp -r site public
+          cp -r build-web public/app
+
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
         with:
-          path: site
+          path: public
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4

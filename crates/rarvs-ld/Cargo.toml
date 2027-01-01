@@ -7,7 +7,7 @@ license.workspace = true
 
 [dependencies]
 rarvs-core = { path = "../rarvs-core" }
-rarvs-composite = { path = "../rarvs-composite" }
+rarvs-composite = { path = "../rarvs-composite", default-features = false }
 rarvs-fm-core = { path = "../rarvs-fm-core" }
 rarvs-fx = { path = "../rarvs-fx" }
 rayon.workspace = true

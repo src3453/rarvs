@@ -7,7 +7,7 @@ license.workspace = true
 
 [dependencies]
 rarvs-core = { path = "../rarvs-core" }
-rarvs-composite = { path = "../rarvs-composite" }
+rarvs-composite = { path = "../rarvs-composite", default-features = false }
 rarvs-magnetic-core = { path = "../rarvs-magnetic-core" }
 rarvs-fm-core = { path = "../rarvs-fm-core" }
 rarvs-tape = { path = "../rarvs-tape" }

@@ -7,6 +7,9 @@
     "dev": "vite dev",
     "build": "vite build",
     "preview": "vite preview",
+    "wasm": "node scripts/build-wasm.mjs",
+    "dev:web": "vite dev --mode web",
+    "build:web": "vite build --mode web",
     "prepare": "svelte-kit sync || echo ''",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
     "check:i18n": "node scripts/check-i18n.mjs",
@@ -18,7 +21,8 @@
   "dependencies": {
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-dialog": "^2.8.4",
-    "@tauri-apps/plugin-opener": "^2"
+    "@tauri-apps/plugin-opener": "^2",
+    "mediabunny": "1.66.8"
   },
   "devDependencies": {
     "@sveltejs/adapter-static": "^4.0.1",

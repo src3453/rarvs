@@ -12,43 +12,9 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use rarvs_core::aspect::{Backdrop, Matrix3};
 use rarvs_hdr::{HdrConfig, HdrConverter, HdrFormat};
-use rarvs_ntsc::{LinearFrame, RgbFrame, Standard};
+pub use crate::format::{AUDIO_RATE, VideoFormat};
+use rarvs_ntsc::{LinearFrame, RgbFrame};
 use rarvs_ntsc::params::{BarColor, BarFill, SourceFit, SourceParams};
-
-/// 入出力する映像の形式 (画像サイズ・周波数・表示の縦横比)。
-/// テレビ方式 ([`Standard`]) のフィールドのほか、MUSE (ハイビジョン) のフレームにも使う
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct VideoFormat {
-    /// 画像の (幅, 高さ) [画素] (画素は正方とは限らない)
-    pub size: (usize, usize),
-    /// 周波数 (分子, 分母) [Hz]
-    pub rate: (u32, u32),
-    /// 表示の縦横比 (横, 縦)
-    pub aspect: (u32, u32),
-}
-
-impl VideoFormat {
-    /// テレビ方式の 1 フィールド (4:3)
-    pub fn of(tv: &Standard) -> Self {
-        Self {
-            size: tv.image_size(),
-            rate: tv.field_rate_ratio,
-            aspect: (4, 3),
-        }
-    }
-
-    /// ffmpeg に渡す周波数 (例: NTSC は "60000/1001")
-    fn rate_arg(&self) -> String {
-        let (n, d) = self.rate;
-        format!("{n}/{d}")
-    }
-
-    /// 1 フレームの時間
-    pub fn period(&self) -> std::time::Duration {
-        let (n, d) = self.rate;
-        std::time::Duration::from_nanos(1_000_000_000 * d as u64 / n as u64)
-    }
-}
 
 /// 設定で選ばれた ffmpeg のパス (None なら内蔵 → PATH の順で探す)
 static CUSTOM_FFMPEG: Mutex<Option<PathBuf>> = Mutex::new(None);
@@ -882,8 +848,6 @@ impl Drop for FrameStream {
     }
 }
 
-/// 音声処理のサンプリング周波数
-pub const AUDIO_RATE: u32 = 48000;
 
 /// 動画ファイルの音声を 48 kHz ステレオ f32 で標準出力に流す ffmpeg。
 /// `start` 秒から読み始める。読み手がパイプから読む速さでデコードが進むので、

@@ -260,6 +260,15 @@ The panels below the preview show the signal being processed.
 
 ## Running
 
+### In the browser
+
+https://src3453.github.io/rarvs/app/ runs without installing anything. It is slow. Inputs are the test patterns, a camera and video files, and videos can be exported to MP4 with sound (supported formats depend on the browser).
+Preview sound, still images and signal files, recording, fast-forward and rewind, window/NDI/Spout capture, CRT shaders and Lua scripts are not available.
+
+To run it locally, use `npm run wasm` and then `npm run dev:web` (http://127.0.0.1:1420/rarvs/app/).
+This needs `rustup target add wasm32-unknown-unknown` and the wasm-bindgen CLI (`npm run wasm` prints how to install it).
+The code is in [crates/rarvs-web](crates/rarvs-web) (engine) and [src/web](src/web) (glue to the UI). Pushing to master publishes it through [pages.yml](.github/workflows/pages.yml).
+
 ### Prebuilt app
 
 Automated builds from master are in the [nightly release](https://github.com/src3453/rarvs/releases/tag/nightly)

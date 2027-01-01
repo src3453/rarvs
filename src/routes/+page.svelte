@@ -6,7 +6,7 @@
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { onMount, untrack } from "svelte";
   import { parseQuery, search, segments, type SearchResult } from "#lib/search.ts";
-  import { groups, help, getPath, setPath, isActive, isBetacamFormat, isDigitalFormat, applyDiff, retarget, setDvdCodec, setTapeSpeed, pathSwitches, type Params, type Standard, type TapeFormat, type TapeSpeed } from "#lib/params.ts";
+  import { groups as allGroups, help, getPath, setPath, isActive, isBetacamFormat, isDigitalFormat, applyDiff, retarget, setDvdCodec, setTapeSpeed, pathSwitches as allPathSwitches, type Params, type Standard, type TapeFormat, type TapeSpeed } from "#lib/params.ts";
   import { engineMessage, i18n, pGroupNote, pGroupTitle, pHelp, pLabel, pOption, pUnit, sourceName, t } from "#lib/i18n.svelte.ts";
   import Scopes from "#lib/Scopes.svelte";
   import Icon from "#lib/Icon.svelte";
@@ -31,6 +31,8 @@
   import type { PlaybackInfo, TapeMode } from "#lib/playback.ts";
   import { macroBase, macroValues, setSpeed, setStandard, setTapeFormat } from "#lib/simple.ts";
   import { BUILTIN_FONTS, isFontFile, isKanjiRom } from "#lib/osd.ts";
+  import HelpCard from "#lib/HelpCard.svelte";
+  import { WEB } from "#lib/web.ts";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { getCurrentWindow } from "@tauri-apps/api/window";
 
@@ -88,6 +90,33 @@
   type OutputKind = "ndi" | "spout";
   type OutputInfo = { kind: OutputKind; name: string };
   type WindowInfo = { title: string; hwnd: number; width: number; height: number };
+
+  // Web 版にない機能 (静止画の読み込み・GPU・CRT シェーダー) の設定は出さない
+  const groups = WEB
+    ? allGroups
+        .filter((g) => !g.controls[0].path.startsWith("image."))
+        .map((g) => ({ ...g, controls: g.controls.filter((c) => !c.path.endsWith(".gpu")) }))
+    : allGroups;
+  const pathSwitches = WEB ? allPathSwitches.filter((c) => c.path !== "crt.enabled") : allPathSwitches;
+
+  // ---- Web 版のヘルプ ----
+  const HELP_KEY = "vhs-web-help";
+  let helpSkip = $state<boolean>(
+    (() => {
+      try {
+        return localStorage.getItem(HELP_KEY) === "0";
+      } catch {
+        return false;
+      }
+    })(),
+  );
+  let helpOpen = $state(WEB && untrack(() => !helpSkip));
+  function closeHelp() {
+    helpOpen = false;
+    try {
+      localStorage.setItem(HELP_KEY, helpSkip ? "0" : "1");
+    } catch {}
+  }
 
   let params = $state<Params | null>(null);
   let defaults = $state.raw<Params | null>(null);
@@ -213,7 +242,7 @@
   let scopes: Scopes | undefined = $state();
   // 画面の下のパネル (タブで 1 つだけ開く。開いているタブを押すと閉じる)
   type PanelTab = "scopes" | "osc" | "audio" | "sync" | "perf" | "debug";
-  const PANEL_TABS = [
+  const ALL_PANEL_TABS = [
     { id: "scopes", label: "panels.scopes", ja: "スコープ", title: "panels.scopes.title", titleJa: "映像波形とベクトルスコープ" },
     { id: "osc", label: "panels.osc", ja: "オシロスコープ", title: "panels.osc.title", titleJa: "コンポジット・Y・C・Pb・Pr をライン番号で選んで波形で見る" },
     { id: "audio", label: "panels.audio", ja: "音声オシロ", title: "panels.audio.title", titleJa: "処理した音声を波形で見る" },
@@ -221,6 +250,8 @@
     { id: "perf", label: "panels.perf", ja: "パフォーマンス", title: "panels.perf.title", titleJa: "各処理の処理時間の推移 (直近 60 秒)" },
     { id: "debug", label: "panels.debug", ja: "デバッグ", title: "panels.debug.title", titleJa: "ffmpeg の出力など、バックエンドのログ" },
   ] as const;
+  // 再生中の音声とバックエンドのログは Web 版にない
+  const PANEL_TABS = WEB ? ALL_PANEL_TABS.filter((tab) => tab.id !== "audio" && tab.id !== "debug") : ALL_PANEL_TABS;
   const PANEL_KEY = "vhs-panel-tab";
   let panelTab = $state<PanelTab | null>(
     (() => {
@@ -302,7 +333,7 @@
   let crtHits = $derived.by(() => {
     const rows = new Map<string, SearchResult>();
     const ps = new Map<string, SearchResult>();
-    if (!searching) return { rows, params: ps };
+    if (WEB || !searching) return { rows, params: ps };
     for (const r of CRT_ROWS) {
       const h = search(tokens, { label: t(r.label, r.ja), keys: [crtTitle()], text: [r.text] });
       if (h) rows.set(r.key, h);
@@ -489,7 +520,14 @@
   }
 
   function openCamera() {
-    run(() => invoke("open_source", { req: { kind: "camera", device: camera, scaling: cameraScaling } }));
+    run(async () => {
+      const opened = await invoke<string | null>("open_source", { req: { kind: "camera", device: camera, scaling: cameraScaling } });
+      // ブラウザがカメラの名前を教えるのは、使用を許可した後
+      if (WEB) {
+        await refreshCameras();
+        if (opened) camera = opened;
+      }
+    });
   }
 
   async function refreshWindows() {
@@ -579,7 +617,7 @@
 
   async function openFile() {
     const path = await open({
-      filters: [
+      filters: WEB ? [{ name: t("dialog.video", "動画"), extensions: VIDEO_EXTS }] : [
         { name: t("dialog.videoImage", "動画・画像"), extensions: [...VIDEO_EXTS, ...IMAGE_EXTS] },
         { name: t("dialog.signal", "取り込んだ信号"), extensions: SIGNAL_EXTS },
         { name: t("dialog.all", "すべて"), extensions: ["*"] },
@@ -610,7 +648,7 @@
   }
 
   function openPath(path: string) {
-    if (isSignalPath(path)) {
+    if (!WEB && isSignalPath(path)) {
       if (immersive) setImmersive(false);
       signalPath = path;
       return;
@@ -640,7 +678,7 @@
   const toggleSearch = (mode: TapeMode) => setTapeMode(playback?.mode === mode ? "play" : mode);
   /** 早送り・巻き戻しが使えるか (VHS のアナログ記録の経路だけ。取り込んだ信号では使えない) */
   const canSearch = $derived(
-    !!params && !stats?.signal && isActive(params, "deck.search_speed") && !params.dvd.enabled && !params.ld.enabled && !params.ced.enabled && !params.vcd.enabled,
+    !WEB && !!params && !stats?.signal && isActive(params, "deck.search_speed") && !params.dvd.enabled && !params.ld.enabled && !params.ced.enabled && !params.vcd.enabled,
   );
   async function seekTo(seconds: number) {
     // エンジンがシークを終えるまでスライダーをつまんだ位置のままにする (位置の跳ね返りを防ぐ)
@@ -678,7 +716,7 @@
     const output = await save({
       title: t("dialog.export.output", "書き出し 2/2: 保存先のファイル名を指定"),
       defaultPath: input.replace(/\.[^.\\/]+$/, "") + (signal ? "_decoded.mp4" : muse ? "_muse.mp4" : wvhs ? "_wvhs.mp4" : ld ? "_ld.mp4" : ced ? "_ced.mp4" : dvd ? (params?.dvd.video === "mpeg1" ? "_dvd-mpeg1.mp4" : "_dvd.mp4") : vcd ? "_vcd.mp4" : "_vhs.mp4"),
-      filters: wvhs && !muse
+      filters: WEB || (wvhs && !muse)
         ? [{ name: t("dialog.mp4", "MP4"), extensions: ["mp4"] }]
         : muse
         ? [
@@ -917,7 +955,7 @@
 
   function onGlobalKey(e: KeyboardEvent) {
     // イマーシブ中のキーは Immersive が、OSD エディタを開いているときはエディタが受ける
-    if (immersive || osdOpen || signalPath || e.defaultPrevented) return;
+    if (immersive || osdOpen || signalPath || helpOpen || e.defaultPrevented) return;
     if (e.key === "F11") {
       e.preventDefault();
       setImmersive(true);
@@ -1040,7 +1078,7 @@
       defaults = await invoke<Params>("default_params");
       params = await invoke<Params>("get_params");
       await refreshCameras().catch((e) => (message = String(e)));
-    })();
+    })().catch((e) => (message = String(e)));
 
     return () => {
       alive = false;
@@ -1083,6 +1121,8 @@
 </script>
 
 <svelte:window onkeydown={onGlobalKey} />
+<!-- ブラウザでは Esc などで先に全画面を抜ける -->
+<svelte:document onfullscreenchange={() => WEB && !document.fullscreenElement && (immersive = false)} />
 
 {#snippet label(text: string, hit: SearchResult | undefined)}
   {#each segments(text, hit?.labelHits ?? []) as seg}{#if seg.hit}<mark>{seg.t}</mark>{:else}{seg.t}{/if}{/each}
@@ -1095,8 +1135,10 @@
 
 <Tooltip />
 
+{#if WEB && helpOpen}<HelpCard bind:skip={helpSkip} onclose={closeHelp} />{/if}
+
 {#if dropping}
-  <div class="drop-overlay">{t("drop.hint", "ドロップして動画・画像・取り込んだ信号を開く")}</div>
+  <div class="drop-overlay">{WEB ? t("web.drop", "ドロップして動画を開く") : t("drop.hint", "ドロップして動画・画像・取り込んだ信号を開く")}</div>
 {/if}
 
 <!-- OSD の編集中は、編集する画面に重ならないように状態表示を出さない -->
@@ -1160,14 +1202,17 @@
               <div class="empty">{t("camera.empty", "カメラが見つかりません")}</div>
             {/each}
           </div>
+          {#if !WEB}
           <div class="sep"></div>
           <label class="field">{t("camera.interpolation", "補間方式")}
             <select bind:value={cameraScaling} data-tip={t("camera.interpolation.title", "カメラの拡大・縮小の補間方式")}>
               {#each SCALINGS as m (m.value)}<option value={m.value}>{m.label}</option>{/each}
             </select>
           </label>
+          {/if}
         {/snippet}
       </Menu>
+      {#if !WEB}
       <Menu label={t("toolbar.window", "ウィンドウ")} title={t("toolbar.window.title", "ウィンドウをキャプチャする")} onopen={refreshWindows}>
         {#snippet children(close)}
           <div class="head">
@@ -1221,6 +1266,8 @@
           {/if}
         {/snippet}
       </Menu>
+      {/if}
+      {#if !WEB}
       <Menu label="NDI / Spout" title={t("toolbar.feeds.title", "NDI (ネットワーク) か Spout (同じ PC のアプリ) の映像を入力にする")} onopen={refreshFeeds}>
         {#snippet children(close)}
           <div class="head">
@@ -1269,7 +1316,8 @@
           </label>
         {/snippet}
       </Menu>
-      <Menu label={t("toolbar.settings", "設定")} title={t("toolbar.settings.title", "デッキの状態表示、グラフの表示・更新間隔、ffmpeg の場所")} onopen={refreshFfmpeg}>
+      {/if}
+      <Menu label={t("toolbar.settings", "設定")} title={WEB ? t("web.settings.title", "デッキの状態表示、グラフの表示・更新間隔") : t("toolbar.settings.title", "デッキの状態表示、グラフの表示・更新間隔、ffmpeg の場所")} onopen={WEB ? undefined : refreshFfmpeg}>
         {#snippet children(close)}
           <div class="head">{t("settings.display", "画面表示")}</div>
           <label class="field" data-tip={t("settings.deckOsd.title", "イマーシブモードで出る、デッキの動作 (再生・停止など)・カウンタ・REC の表示を、通常の画面でも映像に重ねる。録画にも映る。メニューの操作はイマーシブモードだけ")}>
@@ -1299,6 +1347,7 @@
               {#each PERF_INTERVALS as ms (ms)}<option value={ms}>{ms >= 1000 ? `${ms / 1000} s` : `${ms} ms`}</option>{/each}
             </select>
           </label>
+          {#if !WEB}
           <div class="sep"></div>
           <div class="head">ffmpeg</div>
           <div class="field ffmpeg-path" data-tip={t("settings.ffmpeg.title", "カメラ・動画の読み込みと録画・書き出しに使う ffmpeg。既定はアプリに内蔵のもので、内蔵が無いときは PATH 上の ffmpeg を使う")}>
@@ -1316,10 +1365,13 @@
               <option value="h264" disabled={ffmpegInfo != null && !ffmpegInfo.h264}>H.264 (libx264){ffmpegInfo && !ffmpegInfo.h264 ? t("settings.codec.unavailable", " — この ffmpeg には無い") : ""}</option>
             </select>
           </label>
+          {/if}
         {/snippet}
       </Menu>
       <button onclick={openFile}>{t("toolbar.openFile", "ファイルを開く…")}</button>
+      {#if !WEB}
       <button onclick={openSignal} data-tip={t("toolbar.openSignal.title", "コンポジット映像やテープ・LaserDisc の RF を取り込んだファイル (.s8、.flac、.tbc など) を復号して映す")}>{t("toolbar.openSignal", "信号を開く…")}</button>
+      {/if}
       <span class="spacer"></span>
       <label class="lang" data-tip={t("language.title", "表示言語。最初は OS の言語に合わせる")}>
         <select
@@ -1332,6 +1384,7 @@
           <option value="en">English</option>
         </select>
       </label>
+      {#if !WEB}
       <Menu
         label={outputs.length ? t("toolbar.outputOn", "送信中") : t("toolbar.output", "外部出力")}
         title={t("toolbar.output.title", "処理した映像を NDI / Spout でほかのアプリへ送る")}
@@ -1362,14 +1415,17 @@
         <Icon name={stats?.recording ? "stop" : "fiber_manual_record"} />
         {stats?.recording ? t("toolbar.stop", "録画停止") : t("toolbar.record", "録画")}
       </button>
+      {/if}
       <button onclick={startExport} disabled={!!exporting} data-tip={t("toolbar.export.title", "既存の動画ファイルを選び、全フレームに劣化処理を掛けて別ファイルに書き出す (リアルタイムではなく、プレビューとは独立して処理)。映っている映像をそのまま録るなら「録画」")}>{t("toolbar.export", "動画を書き出し…")}</button>
       <button onclick={openOsdEditor} disabled={!params} data-tip={t("toolbar.osd.title", "映像の上で、画面表示 (OSD) の文字・メーター・ドット絵を編集する")}>{t("toolbar.osd", "OSD を編集…")}</button>
       <button onclick={() => setImmersive(true)} data-tip={t("toolbar.immersive.title", "UI を隠して全画面にし、デッキのメニュー表示 (OSD) で操作する (F11)")}>{t("toolbar.immersive", "イマーシブ")}</button>
+      {#if WEB}<button onclick={() => (helpOpen = true)}>{t("web.help", "ヘルプ")}</button>{/if}
     </div>
 
     <div class="screen">
       <canvas bind:this={canvas} width="754" height="480" style:--ar={screenAspect}></canvas>
       <ScopeOverlay target={canvasEl} hidden={immersive} />
+      {#if WEB && !params && !message}<p class="loading" role="status">{t("simple.loading", "読み込み中…")}</p>{/if}
       {#if exporting}
         <div class="export-overlay">
           <div class="export-title">{t("export.overlay.title", "動画を書き出し中…")}</div>
@@ -1398,7 +1454,7 @@
             ><Icon name={icon} /></button>
           </span>
         {/snippet}
-        {@render search("review", "fast_rewind", t("playback.review", "映像を見ながら巻き戻し (Shift+←)"))}
+        {#if !WEB}{@render search("review", "fast_rewind", t("playback.review", "映像を見ながら巻き戻し (Shift+←)"))}{/if}
         <button
           class="small"
           onclick={togglePlayback}
@@ -1413,7 +1469,7 @@
           aria-label={t("playback.stop", "停止")}
           aria-pressed={playback.mode === "stop"}
         ><Icon name="stop" /></button>
-        {@render search("cue", "fast_forward", t("playback.cue", "映像を見ながら早送り (Shift+→)"))}
+        {#if !WEB}{@render search("cue", "fast_forward", t("playback.cue", "映像を見ながら早送り (Shift+→)"))}{/if}
         <input
           class="seek"
           type="range"
@@ -1426,10 +1482,12 @@
           onchange={(e) => seekTo(Number((e.target as HTMLInputElement).value))}
         />
         <span class="time">{fmtTime(seekPos ?? playback.position)} / {fmtTime(playback.duration)}</span>
+        {#if !WEB}
         <label class="volume" data-tip={t("playback.volume.title", "スピーカーの音量。録画・書き出しの音声には掛からない")}>
           <span>{t("playback.volume", "音量")}</span>
           <input type="range" min="0" max="1" step="0.01" bind:value={monitorVolume} aria-label={t("playback.volume", "音量")} />
         </label>
+        {/if}
       </div>
     {/if}
 
@@ -1544,8 +1602,10 @@
     {:else}
     <div class="presets">
       <PresetMenu categories={presetCategories} onapply={applyPreset} />
+      {#if !WEB}
       <button onclick={loadPreset}>{t("preset.load", "読込")}</button>
       <button onclick={savePreset}>{t("preset.save", "保存")}</button>
+      {/if}
     </div>
     {#if params}
       <div class="search">
@@ -1674,9 +1734,11 @@
                     <option value={getPath(params, c.path)}>{String(getPath(params, c.path)).replace(/^.*[\\/]/, "")}</option>
                   {/if}
                 </select>
+                {#if !WEB}
                 <span class="btns">
                   <button class="small" disabled={off} onclick={() => pickFont(c.path)} data-tip={t("font.pick", "フォントファイルを選ぶ")} aria-label={t("font.pick", "フォントファイルを選ぶ")}><Icon name="more_horiz" /></button>
                 </span>
+                {/if}
               </div>
               {#if fontStatus[c.path] && !off}
                 <p class="note" class:err={fontStatus[c.path]?.error}>{fontStatus[c.path]?.text}</p>
@@ -1725,7 +1787,7 @@
             </div>
             {/if}
           {/each}
-          {#if g.title === "早送り・巻き戻し・スチル" && !searching}
+          {#if !WEB && g.title === "早送り・巻き戻し・スチル" && !searching}
             {@const off = !isActive(params, "deck.heads")}
             <div class="ctl">
               <label class="row check" class:off data-tip={t("deckSound.enabled.title", "デッキ本体の音 (カセットの挿入と排出、テープの装填、ドラム、走行、サーチ) をスピーカーから鳴らす。動画ファイルを VHS に通しているときだけ鳴る。プリセットには保存しない。")}>
@@ -1775,6 +1837,7 @@
         </details>
       {/each}
 
+      {#if !WEB}
       {@const crtMatch = crtHits.rows.size + crtHits.params.size}
       <details
         open={isOpen("crt", crtMatch > 0)}
@@ -1854,6 +1917,7 @@
           </details>
         {/if}
       </details>
+      {/if}
     {/if}
     {/if}
   </aside>
@@ -1915,6 +1979,28 @@
     main.simple {
       grid-template-columns: minmax(0, 1fr) 400px;
     }
+  }
+  /* 狭い画面 (スマートフォンなど) では縦に並べ、ページ全体をスクロールする */
+  @media (max-width: 760px) {
+    main:not(.immersive),
+    main.simple:not(.immersive) {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto auto;
+      height: auto;
+      overflow: visible;
+    }
+    main:not(.immersive) .screen {
+      flex: none;
+      height: min(75vw, 70vh);
+    }
+    main:not(.immersive) .panel {
+      border-left: none;
+      border-top: 1px solid var(--line);
+    }
+  }
+  .loading {
+    position: absolute;
+    color: var(--muted);
   }
   .mode-switch {
     display: inline-flex;

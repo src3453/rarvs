@@ -258,6 +258,15 @@ MUSE / W-VHS の経路には掛からない。
 
 ## 実行
 
+### ブラウザで試す
+
+https://src3453.github.io/rarvs/app/ で、インストールせずに動かせる。動作は遅い。入力はテストパターン、カメラ、動画ファイルで、動画は音声ごと MP4 に書き出せる (読み書きできる形式はブラウザによる)。
+プレビューの音声、静止画と信号ファイル、録画、早送り・巻き戻し、ウィンドウ・NDI・Spout、CRT シェーダー、Lua スクリプトは使えない。
+
+手元で動かすときは `npm run wasm` のあと `npm run dev:web` (http://127.0.0.1:1420/rarvs/app/)。
+`rustup target add wasm32-unknown-unknown` と wasm-bindgen の CLI が要る (入れ方は `npm run wasm` が表示する)。
+中身は [crates/rarvs-web](crates/rarvs-web) (エンジン) と [src/web](src/web) (画面とのつなぎ) で、master に push すると [pages.yml](.github/workflows/pages.yml) が公開する。
+
 ### ビルド済みのアプリ
 
 master から自動で作ったビルドが [nightly リリース](https://github.com/src3453/rarvs/releases/tag/nightly)にある

@@ -1,6 +1,7 @@
 <script lang="ts">
   // 選んだ OSD の要素の属性
   import { invoke } from "@tauri-apps/api/core";
+  import { WEB } from "#lib/web.ts";
   import { open } from "@tauri-apps/plugin-dialog";
   import { engineMessage, t } from "#lib/i18n.svelte.ts";
   import { numeric } from "#lib/numeric.ts";
@@ -145,7 +146,7 @@
     <select value={isFile ? "current" : e.font} onchange={(x) => { const v = x.currentTarget.value; x.currentTarget.value = isFile ? "current" : e.font; setFont(v); }}>
       {#each BUILTIN_FONTS as f (f.value)}<option value={f.value}>{t(f.key, f.ja)}</option>{/each}
       {#if isFile}<option value="current">{e.font.replace(/^.*[\\/]/, "")}</option>{/if}
-      <option value="file">{t("osdEd.font.file", "ファイルを選ぶ…")}</option>
+      {#if !WEB}<option value="file">{t("osdEd.font.file", "ファイルを選ぶ…")}</option>{/if}
     </select>
   </label>
   {#if isFile}

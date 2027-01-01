@@ -12,6 +12,7 @@
   // interactive が false のときは通常の画面に状態 (動作・カウンタ・トラッキング・REC) を出すだけで、
   // キーとマウスは受けず、メニューも開かない。
   import { invoke } from "@tauri-apps/api/core";
+  import { WEB } from "#lib/web.ts";
   import { onDestroy, onMount } from "svelte";
   import { groups, getPath, isActive, type Control, type Params } from "#lib/params.ts";
   import { presetCategories, type Preset } from "#lib/presets.ts";
@@ -171,14 +172,14 @@
           ...(isFile ? [{ label: t("osd.playback", "ｻｲｾｲ ｿｳｻ"), sub: "playback" }] : []),
           { label: t("osd.preset", "ﾌﾟﾘｾｯﾄ"), sub: "preset" },
           { label: t("osd.settings", "ｾｯﾃｲ"), sub: "settings" },
-          { label: t("osd.record", "ﾛｸｶﾞ"), value: () => (recording ? "REC" : "STOP"), enter: actions.toggleRecording },
+          ...(WEB ? [] : [{ label: t("osd.record", "ﾛｸｶﾞ"), value: () => (recording ? "REC" : "STOP"), enter: actions.toggleRecording },
           {
             label: t("osd.crt", "CRT ｼｪｰﾀﾞｰ"),
             value: () => yes(params.crt.enabled),
             dim: () => !params.crt.preset,
             adjust: () => actions.setControl("crt.enabled", !params.crt.enabled),
             enter: () => actions.setControl("crt.enabled", !params.crt.enabled),
-          },
+          }]),
           {
             label: t("osd.seed", "ｼｰﾄﾞ"),
             value: () => String(params.seed),

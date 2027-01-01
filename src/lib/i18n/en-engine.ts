@@ -147,4 +147,11 @@ export const engine: [ja: string, en: string][] = [
   ["TBC ファイルのフィールドの大きさが、選んだテレビ方式と合いません", "The TBC file's field size doesn't match the selected TV system"],
   ["TBC ファイルの信号レベルが正しくありません", "The TBC file's signal levels aren't valid"],
   ["読み込んでいるファイルには書き出せません", "Can't export over the file that is open"],
+
+  // Web 版
+  ["この機能は Web 版では使えません。スタンドアロン版を使ってください", "This isn't available in the web version. Use the standalone version"],
+  ["このブラウザでは動画を書き出せません", "This browser can't export video"],
+  ["この動画の形式は読み込めません", "This video format can't be read"],
+  ["カメラの映像が止まりました", "The camera stopped"],
+  ["Web 版ではスクリプト (Lua) は動きません", "Scripts (Lua) don't run in the web version"],
 ];

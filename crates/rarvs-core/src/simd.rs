@@ -278,7 +278,8 @@ fn x8_supported() -> bool {
     }
     #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
     {
-        false
+        // wasm は実行時に選べない。simd128 を有効にしてビルドしたとき (Web 版) だけ使う
+        cfg!(all(target_arch = "wasm32", target_feature = "simd128"))
     }
 }
 

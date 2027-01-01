@@ -23,7 +23,8 @@ use rarvs_ld::{LdAddress, LdCode, LdReader};
 use rarvs_fx::tbc::Tbc;
 use crate::timing::Standard;
 use rayon::prelude::*;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// 放送受信側の RF の乱数系列をデッキ→テレビ側と分けるための値
 const RF_BROADCAST_SEED: u64 = 0x5246_4252_4f41_4443;

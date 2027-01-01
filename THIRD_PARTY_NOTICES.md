@@ -38,6 +38,14 @@ Copyright (c) 2024 Andrew Duffey
 Author: Gigaherz
 License: Public domain
 
+## Mediabunny
+
+- 出典: https://github.com/Vanilagy/mediabunny (npm の `mediabunny`。改変なし)
+- 使用箇所: `src/web/export.worker.ts` (Web 版の動画の書き出し)
+- ライセンス: [Mozilla Public License 2.0](https://www.mozilla.org/MPL/2.0/)。ソースコードは出典から入手できる
+
+Copyright (c) 2026-present, Vanilagy and contributors
+
 ## GT7 Tone Mapping
 
 - 出典: https://blog.selfshadow.com/publications/s2025-shading-course/ (`gt7_tone_mapping.cpp`)

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/rarvs-betacam", "crates/rarvs-cc", "crates/rarvs-ced", "crates/rarvs-composite", "crates/rarvs-core", "crates/rarvs-decksound", "crates/rarvs-dv", "crates/rarvs-dvdvideo", "crates/rarvs-ffi", "crates/rarvs-fm-core", "crates/rarvs-fx", "crates/rarvs-hdr", "crates/rarvs-jtes", "crates/rarvs-ld", "crates/rarvs-livein", "crates/rarvs-magnetic-core", "crates/rarvs-mobile","crates/rarvs-mpeg1", "crates/rarvs-mpeg2", "crates/rarvs-muse", "crates/rarvs-pal", "crates/rarvs-signalfile", "crates/rarvs-tape", "crates/rarvs-teletuner", "crates/rarvs-typec", "crates/rarvs-ntsc", "crates/rarvs-ofx", "crates/rarvs-osd", "crates/rarvs-tubecam", "crates/rarvs-vcd", "crates/rarvs-wvhs", "recamcorder/core", "recamcorder/ffi", "recamcorder/gmod", "revhs/host", "src-tauri"]
+members = ["crates/rarvs-betacam", "crates/rarvs-cc", "crates/rarvs-ced", "crates/rarvs-composite", "crates/rarvs-core", "crates/rarvs-decksound", "crates/rarvs-dv", "crates/rarvs-dvdvideo", "crates/rarvs-ffi", "crates/rarvs-fm-core", "crates/rarvs-fx", "crates/rarvs-hdr", "crates/rarvs-jtes", "crates/rarvs-ld", "crates/rarvs-livein", "crates/rarvs-magnetic-core", "crates/rarvs-mobile","crates/rarvs-mpeg1", "crates/rarvs-mpeg2", "crates/rarvs-muse", "crates/rarvs-pal", "crates/rarvs-signalfile", "crates/rarvs-tape", "crates/rarvs-teletuner", "crates/rarvs-typec", "crates/rarvs-ntsc", "crates/rarvs-ofx", "crates/rarvs-osd", "crates/rarvs-tubecam", "crates/rarvs-vcd", "crates/rarvs-wvhs", "crates/rarvs-web", "recamcorder/core", "recamcorder/ffi", "recamcorder/gmod", "revhs/host", "src-tauri"]
 
 [workspace.package]
 version = "0.1.0"
@@ -112,3 +112,10 @@ strip = true
 [profile.gmod]
 inherits = "release"
 panic = "unwind"
+
+# ブラウザで動かす wasm (crates/rarvs-web)。wasm-bindgen が読む情報を残すため、strip は後の段でする
+[profile.web]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+strip = false
